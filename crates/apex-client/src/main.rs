@@ -85,6 +85,8 @@ const STRIP_MAX: usize = 6;
 const STRIP_MARGIN: i32 = 10;
 const STRIP_PAD: i32 = 8;
 const STRIP_RADIUS: f32 = 14.;
+/// Its border while the keys are its own (a point otherwise).
+const STRIP_ACTIVE: f32 = 2.;
 /// The send button at the box's right: a circle this wide, an arrow up.
 const SEND: f32 = 22.;
 const SEND_ARROW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="black" d="M12 4.5 5.2 11.3a1.1 1.1 0 0 0 1.56 1.56L10.9 8.7V19a1.1 1.1 0 0 0 2.2 0V8.7l4.14 4.16a1.1 1.1 0 0 0 1.56-1.56Z"/></svg>"#;
@@ -515,6 +517,7 @@ impl Render for Acme {
                     // lines in the middle, the button by the last)
                     let inset = (vpad - 1) as f32;
                     let send_bottom = inset + lh as f32 / 2. - SEND / 2.;
+                    let active = self.caret_view == Some(ViewId::Input(w));
                     let boxed = div()
                         .size_full()
                         .relative()
@@ -532,7 +535,11 @@ impl Render for Acme {
                                 .right(px(STRIP_PAD as f32 + SEND))
                                 .child(TextElement { acme: me.clone(), view: ViewId::Input(w) }.into_any_element()),
                         )
-                        .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send));
+                        .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send))
+                        // the keys are this box's (the pointer on its
+                        // window): its border a little thicker, drawn
+                        // over the plain one so nothing in it moves
+                        .children(active.then(|| div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(STRIP_RADIUS)).border(px(STRIP_ACTIVE)).border_color(gpui::rgb(t.body_border))));
                     // the pointer as over any text: acme's arrow
                     at(x, y, wd, h, boxed.into_any_element()).cursor(hold(CursorStyle::Arrow))
                 });
