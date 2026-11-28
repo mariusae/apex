@@ -416,6 +416,13 @@ windows put away out of the tiling, which is the core's
   `data-apex-outline="LEVEL"`, titled by `data-apex-title` or their
   text, are its entries and nothing else (an agent's conversation, a
   turn each, the headings of its answers not among them).
+- **A conversation scrolled up says how to get back.** A page its log
+  keeps at its end (an agent's conversation), scrolled up from it, has
+  a round pill at its foot, as Manifold's has: an arrow down, and a
+  click on it goes to the end again. While the page's owner is at work
+  (an element marked `data-apex-working`, the agent's standing line)
+  its dots are in the pill in the arrow's place, and what has come
+  since the end was last in view puts a dot at the pill's corner.
 - **A tag is what the window is, then your words.** The head is drawn
   from the window's state (DESIGN.md, *Windows are what they are*), none
   of it in the tag's text: the path, its folders dim and its name

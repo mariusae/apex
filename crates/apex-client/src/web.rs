@@ -700,22 +700,96 @@ const SCROLL_SCRIPT: &str = r#"(function () {
   // to its end, and kept there as it grows: what the log's scroll all
   // the way down means (`Scroll::Fraction(1.0)`), whether or not the
   // page is long enough yet to scroll at all
-  window.__apexToEnd = function () {
+  // (`kept`: said by apex for a page its log keeps at its end, a
+  // conversation -- which has the pill below from then on)
+  window.__apexToEnd = function (kept) {
     atEnd = true;
+    if (kept) follows = true;
     const e = document.scrollingElement || document.documentElement;
     e.scrollTop = e.scrollHeight;
     soon();
+    pill();
   };
-  addEventListener('scroll', function () { if (Date.now() - userAt < 1000) atEnd = end(); soon(); }, { passive: true, capture: true });
+  addEventListener('scroll', function () { if (Date.now() - userAt < 1000) atEnd = end(); soon(); pill(); }, { passive: true, capture: true });
   function grew() {
     if (atEnd && !end()) { const e = document.scrollingElement || document.documentElement; e.scrollTop = e.scrollHeight; }
     soon();
+    pill();
   }
+  // A page kept at its end, scrolled up from it: a round pill at its
+  // foot, as Manifold's conversations have -- an arrow down, and a click
+  // on it goes to the end again. While the page's owner is at work (an
+  // element with data-apex-working, an agent's standing line) its dots
+  // are in the pill in the arrow's place; and what has come since the
+  // end was last in view puts a dot at its corner. It is the document
+  // element's child, not the body's: a page written anew is patched in
+  // its head and body (`morph_script`), which would take it away.
+  let follows = false, seen = 0, fresh = false, el = null, due = false;
+  function said() {
+    const b = document.body;
+    if (!b) return 0;
+    const w = b.querySelector('[data-apex-working]');
+    return b.textContent.length - (w ? w.textContent.length : 0);
+  }
+  function make() {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(
+        '#apex-end{position:fixed;left:50%;bottom:10px;width:30px;height:30px;margin-left:-15px;box-sizing:border-box;border-radius:50%;' +
+        'background:var(--apex-bg,#fff);color:var(--apex-fg,#222);border:0.5px solid var(--apex-border,#ccc);box-shadow:0 1px 5px rgba(0,0,0,.16);' +
+        'display:none;align-items:center;justify-content:center;cursor:pointer;z-index:2147483647;-webkit-user-select:none}' +
+        '#apex-end.on{display:flex}' +
+        '#apex-end svg{width:15px;height:15px;display:block}' +
+        '#apex-end span{display:none;gap:3px}' +
+        '#apex-end span i{width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.35;animation:apex-end-dot 1.2s infinite linear}' +
+        '#apex-end span i:nth-child(2){animation-delay:.2s}#apex-end span i:nth-child(3){animation-delay:.4s}' +
+        '#apex-end.working svg{display:none}#apex-end.working span{display:inline-flex}' +
+        '#apex-end b{display:none;position:absolute;top:-1px;right:-1px;width:9px;height:9px;box-sizing:border-box;border-radius:50%;' +
+        'background:var(--apex-accent,#2f6fed);border:1.5px solid var(--apex-bg,#fff)}' +
+        '#apex-end.fresh b{display:block}' +
+        '@keyframes apex-end-dot{0%{opacity:.35}17%{opacity:1}45%,100%{opacity:.35}}' +
+        '@media (prefers-reduced-motion:reduce){#apex-end span i{animation:none;opacity:.7}}' +
+        '@media print{#apex-end{display:none!important}}');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    } catch (x) {}
+    el = document.createElement('div');
+    el.id = 'apex-end';
+    el.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg><span><i></i><i></i><i></i></span><b></b>';
+    // (a press on it is not one in the page: its selection stays)
+    el.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    el.addEventListener('click', function () {
+      // not a scroll of the user's away from the end, on its way there
+      userAt = 0;
+      atEnd = true;
+      const e = document.scrollingElement || document.documentElement;
+      e.scrollTo({ top: e.scrollHeight, behavior: 'smooth' });
+      pill();
+    });
+    document.documentElement.appendChild(el);
+  }
+  function pill() {
+    if (!follows || !document.body) return;
+    const up = !atEnd && !end();
+    if (!up) {
+      seen = said();
+      fresh = false;
+      if (el) el.className = '';
+      return;
+    }
+    if (!el || !el.isConnected) make();
+    if (said() > seen) fresh = true;
+    const working = !!document.body.querySelector('[data-apex-working]');
+    const c = 'on' + (working ? ' working' : '') + (fresh ? ' fresh' : '');
+    if (el.className !== c) el.className = c;
+  }
+  // what the page says changing under it (written anew, patched in place)
+  function changed() { if (follows && !due) { due = true; requestAnimationFrame(function () { due = false; pill(); }); } }
   addEventListener('resize', grew);
   addEventListener('load', soon);
   function watch() {
     try { new ResizeObserver(grew).observe(document.documentElement); } catch (x) {}
     try { new ResizeObserver(grew).observe(document.body); } catch (x) {}
+    try { new MutationObserver(changed).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-apex-working'] }); } catch (x) {}
     soon();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
@@ -1706,7 +1780,7 @@ if (best) {{
             apex_core::Scroll::Line(line) => Self::follow_line(h, line),
             // all the way down: to its end, and kept there as it grows
             apex_core::Scroll::Fraction(f) if f >= 0.999 => {
-                let _ = h.view.evaluate_script("(function(){if(window.__apexToEnd){__apexToEnd();}else{const e = document.scrollingElement || document.documentElement; e.scrollTo(0, e.scrollHeight);}})();");
+                let _ = h.view.evaluate_script("(function(){if(window.__apexToEnd){__apexToEnd(true);}else{const e = document.scrollingElement || document.documentElement; e.scrollTo(0, e.scrollHeight);}})();");
             }
             apex_core::Scroll::Fraction(f) => {
                 let _ = h.view.evaluate_script(&format!("(function(){{if(window.__apexNotEnd){{__apexNotEnd();}}const e = document.scrollingElement || document.documentElement; e.scrollTo(0, {f} * e.scrollHeight);}})();"));

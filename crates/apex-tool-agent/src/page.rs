@@ -334,7 +334,9 @@ fn standing(a: &crate::agent::Agent, t: &Turn) -> String {
         _ => None,
     }));
     let now = now.map(activity).unwrap_or_else(|| "Working".to_string());
-    format!("<p class=\"ax-standing\"><span class=\"ax-dots\"><i></i><i></i><i></i></span>{}…</p>\n\n", escape(&now))
+    // (data-apex-working: the page says its agent is at work, which the
+    // pill at a scrolled-up page's foot shows too)
+    format!("<p class=\"ax-standing\" data-apex-working><span class=\"ax-dots\"><i></i><i></i><i></i></span>{}…</p>\n\n", escape(&now))
 }
 
 /// What a call is doing, in a few words: "Running make", "Reading main.rs".
