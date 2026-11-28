@@ -87,9 +87,9 @@ pub struct Prepaint {
     /// The rows on screen where a command the shell marked (OSC 133)
     /// has its prompt, having failed.
     failed: Vec<usize>,
-    /// How far the scroller's thumb is darkened, and whether that is
-    /// changing (`Acme::scroller`).
-    scroller: (f32, bool),
+    /// How far the scroller's thumb is darkened, and when it is to be
+    /// drawn again, if it is (`Acme::scroller`).
+    scroller: (f32, Option<std::time::Instant>),
     /// The pointer in the scroller's lane: it is open.
     lane: bool,
     /// The commands' stops down the scroller, while the pointer is in it.
@@ -279,9 +279,9 @@ impl Element for TermElement {
             let total = total.max(1);
             // darker while the view moves or the pointer is in the lane,
             // fading after
-            let (shows, fading) = pp.scroller;
-            if fading {
-                window.request_animation_frame();
+            let (shows, again) = pp.scroller;
+            if let Some(at) = again {
+                crate::text_element::draw_again_at(window, at);
             }
             if pp.ran {
                 window.request_animation_frame();
@@ -293,40 +293,46 @@ impl Element for TermElement {
                 let bar = Bounds::new(point(origin.x - px(3.5), y + px(2.)), size(px(2.5), lh - px(4.)));
                 window.paint_quad(fill(bar, rgb(th.ansi[1])).corner_radii(px(1.)));
             }
-            for (i, row) in pp.rows.iter().enumerate() {
-                let y = origin.y + lh * i as f32;
-                for &(x, n, c) in &row.bgs {
-                    window.paint_quad(fill(Bounds::new(point(origin.x + pp.cell_w * x as f32, y), size(pp.cell_w * n as f32, lh)), c));
-                }
-                if !row.runs.is_empty() {
-                    // shaped as a line, so a font's own choices still hold
-                    // (and the symbols font can stand in where the mono
-                    // one has nothing), but painted cell by cell: a glyph
-                    // wider than a cell -- an icon from a Nerd Font is a
-                    // whole em wide, a CJK ideograph two cells -- would
-                    // otherwise push the rest of the row along with it
-                    let line = window.text_system().shape_line(row.text.clone(), pp.fontspec.size, &row.runs, None);
-                    let base = y + (lh - line.ascent - line.descent) / 2. + line.ascent;
-                    for run in &line.runs {
-                        for g in &run.glyphs {
-                            let col = row.cols.get(g.index).copied().unwrap_or_default();
-                            let at = point(origin.x + pp.cell_w * col as f32, base);
-                            let _ = if g.is_emoji {
-                                window.paint_emoji(at, run.font_id, g.id, pp.fontspec.size)
-                            } else {
-                                let ink = row.inks.get(col as usize).copied().unwrap_or(rgb(th.text));
-                                window.paint_glyph(at, run.font_id, g.id, pp.fontspec.size, ink)
-                            };
+            // the rows in one layer (`paint_layer`): their papers, glyphs
+            // and underlines all of one order, each kind drawn in a batch,
+            // instead of every glyph placed among all that is drawn so far
+            // -- which, a cell at a time, was most of a frame's work
+            window.paint_layer(bounds, |window| {
+                for (i, row) in pp.rows.iter().enumerate() {
+                    let y = origin.y + lh * i as f32;
+                    for &(x, n, c) in &row.bgs {
+                        window.paint_quad(fill(Bounds::new(point(origin.x + pp.cell_w * x as f32, y), size(pp.cell_w * n as f32, lh)), c));
+                    }
+                    if !row.runs.is_empty() {
+                        // shaped as a line, so a font's own choices still hold
+                        // (and the symbols font can stand in where the mono
+                        // one has nothing), but painted cell by cell: a glyph
+                        // wider than a cell -- an icon from a Nerd Font is a
+                        // whole em wide, a CJK ideograph two cells -- would
+                        // otherwise push the rest of the row along with it
+                        let line = window.text_system().shape_line(row.text.clone(), pp.fontspec.size, &row.runs, None);
+                        let base = y + (lh - line.ascent - line.descent) / 2. + line.ascent;
+                        for run in &line.runs {
+                            for g in &run.glyphs {
+                                let col = row.cols.get(g.index).copied().unwrap_or_default();
+                                let at = point(origin.x + pp.cell_w * col as f32, base);
+                                let _ = if g.is_emoji {
+                                    window.paint_emoji(at, run.font_id, g.id, pp.fontspec.size)
+                                } else {
+                                    let ink = row.inks.get(col as usize).copied().unwrap_or(rgb(th.text));
+                                    window.paint_glyph(at, run.font_id, g.id, pp.fontspec.size, ink)
+                                };
+                            }
+                        }
+                        // and the underlines under their own cells, so a link
+                        // is underlined as far as it reaches and no further
+                        for &(x0, n, ink) in &row.uls {
+                            let at = point(origin.x + pp.cell_w * x0 as f32, base + line.descent * 0.618);
+                            window.paint_underline(at, pp.cell_w * n as f32, &gpui::UnderlineStyle { thickness: px(1.), color: Some(ink), wavy: false });
                         }
                     }
-                    // and the underlines under their own cells, so a link
-                    // is underlined as far as it reaches and no further
-                    for &(x0, n, ink) in &row.uls {
-                        let at = point(origin.x + pp.cell_w * x0 as f32, base + line.descent * 0.618);
-                        window.paint_underline(at, pp.cell_w * n as f32, &gpui::UnderlineStyle { thickness: px(1.), color: Some(ink), wavy: false });
-                    }
                 }
-            }
+            });
             // a program at work: the bar other terminals draw, across the
             // top of the text, as far along as it says (all of it while
             // it does not), over the text's first line and no taller

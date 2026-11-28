@@ -141,8 +141,10 @@ impl Acme {
     }
 
     /// Take in what has come: the newest answer, if newer than shown.
-    /// Whether anything did.
-    fn quick_take(&mut self) -> bool {
+    /// Whether anything did. (An answer from the host is taken as it
+    /// comes, `Acme::sync`; the timer is for one made in this process,
+    /// which wakes nothing, and for the caret.)
+    pub(crate) fn quick_take(&mut self) -> bool {
         let Some(q) = self.quick.as_mut() else { return false };
         let mut took = false;
         let came: Vec<ServerMsg> = match (&mut self.backend, &q.local) {

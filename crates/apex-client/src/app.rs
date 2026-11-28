@@ -1819,9 +1819,19 @@ impl Acme {
 
     fn over(cx: &mut Context<Self>, log: Log, node: Node, backend: Backend, session: &str) -> Acme {
         // keys follow the pointer over pages too: a native view keeps the
-        // pointer's moves to itself, so the system is asked, often
+        // pointer's moves to itself, so the system is asked -- as the
+        // pointer comes onto a page or leaves one (`web::crossings`: the
+        // keys and the ring go with it at once), and often besides, for
+        // what no event says
+        let mut crossed = crate::web::crossings();
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+            {
+                use futures::StreamExt;
+                let tick = cx.background_executor().timer(std::time::Duration::from_millis(100));
+                futures::future::select(tick, crossed.next()).await;
+                // (one look for however many crossings there were)
+                while crossed.try_recv().is_ok() {}
+            }
             let alive = cx.update(|cx| {
                 let mine = this.entity_id();
                 let mut alive = false;
@@ -2087,6 +2097,9 @@ impl Acme {
                 self.got_candidates(c);
             }
         }
+        // ⌘O's matches, as the host sends them: the frame its message
+        // woke draws them
+        self.quick_take();
         // what is new in the diagnostic windows: toasts
         self.diagnostic_news();
         for (v, q) in self.node.take_shows() {
@@ -2820,17 +2833,20 @@ impl Acme {
             let active = self.app_active;
             self.note_active(Some(w), active);
         }
-        // the pointer over a page: the page's cursor, set by us (WebKit's
-        // own never shows inside this window), when it changed
-        if self.page_cursor_now {
-            self.page_cursor_now = false;
-            if let Some(p) = crate::web::native_mouse(window) {
-                if let Some(w) = self.webs.window_at(p) {
-                    crate::cursor::apply(self.webs.cursor(w));
-                }
-            }
-        }
+        self.page_cursor(window);
         self.webs.any_loading() || dismissed || !self.page_keys.is_empty() || self.key_window() != keys_were
+    }
+
+    /// The pointer over a page: the page's cursor, set by us (WebKit's
+    /// own never shows inside this window), when the page has said a new
+    /// one -- as it says it (the frame its message woke), and at each tick.
+    pub fn page_cursor(&mut self, window: &Window) {
+        if !std::mem::take(&mut self.page_cursor_now) {
+            return;
+        }
+        if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) {
+            crate::cursor::apply(self.webs.cursor(w));
+        }
     }
 
     /// Is the pointer over a page? Then gpui's cursor rect must say
@@ -3168,7 +3184,7 @@ impl Acme {
                 let at = self.node.state.buffer(b).ok()?.view(view).origin as u64;
                 self.scroller(view, at)
             }
-            _ => (0., false),
+            _ => (0., None),
         };
         let buf = self.node.state.buffer(b).ok()?;
         let v = buf.view(view);
@@ -3251,7 +3267,7 @@ impl Acme {
                 note,
                 hovered: false,
                 round: (false, false),
-                scroller: (0., false),
+                scroller: (0., None),
                 hiding: false,
                 key_caret: None,
                 bare: false,
@@ -3390,14 +3406,17 @@ impl Acme {
         if w.is_some_and(|w| self.glide.gliding(w)) {
             return;
         }
+        let same = self.node.state.terms.get(&term).is_some_and(|t| t.cols == cols && t.rows == rows);
         match &mut self.backend {
+            // (told even so: a size it was holding for later is let go)
             Backend::Local(server) => server.term_resize(&mut self.log, term, cols, rows),
-            Backend::Remote(link) => {
-                let same = self.node.state.terms.get(&term).is_some_and(|t| t.cols == cols && t.rows == rows);
-                if !same {
-                    link.send(&ClientMsg::TermResize { term, cols, rows });
-                }
-            }
+            Backend::Remote(_) if same => {}
+            Backend::Remote(link) => link.send(&ClientMsg::TermResize { term, cols, rows }),
+        }
+        // the size it has (every frame asks): nothing was said, and there
+        // is nothing to bring up to date
+        if same {
+            return;
         }
         self.sync();
     }
@@ -5156,8 +5175,10 @@ impl Acme {
     /// page) moves, while the pointer is in its lane or dragging it;
     /// fading a second after it stopped; not at all otherwise. `key`
     /// names the scroller (a text, or a window's body), `at` where it is
-    /// now. And whether it is changing, to be drawn again.
-    pub fn scroller(&mut self, key: ViewId, at: u64) -> (f32, bool) {
+    /// now. And when it is next to be drawn again, if it is: at once while
+    /// it fades, and not before it starts to while it only stays dark
+    /// (`text_element::draw_again_at`) -- nothing changes in between.
+    pub fn scroller(&mut self, key: ViewId, at: u64) -> (f32, Option<std::time::Instant>) {
         if self.scroll_pos.insert(key, at).is_some_and(|was| was != at) {
             self.scrolled_at.insert(key, std::time::Instant::now());
         }
@@ -5167,12 +5188,13 @@ impl Acme {
                 Target::Term(w, _) | Target::Web(w) => ViewId::Body(w) == key,
             });
         if held {
-            return (1., false);
+            return (1., None);
         }
-        match self.scrolled_at.get(&key).map(|t| t.elapsed().as_secs_f32()) {
-            Some(e) if e < 0.8 => (1., true),
-            Some(e) if e < 1.1 => (1. - (e - 0.8) / 0.3, true),
-            _ => (0., false),
+        let Some(&moved) = self.scrolled_at.get(&key) else { return (0., None) };
+        match moved.elapsed().as_secs_f32() {
+            e if e < 0.8 => (1., Some(moved + std::time::Duration::from_millis(800))),
+            e if e < 1.1 => (1. - (e - 0.8) / 0.3, Some(std::time::Instant::now())),
+            _ => (0., None),
         }
     }
 

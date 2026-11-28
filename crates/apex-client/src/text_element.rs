@@ -366,9 +366,9 @@ pub fn paint_dot(window: &mut Window, d: &Dot, c: Point<Pixels>) {
         window.paint_quad(fill(circle(1.75), rgb(core)).corner_radii(round(1.75)));
     }
     if let Some(ink) = d.spin {
+        // (turning wherever it is drawn, a minimized column's handles
+        // too: `paint_spinner` asks for its own next frame)
         paint_work(window, c, SPIN_R, 1.5, rgb(ink), d.at);
-        // (turning wherever it is drawn: a minimized column's handles too)
-        window.request_animation_frame();
     }
 }
 
@@ -407,13 +407,67 @@ pub fn paint_work(window: &mut Window, c: Point<Pixels>, r: f32, width: f32, ink
     }
 }
 
+/// A spinner's frames: a little under two refreshes of a 60 Hz display
+/// apart, so every other one of those is its, and about thirty a second
+/// of a faster display's.
+const SPIN_FRAME: std::time::Duration = std::time::Duration::from_millis(25);
+
+thread_local! {
+    /// When each window is next to be drawn again by `draw_again_at`:
+    /// the soonest of what was asked, one wait at a time.
+    static DRAW_AGAIN: RefCell<std::collections::HashMap<gpui::WindowId, std::time::Instant>> = RefCell::new(Default::default());
+}
+
+/// The view being painted drawn again at `at`, or at the first refresh
+/// after it -- for what changes by the clock but not at every refresh (a
+/// spinner; a scroller's thumb, dark a while before it fades). A time
+/// already come is the next frame (`request_animation_frame`). Asked
+/// again before it comes, the sooner time stands: the frame it brings
+/// asks again for whatever is still to come.
+pub fn draw_again_at(window: &Window, at: std::time::Instant) {
+    if at <= std::time::Instant::now() {
+        window.request_animation_frame();
+        return;
+    }
+    let id = window.window_handle().window_id();
+    let sooner = DRAW_AGAIN.with(|d| {
+        let mut d = d.borrow_mut();
+        let sooner = d.get(&id).is_none_or(|due| at < *due);
+        if sooner {
+            d.insert(id, at);
+        }
+        sooner
+    });
+    if sooner {
+        await_frame(window, id, window.current_view(), at);
+    }
+}
+
+/// Each refresh looked at until `at` has come (no frame drawn for the
+/// looking), then `view` drawn again -- unless a sooner time has been
+/// asked for since, whose wait this one gives way to.
+fn await_frame(window: &Window, id: gpui::WindowId, view: gpui::EntityId, at: std::time::Instant) {
+    window.on_next_frame(move |window, cx| {
+        if DRAW_AGAIN.with(|d| d.borrow().get(&id) != Some(&at)) {
+            return;
+        }
+        if std::time::Instant::now() < at {
+            await_frame(window, id, view, at);
+            return;
+        }
+        DRAW_AGAIN.with(|d| d.borrow_mut().remove(&id));
+        cx.notify(view);
+    });
+}
+
 /// Material's spinner (Google's): an arc of radius `r` round `c` whose
 /// head races round ahead and whose tail then catches it up, the whole
-/// turning the while. It asks for the next frame itself, so it turns
-/// smoothly wherever it is drawn, not only when something else has the
-/// window drawn again.
+/// turning the while. It asks for its next frame itself, so it turns
+/// wherever it is drawn, not only when something else has the window
+/// drawn again -- thirty times a second (`SPIN_FRAME`), not at every
+/// refresh: each frame of it is the whole window's.
 pub fn paint_spinner(window: &mut Window, c: Point<Pixels>, r: f32, width: f32, ink: Hsla) {
-    window.request_animation_frame();
+    draw_again_at(window, std::time::Instant::now() + SPIN_FRAME);
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0);
     let (tail, head) = hare(ms);
     // the whole of it turning once in two seconds, under the chase
@@ -1433,9 +1487,9 @@ pub struct Source {
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
     pub round: (bool, bool),
-    /// A body's scroller: how far its thumb is darkened, and whether that
-    /// is changing (drawn again soon).
-    pub scroller: (f32, bool),
+    /// A body's scroller: how far its thumb is darkened, and when it is
+    /// to be drawn again, if it is (`Acme::scroller`).
+    pub scroller: (f32, Option<std::time::Instant>),
     /// A window grown to the whole column, others hidden behind it: its
     /// handle square.
     pub hiding: bool,
@@ -1512,7 +1566,7 @@ pub struct Prepaint {
     fenced: bool,
     note: Option<f32>,
     round: (bool, bool),
-    scroller: (f32, bool),
+    scroller: (f32, Option<std::time::Instant>),
     /// The pointer in the scroller's lane: it is open.
     lane: bool,
     /// The outline's stops down a body's scroller (a tool's, for its
@@ -2241,10 +2295,10 @@ impl Element for TextElement {
                     let (s0, s1) = if pp.text_len == 0 { (0., 1.) } else { (pp.shown.0 as f32 / total, (pp.shown.1 as f32 / total).min(1.)) };
                     // darker while the text moves or the pointer is in the
                     // lane, fading after; drawn once the text is
-                    let (shows, fading) = pp.scroller;
+                    let (shows, again) = pp.scroller;
                     overlay = Some((s0, s1, shows));
-                    if fading {
-                        window.request_animation_frame();
+                    if let Some(at) = again {
+                        draw_again_at(window, at);
                     }
                     scrollbar = Some(sb);
                 }

@@ -110,6 +110,8 @@ impl Render for Acme {
         self.sync();
         self.measure(window.viewport_size());
         self.sync();
+        // a cursor a page has just asked for (the hand, over a link)
+        self.page_cursor(window);
         // a shortcut typed into a page, passed on: as if typed here, once
         // this frame is drawn
         for k in std::mem::take(&mut self.page_keys) {
@@ -601,10 +603,10 @@ impl Render for Acme {
                                         (t0, t1, shows, open, stops)
                                     })
                                 },
-                                move |bounds, (t0, t1, (shows, fading), open, stops), window, _| {
+                                move |bounds, (t0, t1, (shows, again), open, stops), window, _| {
                                     text_element::paint_lane(window, bounds, paper, t0, t1, shows, open, &stops);
-                                    if fading {
-                                        window.request_animation_frame();
+                                    if let Some(at) = again {
+                                        text_element::draw_again_at(window, at);
                                     }
                                 },
                             )

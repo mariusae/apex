@@ -1234,6 +1234,10 @@ impl Webs {
 
     fn build(&mut self, w: WindowId, page: Page, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
         let rect = Self::rect(bounds);
+        // the pointer's moves looked at from the first page on: its
+        // coming onto one and leaving it are told as they happen
+        #[cfg(target_os = "macos")]
+        hit::watch();
         let watches: Arc<Mutex<HashMap<String, u32>>> = Arc::new(Mutex::new(HashMap::new()));
         let (tx1, tx2, tx3, tx4) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.tx.clone());
         let (wake1, wake2, wake3, wake4) = (self.wake.clone(), self.wake.clone(), self.wake.clone(), self.wake.clone());
@@ -2570,6 +2574,27 @@ mod tests {
     }
 }
 
+/// Those to tell when the pointer comes onto a page or leaves one.
+static CROSSINGS: Mutex<Vec<futures::channel::mpsc::UnboundedSender<()>>> = Mutex::new(Vec::new());
+
+/// Told each time the pointer comes onto a page, leaves one, or goes
+/// from one to another: a page keeps the pointer's moves to itself, so
+/// gpui hears nothing of them, and the keys and the ring that follow the
+/// pointer would otherwise wait for a tick to find it gone (`hit`, which
+/// looks at the app's mouse events as they come). Never ends.
+pub fn crossings() -> futures::channel::mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    CROSSINGS.lock().unwrap().push(tx);
+    rx
+}
+
+/// The pointer has crossed a page's edge: those listening are told (and
+/// those gone, forgotten).
+#[cfg(target_os = "macos")]
+fn crossed() {
+    CROSSINGS.lock().unwrap().retain(|tx| tx.unbounded_send(()).is_ok());
+}
+
 /// A page's holes to the pointer: AppKit gives a click to the view under
 /// it, and a page's view lies over gpui's whatever is drawn in its holes
 /// (they are its layer's mask, drawing only). So the app's mouse events
@@ -2605,6 +2630,9 @@ mod hit {
     /// until its button is up.
     static PRESSED: Mutex<Option<usize>> = Mutex::new(None);
     static WATCHING: Once = Once::new();
+    /// The page's view the pointer was last seen over (0: none), by the
+    /// moves that come by (`moved`).
+    static OVER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     /// Page view `view`'s holes now (none: its events all its own).
     pub fn set(view: *mut Object, holes: Vec<[f64; 4]>) {
@@ -2630,10 +2658,11 @@ mod hit {
     }
 
     /// The app's mouse events looked at before they are sent on.
-    fn watch() {
+    pub fn watch() {
         WATCHING.call_once(|| {
-            // presses, releases and drags of each button, and the wheel
-            const TYPES: [u64; 10] = [1, 2, 3, 4, 6, 7, 22, 25, 26, 27];
+            // presses, releases and drags of each button, the wheel, and
+            // the pointer's moves (which are only looked at, `moved`)
+            const TYPES: [u64; 11] = [1, 2, 3, 4, 5, 6, 7, 22, 25, 26, 27];
             let mask: u64 = TYPES.iter().map(|t| 1u64 << t).sum();
             let block = block2::RcBlock::new(|e: *mut std::ffi::c_void| -> *mut std::ffi::c_void { route(e as *mut Object) as *mut std::ffi::c_void });
             // SAFETY: AppKit on the main thread; the monitor and its block
@@ -2653,6 +2682,10 @@ mod hit {
     fn route(e: *mut Object) -> *mut Object {
         // SAFETY: AppKit's event, on the main thread
         let t: u64 = unsafe { msg_send![e, type] };
+        if t == 5 {
+            moved(e);
+            return e;
+        }
         let to = match t {
             1 | 3 | 25 | 22 => in_hole(e),
             _ => *PRESSED.lock().unwrap(),
@@ -2681,6 +2714,40 @@ mod hit {
             let _: *mut Object = msg_send![to as *mut Object, performSelector: sel withObject: e];
         }
         std::ptr::null_mut()
+    }
+
+    /// The pointer has moved (`e`, sent on untouched): when the page it
+    /// is over is not the one it was over -- onto a page, off one, from
+    /// one to the next -- those following the pointer are told
+    /// (`crossings`), who then look for themselves. Which view that is,
+    /// AppKit says: the one a click there would go to, a page's when it or
+    /// what holds it is a web view.
+    fn moved(e: *mut Object) {
+        // SAFETY: plain AppKit queries on the event's own window, on the
+        // main thread
+        let over = unsafe {
+            let win: *mut Object = msg_send![e, window];
+            let content: *mut Object = if win.is_null() { win } else { msg_send![win, contentView] };
+            let mut page = std::ptr::null_mut::<Object>();
+            if !content.is_null() {
+                // (hitTest: takes its point as the view's superview has
+                // it: the window's own, for its content view)
+                let at: P = msg_send![e, locationInWindow];
+                let mut v: *mut Object = msg_send![content, hitTest: at];
+                while !v.is_null() && v != content {
+                    let web: bool = msg_send![v, isKindOfClass: class!(WKWebView)];
+                    if web {
+                        page = v;
+                        break;
+                    }
+                    v = msg_send![v, superview];
+                }
+            }
+            page as usize
+        };
+        if OVER.swap(over, std::sync::atomic::Ordering::Relaxed) != over {
+            super::crossed();
+        }
     }
 
     /// The view beneath the page whose hole `e` is in, if it is in one.
