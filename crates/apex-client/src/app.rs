@@ -5584,7 +5584,14 @@ impl Acme {
             return;
         }
         let pos = self.pointer(window);
-        let target = match self.locate(pos) {
+        // over a keyless page -- anywhere on it, not only down its
+        // scrollbar, which is all of a page `locate` knows -- the page is
+        // what the pointer is on, as `key_view` has it for the caret
+        let on = match page.filter(|w| self.page_strip(*w).is_some()) {
+            Some(w) => Some((Target::Web(w), Region::WebScrollbar)),
+            None => self.locate(pos),
+        };
+        let target = match on {
             // on a toast or a panel: where the keys went before
             None if self.over_overlay(pos) => match self.kept_target() {
                 Some(t) => t,
