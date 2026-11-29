@@ -1958,15 +1958,17 @@ impl Server {
             match &r.action {
                 RuleAction::Edit(t) => {
                     let target = expand(t, &b);
-                    if dry {
-                        p.trace.push(format!("{who}: would open {target}"));
-                        return self.plumb_trace(id);
-                    }
                     let (path, line) = split_line(&target);
                     let full = resolve(&dir, &path);
+                    // (asked dry too: a rule that would not take it is not
+                    // what would happen)
                     if !full.exists() {
                         p.trace.push(format!("{who}: {target}: no such file"));
                         continue;
+                    }
+                    if dry {
+                        p.trace.push(format!("{who}: would open {target}"));
+                        return self.plumb_trace(id);
                     }
                     p.trace.push(format!("{who}: opened {target}"));
                     let loc = Loc { session: None, name: full.display().to_string(), pos: line.map(Pos::Line).unwrap_or(Pos::Keep) };

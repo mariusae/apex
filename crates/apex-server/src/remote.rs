@@ -64,6 +64,9 @@ pub struct Link {
     pub env: Option<Vec<(String, String)>>,
     /// A dry-run plumb's report, after a `Plumb{dry}`.
     pub trace: Option<Vec<String>>,
+    /// Every trace that has come and not been taken, in the order asked
+    /// (a UI asks many, for what a click would do: `Acme::hint_asked`).
+    pub traces: Vec<Vec<String>>,
     /// How the last plumb asked here ended (`Plumbed`).
     pub plumbed: Option<(bool, String)>,
     /// Plumbs handed to this tool by rules naming it, to answer with
@@ -273,7 +276,7 @@ impl Link {
         for shard in log.shards() {
             sent.insert(shard, log.last_seq(shard));
         }
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer }, log, node))
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {
@@ -428,7 +431,10 @@ impl Link {
             ServerMsg::Env { vars } => {
                 self.env = Some(vars);
             }
-            ServerMsg::PlumbTrace { lines } => self.trace = Some(lines),
+            ServerMsg::PlumbTrace { lines } => {
+                self.traces.push(lines.clone());
+                self.trace = Some(lines);
+            }
             ServerMsg::Plumbed { ok, why } => self.plumbed = Some((ok, why)),
             ServerMsg::Ask { id, request: Request::Plumb { rule, ctx, verb, text, dir, groups, at, sel, swept, word } } => self.plumbs.push(ToolPlumb { id, rule, ctx, verb, text, dir, groups, at, sel, swept, word }),
             // a link in a page of ours: ours to say where it goes when we

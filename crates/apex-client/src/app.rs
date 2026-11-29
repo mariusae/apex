@@ -210,6 +210,47 @@ struct Smooth {
     spent: f32,
 }
 
+/// A text a hint was asked about: its view, its range, and its buffer's
+/// version -- changed, it is another text.
+type HintKey = (ViewId, usize, usize, Version);
+
+/// What a click would do, from the last line of the host's account of
+/// its rules (a dry plumb's trace: `Server::plumb_advance`), in a few
+/// words for the hint -- or nothing, when it is the plain thing (no rule
+/// takes it: a Look) or says nothing a reader could use.
+pub fn hint_words(last: &str) -> Option<String> {
+    let short = |s: &str, n: usize| {
+        let s = s.trim();
+        if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
+    };
+    let (_, what) = last.split_once(": would ")?;
+    if let Some(target) = what.strip_prefix("open ") {
+        // a file, by its last name, and the line if it says one
+        let (path, line) = match target.rsplit_once(':') {
+            Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, Some(l)),
+            _ => (target, None),
+        };
+        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
+        return Some(match line {
+            Some(l) => format!("Open {} at line {l}", short(name, 40)),
+            None => format!("Open {}", short(name, 40)),
+        });
+    }
+    if let Some(cmd) = what.strip_prefix("run ") {
+        return Some(format!("Run {}", short(cmd, 40)));
+    }
+    if let Some(rest) = what.strip_prefix("ask the client to ") {
+        // what this machine does for the session: open, as the Finder would
+        let (verb, args) = rest.split_once(' ').unwrap_or((rest, ""));
+        return Some(match verb {
+            "open" if args.starts_with("http://") || args.starts_with("https://") => "Open in browser".to_string(),
+            "open" => "Open on this Mac".to_string(),
+            v => short(&format!("{v} {args}"), 40),
+        });
+    }
+    what.strip_prefix("ask ").map(|tool| format!("Ask {}", short(tool, 30)))
+}
+
 /// The spring that brings a body back past an end: critically damped, so
 /// that it goes out and back once and never rings; at this rate a bounce
 /// is back in about half a second.
@@ -755,6 +796,20 @@ pub struct Acme {
     scrolled_at: HashMap<ViewId, std::time::Instant>,
     /// ⌘ or ⌥ held over text: what a click would take there.
     pub hint: Option<(ViewId, usize, usize, HlKind)>,
+    /// What a click on the hint would do, in a few words, when that is
+    /// more than the plain thing (a Look, a command run): drawn by the
+    /// pill (`hint_says_element`). For B3 the host says, asked as the
+    /// pill comes (`hint_ask`) and filled in when it answers.
+    pub hint_says: Option<String>,
+    /// What the host has been asked and has not yet answered, in the
+    /// order asked (its answers come in that order, and say nothing of
+    /// which they are): the text each was for.
+    hint_asked: std::collections::VecDeque<HintKey>,
+    /// What it said of each, kept while the text is as it was.
+    hint_known: HashMap<HintKey, Option<String>>,
+    /// Where the words go: under the hint's first rune, as the last
+    /// frame laid it out, and its line's height.
+    hint_at: Option<(Point<Pixels>, Pixels)>,
     mouse: Mouse,
     /// Which B1 autoscroll's timer is the live one: a loop started
     /// before it stops at its next tick, so recrossing the edge
@@ -2071,6 +2126,10 @@ impl Acme {
             hint: None,
             hover_view: None,
             lane_hover: None,
+            hint_says: None,
+            hint_asked: Default::default(),
+            hint_known: HashMap::new(),
+            hint_at: None,
             outline: Default::default(),
             scroll_pos: HashMap::new(),
             scrolled_at: HashMap::new(),
@@ -2103,6 +2162,8 @@ impl Acme {
         // ⌘O's matches, as the host sends them: the frame its message
         // woke draws them
         self.quick_take();
+        // and what it says a click on the hint would do
+        self.hint_answers();
         // what is new in the diagnostic windows: toasts
         self.diagnostic_news();
         for (v, q) in self.node.take_shows() {
@@ -5178,7 +5239,106 @@ impl Acme {
         });
         let changed = new != self.hint;
         self.hint = new;
+        if changed {
+            self.hint_ask();
+        }
         changed
+    }
+
+    /// The hint has changed: what a click on it would do, said beside it
+    /// when that is more than the plain thing. ⌥ on one of apex's own
+    /// commands: what the command does, known here. ⌘: what the session's
+    /// rules would do with the text -- asked of the host without doing it
+    /// (a dry plumb, as B3 would send it), once for a text as it stands;
+    /// the pill is drawn meanwhile, and the words come when the answer
+    /// does (`hint_answers`). Nothing waits on it.
+    fn hint_ask(&mut self) {
+        self.hint_says = None;
+        let Some((v, a, z, kind)) = self.hint else { return };
+        let Some(text) = self.text_of(v).map(|t| t.slice(a, z)) else { return };
+        if kind == HlKind::Exec {
+            self.hint_says = crate::commands::about(&text).map(|(says, _)| says.to_string());
+            return;
+        }
+        let Ok(buffer) = self.node.view_buffer(v) else { return };
+        let version = self.node.state.buffer(buffer).map(|b| b.version).unwrap_or(0);
+        let key: HintKey = (v, a, z, version);
+        if let Some(known) = self.hint_known.get(&key) {
+            self.hint_says = known.clone();
+            return;
+        }
+        if self.hint_asked.contains(&key) {
+            return;
+        }
+        if !matches!(self.backend, Backend::Remote(_)) {
+            return;
+        }
+        // where the pointer is, as a click there says it: the host expands
+        // from it as it would for the click
+        let at = self.locate(self.pointer.unwrap_or(self.last_mouse)).and_then(|(_, r)| match r {
+            Region::Text(off) => Some(off),
+            _ => None,
+        });
+        let at = Some(Span { buffer, q0: at.unwrap_or(a), q1: at.unwrap_or(a) });
+        let ctx = self.ctx_of(v);
+        let Backend::Remote(link) = &mut self.backend else { return };
+        link.send(&ClientMsg::Plumb { ctx, text, dir: None, edit_only: false, dry: true, at, sel: None, alt: None, reverse: false, verb: None });
+        self.hint_asked.push_back(key);
+    }
+
+    /// What the host has said its rules would do, each for the text
+    /// asked about in its turn: kept, and shown if the hint is still
+    /// that text.
+    fn hint_answers(&mut self) {
+        let Backend::Remote(link) = &mut self.backend else { return };
+        if link.traces.is_empty() {
+            return;
+        }
+        for lines in std::mem::take(&mut link.traces) {
+            let Some(key) = self.hint_asked.pop_front() else { continue };
+            let says = lines.last().and_then(|l| hint_words(l));
+            // (kept while it is not many: a text changed is another key)
+            if self.hint_known.len() > 512 {
+                self.hint_known.clear();
+            }
+            self.hint_known.insert(key, says.clone());
+            if self.hint.is_some_and(|(v, a, z, k)| k == HlKind::Look && (v, a, z) == (key.0, key.1, key.2)) {
+                self.hint_says = says;
+            }
+        }
+    }
+
+    /// Where the hint's words go, from the frame just drawn (the layouts
+    /// are made again in this one): under the hint's first rune.
+    pub fn hint_anchor(&mut self) {
+        self.hint_at = self.hint.filter(|_| self.hint_says.is_some()).and_then(|(v, a, _, _)| {
+            let l = self.layouts.get(&v)?;
+            Some((l.point_of(a)?, l.line_height))
+        });
+    }
+
+    /// The hint's words: a small label under the pill, in the sweep's own
+    /// ink on the panel's paper -- never over the text the click takes.
+    pub fn hint_says_element(&self) -> Option<gpui::AnyElement> {
+        use gpui::{div, prelude::*};
+        let (says, (at, lh), (_, _, _, kind)) = (self.hint_says.clone()?, self.hint_at?, self.hint?);
+        let t = crate::theme::theme();
+        let ink = t.sweep(kind == HlKind::Exec).1;
+        let label = div()
+            .absolute()
+            .left(at.x - px(3.))
+            .top(at.y + lh + px(2.))
+            .px(px(6.))
+            .py(px(1.5))
+            .rounded(px(5.))
+            .bg(gpui::rgb(t.panel_bg))
+            .border_1()
+            .border_color(gpui::rgb(t.body_border))
+            .font_family(crate::fonts::ui())
+            .text_size(px(11.5))
+            .text_color(gpui::rgb(ink))
+            .child(says);
+        Some(gpui::deferred(label).with_priority(1).into_any_element())
     }
 
     /// Is the pointer in `key`'s scroller lane: its track out, and B1 B2
@@ -6921,5 +7081,27 @@ mod laptop_tests {
         assert_eq!(laptop_button(&press(MouseButton::Left, false, true)), MouseButton::Right);
         // a real button is itself, whatever is held
         assert_eq!(laptop_button(&press(MouseButton::Middle, false, true)), MouseButton::Middle);
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint_words;
+
+    #[test]
+    fn a_hint_says_what_the_rules_would_do() {
+        // the host's account of its rules, its last line: who, and what
+        assert_eq!(hint_words("3 (session, p0): would open /src/apex/main.rs:42").as_deref(), Some("Open main.rs at line 42"));
+        assert_eq!(hint_words("3 (session, p0): would open /src/apex/docs/").as_deref(), Some("Open docs"));
+        assert_eq!(hint_words("7 (session, p0): would run man 3 printf").as_deref(), Some("Run man 3 printf"));
+        assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open https://example.com/x").as_deref(), Some("Open in browser"));
+        assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open /tmp/a.pdf").as_deref(), Some("Open on this Mac"));
+        assert_eq!(hint_words("9 (lsp, p5): would ask lsp").as_deref(), Some("Ask lsp"));
+        // the plain thing says nothing: a Look, a rule that passed
+        assert_eq!(hint_words("no rule: Look"), None);
+        assert_eq!(hint_words("3 (session, p0): text does not match"), None);
+        assert_eq!(hint_words("3 (session, p0): x.rs: no such file"), None);
+        // a long command is cut, not spread across the window
+        assert!(hint_words(&format!("7 (session, p0): would run {}", "x".repeat(200))).unwrap().chars().count() < 50);
     }
 }

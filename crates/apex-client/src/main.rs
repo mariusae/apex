@@ -146,6 +146,7 @@ impl Render for Acme {
             cx.notify();
         }
         self.note_held_bounds();
+        self.hint_anchor();
         self.layouts.clear();
         self.term_layouts.clear();
         self.web_bars.clear();
@@ -768,6 +769,8 @@ impl Render for Acme {
         self.webs.settle(&webs_shown, |w| alive.contains(&w));
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
+        // what a click with ⌘ or ⌥ held would do, by its pill
+        let root = root.children(self.hint_says_element());
         // where this window stands, when it does not lead: what it means
         // and what to do (`standing`)
         let root = root.children(self.standing_banner(cx));
