@@ -175,7 +175,7 @@ impl Acme {
                 .gap(px(5.))
                 .text_size(px(13.))
                 .font_family(crate::fonts::ui())
-                .when(fit != crate::titlefit::PathFit::Last, |d| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(crate::text_element::mix(t.text_dim, crate::text_element::ground(&t), 0.35))).child(meta.host.clone())))
+                .when(fit != crate::titlefit::PathFit::Last, |d| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(t.quiet(crate::text_element::ground(&t), 0.35))).child(meta.host.clone())))
                 // a long one cut at its start, its end beside the top row
                 .child(div().flex_shrink(1.).min_w_0().overflow_hidden().flex().flex_row().justify_end().child(row))
                 .into_any_element(),

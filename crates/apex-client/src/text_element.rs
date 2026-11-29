@@ -233,15 +233,14 @@ pub fn verb_svg(i: usize) -> &'static [u8] {
 /// a chat app's link's, a little rounder than the selection's.
 const SWEEP_RADIUS: f32 = 4.;
 
+/// How much of the tag a label's chip leaves (the rest the secondary ink).
+pub const LABEL_CHIP: f32 = 0.86;
+
 /// The em space a verb's icon stands on.
 const ICON_CELL: char = '\u{2003}';
 
 pub fn ground(t: &crate::theme::Theme) -> u32 {
-    if crate::theme::is_dark() {
-        mix(t.body_bg, 0x000000, 0.28)
-    } else {
-        mix(t.tag_bg, t.text, 0.07)
-    }
+    t.ground_in(crate::theme::is_dark())
 }
 
 pub fn palette(kind: Kind) -> Palette {
@@ -329,10 +328,15 @@ pub fn paint_note(window: &mut Window, age: f32, c: Point<Pixels>) {
     let ink = rgb(th.accent);
     let circle = |r: f32| Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(2. * r), px(2. * r)));
     let ease = |t: f32| 1. - (1. - t.clamp(0., 1.)).powi(3);
-    let halo = if crate::theme::is_dark() { 0.30 } else { 0.22 };
+    let (halo, rim) = th.halo(crate::theme::is_dark());
     let k = (age / PING_IN).clamp(0., 1.);
     let r = RING_R + (HALO_R - RING_R) * ease(k);
     window.paint_quad(fill(circle(r), ink.opacity(halo * ease(k))).corner_radii(px(r)));
+    // the halo's rim, what is seen of so pale a disc: it comes as the
+    // ping's ring goes
+    if rim > 0. {
+        window.paint_quad(gpui::quad(circle(r), px(r), gpui::transparent_black(), px(1.), ink.opacity(rim * ease(k)), gpui::BorderStyle::Solid));
+    }
     let ring = |window: &mut Window, r: f32, a: f32| {
         window.paint_quad(gpui::quad(circle(r), px(r), gpui::transparent_black(), px(1.5), ink.opacity(a), gpui::BorderStyle::Solid));
     };
@@ -1481,8 +1485,8 @@ pub struct Source {
     /// A window's tag: how long ago its notification came (`Dot::note`),
     /// which its handle says.
     pub note: Option<f32>,
-    /// The pointer is on it: a tag's commands at their full secondary ink,
-    /// faint otherwise.
+    /// The pointer is on it: a tag's commands in the ink, quiet otherwise
+    /// (`Theme::tag_inks`).
     pub hovered: bool,
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
@@ -1767,6 +1771,7 @@ fn shape(
     let disp: SharedString = disp.into();
     let black = rgb(crate::theme::theme().text);
     let dimmed = rgb(crate::theme::theme().text_dim);
+    let on_chip = rgb(crate::theme::theme().chip_ink());
     // a tag's name is set a weight heavier than the words after it, as a
     // title is over a toolbar's
     let strong = Font { weight: crate::fonts::weight(gpui::FontWeight::MEDIUM), ..fontspec.font.clone() };
@@ -1857,7 +1862,9 @@ fn shape(
                 // a process's pill, quiet: its name in the secondary ink,
                 // its × as faint as the verbs
                 Some(Atom::Verb(_) | Atom::ProcKill(_)) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
-                Some(Atom::Dir(_) | Atom::Untitled | Atom::Label | Atom::Proc(_)) => dimmed,
+                Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
+                // on a chip, which takes some of the ink's contrast
+                Some(Atom::Label | Atom::Proc(_)) => on_chip,
             }
         } else {
             tint.map(|t| t.text).unwrap_or(black)
@@ -2031,13 +2038,13 @@ impl Element for TextElement {
                 let mut wrapped = 0usize;
                 // a window's name: its directory in the secondary ink, its
                 // last part in the primary; the commands after it (and a
-                // column's tag and the top row, all commands) faint until
-                // the pointer is on the tag
+                // column's tag and the top row, all commands) quiet until
+                // the pointer is on the tag -- quiet, and still read
                 let th = crate::theme::theme();
                 let under = if kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
-                let rest = if src.hovered { rgb(mix(th.text_dim, under, 0.2)) } else { rgb(mix(th.text_dim, under, 0.5)) };
+                let (marks, words) = th.tag_inks(under, src.hovered);
                 // the user's words in a window's tag: a step above apex's
-                let tint = Some(Tint { rest, text: if kind == Kind::WinTag { rgb(th.text_dim) } else { rest }, sel: src.sel });
+                let tint = Some(Tint { rest: rgb(marks), text: rgb(if kind == Kind::WinTag { th.text_dim } else { words }), sel: src.sel });
                 let head = src.head.as_ref().filter(|_| matches!(kind, Kind::WinTag | Kind::Top));
                 // the status on its pill at the right of the first row, no
                 // wider than near half the tag: the text wraps short of it
@@ -2486,12 +2493,12 @@ impl Element for TextElement {
                         let Atom::Proc(id) = atom else { continue };
                         let Some(&(_, b, _)) = line.atoms.iter().find(|x| x.2 == Atom::ProcKill(id)) else { continue };
                         let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
-                        chip(window, a, b, px(3.), rgb(mix(th.text_dim, under, 0.9)));
+                        chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
                     }
                     // the label on a chip of its own
                     for &(a, b, atom) in &line.atoms {
                         if atom == Atom::Label {
-                            chip(window, a, b, px(0.), rgb(mix(th.text_dim, th.tag_bg, 0.86)));
+                            chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, LABEL_CHIP)));
                         }
                     }
                     // the status on its pill at the right of the first row,

@@ -677,9 +677,16 @@ td.num a { display: block; cursor: pointer; }
    width; a page in apex is half a column, where that splits every other
    word, so a line breaks where it has room to (a space), and a token is
    split only when it will not fit on a line of its own */
-td.code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px; }
+td.code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px 0 calc(6px + 2ch); text-indent: -2ch; }
 td.code.add { background: var(--add); }
 td.code.del { background: var(--del); }
+/* a tint is all that told an added line from a removed one, and to a
+   colour-blind reader the two tints are one: diff's own + and − before
+   the line, in a gutter every line keeps (a wrapped line hangs clear of
+   it). Generated, so a drag over the code neither selects nor copies it */
+td.code::before { content: ""; display: inline-block; width: 2ch; text-indent: 0; color: var(--dim); user-select: none; -webkit-user-select: none; }
+td.code.add::before { content: "+"; }
+td.code.del::before { content: "\2212"; }
 tr.hunk td { color: var(--dim); padding: 8px 8px 2px; }
 tr.nonl td { color: var(--dim); }
 /* the chunk Prev or Next landed on: a bar down the edge of its first
@@ -900,6 +907,25 @@ deleted file mode 100644
         // added: the right tinted, nothing on the left
         assert!(row("new").contains("code add\">new") && !row("new").contains("code del"), "{}", row("new"));
         assert!(!row("same").contains("add") && !row("same").contains("del"), "{}", row("same"));
+    }
+
+    #[test]
+    fn an_added_line_and_a_removed_one_are_told_apart_without_their_tints() {
+        let html = render("--- a\n+++ b\n@@ -1,3 +1,3 @@\n top\n-red\n+blue\n end\n", Path::new("/w"));
+        // a + and a − before the line, generated: in the page's style, not its text
+        assert!(html.contains("td.code.add::before { content: \"+\"; }"), "{html}");
+        assert!(html.contains("td.code.del::before { content: \"\\2212\"; }"), "{html}");
+        let marker = &html[html.find("td.code::before").expect("the gutter")..];
+        assert!(marker[..marker.find('}').unwrap()].contains("user-select: none"), "not selected with the code");
+        // on the cells both layouts tint, and no others
+        let (s, i) = (html.find("<table class=\"diff split\">").unwrap(), html.find("<table class=\"diff inline\">").unwrap());
+        for table in [&html[s..i], &html[i..html[i..].find("</table>").unwrap() + i]] {
+            assert_eq!(table.matches("<td class=\"code del\">red</td>").count(), 1, "{table}");
+            assert_eq!(table.matches("<td class=\"code add\">blue</td>").count(), 1, "{table}");
+            assert!(table.contains("<td class=\"code\">top</td>") || table.contains("<td class=\"code \">top</td>"), "{table}");
+            // and the lines themselves as they were: nothing to copy but the code
+            assert!(!table.contains(">+blue") && !table.contains(">\u{2212}red"), "{table}");
+        }
     }
 
     #[test]

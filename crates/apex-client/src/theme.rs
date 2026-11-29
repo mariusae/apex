@@ -9,6 +9,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use crate::contrast::ratio;
+use crate::text_element::mix;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Light,
@@ -69,6 +72,10 @@ pub struct Theme {
     /// the colour-blind themes have them).
     pub diff_add: u32,
     pub diff_del: u32,
+    /// Acme's own, left as acme has it: where the others' derived inks
+    /// were moved until they read (the helpers under `impl Theme`), acme
+    /// keeps what it had.
+    pub acme: bool,
 }
 
 /// GitHub Light Colorblind (Primer's `light_colorblind`, as the GitHub
@@ -82,7 +89,7 @@ pub struct Theme {
 /// (success): B2's sweep orange, B3's blue, the terminal's ANSI red and
 /// green the same orange and blue.
 /// (No longer offered: the contrast's tests read against it, and its
-/// dark, `DARK`, which the contrast's cache tells apart.)
+/// dark, `DARK`.)
 #[cfg_attr(not(test), allow(dead_code))]
 pub const LIGHT: Theme = Theme {
     body_bg: 0xF6F8FA,
@@ -117,6 +124,7 @@ pub const LIGHT: Theme = Theme {
     ansi: [0x24292F, 0xB35900, 0x0550AE, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781, 0x57606A, 0x8A4600, 0x0969DA, 0x633C01, 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F],
     diff_add: 0xE9F7FF,
     diff_del: 0xFFF5E7,
+    acme: false,
 };
 
 /// GitHub Dark Dimmed (Primer's `dark_dimmed`), GitHub's own dark that
@@ -125,6 +133,7 @@ pub const LIGHT: Theme = Theme {
 /// for a chosen row -- with the colour-blind themes' orange for red and
 /// blue for green kept, from Dimmed's own orange and blue scales, the
 /// terminal's ANSI included.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const DARK: Theme = Theme {
     body_bg: 0x22272E,
     body_sel: 0x2C3E56,
@@ -160,6 +169,7 @@ pub const DARK: Theme = Theme {
     ansi: [0x545D68, 0xF69D50, 0x539BF5, 0xC69026, 0x539BF5, 0xB083F0, 0x39C5CF, 0x909DAB, 0x636E7B, 0xFFBC6F, 0x6CB6FF, 0xDAAA3F, 0x6CB6FF, 0xDCBDFB, 0x56D4DD, 0xCDD9E5],
     diff_add: 0x243145,
     diff_del: 0x372E2C,
+    acme: false,
 };
 
 /// The colours a palette chooses; the rest of a theme follows from them
@@ -226,14 +236,26 @@ const fn make(k: Keys) -> Theme {
         ansi: k.ansi,
         diff_add: k.diff_add,
         diff_del: k.diff_del,
+        acme: false,
     }
 }
 
 /// The terminal's sixteen on light and on dark paper for every palette
-/// but GitHub's own: GitHub's colour-blind ones (orange for red, blue for
-/// green), since the reader is colour-blind whatever the paper.
-const ANSI_LIGHT: [u32; 16] = [0x24292F, 0xB35900, 0x0550AE, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781, 0x57606A, 0x8A4600, 0x0969DA, 0x633C01, 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F];
-const ANSI_DARK: [u32; 16] = [0x545D68, 0xF69D50, 0x539BF5, 0xC69026, 0x539BF5, 0xB083F0, 0x39C5CF, 0x909DAB, 0x636E7B, 0xFFBC6F, 0x6CB6FF, 0xDAAA3F, 0x6CB6FF, 0xDCBDFB, 0x56D4DD, 0xCDD9E5];
+/// but GitHub's own: GitHub's colour-blind ones (orange for red, since
+/// the reader is colour-blind whatever the paper), moved until every two
+/// of the six hues stay two to a deuteranope and a protanope, who have
+/// lightness and blue against yellow to tell them by and no more. Green
+/// was GitHub's blue, to be far from red, and so was blue (`ls` and
+/// `git status` in one colour): it is a teal now, greyer to them than
+/// either, and cyan a step off it; magenta stands off blue in lightness
+/// and in how blue it is. Each reads on its papers as it is, so the
+/// contrast's correction leaves them where they were put
+/// (`every_palette_keeps_its_sweeps_and_its_terminals_hues_apart`).
+const ANSI_LIGHT: [u32; 16] = [0x24292F, 0xAA5500, 0x217E6B, 0x4D2D00, 0x0E6DCA, 0x8549ED, 0x197C86, 0x6E7781, 0x57606A, 0x8B4800, 0x00827B, 0x603E18, 0x1F6BF4, 0x885CCF, 0x007E9A, 0x8C959F];
+const ANSI_DARK: [u32; 16] = [0x545D68, 0xF79E53, 0x4FBEA9, 0xC88E00, 0x4F96FC, 0xB688D9, 0x3FC5CD, 0x909DAB, 0x636E7B, 0xFFAF5D, 0x80DCC0, 0xDEA700, 0x6CAFFF, 0xD7C1FF, 0x70CCCF, 0xCDD9E5];
+/// Acme's sixteen: GitHub's colour-blind light ones as they were, acme
+/// being left as it is.
+const ANSI_ACME: [u32; 16] = [0x24292F, 0xB35900, 0x0550AE, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781, 0x57606A, 0x8A4600, 0x0969DA, 0x633C01, 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F];
 
 /// Classic: acme's make -- cream paper, the tags a pale blue, a yellow
 /// selection -- in the hues of go.dev's playground, toned down: its
@@ -246,8 +268,8 @@ const ANSI_DARK: [u32; 16] = [0x545D68, 0xF69D50, 0x539BF5, 0xC69026, 0x539BF5, 
 /// ink, and as far from the accent under the simulation (35) as that.
 pub const CLASSIC_LIGHT: Theme = make(Keys {
     paper: 0xFCFCF2, sel: 0xF1E9A6, thumb: 0xD4D4C4, header: 0xEAF4F7, header_sel: 0xBCE3ED, line: 0xD6DCDD,
-    ink: 0x202224, dim: 0x6E7072, faint: 0x8A8C8E, accent: 0x007D9C, chosen: 0x007D9C, column: 0xF5F5EA, sidebar: 0xE8EFF1,
-    dirty: 0x1F2E86, stale: 0xC79A00, fenced: 0xCE3262, exec: 0xC85A00, look: 0x2A5DB0,
+    ink: 0x202224, dim: 0x636567, faint: 0x6D6F71, accent: 0x007D9C, chosen: 0x007D9C, column: 0xF5F5EA, sidebar: 0xE8EFF1,
+    dirty: 0x1F2E86, stale: 0xA17C00, fenced: 0xCE3262, exec: 0xC85A00, look: 0x2A5DB0,
     popover: 0xFFFFFF, hover: 0xF0F4F5, danger_hover: 0xFBE3EA, ansi: ANSI_LIGHT, diff_add: 0xE1F3F8, diff_del: 0xFFF0DA,
 });
 
@@ -258,13 +280,14 @@ pub const CLASSIC_LIGHT: Theme = make(Keys {
 /// link blue (#50b7e0) softened toward the light's Go blue. The
 /// terminal's sixteen the colour-blind ones, their black and greys
 /// warmed to the paper. A modified window's dot the light's navy by
-/// night (#4f62b0), quieter than the ink it was, 34 from the accent.
+/// night (#6277c7), quieter than the ink it was, lifted until it is 3 to
+/// 1 from the tag, 29 from the accent.
 pub const CLASSIC_DARK: Theme = make(Keys {
     paper: 0x2A2722, sel: 0x554A1D, thumb: 0x504D46, header: 0x2A3436, header_sel: 0x2D4D55, line: 0x3E3B36,
-    ink: 0xE1DED4, dim: 0x9B9890, faint: 0x77746D, accent: 0x63B1C9, chosen: 0x007D9C, column: 0x23201C, sidebar: 0x273032,
-    dirty: 0x4F62B0, stale: 0xFDDD00, fenced: 0xE0547A, exec: 0xC85A00, look: 0x2A5DB0,
+    ink: 0xE1DED4, dim: 0xA6A39A, faint: 0xA8A59C, accent: 0x63B1C9, chosen: 0x007D9C, column: 0x23201C, sidebar: 0x273032,
+    dirty: 0x6277C7, stale: 0xFDDD00, fenced: 0xE0547A, exec: 0xC85A00, look: 0x2A5DB0,
     popover: 0x34312B, hover: 0x3E3B35, danger_hover: 0x4A2230,
-    ansi: [0x504C46, 0xF69D50, 0x539BF5, 0xC69026, 0x539BF5, 0xB083F0, 0x39C5CF, 0xA8A49C, 0x6C6862, 0xFFBC6F, 0x6CB6FF, 0xDAAA3F, 0x6CB6FF, 0xDCBDFB, 0x56D4DD, 0xEBE8DF],
+    ansi: [0x504C46, 0xF79E53, 0x4FBEA9, 0xC88E00, 0x4F96FC, 0xB688D9, 0x3FC5CD, 0xA8A49C, 0x6C6862, 0xFFAF5D, 0x80DCC0, 0xDEA700, 0x6CAFFF, 0xD7C1FF, 0x70CCCF, 0xEBE8DF],
     diff_add: 0x1E3540, diff_del: 0x3E2F1E,
 });
 
@@ -283,11 +306,12 @@ pub const CLASSIC_DARK: Theme = make(Keys {
 pub const ACME: Theme = Theme {
     border: 0x000000,
     panel_border: 0x88CC88,
+    acme: true,
     ..make(Keys {
         paper: 0xFFFFEA, sel: 0xEEEE9E, thumb: 0x99994C, header: 0xEAFFFF, header_sel: 0x9EEEEE, line: 0x8888CC,
         ink: 0x000000, dim: 0x000000, faint: 0x444444, accent: 0x000099, chosen: 0x448844, column: 0xFFFFFF, sidebar: 0xEAFFFF,
         dirty: 0x000099, stale: 0xC79A00, fenced: 0xAA0000, exec: 0xAA0000, look: 0x006600,
-        popover: 0xEAFFEA, hover: 0xD9F3D9, danger_hover: 0xFBE3EA, ansi: ANSI_LIGHT, diff_add: 0xE1F3F8, diff_del: 0xFFF0DA,
+        popover: 0xEAFFEA, hover: 0xD9F3D9, danger_hover: 0xFBE3EA, ansi: ANSI_ACME, diff_add: 0xE1F3F8, diff_del: 0xFFF0DA,
     })
 };
 
@@ -296,47 +320,53 @@ pub const ACME: Theme = Theme {
 /// paper, walnut ink, a sage accent, a straw selection; B2's sweep its
 /// burnt sienna and B3's its indigo (68 apart under a deuteranopia
 /// simulation), its terminal's sixteen its own, which keep orange for
-/// red and a blue-green verdigris for green (45 apart).
+/// red and a blue-green verdigris for green (56 apart), its blue and
+/// plum a step further from each other than Manifold has them.
 pub const TERRA_LIGHT: Theme = make(Keys {
     paper: 0xFAF7F0, sel: 0xEFE3B8, thumb: 0xD6CDBE, header: 0xF0EBE1, header_sel: 0xE6DCC0, line: 0xDDD5C8,
-    ink: 0x2A2520, dim: 0x6B625A, faint: 0x8A8178, accent: 0x55703A, chosen: 0x55703A, column: 0xEFEAE0, sidebar: 0xF3EFE6,
-    dirty: 0x2A2520, stale: 0xC79A00, fenced: 0x9B2C4A, exec: 0xA4501F, look: 0x3B5B7A,
+    ink: 0x2A2520, dim: 0x696058, faint: 0x706860, accent: 0x55703A, chosen: 0x55703A, column: 0xEFEAE0, sidebar: 0xF3EFE6,
+    dirty: 0x2A2520, stale: 0xA37D00, fenced: 0x9B2C4A, exec: 0xA4501F, look: 0x3B5B7A,
     popover: 0xFDFBF6, hover: 0xEFEAE0, danger_hover: 0xF6E3E6,
-    ansi: [0x2A2520, 0xA8431E, 0x2C6A5C, 0x86621A, 0x3B5B7A, 0x7D3F6E, 0x2A6F80, 0x6B625A, 0x5A524A, 0xC0582C, 0x3B8571, 0x9A7016, 0x5876A0, 0x97568A, 0x2F7F8F, 0x8A8075],
+    ansi: [0x2A2520, 0xAC4600, 0x007164, 0x836336, 0x2A5798, 0x71366C, 0x007799, 0x6B625A, 0x5A524A, 0xA85200, 0x477B6B, 0x7E6E3A, 0x456DC7, 0x84549C, 0x407985, 0x8A8075],
     diff_add: 0xE0E9F4, diff_del: 0xFBE6D8,
 });
 
 /// Terra by night, the one warm dark: warm charcoal on dark stone and
 /// smoked oak, bone-coloured ink, a muted sage; its sienna and indigo
-/// for B2 and B3 (73 apart), its terminal's sixteen (51).
+/// for B2 and B3 (83 apart; the indigo lit, #4a6e96 as it was washing
+/// too near the paper for a look's marks to show), its terminal's
+/// sixteen (54).
 pub const TERRA_DARK: Theme = make(Keys {
     paper: 0x221E1B, sel: 0x4A4128, thumb: 0x524B44, header: 0x2D2924, header_sel: 0x3A3324, line: 0x433D37,
-    ink: 0xEBE4DA, dim: 0xA39A8F, faint: 0x776D62, accent: 0x94A982, chosen: 0x55703A, column: 0x1C1916, sidebar: 0x282420,
-    dirty: 0xEBE4DA, stale: 0xD9B25A, fenced: 0xEE8EA2, exec: 0xB8602E, look: 0x4A6E96,
+    ink: 0xEBE4DA, dim: 0xABA297, faint: 0xA2998E, accent: 0x94A982, chosen: 0x55703A, column: 0x1C1916, sidebar: 0x282420,
+    dirty: 0xEBE4DA, stale: 0xD9B25A, fenced: 0xEE8EA2, exec: 0xB8602E, look: 0x5A8DC6,
     popover: 0x2D2924, hover: 0x37322D, danger_hover: 0x4A2A30,
-    ansi: [0x4A423A, 0xE0805A, 0x6FAFB4, 0xD9B25A, 0x8FA8CC, 0xC993B8, 0x9FCFC8, 0xB5ACA1, 0x877D72, 0xF09B74, 0x8DC4CB, 0xE8C679, 0xA8BFE0, 0xDBABCC, 0xBFE2DA, 0xF2ECE3],
+    ansi: [0x4A423A, 0xE57B34, 0x7AAF9A, 0xD5B465, 0x8FA7E3, 0xBC8FB7, 0xA3D3D2, 0xB5ACA1, 0x877D72, 0xFF944F, 0x99C4B1, 0xE6C881, 0x9EBFFA, 0xCDAACF, 0xB9EBE9, 0xF2ECE3],
     diff_add: 0x1E2B3A, diff_del: 0x3F2A1C,
 });
 
 /// Manifold's Spectrum (`Palette.spectrum`), from Claude's desktop app:
 /// white pages on a #fafafa sidebar, #0b0b0b ink, black at 60% for what
 /// is secondary, clay (#c6613f) for the accent and B2's sweep, Claude
-/// Code's blue (#0073e6) for B3's and its blue selection (112 apart).
+/// Code's blue (#0073e6) for B3's and its blue selection (112 apart) --
+/// the selection deeper than the app's (#bfdcf9), so that B3's wash, a
+/// look's marks and it, all the one blue, are three.
 /// Its terminal's own red and green were 26 apart under a deuteranopia
 /// simulation: the colour-blind sixteen here, as most palettes have.
 pub const SPECTRUM_LIGHT: Theme = make(Keys {
-    paper: 0xFFFFFF, sel: 0xBFDCF9, thumb: 0xD0D0D0, header: 0xF6F5F8, header_sel: 0xDCE9F7, line: 0xE3E3E3,
-    ink: 0x0B0B0B, dim: 0x666666, faint: 0x737373, accent: 0xC6613F, chosen: 0xC6613F, column: 0xFAFAFA, sidebar: 0xFAFAFA,
-    dirty: 0x0B0B0B, stale: 0xC79A00, fenced: 0xA4273E, exec: 0xC6613F, look: 0x0073E6,
+    paper: 0xFFFFFF, sel: 0x92C3F5, thumb: 0xD0D0D0, header: 0xF6F5F8, header_sel: 0xDCE9F7, line: 0xE3E3E3,
+    ink: 0x0B0B0B, dim: 0x666666, faint: 0x6E6E6E, accent: 0xC6613F, chosen: 0xC6613F, column: 0xFAFAFA, sidebar: 0xFAFAFA,
+    dirty: 0x0B0B0B, stale: 0xAC8400, fenced: 0xA4273E, exec: 0xC6613F, look: 0x0073E6,
     popover: 0xFFFFFF, hover: 0xF2F2F2, danger_hover: 0xFBE4E8, ansi: ANSI_LIGHT, diff_add: 0xEBF4FD, diff_del: 0xFAEBE6,
 });
 
 /// Spectrum by night: #1b1a1d pages, #312f34 popovers, #efefef ink, the
 /// clay lifted (#d97757) for the accent, B3's blue deepened for its
-/// wash (97 apart).
+/// wash (97 apart), the selection brighter than that wash (which it
+/// was, to the eye, the same as).
 pub const SPECTRUM_DARK: Theme = make(Keys {
-    paper: 0x1B1A1D, sel: 0x123F5E, thumb: 0x4A4A4E, header: 0x312F34, header_sel: 0x1F3E58, line: 0x3A383D,
-    ink: 0xEFEFEF, dim: 0x9C9C9C, faint: 0x7A7A7A, accent: 0xD97757, chosen: 0xC6613F, column: 0x141316, sidebar: 0x1F1F1F,
+    paper: 0x1B1A1D, sel: 0x0D5382, thumb: 0x4A4A4E, header: 0x312F34, header_sel: 0x1F3E58, line: 0x3A383D,
+    ink: 0xEFEFEF, dim: 0xA4A4A4, faint: 0xA2A2A2, accent: 0xD97757, chosen: 0xC6613F, column: 0x141316, sidebar: 0x1F1F1F,
     dirty: 0xEFEFEF, stale: 0xE6B422, fenced: 0xFF93A1, exec: 0xC6613F, look: 0x0A6FC4,
     popover: 0x312F34, hover: 0x3A383D, danger_hover: 0x4A2230, ansi: ANSI_DARK, diff_add: 0x162B39, diff_del: 0x3F2C25,
 });
@@ -421,8 +451,12 @@ pub fn set_system_dark(dark: bool) {
 /// bar itself, what lies on it, and what lies in front, each a step or
 /// two further off (ghostty's way with its tabs).
 pub fn step(base: u32, n: u32) -> u32 {
-    let toward = if is_dark() { 0xFF_FFFF } else { 0x00_0000 };
-    crate::text_element::mix(base, toward, 0.045 * n as f32)
+    step_in(base, n, is_dark())
+}
+
+pub fn step_in(base: u32, n: u32, dark: bool) -> u32 {
+    let toward = if dark { 0xFF_FFFF } else { 0x00_0000 };
+    mix(base, toward, 0.045 * n as f32)
 }
 
 pub fn is_dark() -> bool {
@@ -439,25 +473,124 @@ impl Theme {
     /// colour on the paper, the text in that colour -- the action's for
     /// B2, the blue for B3 -- deepened (or, on dark, lightened) to read on
     /// it. (background, ink)
-    /// The faint wash on every place a window's Look word is while a look
-    /// goes on there: B3's blue, a good deal paler than its sweep.
-    pub fn look_mark(&self) -> u32 {
-        crate::text_element::mix(self.body_bg, self.look_hl, if is_dark() { 0.17 } else { 0.07 })
+    pub fn sweep(&self, exec: bool) -> (u32, u32) {
+        self.sweep_in(exec, is_dark())
     }
 
-    pub fn sweep(&self, exec: bool) -> (u32, u32) {
+    pub fn sweep_in(&self, exec: bool, dark: bool) -> (u32, u32) {
         let c = if exec { self.exec_hl } else { self.look_hl };
-        if is_dark() {
+        if dark {
             // on dark, a wash that stands off the paper (1.3 to 1.6 from
             // it) and its text lighter (6 to 7.5 on it) -- a pale wash
-            // reads on white as a dim one does not on black
-            (crate::text_element::mix(self.body_bg, c, 0.36), crate::text_element::mix(c, 0xFFFFFF, 0.62))
+            // reads on white as a dim one does not on black; a little
+            // more of it than acme's has, so a look's marks fit under it
+            (mix(self.body_bg, c, if self.acme { 0.36 } else { 0.42 }), mix(c, 0xFFFFFF, 0.62))
         } else {
-            (crate::text_element::mix(self.body_bg, c, 0.12), crate::text_element::mix(c, 0x000000, 0.2))
+            (mix(self.body_bg, c, 0.12), mix(c, 0x000000, 0.2))
         }
+    }
+
+    /// The secondary words on a row chosen in a sweep's colours (a
+    /// palette's): the sweep's ink faded toward the popover, as far as
+    /// still reads on the wash -- which, the ink being chosen to only
+    /// just read there, is not far.
+    // (shell.rs's `palette_dim` is to draw in this)
+    pub fn sweep_dim_in(&self, exec: bool, dark: bool) -> u32 {
+        let (wash, ink) = self.sweep_in(exec, dark);
+        if self.acme {
+            return mix(ink, self.panel_bg, 0.3);
+        }
+        [0.3, 0.2, 0.1].into_iter().map(|f| mix(ink, self.panel_bg, f)).find(|&c| ratio(c, wash) >= TEXT).unwrap_or(ink)
+    }
+
+    /// The wash on every place a window's Look word is while a look
+    /// goes on there: B3's blue. A mark has only its wash to be seen by
+    /// (a sweep has its ink too), so it is no faint one: 15 or more from
+    /// the paper to every eye, and 10 from the selection and from B3's
+    /// own wash -- over it on light paper, under it on dark.
+    pub fn look_mark(&self) -> u32 {
+        self.look_mark_in(is_dark())
+    }
+
+    pub fn look_mark_in(&self, dark: bool) -> u32 {
+        let by = match (self.acme, dark) {
+            (true, false) => 0.07,
+            (true, true) => 0.17,
+            (false, false) => 0.30,
+            (false, true) => 0.24,
+        };
+        mix(self.body_bg, self.look_hl, by)
+    }
+
+    /// The ground the windows stand on (`text_element::ground`), on
+    /// light or dark.
+    pub fn ground_in(&self, dark: bool) -> u32 {
+        if dark { mix(self.body_bg, 0x000000, 0.28) } else { mix(self.tag_bg, self.text, 0.07) }
+    }
+
+    /// A tag's commands on `under`, quiet until the pointer comes:
+    /// (its verbs' icons, the words of a column's tag and the top row).
+    /// The words are read and clicked, so they rest in the secondary ink
+    /// and come up to the ink; the icons, marks, rest a step under that
+    /// (3:1) and come up with them.
+    pub fn tag_inks(&self, under: u32, hovered: bool) -> (u32, u32) {
+        if self.acme {
+            let c = mix(self.text_dim, under, if hovered { 0.2 } else { 0.5 });
+            return (c, c);
+        }
+        if hovered { (self.text, self.text) } else { (mix(self.text_dim, under, 0.2), self.text_dim) }
+    }
+
+    /// The secondary ink where it was faded `by` toward what it lies on
+    /// (the host's crumb, a pill's ×): faded, it did not read, so only
+    /// acme's black still is.
+    pub fn quiet(&self, under: u32, by: f32) -> u32 {
+        if self.acme { mix(self.text_dim, under, by) } else { self.text_dim }
+    }
+
+    /// The ink of words on a chip (a label's, a process's pill): the
+    /// chip is a tint of the secondary ink, which takes some of that
+    /// ink's contrast away, so the words are a step nearer the ink.
+    pub fn chip_ink(&self) -> u32 {
+        mix(self.text_dim, self.text, 0.25)
+    }
+
+    /// How many a pill stands for, after its name.
+    pub fn pill_count(&self, under: u32) -> u32 {
+        if self.acme { mix(self.text_dim, under, 0.35) } else { self.chip_ink() }
+    }
+
+    /// A chip under words in a tag or the title bar: a tint of the
+    /// secondary ink, `of` its ground left.
+    pub fn chip(&self, under: u32, of: f32) -> u32 {
+        mix(self.text_dim, under, of)
+    }
+
+    /// An initial on a disc of colour `disc` (a session's avatar): white
+    /// where white reads, else the darker of the ink and the paper --
+    /// the accents by night are light ones, and so is the idle grey by
+    /// day.
+    pub fn initial_ink(&self, disc: u32) -> u32 {
+        if self.acme || ratio(0xFFFFFF, disc) >= TEXT {
+            return 0xFFFFFF;
+        }
+        if ratio(self.text, disc) >= ratio(self.body_bg, disc) { self.text } else { self.body_bg }
+    }
+
+    /// A notification's halo round a handle: how much of the accent its
+    /// disc is, and its rim. The disc alone is 1.3 to 2 from the tag, a
+    /// tint; the rim is what is seen of it at 3:1, and the disc stays
+    /// pale inside, a halo still.
+    pub fn halo(&self, dark: bool) -> (f32, f32) {
+        (if dark { 0.30 } else { 0.22 }, if self.acme { 0. } else { HALO_RIM })
     }
 }
 
+/// WCAG AA: text 4.5 to 1, what is not text 3 to 1.
+pub const TEXT: f32 = 4.5;
+#[cfg_attr(not(test), allow(dead_code))]
+pub const MARK: f32 = 3.;
+const HALO_RIM: f32 = 0.9;
 pub fn theme() -> &'static Theme {
     of(palette(), is_dark())
 }
@@ -624,44 +757,206 @@ mod default_tests {
         assert_eq!(MODE.load(Ordering::Relaxed), 2, "the system's appearance");
     }
 
-    /// `c` as a deuteranope sees it (Machado, Oliveira and Fernandes's
-    /// matrix, severity 1), in CIELAB.
-    fn seen(c: u32) -> [f64; 3] {
-        const M: [[f64; 3]; 3] = [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]];
+    /// `c` as a deuteranope (or, `prot`, a protanope) sees it (Machado,
+    /// Oliveira and Fernandes's matrices, severity 1) or as it is, in
+    /// CIELAB.
+    #[derive(Clone, Copy, Debug)]
+    enum Eye {
+        Whole,
+        Deut,
+        Prot,
+    }
+    const EYES: [Eye; 3] = [Eye::Whole, Eye::Deut, Eye::Prot];
+
+    fn seen_by(c: u32, eye: Eye) -> [f64; 3] {
+        let m: [[f64; 3]; 3] = match eye {
+            Eye::Whole => [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            Eye::Deut => [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+            Eye::Prot => [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+        };
         let lin = |v: u32| {
             let v = v as f64 / 255.;
             if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
         };
         let rgb = [lin((c >> 16) & 255), lin((c >> 8) & 255), lin(c & 255)];
-        let s: Vec<f64> = M.iter().map(|row| row.iter().zip(rgb).map(|(m, v)| m * v).sum::<f64>().clamp(0., 1.)).collect();
+        let s: Vec<f64> = m.iter().map(|row| row.iter().zip(rgb).map(|(m, v)| m * v).sum::<f64>().clamp(0., 1.)).collect();
         let (x, y, z) = (0.4124 * s[0] + 0.3576 * s[1] + 0.1805 * s[2], 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2], 0.0193 * s[0] + 0.1192 * s[1] + 0.9505 * s[2]);
         let f = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16. / 116. };
         let (fx, fy, fz) = (f(x / 0.95047), f(y), f(z / 1.08883));
         [116. * fy - 16., 500. * (fx - fy), 200. * (fy - fz)]
     }
 
-    fn apart(a: u32, b: u32) -> f64 {
-        let (a, b) = (seen(a), seen(b));
+    fn apart_to(a: u32, b: u32, eye: Eye) -> f64 {
+        let (a, b) = (seen_by(a, eye), seen_by(b, eye));
         ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    }
+
+    /// Apart to a deuteranope.
+    fn apart(a: u32, b: u32) -> f64 {
+        apart_to(a, b, Eye::Deut)
+    }
+
+    /// Apart to whoever sees the two nearest: whole, deuteranope, protanope.
+    fn apart_to_all(a: u32, b: u32) -> f64 {
+        EYES.iter().map(|&e| apart_to(a, b, e)).fold(f64::INFINITY, f64::min)
+    }
+
+    fn name(p: Palette, dark: bool) -> String {
+        format!("{} {}", p.title(), if dark { "dark" } else { "light" })
+    }
+
+    /// Every palette but acme's, light and dark.
+    fn ours() -> impl Iterator<Item = (Palette, bool, &'static Theme)> {
+        PALETTES.into_iter().filter(|&p| p != Palette::Acme).flat_map(|p| [false, true].map(|dark| (p, dark, of(p, dark))))
     }
 
     /// The reader is colour-blind: in every palette offered, light and
     /// dark, B2's sweep and B3's stay apart under a deuteranopia
     /// simulation, and so do the terminal's red and green (orange and
-    /// blue, as apex keeps them). Acme alone is acme's own red and green,
-    /// kept as acme has them for a reader who needs its contrast.
+    /// teal, as apex keeps them). Acme alone is acme's own red and green,
+    /// kept as acme has them for a reader who needs its contrast. And in
+    /// every palette but acme's the terminal's six hues, and the six
+    /// bright ones, are each 15 or more from every other as they are
+    /// drawn (after the contrast's correction on the palette's paper), to
+    /// a deuteranope, a protanope and anyone: `ls` and `git status` tell
+    /// their things apart by them.
     #[test]
-    fn every_palette_keeps_its_sweeps_and_its_red_and_green_apart() {
+    fn every_palette_keeps_its_sweeps_and_its_terminals_hues_apart() {
+        const HUES: [&str; 6] = ["red", "green", "yellow", "blue", "magenta", "cyan"];
         for p in PALETTES {
             for dark in [false, true] {
                 let t = of(p, dark);
                 let sweeps = apart(t.exec_hl, t.look_hl);
                 if p != Palette::Acme {
-                    assert!(sweeps >= 60., "{} {}: B2 and B3 {sweeps:.0} apart", p.title(), if dark { "dark" } else { "light" });
+                    assert!(sweeps >= 60., "{}: B2 and B3 {sweeps:.0} apart", name(p, dark));
                 }
                 let ansi = apart(t.ansi[1], t.ansi[2]);
-                assert!(ansi >= 40., "{} {}: red and green {ansi:.0} apart", p.title(), if dark { "dark" } else { "light" });
+                assert!(ansi >= 40., "{}: red and green {ansi:.0} apart", name(p, dark));
+                if p == Palette::Acme {
+                    continue;
+                }
+                for (first, which) in [(1, ""), (9, "bright ")] {
+                    let drawn: Vec<u32> = (0..6).map(|i| crate::contrast::correct(t.ansi[first + i], t.body_bg, t)).collect();
+                    for i in 0..6 {
+                        assert!(crate::contrast::legible(drawn[i], t.body_bg), "{}: {which}{} {:06x} on its paper", name(p, dark), HUES[i], drawn[i]);
+                        for j in i + 1..6 {
+                            let d = apart_to_all(drawn[i], drawn[j]);
+                            assert!(d >= 15., "{}: {which}{} and {} {d:.1} apart", name(p, dark), HUES[i], HUES[j]);
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    /// WCAG AA in every palette but acme's, light and dark, by the
+    /// formulas the drawing code draws with: what is read 4.5 to 1 on
+    /// what it lies on, what is a mark 3 to 1.
+    #[test]
+    fn everything_read_is_4_5_to_1_on_its_ground_and_every_mark_3_to_1() {
+        for (p, dark, t) in ours() {
+            let who = name(p, dark);
+            let text = |what: &str, ink: u32, on: u32| assert!(ratio(ink, on) >= TEXT, "{who}: {what} {ink:06x} on {on:06x} is {:.2}", ratio(ink, on));
+            let mark = |what: &str, ink: u32, on: u32| assert!(ratio(ink, on) >= MARK, "{who}: {what} {ink:06x} on {on:06x} is {:.2}", ratio(ink, on));
+            let ground = t.ground_in(dark);
+            let hover = step_in(t.strip, 1, dark);
+            let chosen = crate::sidebar::chosen_row(dark);
+
+            // a tag's commands: the words of a column's tag and the top
+            // row on the ground, the verbs' icons there and in a window's
+            // tag; at rest, and stronger under the pointer
+            for under in [t.tag_bg, ground] {
+                let (marks, words) = t.tag_inks(under, false);
+                let (marks_on, words_on) = t.tag_inks(under, true);
+                text("a tag's words at rest", words, under);
+                mark("a tag's icons at rest", marks, under);
+                assert!(ratio(words_on, under) >= ratio(words, under) * 1.5, "{who}: a tag's words come up under the pointer");
+                assert!(ratio(marks_on, under) >= ratio(marks, under) * 1.5, "{who}: a tag's icons come up under the pointer");
+            }
+
+            // the secondary ink wherever it is written
+            for (what, on) in [("paper", t.body_bg), ("tag", t.tag_bg), ("ground", ground), ("sidebar", t.strip), ("sidebar's hovered row", hover), ("sidebar's chosen row", chosen), ("empty column", t.column)] {
+                text(&format!("the secondary ink on the {what}"), t.text_dim, on);
+            }
+            // a popover's secondary words, on it and on its hovered row,
+            // and a chosen row's on its wash
+            text("a popover's secondary words", t.panel_dim, t.panel_bg);
+            text("a popover's secondary words on a hovered row", t.panel_dim, t.panel_hover);
+            for exec in [true, false] {
+                let (wash, ink) = t.sweep_in(exec, dark);
+                text("a sweep's ink on its wash", ink, wash);
+                text("a chosen row's secondary words", t.sweep_dim_in(exec, dark), wash);
+            }
+
+            // the title bar: the host, a process's pill, a label's chip
+            text("the host's crumb", t.quiet(ground, 0.35), ground);
+            for under in [t.tag_bg, ground] {
+                let pill = t.chip(under, 0.9);
+                text("a pill's name", t.chip_ink(), pill);
+                text("a pill's count", t.pill_count(under), pill);
+                mark("a pill's ×", t.quiet(under, 0.3), pill);
+            }
+            mark("the processes' chevron", t.quiet(ground, 0.4), ground);
+            text("a label on its chip", t.chip_ink(), t.chip(t.tag_bg, crate::text_element::LABEL_CHIP));
+
+            // a session's initial on its disc
+            for disc in [t.accent, crate::sidebar::avatar_idle(dark)] {
+                text("an avatar's initial", t.initial_ink(disc), disc);
+            }
+
+            // the handles' dots on the tag and in the sidebar, and a
+            // notification's halo by its rim
+            let (disc, rim) = t.halo(dark);
+            for under in [t.tag_bg, t.strip] {
+                mark("a stale handle", t.stale, under);
+                mark("a modified handle", t.dirty, under);
+                mark("a live handle", t.accent, under);
+                mark("a clean handle", t.text_dim, under);
+                mark("a halo's rim", mix(under, t.accent, rim), under);
+                assert!(ratio(mix(under, t.accent, disc), under) < 2.5, "{who}: a halo's disc is pale");
+            }
+        }
+    }
+
+    /// A look's marks are seen -- 15 from the paper to every eye, the
+    /// ink reading on them -- and are not taken for the selection or for
+    /// B3's sweep (10 from each), nor that sweep for the selection.
+    #[test]
+    fn a_looks_marks_stand_off_the_paper_the_selection_and_the_sweep() {
+        for (p, dark, t) in ours() {
+            let who = name(p, dark);
+            let m = t.look_mark_in(dark);
+            let (wash, _) = t.sweep_in(false, dark);
+            assert!(apart_to_all(m, t.body_bg) >= 15., "{who}: marks {:.1} from the paper", apart_to_all(m, t.body_bg));
+            assert!(apart_to_all(m, t.body_sel) >= 10., "{who}: marks {:.1} from the selection", apart_to_all(m, t.body_sel));
+            assert!(apart_to_all(m, wash) >= 10., "{who}: marks {:.1} from B3's wash", apart_to_all(m, wash));
+            assert!(apart_to_all(wash, t.body_sel) >= 10., "{who}: B3's wash {:.1} from the selection", apart_to_all(wash, t.body_sel));
+            assert!(ratio(t.text, m) >= TEXT, "{who}: the ink on a mark");
+            assert!(ratio(t.text, t.body_sel) >= TEXT, "{who}: the ink on the selection");
+        }
+    }
+
+    /// Acme is left as acme has it: its palette, and every ink the
+    /// others' were moved from, to the colour.
+    #[test]
+    fn acme_draws_as_it_did() {
+        let t = &ACME;
+        assert!(t.acme);
+        assert_eq!((t.text_dim, t.panel_dim, t.stale, t.dirty, t.body_sel, t.look_hl), (0x000000, 0x444444, 0xC79A00, 0x000099, 0xEEEE9E, 0x006600));
+        assert_eq!(t.ansi, [0x24292F, 0xB35900, 0x0550AE, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781, 0x57606A, 0x8A4600, 0x0969DA, 0x633C01, 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F]);
+        // (ground, a tag's commands at rest and hovered on it, the crumb, a pill's × and count, the marks, B2's sweep, B3's, the halo)
+        for (dark, ground, rest, hovered, crumb, x, mark, b2, b3, halo) in [
+            (false, 0xDAEDED, 0x6D7777, 0x2C2F2F, 0x4C5353, 0x414747, 0xEDF4DA, (0xF5E0CE, 0x880000), (0xE0EDCE, 0x005200), (0.22, 0.)),
+            (true, 0xB8B8A8, 0x5C5C54, 0x252522, 0x40403B, 0x373732, 0xD4E5C2, (0xE0A396, 0xDF9E9E), (0xA3C896, 0x9EC59E), (0.30, 0.)),
+        ] {
+            assert_eq!(t.ground_in(dark), ground);
+            assert_eq!((t.tag_inks(ground, false), t.tag_inks(ground, true)), ((rest, rest), (hovered, hovered)));
+            assert_eq!((t.tag_inks(t.tag_bg, false), t.tag_inks(t.tag_bg, true)), ((0x758080, 0x758080), (0x2F3333, 0x2F3333)));
+            assert_eq!((t.quiet(ground, 0.35), t.quiet(ground, 0.3), t.pill_count(ground)), (crumb, x, crumb));
+            assert_eq!((t.chip_ink(), t.chip(ground, 0.9), t.chip(t.tag_bg, crate::text_element::LABEL_CHIP)), (0x000000, if dark { 0xA6A697 } else { 0xC4D5D5 }, 0xC9DBDB));
+            assert_eq!((t.look_mark_in(dark), t.sweep_in(true, dark), t.sweep_in(false, dark), t.halo(dark)), (mark, b2, b3, halo));
+            assert_eq!((t.initial_ink(t.accent), t.initial_ink(crate::sidebar::avatar_idle(dark))), (0xFFFFFF, 0xFFFFFF));
+            assert_eq!(t.sweep_dim_in(true, dark), mix(b2.1, t.panel_bg, 0.3));
         }
     }
 }

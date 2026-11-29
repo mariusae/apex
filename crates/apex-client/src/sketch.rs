@@ -151,8 +151,9 @@ impl Sketch {
                 if tw > 40. {
                     head = head.child(crate::sidebar::icon_element(icon, 9., t.text_dim));
                 }
-                if tw > 56. {
-                    head = head.child(div().flex_1().min_w_0().truncate().text_size(px(9.)).line_height(px(bar)).text_color(rgb(t.text)).child(tile.name.clone()));
+                // (at 11, the least that is read; a bar squeezed under that goes without)
+                if tw > 56. && bar >= 11. {
+                    head = head.child(div().flex_1().min_w_0().truncate().text_size(px(11.)).line_height(px(bar)).text_color(rgb(t.text)).child(tile.name.clone()));
                 }
             }
             let mut body = div().flex_1().min_h_0().w_full().bg(rgb(t.body_bg)).flex().items_center().justify_center();

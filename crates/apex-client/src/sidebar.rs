@@ -28,6 +28,15 @@ pub const INSET: f32 = 6.;
 const ROW_H: f32 = 30.;
 const WIN_ROW_H: f32 = 24.;
 
+/// The disc of a session not shown, and the row of the one that is.
+pub fn avatar_idle(dark: bool) -> u32 {
+    if dark { 0x58585C } else { 0xB8B8BC }
+}
+
+pub fn chosen_row(dark: bool) -> u32 {
+    if dark { 0x3A3A3C } else { 0xFFFFFF }
+}
+
 impl Acme {
     /// The sidebar: a column down the window's left, under the title bar,
     /// its card on the columns' ground.
@@ -36,8 +45,8 @@ impl Acme {
         let dark = theme::is_dark();
         let card = t.strip;
         let hover = theme::step(card, 1);
-        let chosen = if dark { 0x3A3A3C } else { 0xFFFFFF };
-        let avatar_idle = if dark { 0x58585C } else { 0xB8B8BC };
+        let chosen = chosen_row(dark);
+        let avatar_idle = avatar_idle(dark);
         let mut list = div().id("sessions").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.)).px(px(6.));
         let entries = self.sidebar_entries(cx);
         // the other sessions' windows that say how their work stands
@@ -140,7 +149,7 @@ impl Acme {
                                     .items_center()
                                     .justify_center()
                                     .text_color(rgb(t.text_dim))
-                                    .text_size(px(10.))
+                                    .text_size(px(11.))
                                     .font_weight(crate::fonts::weight(FontWeight::BOLD))
                                     .child(initial),
                             )
@@ -176,8 +185,9 @@ impl Acme {
                 .items_center()
                 .justify_center()
                 .bg(rgb(if current { t.accent } else { avatar_idle }))
-                .text_color(rgb(0xFFFFFF))
-                .text_size(px(10.))
+                // (white on a light disc did not read)
+                .text_color(rgb(t.initial_ink(if current { t.accent } else { avatar_idle })))
+                .text_size(px(11.))
                 .font_weight(crate::fonts::weight(FontWeight::BOLD))
                 .child(initial);
             let mut text = div().flex_1().min_w_0().flex().flex_col().child(

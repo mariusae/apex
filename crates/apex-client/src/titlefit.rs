@@ -19,7 +19,7 @@ use gpui::{anchored, deferred, div, point, prelude::*, px, rgb, AnyElement, Boun
 use apex_core::{Seq, ViewId};
 
 use crate::app::Acme;
-use crate::text_element::{ground, mix};
+use crate::text_element::ground;
 
 /// How much of the directory shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -366,8 +366,8 @@ impl Acme {
                 .flex_row()
                 .items_center()
                 .gap(px(4.))
-                .bg(rgb(mix(t.text_dim, ground(&t), 0.9)))
-                .text_color(rgb(t.text_dim))
+                .bg(rgb(t.chip(ground(&t), 0.9)))
+                .text_color(rgb(t.chip_ink()))
                 .child(div().size(px(6.)).rounded(px(3.)).bg(rgb(t.accent)))
                 .child(div().font_weight(crate::fonts::weight(FontWeight::MEDIUM)).child(total.to_string()))
                 .into_any_element(),
@@ -381,7 +381,7 @@ impl Acme {
             .items_center()
             .font_family(crate::fonts::ui())
             .text_size(px(SIZE))
-            .child(chevron(rgb(mix(t.text_dim, ground(&t), 0.4)).into()))
+            .child(chevron(rgb(t.quiet(ground(&t), 0.4)).into()))
             .child(body)
             .child(div().flex_none().w(px(GAP)))
             .when(folded, |d| d.child(mark(move |b| marks.borrow_mut().procs = Some(b))));
@@ -441,7 +441,7 @@ impl Acme {
             .flex()
             .items_center()
             .justify_center()
-            .text_color(rgb(mix(t.text_dim, under, 0.3)))
+            .text_color(rgb(t.quiet(under, 0.3)))
             .hover(move |s| s.text_color(rgb(t.text)))
             .child("×")
             .on_mouse_down(
@@ -461,14 +461,15 @@ impl Acme {
             .flex()
             .flex_row()
             .items_center()
-            .bg(rgb(mix(t.text_dim, under, 0.9)))
+            .bg(rgb(t.chip(under, 0.9)))
             .border_1()
             .border_color(rgb(under))
-            .text_color(rgb(t.text_dim))
+            // on a chip, which takes some of the ink's contrast
+            .text_color(rgb(t.chip_ink()))
             .cursor_default()
             .child(mark(move |b| marks.borrow_mut().pills.push((id, b))))
             .child(div().flex_none().child(name.to_string()))
-            .when(n > 1, |d| d.child(div().flex_none().ml(px(4.)).text_size(px(SIZE - 1.)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(mix(t.text_dim, under, 0.35))).child(n.to_string())))
+            .when(n > 1, |d| d.child(div().flex_none().ml(px(4.)).text_size(px(SIZE - 1.)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(t.pill_count(under))).child(n.to_string())))
             .when(kill && n == 1, |d| d.child(x))
             .when(!(kill && n == 1), |d| d.child(div().flex_none().w(px(KILL_W - 4.))))
             .on_mouse_down(

@@ -1074,18 +1074,26 @@ fn main() {
                     shell::log_line(&format!("the daemon: {e}"));
                     stale = Some(e.to_string());
                 }
+                // no daemon to be had (it will not start, its socket's
+                // directory cannot be made): the window opens all the
+                // same, on a page that says why and offers to try again
+                // -- opened from the Finder, a line on stderr and gone is
+                // an app that does nothing
                 Err(e) => {
                     eprintln!("apex-ui: {e}");
-                    std::process::exit(1);
+                    shell::log_line(&format!("the daemon: {e}"));
                 }
             }
             match &session {
                 Some(s) => (Target::Url { url: SessionUrl::local(s), files: files.clone() }, None),
                 None if refused.is_some() => (Target::Choose(refused.clone().unwrap_or_default()), None),
                 None => {
+                    // (no daemon to ask which: the default one, whose
+                    // window says what is wrong)
                     let (url, frame) = shell::plan(&socket).unwrap_or_else(|e| {
                         eprintln!("apex-ui: {e}");
-                        std::process::exit(1);
+                        shell::log_line(&format!("no session to open: {e}"));
+                        (SessionUrl::local(&default()), None)
                     });
                     (Target::Url { url, files: files.clone() }, frame)
                 }
@@ -1447,15 +1455,18 @@ impl app::Acme {
 
 /// The least room an empty column shows its hint in.
 const EMPTY_W: i32 = 200;
-const EMPTY_H: i32 = 120;
+const EMPTY_H: i32 = 142;
 
 /// An empty column's hint, in the middle of it: the ways to put something
 /// there, each key (or command) and what it does, faint -- in the
 /// interface's face, as the sidebar's, not the text's.
 fn empty_column(t: &theme::Theme, bunny: bool) -> gpui::AnyElement {
     use gpui::{div, prelude::*, px};
-    let ink = gpui::Hsla::from(gpui::rgb(t.text_dim)).opacity(0.75);
-    let faint = gpui::Hsla::from(gpui::rgb(t.text_dim)).opacity(0.55);
+    // (the secondary ink, whole: faded further it was under 3:1, and a
+    // hint not read is no hint; Acme's black, faded as it was)
+    let (strong, weak) = if theme::palette() == theme::Palette::Acme { (0.75, 0.55) } else { (1., 1.) };
+    let ink = gpui::Hsla::from(gpui::rgb(t.text_dim)).opacity(strong);
+    let faint = gpui::Hsla::from(gpui::rgb(t.text_dim)).opacity(weak);
     let row = |key: &'static str, what: &'static str| {
         div()
             .flex()
@@ -1479,7 +1490,8 @@ fn empty_column(t: &theme::Theme, bunny: bool) -> gpui::AnyElement {
                 .gap(px(6.))
                 .font_family(crate::fonts::ui())
                 .text_size(px(12.5))
-                .child(row("⌘P", "go to a file"))
+                .child(row("⌘O", "open a file"))
+                .child(row("⌘P", "go to a window"))
                 .child(row("⌘N", "a new window"))
                 .child(row("⌥⌘N", "a terminal"))
                 .child(row("⇧⌘N", "win, acme's shell"))

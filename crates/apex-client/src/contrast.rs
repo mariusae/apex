@@ -74,6 +74,11 @@ pub fn contrast(a: Lin, b: Lin) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// The same, of two colours as they are written.
+pub fn ratio(a: u32, b: u32) -> f32 {
+    contrast(linear(a), linear(b))
+}
+
 /// What a deuteranope sees of a colour (Machado, Oliveira and
 /// Fernandes 2009, deuteranopia at full severity, in linear RGB).
 const DEUTERANOPIA: [[f32; 3]; 3] = [
@@ -179,26 +184,31 @@ fn harmonise(h: f32, c: f32, th: &Theme) -> f32 {
 /// it reads, else moved in lightness until it does and half as far
 /// again.
 pub fn correct(fg: u32, bg: u32, th: &Theme) -> u32 {
-    let dark = std::ptr::eq(th, &crate::theme::DARK);
-    let key = (fg, bg, dark);
-    if let Some(v) = CACHE.with(|c| c.borrow().get(&key).copied()) {
-        return v;
-    }
-    let v = compute(fg, bg, th);
+    let key = (fg, bg);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if c.len() >= CACHE_CAP {
-            c.clear();
+        // an answer leans toward the theme's sixteen (`harmonise`), so it
+        // is that theme's alone: another's, and they all go
+        if c.0 != th.ansi {
+            *c = (th.ansi, HashMap::new());
         }
-        c.insert(key, v);
-    });
-    v
+        if let Some(&v) = c.1.get(&key) {
+            return v;
+        }
+        let v = compute(fg, bg, th);
+        if c.1.len() >= CACHE_CAP {
+            c.1.clear();
+        }
+        c.1.insert(key, v);
+        v
+    })
 }
 
 const CACHE_CAP: usize = 8192;
 
 thread_local! {
-    static CACHE: RefCell<HashMap<(u32, u32, bool), u32>> = RefCell::new(HashMap::new());
+    /// The answers, and the sixteen they were made beside.
+    static CACHE: RefCell<([u32; 16], HashMap<(u32, u32), u32>)> = RefCell::new(([0; 16], HashMap::new()));
 }
 
 fn compute(fg: u32, bg: u32, th: &Theme) -> u32 {
@@ -382,6 +392,20 @@ mod tests {
                 assert!(legible(got, th.body_bg), "ansi {i} {c:06x} -> {got:06x}");
             }
         }
+    }
+
+    #[test]
+    fn an_answer_made_beside_one_themes_sixteen_is_not_given_for_anothers() {
+        // a yellow near the light theme's and far from every hue of a
+        // theme whose sixteen are one blue: the first pulls it, the
+        // second does not, and asking in turn gets each its own
+        let plain = Theme { ansi: [0x0000FF; 16], ..LIGHT };
+        let off = 0xD6C000;
+        let pulled = correct(off, LIGHT.body_bg, &LIGHT);
+        let kept = correct(off, LIGHT.body_bg, &plain);
+        assert_ne!(pulled, kept);
+        assert_eq!(correct(off, LIGHT.body_bg, &LIGHT), pulled);
+        assert_eq!(correct(off, LIGHT.body_bg, &plain), kept);
     }
 
     #[test]

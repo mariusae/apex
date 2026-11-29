@@ -901,7 +901,7 @@ pub fn palette_row(picked: bool, act: Act) -> gpui::Div {
 pub fn palette_dim(picked: bool, act: Act) -> gpui::Hsla {
     let t = crate::theme::theme();
     if picked {
-        crate::text_element::rgb(crate::text_element::mix(t.sweep(act == Act::Exec).1, t.panel_bg, 0.3))
+        crate::text_element::rgb(t.sweep_dim_in(act == Act::Exec, crate::theme::is_dark()))
     } else {
         crate::text_element::rgb(t.panel_dim)
     }
