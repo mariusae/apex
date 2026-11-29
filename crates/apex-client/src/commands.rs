@@ -1,9 +1,10 @@
 //! ⌘⇧P: a palette of commands to run in the window under the pointer
 //! (where it was when the palette came up) -- the words in its tag, the
 //! tools that apply to it (the B4 menu's), the commands run lately
-//! anywhere in the session, and apex's own -- fuzzy-matched as typed.
-//! Return runs the one chosen as B2 would run it there; with nothing
-//! matching, what was typed.
+//! anywhere in the session, and apex's own -- fuzzy-matched as typed,
+//! apex's own by the words people look for them by too (`save` finds
+//! `Put`), each saying what it does. Return runs the one chosen as B2
+//! would run it there; the last row, and ⇧↩ from any, what was typed.
 
 use std::time::Instant;
 
@@ -16,7 +17,7 @@ use crate::app::Acme;
 use crate::field::{Edited, LineEdit};
 
 /// Where a command in the palette comes from.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
     Tag,
     Tool,
@@ -41,6 +42,128 @@ impl Origin {
             Origin::Apex => "apex",
         }
     }
+}
+
+/// What apex's own commands do, and the words they are looked for by
+/// besides their names: the name, what it says, its other names.
+pub const ABOUT: &[(&str, &str, &[&str])] = &[
+    ("Put", "Save this window's file", &["save", "write"]),
+    ("Putall", "Save every changed file", &["save all", "write all"]),
+    ("Get", "Read the file again from disk", &["reload", "revert", "refresh"]),
+    ("Del", "Close this window", &["close"]),
+    ("Delete", "Close this window, changed or not", &["force close"]),
+    ("Delcol", "Close this column", &["close column"]),
+    ("Snarf", "Copy the selection", &["copy"]),
+    ("Cut", "Cut the selection", &[]),
+    ("Paste", "Paste over the selection", &[]),
+    ("Undo", "Undo the last change", &[]),
+    ("Redo", "Do again what was undone", &[]),
+    ("Look", "Find the selection, or the word given", &["find", "search"]),
+    ("Edit", "Run an Edit command", &["sam", "replace", "substitute"]),
+    ("New", "A new window", &["open", "create"]),
+    ("Newcol", "A new column", &["split", "column"]),
+    ("Newterm", "A new terminal", &["shell", "terminal"]),
+    ("Win", "A new terminal", &["shell", "terminal"]),
+    ("Zerox", "Another window on this text", &["duplicate", "clone"]),
+    ("Stash", "Put this window in the stash", &["minimize", "hide"]),
+    ("Kill", "Stop a running command", &["stop", "cancel"]),
+    ("Sort", "Sort the column's windows by name", &[]),
+    ("Font", "Switch between the proportional and fixed faces", &["monospace"]),
+    ("Indent", "Autoindent on or off", &["autoindent"]),
+    ("Tab", "The tab's width", &["tab width"]),
+    ("ID", "Say this window's number", &["window id"]),
+    ("Dump", "Write the session's layout to a file", &[]),
+    ("Load", "Read a session's layout from a file", &[]),
+    ("View", "Show this window another way, where a tool offers one", &["preview"]),
+    ("Send", "Send what is in the input strip", &["submit"]),
+    ("Exit", "Close apex's window; the session stays", &["quit"]),
+];
+
+/// What a command says it does and its other names, if it is apex's own
+/// (by its first word: `Edit ,d` is `Edit`).
+pub fn about(command: &str) -> Option<(&'static str, &'static [&'static str])> {
+    let word = command.split_whitespace().next()?;
+    ABOUT.iter().find(|(n, _, _)| *n == word).map(|(_, says, also)| (*says, *also))
+}
+
+/// A row of the palette: a command gathered (and the other name of it
+/// that what is typed matched, when its own did not), or what was typed
+/// itself, to be run as it stands.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Row {
+    Command(String, Origin, Option<&'static str>),
+    Typed(String),
+}
+
+impl Row {
+    /// What Return on it runs.
+    pub fn text(&self) -> &str {
+        match self {
+            Row::Command(t, _, _) | Row::Typed(t) => t,
+        }
+    }
+}
+
+/// How many commands are shown at once (what was typed is one more).
+const MOST: usize = 12;
+
+/// The whole commands in a tag's text: its words taken together between
+/// bars standing alone (acme's `Del Snarf | Look`) and between gaps of
+/// two spaces or more, where there are two words or more -- `git diff`,
+/// not `git` and `diff`. (A bar hard against a word is that command's
+/// own, a pipe: `|fmt`.)
+pub fn tag_commands(tag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in tag.lines() {
+        for gap in line.split("  ") {
+            let words: Vec<&str> = gap.split_whitespace().collect();
+            for run in words.split(|w| *w == "|") {
+                if run.len() >= 2 {
+                    out.push(run.join(" "));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The rows for `q` typed over `items`: the commands matching, best
+/// first (ties in the order they were gathered), `MOST` at most, and
+/// then what was typed, unless it is one of them as it stands. A
+/// command of apex's own is matched by its name, by its other names a
+/// little behind, and by what it says well behind those (and only by
+/// three letters or more, which a sentence matches too easily).
+pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
+    let q = q.trim();
+    let mut m: Vec<(i32, usize, Row)> = Vec::new();
+    for (i, (text, from)) in items.iter().enumerate() {
+        let mut best = score(text, q).map(|s| (s, None));
+        if let Some((says, also)) = about(text).filter(|_| !q.is_empty()) {
+            for a in also {
+                if let Some(s) = score(a, q).map(|s| s - 5) {
+                    if best.is_none_or(|(b, _)| s > b) {
+                        best = Some((s, Some(*a)));
+                    }
+                }
+            }
+            if q.chars().count() >= 3 {
+                if let Some(s) = score(says, q).map(|s| s / 2 - 20) {
+                    if best.is_none_or(|(b, _)| s > b) {
+                        best = Some((s, None));
+                    }
+                }
+            }
+        }
+        if let Some((s, by)) = best {
+            m.push((s, i, Row::Command(text.clone(), *from, by)));
+        }
+    }
+    m.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out: Vec<Row> = m.into_iter().take(MOST).map(|(_, _, r)| r).collect();
+    if !q.is_empty() && !out.iter().any(|r| r.text() == q) {
+        out.push(Row::Typed(q.to_string()));
+    }
+    out
 }
 
 pub struct Commands {
@@ -83,13 +206,9 @@ pub fn score(text: &str, q: &str) -> Option<i32> {
 }
 
 impl Commands {
-    /// The commands matching what is typed, best first (ties in the
-    /// order they were gathered: the tag's, tools, recent, apex's).
-    pub fn matches(&self) -> Vec<(String, Origin)> {
-        let q = self.filter.trim();
-        let mut m: Vec<(i32, usize, &(String, Origin))> = self.items.iter().enumerate().filter_map(|(i, it)| score(&it.0, q).map(|s| (s, i, it))).collect();
-        m.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        m.into_iter().take(12).map(|(_, _, it)| it.clone()).collect()
+    /// The palette's rows for what is typed (`rows`).
+    pub fn matches(&self) -> Vec<Row> {
+        rows(&self.items, self.filter.trim())
     }
 
     fn caret_on(&self) -> bool {
@@ -122,7 +241,12 @@ impl Acme {
             }
             if let Ok(win) = self.node.state.window(w) {
                 if let Ok(tag) = self.node.state.buffer(win.tag) {
-                    for word in tag.text.to_string().split_whitespace() {
+                    // its commands of several words whole, then its words
+                    let tag = tag.text.to_string();
+                    for whole in tag_commands(&tag) {
+                        add(&mut items, &whole, Origin::Tag);
+                    }
+                    for word in tag.split_whitespace() {
                         add(&mut items, word, Origin::Tag);
                     }
                 }
@@ -160,8 +284,9 @@ impl Acme {
             "up" => c.cursor = c.cursor.saturating_sub(1),
             "down" => c.cursor = (c.cursor + 1).min(c.matches().len().saturating_sub(1)),
             "enter" => {
-                let m = c.matches();
-                let text = m.get(c.cursor).map(|(t, _)| t.clone()).unwrap_or_else(|| c.filter.trim().to_string());
+                // ⇧↩: what was typed, whatever is chosen
+                let typed = c.filter.trim().to_string();
+                let text = if mods.shift { typed } else { c.matches().get(c.cursor).map(|r| r.text().to_string()).unwrap_or(typed) };
                 self.run_command(text, cx);
                 return;
             }
@@ -190,18 +315,31 @@ impl Acme {
         let field = crate::shell::palette_field(crate::field::field_view(&c.filter, c.caret_on(), &hint, true));
         let mut list = div().id("command-rows").flex().flex_col().px(px(6.)).pb(px(6.));
         let matches = c.matches();
-        for (i, (text, from)) in matches.iter().enumerate() {
+        for (i, row) in matches.iter().enumerate() {
             let picked = i == c.cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Exec);
-            let t = text.clone();
+            let t = row.text().to_string();
+            // its glyph, what it runs, and what that is: what one of apex's
+            // own does (after the name it was found by, when not its own),
+            // else where it came from
+            let (glyph, text, says) = match row {
+                Row::Command(text, from, by) => {
+                    let says = match (about(text), by) {
+                        (Some((says, _)), Some(by)) => format!("{by} — {says}"),
+                        (Some((says, _)), None) => says.to_string(),
+                        (None, _) => from.word().to_string(),
+                    };
+                    (from.glyph(), text.clone(), says)
+                }
+                Row::Typed(text) => ("↩", text.clone(), "run as typed  ⇧↩".to_string()),
+            };
             list = list.child(
                 crate::shell::palette_row(picked, crate::shell::Act::Exec)
                     .id(("command", i))
                     .cursor_default()
-                    .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(from.glyph()))
-                    .child(div().flex_none().max_w(px(360.)).truncate().child(text.clone()))
-                    .child(div().flex_none().text_size(px(12.)).text_color(dim).child(from.word()))
-                    .child(div().flex_1())
+                    .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(glyph))
+                    .child(div().flex_none().max_w(px(360.)).truncate().child(text))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(dim).child(says))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -211,10 +349,9 @@ impl Acme {
                     ),
             );
         }
-        // nothing matching: return runs what was typed, as B2 would
+        // nothing typed and nothing gathered
         if matches.is_empty() {
-            let what = if c.filter.trim().is_empty() { crate::shell::NOTHING.to_string() } else { format!("{}: ↩ runs it as typed", crate::shell::NOTHING) };
-            list = list.child(crate::shell::empty(what));
+            list = list.child(crate::shell::empty(crate::shell::NOTHING));
         }
         let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list);
         Some(deferred(crate::shell::palette_place(panel)).with_priority(2).into_any_element())
@@ -223,7 +360,59 @@ impl Acme {
 
 #[cfg(test)]
 mod tests {
-    use super::score;
+    use super::{about, rows, score, tag_commands, Origin, Row, ABOUT};
+
+    fn items() -> Vec<(String, Origin)> {
+        let mut v = vec![("make".to_string(), Origin::Recent)];
+        v.extend(apex_core::plumb::BUILTINS.iter().map(|b| (b.to_string(), Origin::Apex)));
+        v
+    }
+
+    #[test]
+    fn apexs_commands_are_found_by_the_words_people_use() {
+        // the name it goes by elsewhere: the acme one first, and said
+        for (typed, want) in [("save", "Put"), ("close", "Del"), ("copy", "Snarf"), ("reload", "Get"), ("find", "Look"), ("quit", "Exit")] {
+            let r = rows(&items(), typed);
+            assert_eq!(r[0].text(), want, "{typed}");
+            assert!(matches!(&r[0], Row::Command(_, _, Some(by)) if by.starts_with(typed)), "{typed}: {:?}", r[0]);
+        }
+        // its own name beats another's other name
+        assert_eq!(rows(&items(), "Put")[0], Row::Command("Put".into(), Origin::Apex, None));
+        // and what it says finds it, behind names
+        assert!(rows(&items(), "changed").iter().any(|r| r.text() == "Putall"));
+        // every one of apex's own says what it does, and only they do
+        for b in apex_core::plumb::BUILTINS {
+            assert!(about(b).is_some(), "{b}");
+        }
+        for (n, _, _) in ABOUT {
+            assert!(apex_core::plumb::is_builtin(n), "{n}");
+        }
+        assert!(about("Edit ,d").is_some() && about("make").is_none());
+    }
+
+    #[test]
+    fn what_was_typed_can_always_be_run() {
+        // a match on screen does not take its place: it is the last row
+        let r = rows(&items(), "make test");
+        assert_eq!(r.last(), Some(&Row::Typed("make test".into())));
+        let r = rows(&items(), "mak");
+        assert_eq!(r[0].text(), "make");
+        assert_eq!(r.last(), Some(&Row::Typed("mak".into())));
+        // but not beside the same thing as a command, nor with nothing typed
+        assert!(!rows(&items(), "make").iter().any(|r| matches!(r, Row::Typed(_))));
+        assert!(!rows(&items(), " ").iter().any(|r| matches!(r, Row::Typed(_))));
+        // nothing matching: it is the only row
+        assert_eq!(rows(&items(), "zzqx"), vec![Row::Typed("zzqx".into())]);
+    }
+
+    #[test]
+    fn a_tags_commands_of_several_words_stay_whole() {
+        assert_eq!(tag_commands("Look | git diff | cargo test"), vec!["git diff", "cargo test"]);
+        assert_eq!(tag_commands("Look  git diff  Edit ,d"), vec!["git diff", "Edit ,d"]);
+        // a pipe is its command's own, and single-spaced words say nothing
+        assert_eq!(tag_commands("Edit , |fmt"), vec!["Edit , |fmt"]);
+        assert!(tag_commands("Look\nPut").is_empty());
+    }
 
     #[test]
     fn fuzzy_scores() {
