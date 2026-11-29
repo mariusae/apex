@@ -1,15 +1,19 @@
-//! A web window's header, as the Claude app's browser has it: the
-//! handle (so the window moves, grows and is stashed as any other does),
-//! back and forward, the address, and the tag's × (Del) -- no tag text.
+//! A web window's header: the handle (so the window moves, grows and
+//! is stashed as any other does), back and forward, the address, and
+//! the tag's × (Del) -- no tag text. The address is drawn and answers
+//! as a path does in any other tag (MODERN.md, "The path is a
+//! breadcrumb"), its parts the other way about: a path's name is what
+//! matters and its folders are dim, an address's host is what matters
+//! and what follows it is dim. Its scheme is not drawn.
 //! The window's tag is still there underneath, the core's: its first
 //! word is the address the page follows, as ever (`web_place`), and
 //! Back, Fwd and Get in it are what the buttons do. A web window made
 //! with no address is a blank page whose address is being typed.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, MouseButton};
+use gpui::{anchored, deferred, div, point, px, rgb, AnyElement, Context, MouseButton, Pixels, Point};
 
 use apex_core::{ExecCtx, WindowId};
 
@@ -49,6 +53,207 @@ pub fn address(typed: &str) -> String {
     format!("https://{t}")
 }
 
+/// One part of an address as its header draws it: the words, whether
+/// they are the bright ones (the host; a file's name), and the address
+/// that part stands for -- where B3 on it goes: the site, the page so
+/// far down its path, the whole address.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub text: String,
+    pub bright: bool,
+    pub to: String,
+}
+
+/// An icon after the address: as wide as this.
+const ICON: f32 = 22.;
+/// The most rows the address's list shows at once, and how wide it is.
+const ROWS: usize = 12;
+const ROW_H: f32 = crate::shell::POPOVER_ROW_H;
+const PICKER_W: f32 = 420.;
+/// The mark before an address's host: `//`, its two strokes drawn close.
+const SLASHES: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 20"><path fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" d="M5.6 3.2 1.9 17.2M10.1 3.2 6.4 17.2"/></svg>"#;
+
+/// What is down under a web window's address when it is clicked: the
+/// way up from the page (its address a step shorter each, to its site),
+/// then where the view has been and could go on to, the latest first --
+/// narrowed as a query is typed after the address, where its title was.
+/// Return goes to the one chosen; with nothing matching, to what was
+/// typed, as an address.
+pub struct WebPicker {
+    pub window: WindowId,
+    pub filter: LineEdit,
+    pub cursor: usize,
+    /// Where its top left is: under the address, at the click.
+    pub at: Point<Pixels>,
+    pub caret_since: Instant,
+    /// The way up: each as its header would say it, and its address.
+    pub up: Vec<(String, String)>,
+    pub past: Vec<crate::web::Past>,
+}
+
+/// A row of the address's list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Pick {
+    Up(String, String),
+    Past(crate::web::Past),
+    /// What was typed, as an address, nothing else matching it.
+    Typed(String),
+}
+
+impl WebPicker {
+    pub fn picks(&self) -> Vec<Pick> {
+        picks(&self.up, &self.past, self.filter.trim())
+    }
+}
+
+/// The rows for `q` typed: the way up and then the history, all of it
+/// with nothing typed; else those of them it matches, best first; and
+/// when it matches none, itself as an address to go to.
+pub fn picks(up: &[(String, String)], past: &[crate::web::Past], q: &str) -> Vec<Pick> {
+    let all = up.iter().map(|(s, u)| Pick::Up(s.clone(), u.clone())).chain(past.iter().cloned().map(Pick::Past));
+    if q.is_empty() {
+        return all.collect();
+    }
+    let said = |p: &Pick| match p {
+        Pick::Up(shown, _) => shown.clone(),
+        Pick::Past(h) => format!("{} {}", h.title, shown(&h.url).1),
+        Pick::Typed(u) => u.clone(),
+    };
+    let mut v: Vec<(f64, Pick)> = all.filter_map(|p| crate::finder::score(q, &said(&p)).map(|s| (s, p))).collect();
+    v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    if v.is_empty() {
+        return vec![Pick::Typed(address(q))];
+    }
+    v.into_iter().map(|(_, p)| p).collect()
+}
+
+/// An address as its header says it, and whether it is one of the web's
+/// (drawn after the `//` mark): its scheme left off -- but for plain
+/// http to anywhere but this machine, which is said, being what a reader
+/// should know; a file's is its path, with no mark.
+pub fn shown(url: &str) -> (bool, String) {
+    let Some((scheme, rest)) = url.split_once("://") else { return (false, url.to_string()) };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let local = host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("[::1]");
+    match scheme {
+        "file" | "apexfile" => (false, url.to_string()),
+        "https" => (true, url.to_string()),
+        "http" if local => (true, url.to_string()),
+        _ => (false, url.to_string()),
+    }
+}
+
+/// The way up from an address: itself a step of its path shorter each
+/// time, the nearest first, to its site -- each as its header would say
+/// it, and the address. None for one already at its site, or a file's.
+pub fn way_up(url: &str) -> Vec<(String, String)> {
+    let ps = parts(url);
+    let Some(host) = ps.first().filter(|p| p.bright) else { return Vec::new() };
+    let steps: Vec<&Part> = ps[1..].iter().filter(|p| p.text.starts_with('/') && p.text.len() > 1).collect();
+    let mut out = Vec::new();
+    // (the page itself is the last step: the way up starts a step short)
+    for n in (0..steps.len()).rev() {
+        let (said, to) = match n {
+            0 => (host.text.clone(), host.to.clone()),
+            _ => (format!("{}{}", host.text, steps[..n].iter().map(|p| p.text.trim_end_matches('/')).collect::<String>()), steps[n - 1].to.clone()),
+        };
+        if to.trim_end_matches('/') != url.trim_end_matches('/') {
+            out.push((said, to));
+        }
+    }
+    out
+}
+
+/// An address's parts cut to `room` runes: its host always whole; the
+/// first steps of its path put away behind `/⋯` (which stands for the
+/// last of them), as a path's leading folders are behind `⋯/`, the
+/// fewest that make it fit; and what follows the path (a query) gone
+/// before any step is.
+pub fn fit(parts: Vec<Part>, room: usize) -> Vec<Part> {
+    let len = |ps: &[Part]| ps.iter().map(|p| p.text.chars().count()).sum::<usize>();
+    if len(&parts) <= room || parts.len() < 2 {
+        return parts;
+    }
+    let mut ps = parts;
+    // the query and fragment first: they are not a step of the path
+    if ps.last().is_some_and(|p| !p.bright && p.text.starts_with(['?', '#'])) {
+        ps.pop();
+        if len(&ps) <= room {
+            return ps;
+        }
+    }
+    // then steps from the front, the last kept
+    let head = usize::from(ps.first().is_some_and(|p| p.bright));
+    let mut away: Option<Part> = None;
+    while ps.len() > head + 1 && len(&ps) + 2 > room {
+        away = Some(ps.remove(head));
+    }
+    if let Some(last) = away {
+        ps.insert(head, Part { text: "/⋯".into(), bright: false, to: last.to });
+    }
+    ps
+}
+
+/// An address in parts, for its header (`Part`). The scheme is left out
+/// of what is drawn. A site's address is its host, bright, then each
+/// step of its path and at last its query and fragment, dim. A file's
+/// (`file://`, `apexfile://`) is a path, drawn as one: its folders dim,
+/// its name bright. Anything else (`about:blank`) is itself, dim.
+pub fn parts(url: &str) -> Vec<Part> {
+    let part = |text: &str, bright: bool, to: &str| Part { text: text.to_string(), bright, to: to.to_string() };
+    let Some((scheme, rest)) = url.split_once("://") else { return vec![part(url, false, url)] };
+    // plain http to somewhere else: its scheme said, before its host
+    if scheme == "http" && !shown(url).0 {
+        let mut ps = parts(&format!("https://{rest}"));
+        for p in &mut ps {
+            p.to = p.to.replacen("https://", "http://", 1);
+        }
+        ps.insert(0, part("http://", false, url));
+        return ps;
+    }
+    let (host, tail) = match rest.find(['/', '?', '#']) {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    // what is after the path: not a step of it
+    let (path, extra) = match tail.find(['?', '#']) {
+        Some(i) => tail.split_at(i),
+        None => (tail, ""),
+    };
+    let file = matches!(scheme, "file" | "apexfile");
+    let root = format!("{scheme}://{host}");
+    let mut out = Vec::new();
+    if !file {
+        out.push(part(host, true, &format!("{root}/")));
+    }
+    // each step with the slash before it, a folder's with the one after
+    // too: `/a`, `/b/`, as far as the address so far
+    let steps: Vec<&str> = path.split('/').skip(1).collect();
+    let mut so_far = root.clone();
+    for (i, step) in steps.iter().enumerate() {
+        let last = i + 1 == steps.len();
+        if step.is_empty() && last {
+            // a path ending in a slash: said with the step before it
+            match out.last_mut().filter(|_| i > 0 || !file) {
+                Some(p) if !p.bright || file => p.text.push('/'),
+                _ => out.push(part("/", false, &format!("{root}/"))),
+            }
+            so_far.push('/');
+            continue;
+        }
+        so_far.push('/');
+        so_far.push_str(step);
+        out.push(part(&format!("/{step}"), file && last, &so_far));
+    }
+    if !extra.is_empty() {
+        out.push(part(extra, false, url));
+    }
+    if out.is_empty() {
+        out.push(part(url, false, url));
+    }
+    out
+}
+
 impl Acme {
     /// The address field taken for typing: what is there, all selected.
     pub fn url_edit_start(&mut self, w: WindowId, cx: &mut Context<Self>) {
@@ -83,8 +288,12 @@ impl Acme {
         cx.notify();
     }
 
-    /// A web window's header in its tag's place, `h` high.
-    pub fn web_header(&self, w: WindowId, h: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// A web window's header in its tag's place, `h` high and `wide`
+    /// across: its handle, its address as a path is drawn, what the page
+    /// calls itself after it, and then -- flowed on after them, as a tag's
+    /// icons are after its name -- Del, and back and forward where there
+    /// is a page to go to.
+    pub fn web_header(&self, w: WindowId, h: f32, wide: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
         let bg = t.tag_bg;
         let d = crate::text_element::dot(&t, false, false, true, self.webs.loading(w), self.note_age(w)).squared(self.hides_others(w));
@@ -101,84 +310,154 @@ impl Acme {
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_handle(w, MouseButton::Middle, e.position, e.modifiers.shift, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_handle(w, MouseButton::Right, e.position, e.modifiers.shift, cx)))
             .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_handle(w, MouseButton::Navigate(gpui::NavigationDirection::Back), e.position, false, cx)));
-        let button = |id: &'static str, glyph: &'static str, nav: Nav| {
+        // an icon after the address, as a tag's verbs': Del, back, forward
+        let icon = |id: &'static str, name: &'static str| {
             div()
                 .id((id, w.0))
                 .flex_none()
-                .w(px(22.))
+                .w(px(ICON))
                 .h(px((h - 4.).max(12.)))
                 .rounded(px(5.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(15.))
-                .text_color(rgb(t.text_dim))
                 .cursor_default()
                 .hover(|s| s.bg(rgb(crate::theme::step(t.tag_bg, 1))))
-                .child(glyph)
+                .child(crate::sidebar::icon_element(crate::text_element::icon_index(name), 14., t.tag_inks(t.tag_bg, false).0))
+        };
+        let nav = |id: &'static str, name: &'static str, nav: Nav| {
+            icon(id, name).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.page_nav(w, nav);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+        };
+        let editing = self.url_edit.as_ref().filter(|e| e.window == w);
+        let picking = self.web_picker.as_ref().filter(|p| p.window == w);
+        let name = self.node.window_path(w);
+        let (back, fwd) = self.webs.can_go(w);
+        // as a tag's path is set: in the text's face and size, on the
+        // tag's own paper, no box round it until it is being typed
+        let face = crate::text_element::font_for(false);
+        // the room the address may take, in runes of the face (about):
+        // the header less its handle, its icons and a little air
+        let icons = 1 + usize::from(back) + usize::from(fwd);
+        let room = ((wide - lane - icons as f32 * (ICON + 2.) - 24.) / (f32::from(face.size) * 0.52)).max(8.) as usize;
+        // a part of it: one click brings down where the page has been
+        // and the way up from it (`open_web_picker`); B3 (⌘-click) goes
+        // to what the part stands for, as B3 on a folder of a path opens
+        // the folder; a double click makes the address a field
+        let part = |i: usize, p: Part| {
+            let to = p.to.clone();
+            div()
+                .id(gpui::ElementId::from(gpui::SharedString::from(format!("web-url-{}-{i}", w.0))))
+                .flex_none()
+                .rounded(px(3.))
+                .hover(|s| s.bg(rgb(crate::theme::step(t.tag_bg, 1))))
+                .text_color(rgb(if p.bright { t.text } else { t.text_dim }))
+                .child(p.text)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.page_nav(w, nav);
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
+                        if crate::app::laptop_button(e) == MouseButton::Right {
+                            this.web_picker = None;
+                            let _ = this.node.web_navigate(&mut this.log, w, &to);
+                            this.after();
+                        } else if e.click_count >= 2 {
+                            this.web_picker = None;
+                            this.url_edit_start(w, cx);
+                        } else if this.web_picker.take().is_none() {
+                            this.open_web_picker(w, e.position, cx);
+                        }
                         cx.notify();
                     }),
                 )
+                .on_mouse_down(MouseButton::Right, {
+                    let to = p.to;
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.web_picker = None;
+                        let _ = this.node.web_navigate(&mut this.log, w, &to);
+                        this.after();
+                        cx.notify();
+                    })
+                })
         };
-        let editing = self.url_edit.as_ref().filter(|e| e.window == w);
-        let name = self.node.window_path(w);
-        let field: AnyElement = match editing {
+        // the mark of an address, where a path has `·/` or `~/`: two
+        // slashes drawn as one, what is left of it with its scheme gone
+        let mark = |ink: u32| gpui::svg().data(SLASHES).flex_none().w(face.size * 0.62).h(face.size * 1.05).mr(px(1.)).text_color(rgb(ink));
+        let shown = shown(&name);
+        let address: AnyElement = match editing {
             Some(e) => crate::field::field_view(&e.field, e.caret_on(), "Enter an address", true).into_any_element(),
-            None if name.is_empty() => div().text_color(rgb(t.text_dim)).child("Enter an address").into_any_element(),
-            None => div().truncate().text_color(rgb(t.text)).child(name).into_any_element(),
+            // no address yet: one click to type one, as on Untitled
+            None if name.is_empty() => div()
+                .id(("web-url-none", w.0))
+                .text_color(rgb(t.text_dim))
+                .child("Enter an address")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.url_edit_start(w, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .into_any_element(),
+            None => {
+                let parts = fit(parts(&shown.1), room);
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .when(shown.0, |d| d.child(mark(t.text_dim)))
+                    .children(parts.into_iter().enumerate().map(|(i, p)| part(i, p)))
+                    .into_any_element()
+            }
+        };
+        // what the page calls itself, after its address and quieter than
+        // it: as much of it as there is room for, and none where there is
+        // not -- or, its history down, what is typed to narrow it
+        let after: Option<AnyElement> = match (editing, picking) {
+            (Some(_), _) => None,
+            (None, Some(p)) => Some(div().flex_none().min_w(px(40.)).pl(px(6.)).text_color(rgb(t.text)).child(crate::field::field_view(&p.filter, crate::tagedit::caret_on(p.caret_since), "", true)).into_any_element()),
+            (None, None) => self.webs.title(w).map(|title| div().flex_shrink(1.).min_w_0().pl(px(8.)).truncate().text_color(rgb(t.quiet(t.tag_bg, 0.35))).child(title.to_string()).into_any_element()),
         };
         let pill = div()
             .id(("web-url", w.0))
-            .flex_1()
+            .flex_shrink(1.)
             .min_w_0()
             .h(px((h - 4.).max(12.)))
-            .px(px(8.))
+            .px(px(if editing.is_some() { 6. } else { 2. }))
             .rounded(px(6.))
             .flex()
+            .flex_row()
             .items_center()
             .overflow_hidden()
             .whitespace_nowrap()
-            .bg(rgb(if editing.is_some() { t.body_bg } else { crate::theme::step(t.tag_bg, 1) }))
-            .when(editing.is_some(), |d| d.border_1().border_color(rgb(t.accent)))
-            .text_size(px(12.5))
-            .cursor(gpui::CursorStyle::IBeam)
-            .child(field)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    if this.url_edit.as_ref().is_none_or(|e| e.window != w) {
-                        this.url_edit_start(w, cx);
-                    }
-                    cx.stop_propagation();
-                }),
-            );
+            .when(editing.is_some(), |d| d.flex_1().bg(rgb(t.body_bg)).border_1().border_color(rgb(t.accent)))
+            .font(face.font.clone())
+            .text_size(face.size)
+            // (the arrow, as over any text: MODERN.md, "Pointers")
+            .cursor_default()
+            .child(address)
+            .children(after);
         // Del, as any tag's × after its name (a lens's saying what it goes
         // back to, a terminal or a page of text, as `tag_head` has it): B1
         // or B2 on it closes the window
         let me = cx.entity();
         let under = self.node.state.layout.base_of(w).and_then(|b| self.node.state.window(b).ok()).map(|b| matches!(b.body, apex_core::Body::Term(_)));
-        let del = crate::text_element::icon_index(match under {
-            Some(true) => crate::text_element::DEL_TO_TERM,
-            Some(false) => crate::text_element::DEL_TO_PAGE,
-            None => "Del",
-        });
-        let close = div()
-            .id(("web-del", w.0))
-            .flex_none()
-            .w(px(22.))
-            .h(px((h - 4.).max(12.)))
-            .rounded(px(5.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_default()
-            .hover(|s| s.bg(rgb(crate::theme::step(t.tag_bg, 1))))
-            .child(crate::sidebar::icon_element(del, 14., t.text_dim));
+        let close = icon(
+            "web-del",
+            match under {
+                Some(true) => crate::text_element::DEL_TO_TERM,
+                Some(false) => crate::text_element::DEL_TO_PAGE,
+                None => "Del",
+            },
+        );
         let close = [MouseButton::Left, MouseButton::Middle].into_iter().fold(close, |d, b| {
             d.on_mouse_down(
                 b,
@@ -201,21 +480,219 @@ impl Acme {
             .border_color(rgb(t.body_border))
             .font_family(crate::fonts::ui())
             .child(handle)
-            .child(button("web-back", "‹", Nav::Back))
-            .child(button("web-fwd", "›", Nav::Fwd))
-            .child(div().w(px(4.)))
             .child(pill)
+            .child(div().w(px(4.)).flex_none())
             .child(close)
+            // back and forward only where there is a page to go to, as a
+            // tag has Undo only with something to undo
+            .when(back, |d| d.child(nav("web-back", "Back", Nav::Back)))
+            .when(fwd, |d| d.child(nav("web-fwd", "Fwd", Nav::Fwd)))
             // where it is, for the window under the pointer
             // (`window_at_pointer`): ^W here is this window's Del
             .child(gpui::canvas(move |b, _, cx| me.update(cx, |acme, _| acme.web_heads.insert(w, b)), |_, _, _, _| {}).absolute().size_full())
             .into_any_element()
+    }
+
+    /// The address clicked: where its page has been and could go on to,
+    /// and the way up from it, down under it (`WebPicker`).
+    fn open_web_picker(&mut self, w: WindowId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.cwd_picker = None;
+        self.tag_edit_commit();
+        let url = self.node.window_path(w);
+        let past = self.webs.history(w);
+        let top = self.web_heads.get(&w).map_or(at.y + px(12.), |b| b.bottom() + px(2.));
+        let p = WebPicker { window: w, filter: LineEdit::new(), cursor: 0, at: point(at.x - px(13.), top), caret_since: Instant::now(), up: way_up(&url), past };
+        let cursor = p.picks().iter().position(|x| matches!(x, Pick::Past(h) if h.rel == 0)).unwrap_or(0);
+        self.web_picker = Some(WebPicker { cursor, ..p });
+        // blinking while it is up
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(530)).await;
+            let open = this.update(cx, |acme, cx| {
+                let open = acme.web_picker.is_some();
+                if open {
+                    cx.notify();
+                }
+                open
+            });
+            if !matches!(open, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn web_picker_key(&mut self, key: &str, ch: Option<&str>, mods: &gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(p) = self.web_picker.as_mut() else { return };
+        p.caret_since = Instant::now();
+        let n = p.picks().len();
+        match key {
+            "escape" => self.web_picker = None,
+            "up" => p.cursor = p.cursor.saturating_sub(1),
+            "down" => p.cursor = (p.cursor + 1).min(n.saturating_sub(1)),
+            "enter" => {
+                if let Some(pick) = p.picks().get(p.cursor.min(n.saturating_sub(1))).cloned() {
+                    self.web_pick(pick, cx);
+                }
+            }
+            _ => {
+                if p.filter.key(key, ch, mods) == Edited::No {
+                    return;
+                }
+                p.cursor = 0;
+            }
+        }
+        cx.notify();
+    }
+
+    /// A row chosen: the page goes there.
+    fn web_pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        let Some(p) = self.web_picker.take() else { return };
+        match pick {
+            // a page of its history: there, by the view's own going (the
+            // window's name follows, as for Back and Forward)
+            Pick::Past(h) => self.webs.go_rel(p.window, h.rel),
+            Pick::Up(_, url) | Pick::Typed(url) => {
+                let _ = self.node.web_navigate(&mut self.log, p.window, &url);
+                self.after();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The address's list, when down: set as the lists under a path are.
+    pub fn web_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.web_picker.as_ref()?;
+        let t = crate::theme::theme();
+        let picks = p.picks();
+        let bottom = self.node.state.layout.r.y1 as f32 + self.top();
+        let rows = (((bottom - f32::from(p.at.y) - 80.) / ROW_H).floor().max(3.) as usize).min(ROWS);
+        let cursor = p.cursor.min(picks.len().saturating_sub(1));
+        let first = cursor.saturating_sub(rows - 1).min(picks.len().saturating_sub(rows));
+        let mut list = div().flex().flex_col();
+        for (i, pick) in picks.iter().enumerate().skip(first).take(rows) {
+            let picked = i == cursor;
+            let dim = move |d: gpui::Div| d.when(!picked, |d| d.text_color(rgb(t.panel_dim)));
+            let mut row = crate::shell::popover_row(div().id(("web-pick", i)), picked, crate::shell::Act::Look);
+            row = match pick {
+                // the way up: the address that far, as its header says it
+                Pick::Up(shown, _) => row.child(div().flex_shrink(1.).min_w_0().truncate().child(shown.clone())).child(div().flex_1()).child(dim(div().flex_none().pl(px(8.)).text_size(px(11.))).child("up")),
+                // a page it has been to: what it called itself, and where
+                Pick::Past(h) => {
+                    let (_, addr) = crate::webbar::shown(&h.url);
+                    let title = if h.title.trim().is_empty() { addr.clone() } else { h.title.clone() };
+                    let note = match h.rel {
+                        0 => "here".to_string(),
+                        _ if h.title.trim().is_empty() => String::new(),
+                        _ => addr,
+                    };
+                    row.child(div().flex_shrink(1.).min_w_0().truncate().child(title)).child(div().flex_1().min_w(px(8.))).child(dim(div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.))).child(note))
+                }
+                Pick::Typed(url) => row.child(dim(div().flex_none().pr(px(6.)).text_size(px(11.))).child("go to")).child(div().flex_shrink(1.).min_w_0().truncate().child(crate::webbar::shown(url).1)),
+            };
+            let pick = pick.clone();
+            list = list.child(row.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.web_pick(pick.clone(), cx);
+                    cx.stop_propagation();
+                }),
+            ));
+        }
+        if picks.len() > first + rows {
+            list = list.child(crate::shell::note(format!("{} more", picks.len() - first - rows)));
+        }
+        if picks.is_empty() {
+            list = list.child(crate::shell::empty(crate::shell::NOTHING));
+        }
+        let panel = crate::shell::popover()
+            .id("web-picker")
+            .w(px(PICKER_W))
+            .pt(px(crate::shell::POPOVER_PAD))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(self.overlay_mark())
+            .child(div().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).child(list))
+            .child(crate::shell::foot(None, "↩ go there   type an address"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let right = self.node.state.layout.r.x1 as f32 + self.left();
+        let left = f32::from(p.at.x).min(right - PICKER_W - 8.).max(8.);
+        Some(deferred(anchored().position(point(px(left), p.at.y)).child(crate::shell::fade_in("web-picker", panel))).with_priority(2).into_any_element())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::address;
+
+    #[test]
+    fn an_address_is_its_host_and_then_the_way_down_it() {
+        use super::{parts, Part};
+        let p = |text: &str, bright: bool, to: &str| Part { text: text.into(), bright, to: to.into() };
+        // the scheme is not said; the host is what matters, the rest dim,
+        // each step standing for the address as far as it
+        assert_eq!(
+            parts("https://docs.rs/gpui/latest/gpui/?search=div#top"),
+            vec![p("docs.rs", true, "https://docs.rs/"), p("/gpui", false, "https://docs.rs/gpui"), p("/latest", false, "https://docs.rs/gpui/latest"), p("/gpui/", false, "https://docs.rs/gpui/latest/gpui"), p("?search=div#top", false, "https://docs.rs/gpui/latest/gpui/?search=div#top")]
+        );
+        assert_eq!(parts("https://example.com"), vec![p("example.com", true, "https://example.com/")]);
+        assert_eq!(parts("https://example.com/"), vec![p("example.com", true, "https://example.com/"), p("/", false, "https://example.com/")]);
+        assert_eq!(parts("http://localhost:3000/a?x=1"), vec![p("localhost:3000", true, "http://localhost:3000/"), p("/a", false, "http://localhost:3000/a"), p("?x=1", false, "http://localhost:3000/a?x=1")]);
+        // a file's is a path, and drawn as one: its name bright
+        assert_eq!(parts("file:///tmp/site/x.html"), vec![p("/tmp", false, "file:///tmp"), p("/site", false, "file:///tmp/site"), p("/x.html", true, "file:///tmp/site/x.html")]);
+        // and what is no address of the kind is itself
+        assert_eq!(parts("about:blank"), vec![p("about:blank", false, "about:blank")]);
+    }
+
+    #[test]
+    fn an_address_is_cut_to_its_room_its_host_kept() {
+        use super::{fit, parts};
+        let said = |ps: Vec<super::Part>| ps.into_iter().map(|p| p.text).collect::<String>();
+        let url = "https://docs.rs/gpui/latest/gpui/struct.Window.html?search=div";
+        assert_eq!(said(fit(parts(url), 80)), "docs.rs/gpui/latest/gpui/struct.Window.html?search=div");
+        // the query first, then steps from the front, the last kept
+        assert_eq!(said(fit(parts(url), 45)), "docs.rs/gpui/latest/gpui/struct.Window.html");
+        assert_eq!(said(fit(parts(url), 36)), "docs.rs/⋯/gpui/struct.Window.html");
+        assert_eq!(said(fit(parts(url), 10)), "docs.rs/⋯/struct.Window.html");
+        // what was put away is where `/⋯` goes
+        let cut = fit(parts(url), 10);
+        assert_eq!(cut[1].to, "https://docs.rs/gpui/latest/gpui");
+    }
+
+    #[test]
+    fn the_way_up_is_the_address_a_step_shorter_each_time() {
+        use super::way_up;
+        assert_eq!(
+            way_up("https://docs.rs/gpui/latest/gpui/"),
+            vec![("docs.rs/gpui/latest".to_string(), "https://docs.rs/gpui/latest".to_string()), ("docs.rs/gpui".to_string(), "https://docs.rs/gpui".to_string()), ("docs.rs".to_string(), "https://docs.rs/".to_string())]
+        );
+        assert!(way_up("https://docs.rs/").is_empty() && way_up("https://docs.rs").is_empty());
+        assert!(way_up("file:///tmp/x.html").is_empty() && way_up("about:blank").is_empty());
+    }
+
+    #[test]
+    fn the_scheme_is_said_only_when_it_says_something() {
+        use super::{parts, shown};
+        assert_eq!(shown("https://a.b/c"), (true, "https://a.b/c".to_string()));
+        assert!(shown("http://localhost:3000/").0 && !shown("http://example.com/").0 && !shown("file:///a").0);
+        let said = |u: &str| parts(u).into_iter().map(|p| p.text).collect::<String>();
+        assert_eq!(said("http://example.com/a"), "http://example.com/a");
+        assert_eq!(said("https://example.com/a"), "example.com/a");
+        assert_eq!(parts("http://example.com/a")[2].to, "http://example.com/a");
+    }
+
+    #[test]
+    fn what_is_typed_narrows_the_list_or_is_gone_to() {
+        use super::{picks, Pick};
+        use crate::web::Past;
+        let up = vec![("docs.rs".to_string(), "https://docs.rs/".to_string())];
+        let past = vec![Past { title: "Window in gpui".into(), url: "https://docs.rs/gpui/w".into(), rel: 0 }, Past { title: "Rust".into(), url: "https://rust-lang.org/".into(), rel: -1 }];
+        assert_eq!(picks(&up, &past, "").len(), 3);
+        assert_eq!(picks(&up, &past, "rust"), vec![Pick::Past(past[1].clone())]);
+        assert_eq!(picks(&up, &past, "zombo.com"), vec![Pick::Typed("https://zombo.com".into())]);
+    }
 
     #[test]
     fn typed_addresses() {

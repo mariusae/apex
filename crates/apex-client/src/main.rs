@@ -567,7 +567,7 @@ impl Render for Acme {
                 if win.body == Body::Page(apex_core::Source::Url) && !strip {
                     // a page's header: its handle, back and forward, and
                     // its address, in the tag's place
-                    area = area.child(at(tx, ty, tw, th, self.web_header(w, th as f32, cx)));
+                    area = area.child(at(tx, ty, tw, th, self.web_header(w, th as f32, tw as f32, cx)));
                 } else {
                     area = area.child(at(tx, ty, tw, th, TextElement { acme: me.clone(), view: ViewId::Tag(w) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
                 }
@@ -850,6 +850,7 @@ impl Render for Acme {
         let root = root.children(self.held_panels(window, cx));
         // the title bar's crumbs' folders
         let root = root.children(self.cwd_panel(cx));
+        let root = root.children(self.web_panel(cx));
         // the overview (⌘⇧\), over everything
         let root = match self.overview_overlay(window, cx) {
             Some(o) => root.child(gpui::deferred(o).with_priority(3)),

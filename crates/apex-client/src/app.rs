@@ -589,6 +589,9 @@ pub struct Acme {
     pub picker: Option<crate::tagedit::Picker>,
     /// The folders under a crumb of the title bar's directory (`cwdbar.rs`).
     pub cwd_picker: Option<crate::cwdbar::CwdPicker>,
+    /// A web window's address clicked: its history and the way up, down
+    /// under it (`webbar`).
+    pub web_picker: Option<crate::webbar::WebPicker>,
     pub picker_due: Option<(WindowId, Atom, std::time::Instant)>,
     /// The window whose path's picker a click just brought down, and
     /// when: a second click on its tag soon after is a double-click.
@@ -2131,6 +2134,7 @@ impl Acme {
             tag_edit: None,
             picker: None,
             cwd_picker: None,
+            web_picker: None,
             picker_due: None,
             picker_opened: None,
             atom_down: None,
@@ -3963,7 +3967,7 @@ impl Acme {
         self.tag_edit_commit();
         self.picker_due = None;
         self.atom_down = None;
-        if self.picker.take().is_some() || self.cwd_picker.take().is_some() {
+        if self.picker.take().is_some() || self.cwd_picker.take().is_some() || self.web_picker.take().is_some() {
             cx.notify();
         }
         // and one off ^F's list puts it away (its rows take their own)
@@ -5274,7 +5278,7 @@ impl Acme {
     fn overlay_up(&self) -> bool {
         // an address being typed keeps the keys from the pages too
         // and a walk held open by a modifier: the key coming up ends it
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.is_some() || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.quick.is_some()
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.is_some() || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5329,7 +5333,11 @@ impl Acme {
                         perform(&mut self.node, &mut self.log, vec![Proposal::Navigate { window: w, url }]);
                     }
                 }
-                WebEvent::Title(title) => self.tell_owner(w, PageEvent::Title { title }),
+                WebEvent::Title(title) => {
+                    // said after its address in its header, too
+                    self.webs.set_title(w, &title);
+                    self.tell_owner(w, PageEvent::Title { title })
+                }
                 // a link in a page a tool owns: the owner says where it goes
                 WebEvent::Ask(url) => self.ask_owner(w, url),
                 // the page's script to its owner, from a page the bridge is
@@ -5608,6 +5616,7 @@ impl Acme {
         self.tag_edit = None;
         self.picker = None;
         self.cwd_picker = None;
+        self.web_picker = None;
         self.url_edit = None;
         self.session_edit = None;
         self.session_menu = false;
@@ -6156,6 +6165,11 @@ impl Acme {
         if self.picker.is_some() {
             let ks = &e.keystroke;
             self.picker_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
+            return;
+        }
+        if self.web_picker.is_some() {
+            let ks = &e.keystroke;
+            self.web_picker_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
             return;
         }
         if self.cwd_picker.is_some() {

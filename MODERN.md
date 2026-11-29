@@ -257,11 +257,28 @@ windows put away out of the tiling, which is the core's
   this one the same way.
 - **Web windows** (`webbar.rs`) have a header of their own in the tag's
   place, as the Claude app's browser does: the handle (every button and
-  drag of it as any window's -- it moves, grows, maximizes), back and
-  forward, and the address, and nothing else. A click in the address
-  takes it for typing (all selected); return goes there (a bare host
-  gets https://, a path is the host's file), escape or a click elsewhere
-  leaves it. The tag is still the core's underneath -- its first word
+  drag of it as any window's -- it moves, grows, maximizes), the address, what the page calls itself, and then Del and back and
+  forward, flowed on after them as a tag's icons are after its name
+  (back and forward only where there is a page to go to, as a tag has
+  Undo only with something to undo). The address is drawn and answers
+  as a path does in any tag, its parts the other way about: the host in
+  the ink, what follows it dim -- each step of its path, then its query
+  and fragment -- and no scheme: in its place `//` drawn as one mark,
+  what is left of an address with its scheme gone, as `·/` and `~/`
+  say where a path starts. (Plain http to anywhere but this machine
+  keeps its scheme, which says something; a file's address is a path,
+  its name the bright part.) The page's title follows, quieter still,
+  as much of it as there is room for; an address too long for its room
+  has its first steps put away behind `/⋯`, its host always whole.
+  One click on the address brings down, as a path's does, a list under
+  it: the way up (the address a step shorter each time, to its site),
+  then where the view has been and could go on to, the latest first.
+  What is typed narrows it; return goes to the one chosen, or, nothing
+  matching, to what was typed as an address. B3 on a part goes to the
+  address as far as that part. A double click makes the address a field
+  (all selected; one click, where there is none yet); return goes there
+  (a bare host gets https://, a path is the host's file), escape or a
+  click elsewhere leaves it. The tag is still the core's underneath -- its first word
   the address the page follows -- only not drawn. `Web` with nothing
   given or selected makes a blank page, its address field ready to type
   in (the core allows a web window with no address for it).

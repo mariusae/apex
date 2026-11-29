@@ -482,6 +482,9 @@ pub struct WebHost {
     /// Where the page last said it was scrolled: top, length, and how much
     /// shows, for the scrollbar beside it.
     scroll: Option<(f64, f64, f64)>,
+    /// What the page calls itself, as it last said: said after its
+    /// address in its header.
+    title: Option<String>,
     /// A page loaded afresh (`scripted`): where it is being scrolled back
     /// to, and when -- the place a next load keeps while this one has not
     /// got there yet.
@@ -1387,7 +1390,7 @@ impl Webs {
                 let _ = view.set_visible(visible);
                 round_foot(&view);
                 let loading = if from_buffer { None } else { Some(std::time::Instant::now()) };
-                self.hosts.insert(w, WebHost { view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, restoring: None, toc: None, veil: None });
+                self.hosts.insert(w, WebHost { view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }
@@ -1423,6 +1426,126 @@ impl Webs {
         if self.focused.is_some_and(|w| !self.hosts.get(&w).is_some_and(|h| h.shown)) {
             self.focused = None;
         }
+    }
+
+    /// What window `w`'s page calls itself, if it has said.
+    pub fn title(&self, w: WindowId) -> Option<&str> {
+        self.hosts.get(&w).and_then(|h| h.title.as_deref()).filter(|t| !t.trim().is_empty())
+    }
+
+    pub fn set_title(&mut self, w: WindowId, title: &str) {
+        if let Some(h) = self.hosts.get_mut(&w) {
+            h.title = Some(title.to_string());
+        }
+    }
+
+    /// Where window `w`'s page has been, and could go on to, as its view
+    /// keeps it: the latest first -- what is ahead of it (the furthest
+    /// first), the page it shows (`rel` 0), then what is behind it. Each
+    /// with what it called itself and its address. The view's own: gone
+    /// with the view.
+    #[cfg(target_os = "macos")]
+    pub fn history(&self, w: WindowId) -> Vec<Past> {
+        use objc::runtime::Object;
+        use objc::{msg_send, sel, sel_impl};
+        use wry::WebViewExtMacOS;
+        let Some(h) = self.hosts.get(&w) else { return Vec::new() };
+        let wk = h.view.webview();
+        let view = &*wk as *const _ as *mut Object;
+        /// An NSString's text; nothing for nil.
+        unsafe fn text(s: *mut Object) -> String {
+            if s.is_null() {
+                return String::new();
+            }
+            let p: *const std::os::raw::c_char = msg_send![s, UTF8String];
+            if p.is_null() {
+                String::new()
+            } else {
+                std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
+        }
+        let mut out = Vec::new();
+        // SAFETY: WebKit's own list of the view's pages, read on the main
+        // thread; every object is checked for nil before it is asked
+        unsafe {
+            let list: *mut Object = msg_send![view, backForwardList];
+            if list.is_null() {
+                return out;
+            }
+            let back: *mut Object = msg_send![list, backList];
+            let ahead: *mut Object = msg_send![list, forwardList];
+            let behind: usize = if back.is_null() { 0 } else { msg_send![back, count] };
+            let before: usize = if ahead.is_null() { 0 } else { msg_send![ahead, count] };
+            // (no more than a list is good for)
+            let (behind, before) = (behind.min(50) as isize, before.min(50) as isize);
+            for rel in (-behind..=before).rev() {
+                let item: *mut Object = msg_send![list, itemAtIndex: rel];
+                if item.is_null() {
+                    continue;
+                }
+                let url: *mut Object = msg_send![item, URL];
+                let addr: *mut Object = if url.is_null() { url } else { msg_send![url, absoluteString] };
+                let title: *mut Object = msg_send![item, title];
+                out.push(Past { title: text(title), url: apex_url(&text(addr)), rel: rel as i64 });
+            }
+        }
+        out
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn history(&self, _w: WindowId) -> Vec<Past> {
+        Vec::new()
+    }
+
+    /// Window `w`'s page gone to the one `rel` steps on in its history
+    /// (back, when negative), as its Back and Forward go one.
+    #[cfg(target_os = "macos")]
+    pub fn go_rel(&self, w: WindowId, rel: i64) {
+        use objc::runtime::Object;
+        use objc::{msg_send, sel, sel_impl};
+        use wry::WebViewExtMacOS;
+        let Some(h) = self.hosts.get(&w) else { return };
+        if rel == 0 {
+            return;
+        }
+        let wk = h.view.webview();
+        let view = &*wk as *const _ as *mut Object;
+        // SAFETY: as `history`
+        unsafe {
+            let list: *mut Object = msg_send![view, backForwardList];
+            if list.is_null() {
+                return;
+            }
+            let item: *mut Object = msg_send![list, itemAtIndex: rel as isize];
+            if !item.is_null() {
+                let _: *mut Object = msg_send![view, goToBackForwardListItem: item];
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn go_rel(&self, _w: WindowId, _rel: i64) {}
+
+    /// Whether window `w`'s page has one to go back to, and one ahead.
+    #[cfg(target_os = "macos")]
+    pub fn can_go(&self, w: WindowId) -> (bool, bool) {
+        use objc::runtime::Object;
+        use objc::{msg_send, sel, sel_impl};
+        use wry::WebViewExtMacOS;
+        let Some(h) = self.hosts.get(&w) else { return (false, false) };
+        let wk = h.view.webview();
+        let view = &*wk as *const _ as *mut Object;
+        // SAFETY: two questions of the view, on the main thread
+        unsafe {
+            let back: bool = msg_send![view, canGoBack];
+            let fwd: bool = msg_send![view, canGoForward];
+            (back, fwd)
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn can_go(&self, _w: WindowId) -> (bool, bool) {
+        (false, false)
     }
 
     /// Is window `w`'s page loading? Not after half a minute without a
@@ -2533,6 +2656,15 @@ pub fn crossings() -> futures::channel::mpsc::UnboundedReceiver<()> {
 #[cfg(target_os = "macos")]
 fn crossed() {
     CROSSINGS.lock().unwrap().retain(|tx| tx.unbounded_send(()).is_ok());
+}
+
+/// A page a view has been to, or could go on to (`Webs::history`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Past {
+    pub title: String,
+    pub url: String,
+    /// How far from the page shown: none for it, behind it when negative.
+    pub rel: i64,
 }
 
 /// A page's holes to the pointer: AppKit gives a click to the view under

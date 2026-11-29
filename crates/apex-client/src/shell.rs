@@ -1541,7 +1541,7 @@ impl Acme {
     /// being renamed, the path's or the directory's picker's query, the
     /// session's name).
     pub fn has_field(&self) -> bool {
-        self.selector.is_some() || self.finder.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.quick.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.session_edit.is_some()
+        self.selector.is_some() || self.finder.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.quick.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.session_edit.is_some()
     }
 
     /// The field that has the keyboard while an overlay is up: the
@@ -1588,6 +1588,10 @@ impl Acme {
             p.caret_since = std::time::Instant::now();
             return Some(&mut p.filter);
         }
+        if let Some(p) = self.web_picker.as_mut() {
+            p.caret_since = std::time::Instant::now();
+            return Some(&mut p.filter);
+        }
         if let Some(e) = self.session_edit.as_mut() {
             e.caret_since = std::time::Instant::now();
             return Some(&mut e.field);
@@ -1611,6 +1615,8 @@ impl Acme {
             p.cursor = 0;
             p.warned = false;
         } else if let Some(p) = self.cwd_picker.as_mut() {
+            p.cursor = 0;
+        } else if let Some(p) = self.web_picker.as_mut() {
             p.cursor = 0;
         }
         cx.notify();
