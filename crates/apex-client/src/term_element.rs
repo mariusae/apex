@@ -99,6 +99,10 @@ pub struct Prepaint {
 }
 
 pub struct TermElement {
+    /// Drawn only to be looked at, in another window's place (under its
+    /// lens, `Acme::peeked`): the terminal keeps the size it has, whatever
+    /// room it is drawn in.
+    pub peek: bool,
     pub acme: Entity<Acme>,
     pub window: WindowId,
     pub term: TermId,
@@ -152,7 +156,9 @@ impl Element for TermElement {
         let term = self.term;
         let win = self.window;
         self.acme.update(cx, |acme, _| {
-            acme.term_resize(term, cols, rows_n);
+            if !self.peek {
+                acme.term_resize(term, cols, rows_n);
+            }
             let at = acme.node.state.terms.get(&term).map(|t| t.top)?;
             let scroller = acme.scroller(ViewId::Body(win), at);
             let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(win);

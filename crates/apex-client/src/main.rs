@@ -413,6 +413,9 @@ impl Render for Acme {
         let ground = text_element::ground(&t);
         let key_window = self.key_window();
         let mut rings = Vec::new();
+        // a lens looked under (⌃⌥ held): the window under it drawn in its
+        // place, for as long
+        let peeked = self.peeked();
         for (ci, col) in l.cols.iter().enumerate() {
             // hidden behind a column grown to the whole row (B3 on its box)
             if !l.shows(ci) {
@@ -448,7 +451,8 @@ impl Render for Acme {
                 if col.hides(s.window) {
                     continue; // behind the window grown to the whole column
                 }
-                let w = s.window;
+                let peeking = peeked.filter(|(top, _)| *top == s.window).map(|(_, base)| base);
+                let w = peeking.unwrap_or(s.window);
                 let Ok(win) = self.node.state.window(w) else { continue };
                 let tag_h = if s.body.dy() > 0 { s.body.y0 - s.r.y0 } else { s.r.dy() };
                 // a card inset in the window's space, the ground round it:
@@ -556,8 +560,10 @@ impl Render for Acme {
                 }
                 // the window the keys go to: a soft ring round its card,
                 // drawn over it once every window is
-                if key_window == Some(w) {
-                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.55));
+                // (dashed while what shows is the window under a lens,
+                // which the keys would not go to)
+                if key_window == Some(w) || peeking.is_some() {
+                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.55)).when(peeking.is_some(), |d| d.border_dashed());
                     rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
                 }
                 if s.body.dy() > 0 && strip {
@@ -565,7 +571,7 @@ impl Render for Acme {
                 } else if s.body.dy() > 0 {
                     let body = match win.body {
                         Body::Text(_) => TextElement { acme: me.clone(), view: ViewId::Body(w) }.into_any_element(),
-                        Body::Term(t) => TermElement { acme: me.clone(), window: w, term: t }.into_any_element(),
+                        Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
                         // a tool's page with its tool gone: a placeholder
                         // saying so (no view; the page comes back with it)
                         Body::Page(_) if self.page_orphaned(w).is_some() => {

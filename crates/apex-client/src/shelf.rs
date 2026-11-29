@@ -575,7 +575,7 @@ impl Acme {
             Some(Body::Text(_)) | Some(Body::Term(_)) => {
                 let tag = div().flex_none().w_full().h(px(tag_h - 1.)).child(crate::text_element::TextElement { acme: me.clone(), view: ViewId::Tag(w) });
                 let inner: AnyElement = match body {
-                    Some(Body::Term(term)) => crate::term_element::TermElement { acme: me.clone(), window: w, term }.into_any_element(),
+                    Some(Body::Term(term)) => crate::term_element::TermElement { peek: false, acme: me.clone(), window: w, term }.into_any_element(),
                     _ => crate::text_element::TextElement { acme: me.clone(), view: ViewId::Body(w) }.into_any_element(),
                 };
                 div()

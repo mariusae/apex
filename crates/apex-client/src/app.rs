@@ -3737,6 +3737,10 @@ impl Acme {
     }
 
     pub fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // looking under a lens: what shows takes no clicks
+        if self.peeked().is_some() {
+            return;
+        }
         // a window held while a drop goes to the host takes no clicks
         // (its panel's Stop is its own)
         if self.locate(e.position).and_then(|(t, _)| t.window()).is_some_and(|w| self.held.contains_key(&w)) {
@@ -4483,9 +4487,29 @@ impl Acme {
     }
 
     /// plan9port chords: while B1 is held, option cuts and command pastes.
+    /// ⌃⌥ held with the pointer on a window that is a lens: the window
+    /// under it is looked at -- drawn in the lens's place for as long
+    /// (`main.rs`), and nothing more: the chain is as it was, the lens's
+    /// tool hears nothing, and no key or click goes to what shows
+    /// (`key_down`, `mouse_down`), so looking under is never typing into
+    /// it. The lens (its place's window) and what is under it.
+    pub fn peeked(&self) -> Option<(WindowId, WindowId)> {
+        let m = self.mouse.mods;
+        if !(m.control && m.alt && !m.platform && !m.shift && self.app_active) {
+            return None;
+        }
+        let l = &self.node.state.layout;
+        let top = l.top_of(self.win_under_pointer?);
+        Some((top, l.base_of(top)?))
+    }
+
     pub fn modifiers_changed(&mut self, e: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.mouse.mods;
+        let peeked = self.peeked();
         self.mouse.mods = e.modifiers;
+        if self.peeked() != peeked {
+            cx.notify();
+        }
         self.alt_tapped(e.modifiers);
         // ⌘ alone: the sessions' keys in a moment
         if e.modifiers.platform != prev.platform || self.command_down.is_some() || self.numbers.is_some() {
@@ -5686,6 +5710,10 @@ impl Acme {
 
     /// Keys go to the text under the pointer, as in acme.
     pub fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // looking under a lens: what shows takes no keys
+        if self.peeked().is_some() {
+            return;
+        }
         // typing: the caret solid while it goes on
         self.caret_since = std::time::Instant::now();
         self.caret_on = true;

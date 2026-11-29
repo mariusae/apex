@@ -601,8 +601,26 @@ struct WinLine {
     dot: Dot,
 }
 
+/// What a lens is over, said in its row where its directory would be:
+/// "over terminal", "over notes.md over terminal" -- the windows under
+/// it in its place, the nearest first. None for a window that is no
+/// lens.
+pub(crate) fn over(node: &Node, w: WindowId) -> Option<String> {
+    let chain = node.state.layout.chain(w);
+    if chain.first() != Some(&w) || chain.len() < 2 {
+        return None;
+    }
+    let name = |x: &WindowId| match node.state.window(*x).map(|win| win.body) {
+        Ok(apex_core::Body::Term(_)) => "terminal".to_string(),
+        _ => names(node, *x).0,
+    };
+    Some(chain[1..].iter().map(|x| format!("over {}", name(x))).collect::<Vec<_>>().join(" "))
+}
+
 fn win_line(node: &Node, w: WindowId, dot: Dot) -> WinLine {
     let (label, dir) = names(node, w);
+    // a lens says what it is over, which its place's directory says less
+    let dir = over(node, w).unwrap_or(dir);
     // asking for the user while its notification stands
     let status = node.window_status(w).and_then(|s| Some((shortened(&s.text()?, 120), s.since, asks(s.state) && node.window_notified(w), crate::text_element::status_icon(s.state, s.kind))));
     WinLine { w, label, dir, status, dot }

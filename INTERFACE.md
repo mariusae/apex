@@ -14,9 +14,11 @@ already has easier to find, to read or to name.
 5. A lens says what it is over, can be looked under, and is told when
    a jump lands on its base.
 
-Each section says what happens today, what is proposed, where it lives
-in the code, how large it is, and what is still to be decided. File
-references are as of writing; they will drift.
+Each section says what happened before, what was proposed, where it
+lives in the code, how large it is, and -- under *As built* -- what of
+it is done and what is not. All five are built, to the extent each
+says; none has yet been tried in a running window. File references are
+as of writing; they will drift.
 
 Sizes: small (one file, a day or less), medium (several files, or new
 state), large (the protocol, and the tools that speak it).
@@ -113,16 +115,17 @@ ahead of `git`, `diff`, `cargo` and `test`.
 the tag's split. `Commands::items` grows a description and aliases per
 item. Small. Matching and the tag's split are pure and get tests.
 
+### As built
+
+All of the above, in `commands.rs`, with tests for the matching, the
+typed row and the tag's split. The typed row is found by ⇧↩ from any
+row.
+
 ### Not in this change
 
 A tool saying what its verbs do. That needs a description on a plumb
 rule, which is a change to the protocol and to every tool that brings
 rules. The palette would show it in the same place when it comes.
-
-### To decide
-
-- Whether a tag has a convention for multiword commands other than
-  the two above.
 
 ---
 
@@ -211,14 +214,15 @@ is not blank while something in it asks.
 Client only. Medium. The ordering and the in-the-list rule are pure
 and get tests.
 
-### To decide
+### As built
 
-- **Whether visited is replicated.** Kept in the client, a second
-  machine attached to the same session shows everything as unvisited.
-  Putting it in the metalog fixes that and costs a protocol change.
-  Proposed: the client's, until two machines on one session is common.
-- **Whether failed should clear on a visit**, as done does. Proposed:
-  no; a failure is something to act on.
+- The list is `waiting.rs`; what waits, its order and what was visited
+  are in `attention.rs` (`waits`, `order`, `visit`), the order tested.
+- Visited is the app's own, not the session's: a second machine on the
+  same session lists everything as not visited.
+- A failure stays listed after a visit, as a block does; done clears.
+- The stash's strip carries the most pressing status's icon.
+- Not built: the count of what waits beside the menu's item.
 
 ---
 
@@ -385,12 +389,19 @@ Medium. The risk is in the wording: a trace line is written for
 debugging rules, and some will need a clearer form to read well as a
 label.
 
-### To decide
+### As built
 
-- **Where the label sits.** Proposed: after the pill on the same line
-  where there is room, else under it; never over the text taken.
-- **Whether terminals get it.** The pill works there today; the dry
-  run works the same. Proposed: yes.
+- The label is under the pill, at its first rune, on the panel's
+  paper: `Acme::hint_ask`, `hint_answers`, `hint_says_element`; the
+  wording is `hint_words`, tested.
+- A dry run was confirmed to stop before any tool, for every kind of
+  rule. It did say it would open a file that is not there; it tries
+  the next rule now, as the click does.
+- The host's answers carry no mark of which question they answer, so
+  they are matched to the questions in order.
+- ⌥ says what one of apex's own commands does, and nothing for
+  anything else: "Run" on every word is no news.
+- Not built: labels in terminals, and in a session served in-process.
 
 ---
 
@@ -474,35 +485,39 @@ is what B2 runs. On a lens it reads as what removing it returns to
   is.
 - `View` in the tag: `Node::window_verbs` already knows. Small.
 
-### To decide
+### As built
 
-- **The key for looking under.** ⌃⌥ held is proposed because it is
-  free and takes both hands off nothing. A word (`Under`) that a key
-  runs would fit "a key runs a word" better, but a word cannot be
-  held.
-- **Whether `Revealed` waits** for the protocol's planned collapse of
-  its several ways to open and go to a place (ARCHITECTURE.md §1), so
-  that it is added once, to the one path that remains.
+- **The chain is named** in the sidebar's row, where the directory
+  would be: "over terminal", "over notes.md over terminal"
+  (`sidebar::over`). Not on the handle's hover: handles have no hover
+  text to put it in.
+- **Looking under** is ⌃⌥ held, `Acme::peeked`: the window directly
+  under the lens, drawn in its place with a dashed ring. Nothing is
+  taken while it shows -- no key and no click at all, since on a
+  laptop ⌥ and ⌃ held make every click another button's. So it is for
+  reading, not for copying from. A terminal looked at keeps its size.
+  One level only: no ↓ to go further down a longer chain.
+- **`Revealed` is not built, and Preview does not need it.** Preview
+  already follows its source's caret: a jump that lands on the file
+  moves the caret there, and the page scrolls to that line
+  (`apex-tool-preview`, `follow`). That was read in the code, not
+  tried. A message of its own would still be the way for a tool whose
+  page has no line marks, or one that would rather take its lens away;
+  it is the protocol's to add, with the collapse of its ways to go to
+  a place (ARCHITECTURE.md §1).
+- **`View` is in the tag** of every file Preview converts: its rule is
+  a tag word now (`apex-server`, the default rules). An agent's
+  terminal's is its tool's to say.
 
 ---
 
-## Order
+## Still to do
 
-1. The palette (§1): the smallest, and §4 uses its table.
-2. What waits (§2).
-3. Hints (§4).
-4. Addresses (§3).
-5. Lenses (§5), `Revealed` last.
-
-Each is its own change with its own tests where the logic is pure:
-matching, ordering, the address's parser, the trace's wording. None
-can be judged without the app running, so each stops there to be
-looked at before the next.
-
-## Decisions wanted first
-
-1. Multiword commands in a tag: the two separators, or another
-   convention (§1).
-2. Whether visited is the client's or the session's (§2).
-4. The key for looking under a lens (§5).
-5. Whether `Revealed` waits for the protocol's collapse (§5).
+- Everything here seen in a running app.
+- The app registered for the `apex` scheme with macOS (§3).
+- A tool saying what its verbs do, for the palette and the hints (§1).
+- The count of what waits, in the menu (§2).
+- Hints in terminals (§4).
+- Copying from under a lens, which wants a key that is no button's
+  modifier; and going further down a chain than one (§5).
+- `Revealed`, with the protocol's collapse (§5).

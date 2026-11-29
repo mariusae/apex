@@ -1755,7 +1755,9 @@ impl Server {
             tool("Preview", Some(PREVIEWED), Some(WinKind::File), false, "preview"),
             // ⌘↩ on such a file: its preview a lens on it (a claim on the
             // word, so scoped to the files and kind Preview's are)
-            tool("View", Some(PREVIEWED), Some(WinKind::File), true, "preview"),
+            // -- and drawn in those files' tags, so that it is seen that
+            // there is another way to see them
+            PlumbRule { tag: true, ..tool("View", Some(PREVIEWED), Some(WinKind::File), true, "preview") },
             tool("Web", None, None, true, "web"),
             tool("Newweb", None, None, true, "web"),
             // any window's outline, a lens on it to filter and go to
@@ -2198,12 +2200,10 @@ pub const ADDRESS: &str = "apex://";
 
 /// A place written down, in any session the app knows: the session by
 /// its id (or a prefix of it, four or more), and then a window by its
-/// number or a file by its path on the session's host --
-///
-///     apex://SESSION/#N          apex://SESSION/#N:LINE
-///     apex://SESSION/abs/path    apex://SESSION/abs/path:LINE
-///
-/// -- the path's address as after any file's name (`address_pos`).
+/// number or a file by its path on the session's host:
+/// `apex://SESSION/#N`, `apex://SESSION/#N:LINE`,
+/// `apex://SESSION/abs/path`, `apex://SESSION/abs/path:LINE` -- the
+/// path's address as after any file's name (`address_pos`).
 pub fn address(text: &str) -> Option<Loc> {
     let rest = text.trim().strip_prefix(ADDRESS)?;
     let (session, place) = rest.split_once('/')?;
