@@ -544,9 +544,12 @@ impl Render for Acme {
                         )
                         .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send))
                         // the keys are this box's (the pointer on its
-                        // window): its border a little thicker, drawn
-                        // over the plain one so nothing in it moves
-                        .children(active.then(|| div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(STRIP_RADIUS)).border(px(STRIP_ACTIVE)).border_color(gpui::rgb(t.body_border))));
+                        // window): its border a little thicker and in the
+                        // accent, as the caret and the ring are -- the
+                        // border's own ink is too near the paper for a point
+                        // more of it to be seen -- drawn over the plain one
+                        // so nothing in it moves
+                        .children(active.then(|| div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(STRIP_RADIUS)).border(px(STRIP_ACTIVE)).border_color(gpui::rgb(t.accent))));
                     // the pointer as over any text: acme's arrow
                     at(x, y, wd, h, boxed.into_any_element()).cursor(hold(CursorStyle::Arrow))
                 });
@@ -563,7 +566,11 @@ impl Render for Acme {
                 // (dashed while what shows is the window under a lens,
                 // which the keys would not go to)
                 if key_window == Some(w) || peeking.is_some() {
-                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.55)).when(peeking.is_some(), |d| d.border_dashed());
+                    // (strong enough to be seen at the edge of the eye, which
+                    // is where it is looked for: at 0.55 it was under 3:1 on
+                    // every paper but Acme's, whose own ink is left as it is)
+                    let strong = if theme::palette() == theme::Palette::Acme { 0.55 } else { 0.9 };
+                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
                     rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
                 }
                 if s.body.dy() > 0 && strip {
@@ -776,7 +783,7 @@ impl Render for Acme {
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
         // what a click with ⌘ or ⌥ held would do, by its pill
-        let root = root.children(self.hint_says_element());
+        let root = root.children(self.hint_says_element(vp));
         // where this window stands, when it does not lead: what it means
         // and what to do (`standing`)
         let root = root.children(self.standing_banner(cx));

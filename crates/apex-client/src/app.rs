@@ -486,6 +486,17 @@ pub struct Acme {
     /// Alt went down alone since (`alt_tapped`).
     pub key_mods: Modifiers,
     pub alt_tap: bool,
+    /// Where a selection being stretched with ⇧ and the arrows was begun
+    /// (`move_caret`): the end that stays.
+    shift_anchor: Option<(ViewId, usize)>,
+    /// When it went down: held longer than a tap (to read what a click
+    /// would do, `hint_says`), its coming up starts no compose sequence.
+    alt_down: Option<std::time::Instant>,
+    /// When the pointer was last put on a window's Del (acme's movetodel,
+    /// after a close): a click that comes at once is the second of a
+    /// double click on the window just closed, not a wish to close this
+    /// one too (`release_atom`). None once the mouse has really moved.
+    pub(crate) del_warped: Option<std::time::Instant>,
     /// A compose sequence pending (`crate::compose`): the keys typed
     /// since Alt was tapped.
     pub compose: Option<Vec<Keystroke>>,
@@ -847,6 +858,33 @@ pub struct Acme {
 
 /// acme's `isalnum` (text.c): anything but space, controls and ASCII
 /// punctuation (so `_` counts).
+/// Where ⌥← takes the caret from `i`: back over what is not a word's,
+/// then to that word's start.
+fn word_back(t: &Text, i: usize) -> usize {
+    let mut i = i.min(t.len());
+    while i > 0 && !is_alnum(t.char_at(i - 1)) {
+        i -= 1;
+    }
+    while i > 0 && is_alnum(t.char_at(i - 1)) {
+        i -= 1;
+    }
+    i
+}
+
+/// Where ⌥→ takes it: on over what is not a word's, then to that word's
+/// end.
+fn word_ahead(t: &Text, i: usize) -> usize {
+    let n = t.len();
+    let mut i = i.min(n);
+    while i < n && !is_alnum(t.char_at(i)) {
+        i += 1;
+    }
+    while i < n && is_alnum(t.char_at(i)) {
+        i += 1;
+    }
+    i
+}
+
 fn is_alnum(c: char) -> bool {
     let u = c as u32;
     u > 0x20 && !(0x7F..=0xA0).contains(&u) && !".!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~".contains(c)
@@ -1006,6 +1044,7 @@ impl Acme {
     /// blank in-process log) until it shows something else. None when
     /// there is no link to keep.
     pub fn park(&mut self) -> Option<Parked> {
+        self.leave_session_ui();
         if !matches!(self.backend, Backend::Remote(_)) || !self.connected {
             return None;
         }
@@ -1751,6 +1790,10 @@ impl Acme {
         if let Some(wake) = &self.wake {
             target.set(wake.clone());
         }
+        // another link: what the hints asked on the last is not answered
+        // on this one
+        self.hint_asked.clear();
+        self.hint_known.clear();
         if let Some(old) = self.wake_target.replace(target) {
             drop(old);
         }
@@ -2038,6 +2081,9 @@ impl Acme {
             caret_on: true,
             key_mods: Modifiers::default(),
             alt_tap: false,
+            shift_anchor: None,
+            alt_down: None,
+            del_warped: None,
             compose: None,
             caret_glide: None,
             caret_since: std::time::Instant::now(),
@@ -2204,6 +2250,15 @@ impl Acme {
             } else {
                 self.got_candidates(c);
             }
+        }
+        // what the daemon refused (a rename, a directory, an edit it would
+        // not take): said where errors are said, not only in a log
+        let refused = match &mut self.backend {
+            Backend::Remote(link) => link.error.take(),
+            Backend::Local(_) => None,
+        };
+        if let Some(e) = refused {
+            let _ = self.node.errors(&mut self.log, None, &format!("apex: the session's daemon refused: {}\n", e.trim()));
         }
         // ⌘O's matches, as the host sends them: the frame its message
         // woke draws them
@@ -2569,6 +2624,12 @@ impl Acme {
         if let Some(s) = self.webs.under().and_then(|w| self.page_strip(w)) {
             return Some(s);
         }
+        // over any other page the keys are the page's: none of acme's
+        // texts has them, least of all the one the pointer came from --
+        // which is where gpui last saw it, and would keep its caret
+        if self.webs.under().is_some() {
+            return None;
+        }
         match self.locate(self.pointer.unwrap_or(self.last_mouse)) {
             // a read-only body: its window's input strip has the caret
             Some((Target::View(v), _)) => Some(self.strip_of(v).unwrap_or(v)),
@@ -2638,7 +2699,9 @@ impl Acme {
     /// The terminal the keys go to: the one under the pointer, while
     /// apex is in front (as `term_focus_now` tells the programs).
     pub fn key_term(&self) -> Option<TermId> {
-        self.term_under_pointer.filter(|_| self.app_active)
+        // (the pointer gone from it onto a page, which gpui heard nothing
+        // of: the page has the keys, or its strip, not the terminal left)
+        self.term_under_pointer.filter(|_| self.app_active && self.webs.under().is_none())
     }
 
     /// The window the user is in: the one under the pointer, which has
@@ -2898,6 +2961,20 @@ impl Acme {
             // no event says the pointer moved: the ⌘/⌥ pill goes with it,
             // off what was clicked and onto what it now is over
             self.update_hint(at);
+            // nor that it is on another window now: that window is the
+            // active one, and a terminal there is told it has the keys, as
+            // a move onto it would tell it
+            let on = self.locate(at).map(|(t, _)| t);
+            let term = match on {
+                Some(Target::Term(_, t)) => Some(t),
+                _ => None,
+            };
+            let active = self.app_active;
+            self.note_active(on.and_then(|t| t.window()), active);
+            self.term_focus_now(term, active);
+            if matches!(p, Pending::Warp(Warp::Closed { next: Some(_), .. })) {
+                self.del_warped = Some(std::time::Instant::now());
+            }
         }
     }
 
@@ -4117,6 +4194,11 @@ impl Acme {
 
     pub fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pos = e.position;
+        // a move heard here is off every page (a page keeps its own):
+        // known now, not at the next look for where the pointer is
+        if self.webs.window_at(pos).is_none() {
+            self.webs.left();
+        }
         // onto a prompt's row, or off one, or onto its dot: drawn again
         let dot = |a: &Self, p| a.run_dot_near(p).map(|d| (d.window, d.entry, d.hit(p)));
         if dot(self, self.last_mouse) != dot(self, pos) {
@@ -4194,6 +4276,7 @@ impl Acme {
             self.pointer = None;
             // the mouse really moved: the keys follow it again
             self.warp_onto = None;
+            self.del_warped = None;
         }
         self.last_mouse = pos;
         // the terminal under the pointer has the keyboard, and the window
@@ -4586,8 +4669,15 @@ impl Acme {
         let prev = std::mem::replace(&mut self.key_mods, m);
         if alt_only(m) && none(prev) && !held {
             self.alt_tap = true;
+            self.alt_down = Some(std::time::Instant::now());
         } else if none(m) && alt_only(prev) && self.alt_tap {
             self.alt_tap = false;
+            // a tap, not a hold: ⌥ held a moment to see what a click would
+            // do, and let go, would else hold back the next keys typed for
+            // a compose sequence nothing on screen speaks of
+            if self.alt_down.take().is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(300)) {
+                return;
+            }
             self.compose = match self.compose {
                 Some(_) => None,
                 None => Some(Vec::new()),
@@ -5284,8 +5374,10 @@ impl Acme {
     /// say what is held. (Control is left to `modifiers_changed`, which
     /// ends the ctrl-tab walk on its release.)
     pub fn hint_mods(&mut self, m: gpui::Modifiers) {
-        self.mouse.mods.platform = m.platform;
-        self.mouse.mods.alt = m.alt;
+        // all of them, as they are now: one let go where it was not heard
+        // (another app in front) would else stay held here -- control,
+        // which with ⌥ looks under a lens (`peeked`), as much as ⌘ and ⌥
+        self.mouse.mods = m;
     }
 
     pub fn update_hint(&mut self, pos: Point<Pixels>) -> bool {
@@ -5363,6 +5455,31 @@ impl Acme {
         self.hint_asked.push_back(key);
     }
 
+    /// Everything that is of the session shown and not of the next: put
+    /// away as the session is changed (`park`, `adopt`), so that nothing
+    /// asked of one is answered, typed into or run in another -- a palette
+    /// or a field left up, and what the hints were asked and told (their
+    /// answers come in the order asked, on the link they were asked on).
+    pub fn leave_session_ui(&mut self) {
+        self.commands = None;
+        self.waits = None;
+        self.finder = None;
+        self.quick = None;
+        self.completion = None;
+        self.tag_edit = None;
+        self.picker = None;
+        self.cwd_picker = None;
+        self.url_edit = None;
+        self.session_edit = None;
+        self.session_menu = false;
+        self.menu = None;
+        self.hint = None;
+        self.hint_says = None;
+        self.hint_at = None;
+        self.hint_asked.clear();
+        self.hint_known.clear();
+    }
+
     /// What the host has said its rules would do, each for the text
     /// asked about in its turn: kept, and shown if the hint is still
     /// that text.
@@ -5396,15 +5513,25 @@ impl Acme {
 
     /// The hint's words: a small label under the pill, in the sweep's own
     /// ink on the panel's paper -- never over the text the click takes.
-    pub fn hint_says_element(&self) -> Option<gpui::AnyElement> {
+    pub fn hint_says_element(&self, viewport: gpui::Size<Pixels>) -> Option<gpui::AnyElement> {
         use gpui::{div, prelude::*};
         let (says, (at, lh), (_, _, _, kind)) = (self.hint_says.clone()?, self.hint_at?, self.hint?);
         let t = crate::theme::theme();
         let ink = t.sweep(kind == HlKind::Exec).1;
+        // kept in the window: over the pill where there is no room under
+        // it (the window's last line), and in from the right edge by as
+        // much as its words take (about, at this size)
+        const H: f32 = 20.;
+        let wide = px(says.chars().count() as f32 * 6.6 + 16.);
+        let under = at.y + lh + px(2.);
+        let top = if under + px(H) > viewport.height { at.y - px(H + 2.) } else { under };
+        let left = (at.x - px(3.)).min(viewport.width - wide - px(4.)).max(px(4.));
         let label = div()
             .absolute()
-            .left(at.x - px(3.))
-            .top(at.y + lh + px(2.))
+            .left(left)
+            .top(top)
+            .max_w(viewport.width - px(8.))
+            .truncate()
             .px(px(6.))
             .py(px(1.5))
             .rounded(px(5.))
@@ -5647,7 +5774,7 @@ impl Acme {
 
     pub fn scroll_wheel(&mut self, e: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
         // an overlay up has the wheel (its list scrolls itself)
-        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() {
+        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() || self.waits.is_some() {
             return;
         }
         let Some((target, region)) = self.locate(e.position) else { return };
@@ -5961,6 +6088,21 @@ impl Acme {
 
     /// The window acme would act on: the one under the pointer, else the
     /// last selected text's.
+    /// Is the pointer on a window, or on what speaks for one (a toast or
+    /// a panel over the window that has the keys)? Off them all -- on the
+    /// ground between the cards, a column's tag, the top row -- no window
+    /// is ringed, and what cannot be taken back is not done to one the
+    /// user is not looking at (`menu_command`'s Del, `menu_edit`'s cut and
+    /// paste): the last text selected in is only where a Put or a Look
+    /// goes for want of a better.
+    pub(crate) fn pointer_on_window(&self, window: &Window) -> bool {
+        let pos = self.pointer(window);
+        self.webs.window_at(pos).is_some()
+            || self.web_heads.iter().any(|(_, b)| b.contains(&pos))
+            || (self.over_overlay(pos) && self.key_window().is_some())
+            || self.locate(pos).is_some_and(|(t, _)| t.window().is_some())
+    }
+
     pub(crate) fn window_at_pointer(&self, window: &Window) -> Option<WindowId> {
         let pos = self.pointer(window);
         if let Some(w) = self.webs.window_at(pos) {
@@ -5968,6 +6110,11 @@ impl Acme {
         }
         if let Some((w, _)) = self.web_heads.iter().find(|(_, b)| b.contains(&pos)).filter(|_| !self.over_overlay(pos)) {
             return Some(*w); // a page's header
+        }
+        // on a toast or a panel: the window that had the keys before the
+        // pointer came there, which is the one ringed and typed into
+        if self.over_overlay(pos) {
+            return self.key_window().or_else(|| self.node.seltext.and_then(|s| s.window()));
         }
         match self.locate(pos) {
             Some((Target::View(v), _)) => v.window().or_else(|| self.node.seltext.and_then(|s| s.window())),
@@ -5979,8 +6126,15 @@ impl Acme {
     /// ⌘↩: `View` in the window under the pointer (DESIGN.md "Lenses");
     /// in a window's input strip, `Send` -- the strip's text its tool's.
     pub fn view_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // where the caret is, which is where the keys go (`key_view`): a
+        // strip has them with the pointer anywhere on its window, not only
+        // on the strip, and ⌘↩ typed there sends what was typed
         let pos = self.pointer(window);
-        if let Some((Target::View(ViewId::Input(w)), _)) = self.locate(pos) {
+        let strip = match (self.caret_view, self.locate(pos)) {
+            (Some(ViewId::Input(w)), _) | (_, Some((Target::View(ViewId::Input(w)), _))) => Some(w),
+            _ => None,
+        };
+        if let Some(w) = strip {
             self.execute(ExecCtx::Window(w), "Send", cx);
             cx.notify();
             return;
@@ -5991,7 +6145,7 @@ impl Acme {
     /// A menu item that is an acme command: `Put`, `Del`, `New`, `Edit ,`
     /// run in the window under the pointer, as B2 there would.
     pub fn menu_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() {
+        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() || self.waits.is_some() {
             // an overlay has the keyboard: select all is its field's
             if text == "Edit ," {
                 self.overlay_edit("select-all", cx);
@@ -6002,6 +6156,11 @@ impl Acme {
         // select all is its field's too
         if text == "Edit ," && self.has_field() {
             self.overlay_edit("select-all", cx);
+            return;
+        }
+        // ⌘W with the pointer on no window: none is closed
+        if text == "Del" && !self.pointer_on_window(window) {
+            crate::attention::beep();
             return;
         }
         // a tag's field being typed in: what it says counts first, so a
@@ -6039,9 +6198,14 @@ impl Acme {
     /// it jumped under the hand whenever the window came forward (a new
     /// window, the dock, cmd-tab).
     pub fn window_activated(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // the keys gone elsewhere: ⌘'s letting go will not be heard here
+        // the keys gone elsewhere: ⌘'s letting go will not be heard here,
+        // nor control's, which ends the ctrl-tab walk -- it ends where it
+        // stands, not left up to swallow every key when apex is back
         if !active {
             self.command_released(window, cx);
+            if self.switcher.is_some() {
+                self.switcher_commit(window, cx);
+            }
         }
         // back in apex's full screen (a window manager's switch to it, as
         // well as a click): the menu bar hidden again, as macOS does not
@@ -6119,6 +6283,13 @@ impl Acme {
                 Some(t) => t,
                 None => return,
             },
+            // on no window (the ground, a gap): nothing is cut from, pasted
+            // into or undone in a text the pointer is not on; a copy or a
+            // select all, which change nothing, are the last selected's
+            None if !matches!(what, "copy" | "select-all") => {
+                crate::attention::beep();
+                return;
+            }
             // a page's scrollbar holds no text: the last selected does
             Some((Target::Web(_), _)) | None => match self.node.seltext {
                 Some(v) => Target::View(v),
@@ -6213,6 +6384,18 @@ impl Acme {
                     }
                 }
                 "q" => cx.quit(),
+                // the Mac's: to the line's ends (⇧, selecting as far), and
+                // what is before the caret on its line erased
+                "left" | "right" => {
+                    if let (Some(t), Ok((q0, q1))) = (self.text_of(v), self.node.selection(v)) {
+                        let to = if ks.key == "left" { t.line_start(t.line_of(q0)) } else { t.line_range(t.line_of(q1)).map(|(_, e)| e).unwrap_or(t.len()) };
+                        self.move_caret(v, (q0, q1), to, ks.key == "left", m.shift);
+                    }
+                }
+                "backspace" => {
+                    self.snarf(v, cx);
+                    let _ = self.node.erase(&mut self.log, v, Erase::Line);
+                }
                 _ => {}
             }
             self.want_visible.insert(v);
@@ -6297,18 +6480,39 @@ impl Acme {
                     typed = false;
                 }
                 // acme inserts any other control character as itself: win
-                // reads ^D and ^C out of the text
-                k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() => {
+                // reads ^D and ^C out of the text -- in a body a program
+                // keeps. In a file's text a control character typed by a
+                // habit of the hand (^K, ^D) is only damage, so there they
+                // are what that habit means, as the palettes' fields have
+                // them: ^K to the line's end, ^D the rune ahead, ^B back
+                k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() && matches!(v, ViewId::Body(w) if self.node.window_live(w)) => {
                     let c = (k.as_bytes()[0] - b'a' + 1) as char;
                     self.type_text(v, &c.to_string(), cx);
+                }
+                "k" => {
+                    let e = t.line_range(t.line_of(q1)).map(|(_, e)| e).unwrap_or(t.len());
+                    if e > q0 {
+                        let _ = self.node.select(&mut self.log, v, q0, e);
+                        self.snarf(v, cx);
+                        let _ = self.node.erase(&mut self.log, v, Erase::Char);
+                    }
+                }
+                "d" => {
+                    self.snarf(v, cx);
+                    let _ = self.node.delete_forward(&mut self.log, v);
+                }
+                "b" => {
+                    self.move_caret(v, (q0, q1), q0.saturating_sub(1), true, false);
+                    typed = false;
                 }
                 _ => typed = false,
             }
         } else {
             match ks.key.as_str() {
+                // (⌥⌫: the word before the caret, as the Mac has it)
                 "backspace" => {
                     self.snarf(v, cx);
-                    let _ = self.node.erase(&mut self.log, v, Erase::Char);
+                    let _ = self.node.erase(&mut self.log, v, if m.alt { Erase::Word } else { Erase::Char });
                 }
                 "delete" => {
                     // fn-backspace is plan9port's Kdel, DEL, which acme types
@@ -6350,14 +6554,25 @@ impl Acme {
                     }
                     typed = false;
                 }
-                "left" => {
-                    let p = if q0 < q1 { q0 } else { q0.saturating_sub(1) };
-                    let _ = self.node.select(&mut self.log, v, p, p);
-                    typed = false;
-                }
-                "right" => {
-                    let p = if q0 < q1 { q1 } else { (q1 + 1).min(t.len()) };
-                    let _ = self.node.select(&mut self.log, v, p, p);
+                // ← →: a rune; with ⌥ a word; with ⇧ selecting as far, from
+                // where the selection was begun (`move_caret`). Plain, a
+                // selection closes to the end the arrow points at
+                "left" | "right" => {
+                    let left = ks.key == "left";
+                    if !m.shift && !m.alt && q0 < q1 {
+                        let p = if left { q0 } else { q1 };
+                        let _ = self.node.select(&mut self.log, v, p, p);
+                        self.shift_anchor = None;
+                    } else {
+                        let head = self.caret_head(v, (q0, q1), left, m.shift);
+                        let to = match (m.alt, left) {
+                            (true, true) => word_back(&t, head),
+                            (true, false) => word_ahead(&t, head),
+                            (false, true) => head.saturating_sub(1),
+                            (false, false) => (head + 1).min(t.len()),
+                        };
+                        self.move_caret(v, (q0, q1), to, left, m.shift);
+                    }
                     typed = false;
                 }
                 "home" => {
@@ -6402,6 +6617,36 @@ impl Acme {
             }
         }
         self.want_visible.insert(v);
+    }
+
+    /// The end of the selection an arrow moves: with ⇧, the end away from
+    /// where the selection was begun (kept in `shift_anchor` while it is
+    /// still one of the selection's ends; else the end the arrow points
+    /// away from is where it begins); without, the end it points at.
+    fn caret_head(&self, v: ViewId, (q0, q1): (usize, usize), left: bool, extend: bool) -> usize {
+        if !extend {
+            return if left { q0 } else { q1 };
+        }
+        match self.shift_anchor {
+            Some((av, a)) if av == v && a == q0 && q0 != q1 => q1,
+            Some((av, a)) if av == v && a == q1 && q0 != q1 => q0,
+            _ if left => q0,
+            _ => q1,
+        }
+    }
+
+    /// The caret taken to `to`: alone, or (⇧) the selection stretched
+    /// to it from where it was begun.
+    fn move_caret(&mut self, v: ViewId, (q0, q1): (usize, usize), to: usize, left: bool, extend: bool) {
+        if !extend {
+            self.shift_anchor = None;
+            let _ = self.node.select(&mut self.log, v, to, to);
+            return;
+        }
+        let head = self.caret_head(v, (q0, q1), left, true);
+        let anchor = if head == q0 { q1 } else { q0 };
+        self.shift_anchor = Some((v, anchor));
+        let _ = self.node.select(&mut self.log, v, anchor.min(to), anchor.max(to));
     }
 
     /// Type `s` over the selection, which is snarfed first (see text_key).
@@ -7216,5 +7461,30 @@ mod hint_tests {
         assert_eq!(hint_words("3 (session, p0): x.rs: no such file"), None);
         // a long command is cut, not spread across the window
         assert!(hint_words(&format!("7 (session, p0): would run {}", "x".repeat(200))).unwrap().chars().count() < 50);
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::{word_ahead, word_back};
+    use apex_core::text::Text;
+
+    #[test]
+    fn option_arrows_go_a_word_at_a_time() {
+        let t = Text::new("let x = foo.bar(42);\nnext");
+        // ahead: over what is between words, to the end of the next
+        assert_eq!(word_ahead(&t, 0), 3);
+        assert_eq!(word_ahead(&t, 3), 5);
+        assert_eq!(word_ahead(&t, 5), 11);
+        assert_eq!(word_ahead(&t, 11), 15);
+        // and across a line's end
+        assert_eq!(word_ahead(&t, 19), 25);
+        assert_eq!(word_ahead(&t, 25), 25);
+        // back: the mirror of it
+        assert_eq!(word_back(&t, 25), 21);
+        assert_eq!(word_back(&t, 15), 12);
+        assert_eq!(word_back(&t, 12), 8);
+        assert_eq!(word_back(&t, 3), 0);
+        assert_eq!(word_back(&t, 0), 0);
     }
 }

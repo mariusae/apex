@@ -139,6 +139,11 @@ pub fn tag_commands(tag: &str) -> Vec<String> {
 /// little behind, and by what it says well behind those (and only by
 /// three letters or more, which a sentence matches too easily).
 pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
+    rows_and_more(items, q).0
+}
+
+/// `rows`, and how many commands matched beyond those shown.
+pub fn rows_and_more(items: &[(String, Origin)], q: &str) -> (Vec<Row>, usize) {
     let q = q.trim();
     let mut m: Vec<(i32, usize, Row)> = Vec::new();
     for (i, (text, from)) in items.iter().enumerate() {
@@ -164,11 +169,12 @@ pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
         }
     }
     m.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let more = m.len().saturating_sub(MOST);
     let mut out: Vec<Row> = m.into_iter().take(MOST).map(|(_, _, r)| r).collect();
     if !q.is_empty() && !out.iter().any(|r| r.text() == q) {
         out.push(Row::Typed(q.to_string()));
     }
-    out
+    (out, more)
 }
 
 pub struct Commands {
@@ -179,6 +185,10 @@ pub struct Commands {
     pub items: Vec<(String, Origin)>,
     pub filter: LineEdit,
     pub cursor: usize,
+    /// A row has been chosen: something typed, or the cursor moved. Until
+    /// then Return runs nothing -- the palette opened and Return pressed
+    /// is not a wish for whatever happens to be first.
+    pub chosen: bool,
     pub caret_since: Instant,
 }
 
@@ -240,10 +250,8 @@ impl Acme {
             }
         };
         if let Some(w) = w {
-            // apex's verbs for it, then its tag's words, the user's
-            for v in self.node.window_verbs(w) {
-                add(&mut items, v, Origin::Tag);
-            }
+            // its tag's words, the user's, then apex's verbs for it -- Del
+            // among them, which is not what a list should begin with
             if let Ok(win) = self.node.state.window(w) {
                 if let Ok(tag) = self.node.state.buffer(win.tag) {
                     // its commands of several words whole, then its words
@@ -259,6 +267,9 @@ impl Acme {
             for v in apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(w), self.node.window_owner(w)) {
                 add(&mut items, &v, Origin::Tool);
             }
+            for v in self.node.window_verbs(w) {
+                add(&mut items, v, Origin::Tag);
+            }
         }
         // what was run lately, anywhere: the newest first
         let mut recent: Vec<(Seq, String)> = self.node.state.windows.values().flat_map(|win| win.execs.iter().map(|(s, e)| (*s, e.text.clone()))).collect();
@@ -270,12 +281,17 @@ impl Acme {
         for b in apex_core::plumb::BUILTINS.iter().chain(OWN) {
             add(&mut items, b, Origin::Apex);
         }
-        self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, caret_since: Instant::now() });
+        self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, chosen: false, caret_since: Instant::now() });
         cx.notify();
     }
 
     /// The window under the pointer, else the one last selected in.
     fn command_target(&self) -> Option<WindowId> {
+        // the window with the keys, which is the one ringed -- a page the
+        // pointer is on, which gpui last saw somewhere else, among them
+        if let Some(w) = self.key_window() {
+            return Some(w);
+        }
         let (x, y) = self.row_pt(self.last_mouse);
         let l = &self.node.state.layout;
         l.cols.iter().enumerate().filter(|(ci, _)| l.shows(*ci)).flat_map(|(_, c)| c.wins.iter().filter(move |s| !c.hides(s.window))).find(|s| s.r.contains(x, y)).map(|s| s.window).or_else(|| self.node.seltext.and_then(|v| v.window()))
@@ -286,9 +302,21 @@ impl Acme {
         c.caret_since = Instant::now();
         match key {
             "escape" => self.commands = None,
-            "up" => c.cursor = c.cursor.saturating_sub(1),
-            "down" => c.cursor = (c.cursor + 1).min(c.matches().len().saturating_sub(1)),
+            // (the first press of either chooses the row the cursor is on)
+            "up" => {
+                c.cursor = if c.chosen { c.cursor.saturating_sub(1) } else { c.cursor };
+                c.chosen = true;
+            }
+            "down" => {
+                c.cursor = if c.chosen { (c.cursor + 1).min(c.matches().len().saturating_sub(1)) } else { c.cursor };
+                c.chosen = true;
+            }
             "enter" => {
+                // nothing typed and no row gone to: nothing is asked for
+                if !c.chosen {
+                    cx.notify();
+                    return;
+                }
                 // ⇧↩: what was typed, whatever is chosen
                 let typed = c.filter.trim().to_string();
                 let text = if mods.shift { typed } else { c.matches().get(c.cursor).map(|r| r.text().to_string()).unwrap_or(typed) };
@@ -296,7 +324,10 @@ impl Acme {
                 return;
             }
             _ => match c.filter.key(key, ch, mods) {
-                Edited::Changed => c.cursor = 0,
+                Edited::Changed => {
+                    c.cursor = 0;
+                    c.chosen = !c.filter.trim().is_empty();
+                }
                 Edited::Moved => {}
                 Edited::No => return,
             },
@@ -319,9 +350,10 @@ impl Acme {
         let hint = format!("Run a command in {}…", c.target);
         let field = crate::shell::palette_field(crate::field::field_view(&c.filter, c.caret_on(), &hint, true));
         let mut list = div().id("command-rows").flex().flex_col().px(px(6.)).pb(px(6.));
-        let matches = c.matches();
+        let (matches, more) = rows_and_more(&c.items, c.filter.trim());
         for (i, row) in matches.iter().enumerate() {
-            let picked = i == c.cursor;
+            // (no row is chosen until something is typed or the cursor moved)
+            let picked = c.chosen && i == c.cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Exec);
             let t = row.text().to_string();
             // its glyph, what it runs, and what that is: what one of apex's
@@ -358,7 +390,11 @@ impl Acme {
         if matches.is_empty() {
             list = list.child(crate::shell::empty(crate::shell::NOTHING));
         }
-        let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list);
+        // what the keys do here, and that there is more than is shown
+        let left = (more > 0).then(|| div().child(format!("{more} more: type to narrow")).into_any_element());
+        let foot = crate::shell::foot(left, "↩ run   ⇧↩ run as typed   esc close");
+        // (a press in the panel, off its rows, is not a press off it)
+        let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list).child(foot).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         Some(deferred(crate::shell::palette_place(panel)).with_priority(2).into_any_element())
     }
 }
@@ -408,6 +444,15 @@ mod tests {
         assert!(!rows(&items(), " ").iter().any(|r| matches!(r, Row::Typed(_))));
         // nothing matching: it is the only row
         assert_eq!(rows(&items(), "zzqx"), vec![Row::Typed("zzqx".into())]);
+    }
+
+    #[test]
+    fn what_is_not_shown_is_counted() {
+        let many: Vec<(String, Origin)> = (0..30).map(|i| (format!("cmd{i}"), Origin::Recent)).collect();
+        let (shown, more) = super::rows_and_more(&many, "");
+        assert_eq!((shown.len(), more), (super::MOST, 30 - super::MOST));
+        let (shown, more) = super::rows_and_more(&many, "cmd29");
+        assert_eq!((shown.len(), more), (1, 0));
     }
 
     #[test]

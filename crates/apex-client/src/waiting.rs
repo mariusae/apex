@@ -19,8 +19,32 @@ const ROWS: usize = 12;
 
 pub struct Waits {
     pub filter: LineEdit,
-    pub cursor: usize,
+    /// The row chosen, by what it is, not where: the list is made anew
+    /// each frame, and rows come, go and change places under it. None is
+    /// the first.
+    pub chosen: Option<(crate::pool::TabId, apex_core::WindowId)>,
+    /// The first row shown, when there are more than fit.
+    pub top: usize,
     pub caret_since: Instant,
+}
+
+impl Waits {
+    /// Where the chosen row is in `rows` now: the first, when it has gone.
+    fn cursor(&self, rows: &[Wait]) -> usize {
+        self.chosen.and_then(|c| rows.iter().position(|r| (r.tab, r.window) == c)).unwrap_or(0)
+    }
+
+    /// The first row to show so that row `cursor` of `n` is in sight.
+    fn first(&self, cursor: usize, n: usize) -> usize {
+        let top = self.top.min(n.saturating_sub(ROWS));
+        if cursor < top {
+            cursor
+        } else if cursor >= top + ROWS {
+            cursor + 1 - ROWS
+        } else {
+            top
+        }
+    }
 }
 
 impl Acme {
@@ -28,7 +52,7 @@ impl Acme {
     pub fn open_waits(&mut self, cx: &mut Context<Self>) {
         self.waits = match self.waits {
             Some(_) => None,
-            None => Some(Waits { filter: LineEdit::new(), cursor: 0, caret_since: Instant::now() }),
+            None => Some(Waits { filter: LineEdit::new(), chosen: None, top: 0, caret_since: Instant::now() }),
         };
         cx.notify();
     }
@@ -55,19 +79,30 @@ impl Acme {
         let rows = self.waits_rows(cx);
         let Some(w) = self.waits.as_mut() else { return };
         w.caret_since = Instant::now();
+        let cursor = w.cursor(&rows);
+        let go = |w: &mut Waits, to: usize| {
+            w.chosen = rows.get(to).map(|r| (r.tab, r.window));
+            w.top = w.first(to, rows.len());
+        };
+        let last = rows.len().saturating_sub(1);
         match key {
             "escape" => self.waits = None,
-            "up" => w.cursor = w.cursor.saturating_sub(1),
-            "down" => w.cursor = (w.cursor + 1).min(rows.len().saturating_sub(1)),
+            "up" => go(w, cursor.saturating_sub(1)),
+            "down" => go(w, (cursor + 1).min(last)),
+            "pageup" => go(w, cursor.saturating_sub(ROWS)),
+            "pagedown" => go(w, (cursor + ROWS).min(last)),
             "enter" => {
-                let at = rows.get(w.cursor).map(|r| (r.tab, r.window));
+                let at = rows.get(cursor).map(|r| (r.tab, r.window));
                 self.waits = None;
                 if let Some((tab, win)) = at {
                     self.go_to_waiting(tab, win, window, cx);
                 }
             }
             _ => match w.filter.key(key, ch, mods) {
-                Edited::Changed => w.cursor = 0,
+                Edited::Changed => {
+                    w.chosen = None;
+                    w.top = 0;
+                }
                 Edited::Moved => {}
                 Edited::No => return,
             },
@@ -85,9 +120,10 @@ impl Acme {
         let now = crate::sidebar::now_secs();
         let mut list = div().id("wait-rows").flex().flex_col().px(px(6.)).pb(px(6.));
         // the rows about the cursor, when there are more than fit
-        let first = w.cursor.saturating_sub(ROWS - 1);
+        let cursor = w.cursor(&rows);
+        let first = w.first(cursor, rows.len());
         for (i, r) in rows.iter().enumerate().skip(first).take(ROWS) {
-            let picked = i == w.cursor;
+            let picked = i == cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Look);
             // one looked at and still waiting is said quietly: its icon and
             // its words in the secondary ink, not the gold that asks
@@ -121,7 +157,56 @@ impl Acme {
             let what = if w.filter.trim().is_empty() { "Nothing is waiting for you" } else { crate::shell::NOTHING };
             list = list.child(crate::shell::empty(what));
         }
-        let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list);
+        // what is out of sight, and what the keys do here
+        let more = rows.len().saturating_sub(ROWS);
+        let left = (more > 0).then(|| div().child(format!("{} of {}", (first + 1).min(rows.len()), rows.len())).into_any_element());
+        let foot = crate::shell::foot(left, "↩ go there   esc close");
+        // (a press in the panel, off its rows, is not a press off it)
+        let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list).child(foot).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         Some(deferred(crate::shell::palette_place(panel)).with_priority(2).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Waits, ROWS};
+    use crate::attention::Wait;
+    use crate::field::LineEdit;
+    use crate::pool::TabId;
+    use apex_core::WindowId;
+
+    fn rows(ids: &[u64]) -> Vec<Wait> {
+        ids.iter().map(|n| Wait { tab: TabId(1), window: WindowId(*n), name: String::new(), session: String::new(), state: None, kind: None, says: String::new(), since: None, visited: false }).collect()
+    }
+
+    #[test]
+    fn the_chosen_row_is_followed_as_the_list_changes_under_it() {
+        let mut w = Waits { filter: LineEdit::new(), chosen: None, top: 0, caret_since: std::time::Instant::now() };
+        // nothing chosen is the first
+        assert_eq!(w.cursor(&rows(&[5, 6, 7])), 0);
+        // chosen by what it is: found where it has moved to
+        w.chosen = Some((TabId(1), WindowId(7)));
+        assert_eq!(w.cursor(&rows(&[5, 6, 7])), 2);
+        assert_eq!(w.cursor(&rows(&[7, 5, 6])), 0);
+        // gone: the first again, never past the end
+        assert_eq!(w.cursor(&rows(&[5])), 0);
+        assert_eq!(w.cursor(&rows(&[])), 0);
+    }
+
+    #[test]
+    fn the_cursor_is_kept_in_sight_and_the_list_never_shown_past_its_end() {
+        let mut w = Waits { filter: LineEdit::new(), chosen: None, top: 0, caret_since: std::time::Instant::now() };
+        // fewer than fit: from the top, wherever the cursor is
+        assert_eq!(w.first(3, 5), 0);
+        // down past the last shown: the list moves a row
+        assert_eq!(w.first(ROWS, 30), 1);
+        // up above the first shown: it moves back
+        w.top = 10;
+        assert_eq!(w.first(4, 30), 4);
+        assert_eq!(w.first(12, 30), 10);
+        // the list grown short under a top far down: not shown from past its end
+        w.top = 25;
+        assert_eq!(w.first(0, 3), 0);
+        assert_eq!(w.first(2, 3), 0);
     }
 }

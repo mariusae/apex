@@ -1177,6 +1177,12 @@ impl Webs {
         self.under
     }
 
+    /// The pointer has been seen off every page (a move gpui heard, which
+    /// a page would have kept to itself): it is over none, tick or no.
+    pub fn left(&mut self) {
+        self.under = None;
+    }
+
     /// Is the page in `w` keyless?
     pub fn is_keyless(&self, w: WindowId) -> bool {
         self.keyless.contains(&w)

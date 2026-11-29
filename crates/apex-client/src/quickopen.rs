@@ -232,6 +232,12 @@ impl Acme {
 
     /// Open match `i`: the file, or the folder as its window.
     fn quick_pick(&mut self, i: usize, cx: &mut Context<Self>) {
+        // the rows shown are an older query's until this one is answered:
+        // Return then would open what was matched before the last key
+        if self.quick.as_ref().is_some_and(|q| q.shown != q.gen && q.error.is_none()) {
+            crate::attention::beep();
+            return;
+        }
         let Some((rel, dir)) = self.quick.as_ref().and_then(|q| q.items.get(i).cloned()) else { return };
         let root = self.quick.as_ref().map(|q| q.root.clone()).unwrap_or_default();
         self.close_quick(cx);
