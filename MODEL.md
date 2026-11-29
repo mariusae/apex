@@ -1,0 +1,285 @@
+# The model, taken whole
+
+November 2026. A look at apex's interaction model as one thing: whether
+it is coherent, what could be removed, and what should be added. It
+follows the performance audit (PERFORMANCE.md) and the interface audit
+(UX.md), and draws on both.
+
+It comes from reading the code and the design documents and from two
+screenshots, not from daily use. Weigh it against the hand.
+
+**In one line:** the core holds and is coherent; what has grown round
+it is not. Apex has one strong idea and about three interfaces laid
+over it, and most of the faults the two audits found are in the seams
+between them.
+
+---
+
+## The one idea
+
+acme's grammar is three things:
+
+- a **subject**: what is under the pointer;
+- a **verb**: a word;
+- an **object**: some text.
+
+Everything good in apex is that grammar carried further: plumbing,
+tools as peers, lenses, sessions that outlive their window.
+
+Each of the three has sprung a leak.
+
+### The subject has nine definitions
+
+What a key, a command or a click acts on is decided separately by
+`key_view`, `key_window`, `key_term`, `key_down`, `menu_edit`,
+`window_at_pointer`, `view_key`, `command_target` and `scroll_wheel`.
+Between them they consult the pointer as gpui last saw it, the pointer
+as the system reports it, the last text selected in, the window that
+is ringed, the view with the caret, what "had the keys before" a
+toast, and where a warp is headed.
+
+Every routing fault in UX.md was two of these disagreeing: the caret
+in one window and the keys in another; ⌘↩ sending or not by where in
+the window the pointer was; ⌘W closing a window nothing marked.
+
+### The verb has seven spellings
+
+`Put` is a word in the tag, an icon, a menu item, ⌘S, a row in ⌘⇧P, an
+entry in the B4 menu, and a builtin. Each has its own path through the
+code, its own rule for what it acts on, and its own wording (Put,
+Save, "Save this window's file").
+
+### The object stops at a page's edge
+
+In a web view B2 and B3 do nothing, Look and Edit do not apply, and
+the caret and the ring are borrowed. The window used most, an agent's
+conversation, is the one where the grammar is suspended.
+
+---
+
+## What to remove
+
+### Nine definitions of the subject, for one
+
+*Decided: the ring is the subject, and warps stay. How apex moves the
+pointer is part of how it feels in the hand, day to day.*
+
+One rule: **the ring and the pointer are always in the same window.**
+Either can lead. The mouse moved, the ring follows it. The ring moved
+by apex -- a new window, a Look, a close, ⌘P -- the pointer follows it,
+by a warp. That is acme's behaviour, said as a rule.
+
+What follows from it:
+
+- one function decides the subject, and the nine that decide it now
+  ask that one; a test holds that what is ringed is what a key, a
+  command and a click act on, for each kind of window;
+- a key that moves the ring -- to the window left, right, above, below
+  -- is a warp too, which is keyboard navigation with no second kind
+  of focus;
+- a warp's hazards are mended where they are (the second click on a
+  Del; a terminal not told it has the keys), not by taking the warp
+  away.
+
+### Five of the six palettes
+
+⌘P (windows), ⌘⇧O (windows in every session), ⌘O (files), ⌘T
+(sessions), ⌘⇧P (commands) and ⌘⇧J (what waits) are one box with six
+scopes. Today they are six implementations: some wrap at the ends and
+some stop, three matchers, page keys in two, and a wheel that scrolls
+the text behind two of them.
+
+One palette, with a scope that can be switched as it is typed in. One
+set of keys, one matcher, one foot. The differences cannot come back,
+because there is nothing to differ.
+
+### "Tab"
+
+It is the client's word for a session it has attached. The File menu
+says tab; everything else says session. One noun.
+
+### Four of the six ways to change session
+
+The sidebar, the title bar's strip, the overview (⌘⇧\\), ctrl-tab, ⌘1
+to ⌘9, and ⌘T. Keep the sidebar (to see them), ctrl-tab (to go back),
+and the one palette (to go by name).
+
+### apex's words in column tags and the top row
+
+*Decided: the tags are typed into, and stay.*
+
+`New Cut Paste Snarf Sort Zerox Delcol` in every column's tag, and
+`Newcol Newterm Win Web Kill Putall Exit End` in the top row, are
+apex's, not the user's. What is left to settle is small:
+
+- the words these rows begin with are a setting, in the profile, so
+  that they are the user's own;
+- `End` and `Exit` are not among the defaults: a word that ends the
+  session is not one ⌥-click from `Newcol`.
+
+### The trackpad chord's accident, not the chord
+
+*Decided: the chords stay.*
+
+⌘ or ⌥ pressed while B1 is down pastes or cuts at once. The accident
+is one case: the modifier followed by a key -- a selection swept and
+⌘C pressed before the finger lifts.
+
+- **In a text** the chord is made as the modifier goes down, as now.
+  A key that then comes with it still held undoes the chord and is the
+  shortcut. Nothing is slower.
+- **In a terminal**, where a paste cannot be taken back, the chord
+  waits for the modifier to come up, or the button.
+
+### The server inside the app
+
+`Backend::Local` is a second server carried in the client, with its
+own paths through `sync`, `after`, plumbing and resize. ARCHITECTURE.md
+already marks it for removal.
+
+### Most pages
+
+Under "What to add", the first.
+
+---
+
+## What to add
+
+### Documents: markdown drawn by apex
+
+*Decided, and being built: DESIGN.md "Documents" is its account.*
+
+An agent's conversation and a markdown file's preview are web pages.
+They become **documents**: a window's body drawn as what its markdown
+says, by apex's own text drawing.
+
+- **The buffer is the markdown, and stays the only thing there is.**
+  Every rune drawn is a rune of the source and knows which, so B1, B2
+  and B3, sweeps, Look, Edit, the hints and an address all work on a
+  document as on any text. It is drawn richly -- real headings, lists,
+  code blocks, tables -- and copied plainly.
+- **Only where a tool asks, and read only there.** A flag on a window,
+  which a tool sets on a lens. A file's own window is never styled;
+  there is no way from here to syntax colouring.
+- **No styles from tools.** A tool writes markdown; the client draws
+  it. Three containers stand for what a conversation has that markdown
+  has not: a prompt, an aside, a fold.
+- **The status is not in the text.** A document ends with how the
+  work behind its window stands, drawn from the window's status: one
+  account of it, for the pill, the sidebar, the list of what waits and
+  the foot of the conversation. Any tool that says its status has it.
+- **By the agent tool, from general parts**: a document body, the
+  status at its foot, an input strip. No agent's panel in the client.
+
+Not AppKit's attributed strings or swift-markdown: they parse, which
+is the easy half (`pulldown-cmark` already does it here), and what
+draws their result is another native view, with a page's faults. Zed
+draws markdown in gpui and keeps every drawn run's place in the
+source; that is the idea taken, and none of its code (it is GPL).
+
+What goes when the conversation is a document: pages that do not take
+their own keys and the strips over them; the scripts put in a page for
+its scroll, selection and the pill to its end; the page built again on
+a change of session. A page stays for the web, and for a document that
+needs diagrams or mathematics.
+
+### A Del that loses nothing
+
+DESIGN.md's first principle: *nothing is ever lost; silent discard is
+a bug*. A dirty window closed is gone.
+
+Let Del put a window on a shelf of what was lately closed, which
+empties in time. Then:
+
+- no "modified" warning, and no second Del to mean it;
+- no armed state that nothing shows;
+- "open what I just closed" is the shelf;
+- undo for the layout is the same idea, one step on.
+
+### `+Recovered`
+
+The same principle, for what was typed while the link was down. It is
+promised in DESIGN.md §4.4 and nothing writes it.
+
+### Words that say what they are, once
+
+Each builtin and each tool's verb declares, in one place:
+
+- what it does, in a line;
+- the other names people look for it by;
+- whether it destroys something.
+
+From that one table come the menus, the palette's rows, the hints
+under ⌘ and ⌥, tooltips, and which commands ask first. A tool's verbs
+join it through the rule that offers them.
+
+"A key runs a word" is already how ⌘↩ works. Make it true of every
+key: the shortcut table becomes settings, and a menu is a list of
+words with the keys bound to them beside.
+
+### The address as the common currency
+
+`apex://SESSION/…` names a window or a file at a line. Let it also:
+
+- name a range, a selection;
+- be what a notification and a status point at;
+- be what a tool takes as an argument, in place of copied text.
+
+"Send this to that agent" is then plumbing an address. Nothing new is
+needed for it.
+
+### One model of attention
+
+Toasts, `+Errors`, a tag's status pill, notifications, the Dock's
+badge and ⌘⇧J's list are six surfaces over two ideas: something
+happened, and something needs you.
+
+One kind of event, with how pressing it is and where it came from.
+Shown once where it happened, and once in the list.
+
+---
+
+## Is it coherent?
+
+| Layer | |
+|---|---|
+| Replicated state, sessions, who leads | Coherent, and held to its principles |
+| Tools as peers; plumbing; rules | Coherent. The protocol has several ways to do each thing (ARCHITECTURE.md) |
+| Lenses and input strips | Coherent and new: the best idea added since acme |
+| The subject: focus | Not. Nine answers to one question |
+| Verbs | Coherent in spirit, in seven pieces |
+| Pages | A foreign body inside the grammar |
+| Palettes, switching, attention | Accreted: each answered a real need by itself |
+
+What was designed from a principle holds. What was borrowed — the
+Mac's conventions, Manifold's chrome, the web — was each fastened on
+with its own rules.
+
+---
+
+## Where to start
+
+1. **Documents.** They bring the window used most back inside the
+   grammar. Being built.
+2. **One function for the subject**, under the rule that the ring and
+   the pointer are in the same window.
+
+Both take away more code than they add. Most of what is left open in
+UX.md, and several items in PERFORMANCE.md, are symptoms of one or the
+other.
+
+Then, in whatever order suits: the one palette; Del that loses
+nothing, with `+Recovered`; the table of words; one model of
+attention.
+
+## Decided
+
+1. **Column tags and the top row are typed into.** They stay; their
+   first words become a setting, without `End` and `Exit`.
+2. **The trackpad's chord stays.** Its accident goes: a key after the
+   modifier undoes the chord.
+3. **The ring is the subject; warps stay.** The ring and the pointer
+   are always in the same window.
+4. **Documents**: markdown drawn by apex, the buffer the only thing
+   there is, only where a tool asks; the conversation first, a
+   markdown file's `View` with it.

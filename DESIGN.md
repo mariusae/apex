@@ -2825,3 +2825,102 @@ As built, one commit each (the input strip and the agent's lens two):
 4. Outlines from tools; the lsp tool's symbols.
 5. The outline lens: one outline per window, `reveal`, `lens_text`,
    `apex tool outline`.
+
+## Documents
+
+*Being built (protocol 73).* A window's body can be **drawn as the
+document its text describes**: markdown shown as what it says --
+headings, lists, tables, code -- in the text's place, by apex's own
+text drawing, not a web view. An agent's conversation and a markdown
+file's preview are documents. MODEL.md says why.
+
+- **The text is still the text.** The buffer holds the markdown
+  source and nothing else holds anything. What is selected, looked
+  for (B3, Look), run (B2), addressed (`apex://…:LINE`) and copied is
+  the source: every rune drawn is a rune of it, and knows which. A
+  document is a way of drawing, as a font is.
+- **A flag on the window** (`Window::doc`, `WindowOp::Doc`,
+  `Proposal::Doc`, the SDK's `set_doc`). Not on the buffer: the same
+  buffer can be a file's text in one window and its document in
+  another, the second a lens over the first.
+- **Read only where it is drawn so** (`Node::read_only`). What is on
+  screen is not the runes a key would be typed among. A file is edited
+  in its own window and the document follows, being the same buffer.
+- **Only where a tool asks.** A file's window is never a document of
+  itself; a tool makes a lens that is. There is no syntax colouring
+  and this is not a way to get it.
+- **Drawn by the client, from the text alone.** A tool sends no
+  styles. It writes markdown; every client draws it the same way.
+
+### What is drawn
+
+CommonMark, with GitHub's tables, strikethrough and task lists.
+
+- **A source line is a line of the document.** Its markup is not
+  drawn (`**`, `#`, backticks, a list's marker, which is drawn as a
+  bullet or its number) and what is left is set as what it is: a
+  heading larger and heavier, by its level; emphasis and strong in the
+  face's italic and bold; code in the fixed face on a wash; a link in
+  the link's ink, B3 on it following it.
+- **Paragraphs wrap** to the window, a list's and a quote's lines
+  hanging under their first rune.
+- **A code block** is its lines in the fixed face on a wash the
+  block's width; its fences are not drawn.
+- **A table** is a grid: its columns as wide as their widest cell, its
+  head heavier, a rule under it. Cells do not wrap; a table wider than
+  the window is cut at its edge. The delimiter row is not drawn.
+- **A blank line** is half a line's space.
+- **Raw HTML** is drawn as the text it is. **An image** is its
+  description, a link to it. Diagrams and mathematics are not drawn:
+  a document that needs them is a page (`Preview`), as before.
+
+### Containers
+
+Three things a conversation has that markdown has not, written as
+fenced containers -- a line of three colons and a name, the lines of
+it, and a line of three colons:
+
+```
+:::prompt
+what the user asked, set at the right on a wash
+:::
+
+:::aside
+what is said in passing, in the secondary ink
+:::
+
+:::fold Read 2 files · Ran tests
+- Read `main.rs`
+- Ran `cargo test`
+:::
+```
+
+- A container's fences are not drawn.
+- **A fold** shows its summary (the rest of its first line) and, open,
+  its lines under it. B1 on the summary opens and closes it; which are
+  open is each client's own, not the session's. Closed, its lines are
+  not drawn, and are still found by Look, which opens it.
+- Containers do not nest, but for a fold in an aside.
+
+### The status at its foot
+
+A document ends with **how the work behind its window stands**, drawn
+by the client from the window's status (`Window::status`, the same
+the tag's pill and the sidebar say): turning while it works, with
+what it says it is doing; what it is blocked on, when it is; nothing
+when it is idle or done. It is not in the text. A tool that says its
+status says it here too, and there is one account of it.
+
+### Where it is
+
+- `apex-client/src/doc.rs`: the text read into lines of a document
+  (what each is, what of it is drawn, in what face), with no drawing
+  in it; tested there.
+- `apex-client/src/text_element.rs`: the lines drawn, by the element
+  that draws every text, each line with a height and an indent of its
+  own. Selection, sweeps, the caret, Look's marks and the hints under
+  ⌘ and ⌥ are the ones every text has.
+- The agent tool's conversation is a document
+  (`apex-tool-agent/src/page.rs`); `View` on a markdown file is one
+  (`apex-tool-preview`).
+

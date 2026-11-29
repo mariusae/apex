@@ -1366,6 +1366,18 @@ impl Tool {
         Ok(())
     }
 
+    /// Have window `w`'s body drawn as the document its text describes
+    /// (DESIGN.md "Documents"), or as its text again: markdown, with the
+    /// few containers a document has beside (`:::prompt`, `:::aside`,
+    /// `:::fold`). The text stays what is selected, looked for and
+    /// copied; in this window it is read only. With `lens_text`, a
+    /// rendered lens of the tool's own; on a lens over a file's own
+    /// buffer, that file's preview, always what the file says.
+    pub fn set_doc(&mut self, w: WindowId, on: bool) -> Result<()> {
+        self.propose(Proposal::Doc { window: w, on })?;
+        Ok(())
+    }
+
     /// Mark the window as a draft: what is in it is the user's, though
     /// no file holds it (a tool's window they write in, a message to
     /// send). Dirty, its handle says so and `Del` asks, as for a file;

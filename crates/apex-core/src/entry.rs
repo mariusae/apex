@@ -280,6 +280,9 @@ pub enum WindowOp {
     Status { exec: Seq, status: ExecStatusOp },
     /// The window was closed.
     Delete,
+    /// The window's body is drawn as the document its text describes
+    /// (`Window::doc`, DESIGN.md "Documents"), or as the text it is.
+    Doc { on: bool },
 }
 
 // ---- layout ---------------------------------------------------------------

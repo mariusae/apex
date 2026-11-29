@@ -79,6 +79,14 @@ pub struct Window {
     /// dirty, though it is scratch or a tool's.
     #[serde(default)]
     pub draft: bool,
+    /// Drawn as a document (`WindowOp::Doc`, DESIGN.md "Documents"):
+    /// the body's text is markdown, and a UI shows what it says --
+    /// headings, lists, tables, code -- in the text's place. The text is
+    /// still the text: what is selected, looked for, addressed and
+    /// copied is the source. Read only in this window (`Node::read_only`);
+    /// another window on the same buffer edits it.
+    #[serde(default)]
+    pub doc: bool,
     /// Where a window with no text of its own is: a terminal's
     /// directory, a page's address. (A text window's is its buffer's
     /// name.)
@@ -711,7 +719,7 @@ impl State {
                 }
                 self.windows.insert(
                     id,
-                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, live: None, diagnostic: false, draft: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None },
+                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None },
                 );
             }
             WindowOp::Path { path } => self.window_mut(id)?.path = path.clone(),
@@ -736,6 +744,7 @@ impl State {
             WindowOp::Live { by } => self.window_mut(id)?.live = *by,
             WindowOp::Diagnostic { on } => self.window_mut(id)?.diagnostic = *on,
             WindowOp::Draft { on } => self.window_mut(id)?.draft = *on,
+            WindowOp::Doc { on } => self.window_mut(id)?.doc = *on,
             WindowOp::Input { buffer } => self.window_mut(id)?.input = *buffer,
             WindowOp::Exec(x) => {
                 self.window_mut(id)?.execs.insert(seq, ExecRecord::new(x));

@@ -177,6 +177,9 @@ pub enum Proposal {
     Insert { buffer: BufferId, version: Version, at: usize, text: String, follow: bool },
     /// A window was notified: not left hidden (`Node::notice`).
     Notice { window: WindowId },
+    /// The window's body drawn as a document (`WindowOp::Doc`), or as
+    /// its text again.
+    Doc { window: WindowId, on: bool },
 }
 
 impl Proposal {
@@ -479,6 +482,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Draft { window, on } => {
             node.append(log, Shard::Window(window), Op::Window(WindowOp::Draft { on }))?;
+            Ok(None)
+        }
+        Proposal::Doc { window, on } => {
+            node.append(log, Shard::Window(window), Op::Window(WindowOp::Doc { on }))?;
             Ok(None)
         }
         Proposal::Look { ctx, text, reverse } => {

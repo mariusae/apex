@@ -1510,8 +1510,15 @@ impl Node {
     /// filter): what is typed goes there, and the body is its tool's, to
     /// read, select in and copy from. Its tool still writes it (a
     /// proposal's edits, not a view's).
+    /// And a body drawn as a document (`Window::doc`): what is on screen
+    /// is not the runes that would be typed among.
     pub fn read_only(&self, view: ViewId) -> bool {
-        matches!(view, ViewId::Body(w) if self.state.window(w).is_ok_and(|x| x.input.is_some()))
+        matches!(view, ViewId::Body(w) if self.state.window(w).is_ok_and(|x| x.input.is_some() || x.doc))
+    }
+
+    /// Is window `w`'s body drawn as a document (`Window::doc`)?
+    pub fn window_doc(&self, w: WindowId) -> bool {
+        self.state.window(w).is_ok_and(|x| x.doc)
     }
 
     /// The user's edit in `view` refused when it is `read_only`.
