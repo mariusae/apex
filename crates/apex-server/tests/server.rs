@@ -1727,3 +1727,227 @@ fn a_program_says_how_to_resume_it_and_the_session_keeps_it() {
     type_in(&mut server, &mut log, &report("bnZpbQ==", "$OSC7577_TOKEN"));
     assert!(pump_for(&mut log, &mut node, &mut server, &mut rx, &|s| s.term_resume(t).is_none()), "a program not to be resumed clears it");
 }
+
+/// Type `text` at the start of window `w` and B2 `cmd` in it, the
+/// server performing it.
+fn type_and(server: &mut Server, log: &mut Log, node: &mut Node, w: WindowId, text: &str, cmd: &str) {
+    if !text.is_empty() {
+        node.select(log, ViewId::Body(w), 0, 0).unwrap();
+        node.insert(log, ViewId::Body(w), text).unwrap();
+    }
+    node.exec(log, ExecCtx::Window(w), cmd).unwrap();
+    poll(server, log, node);
+}
+
+/// Put asks the disk, not the watcher: a file changed since it was read
+/// is not written over though no event has said so, and the warning is
+/// for what was there when it was given -- a further change warns anew.
+#[test]
+fn a_put_over_a_file_changed_on_disk_warns_first() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("put-changed");
+    let path = dir.join("f.txt");
+    std::fs::write(&path, "one\n").unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "f.txt");
+    // changed behind the buffer, and no event of it delivered
+    std::fs::write(&path, "theirs\n").unwrap();
+    type_and(&mut server, &mut log, &mut node, w, "mine ", "Put");
+    assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)), "{:?}", exec_status(&node, w));
+    assert!(errors_text(&node).contains("f.txt: changed on disk since it was read; Put again to overwrite, or Get to reload"), "{:?}", errors_text(&node));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
+    assert!(dirty(&node, w));
+    // changed again since the warning: that is not what was warned of
+    std::fs::write(&path, "theirs, later\n").unwrap();
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs, later\n");
+    // the same Put over the same thing writes
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert_eq!(exec_status(&node, w), ExecStatus::Done);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine one\n");
+    assert!(!dirty(&node, w));
+    // and the warning is spent: the next change is asked about again
+    std::fs::write(&path, "theirs again\n").unwrap();
+    type_and(&mut server, &mut log, &mut node, w, "more ", "Put");
+    assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs again\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_put_to_another_name_that_is_a_file_warns_first() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("put-other");
+    std::fs::write(dir.join("f.txt"), "one\n").unwrap();
+    std::fs::write(dir.join("other.txt"), "someone's\n").unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "f.txt");
+    type_and(&mut server, &mut log, &mut node, w, "mine ", "Put other.txt");
+    assert!(errors_text(&node).contains("other.txt: already exists; Put again to overwrite it"), "{:?}", errors_text(&node));
+    assert_eq!(std::fs::read_to_string(dir.join("other.txt")).unwrap(), "someone's\n");
+    assert_eq!(node.window_path(w), dir.join("f.txt").to_string_lossy());
+    type_and(&mut server, &mut log, &mut node, w, "", "Put other.txt");
+    assert_eq!(std::fs::read_to_string(dir.join("other.txt")).unwrap(), "mine one\n");
+    assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n");
+    assert_eq!(node.window_path(w), dir.join("other.txt").to_string_lossy());
+    // a name with nothing at it is written at once
+    type_and(&mut server, &mut log, &mut node, w, "and ", "Put new.txt");
+    assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "and mine one\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file that is not UTF-8 opens, with U+FFFD where it could not be
+/// read, and says so; Put back over it is refused however often it is
+/// asked, since it would write those over the bytes, and Put under
+/// another name is the user's to make.
+#[test]
+fn a_file_that_is_not_utf8_is_shown_and_never_put_back() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("latin1");
+    let path = dir.join("cafe.txt");
+    let bytes = b"caf\xe9 au lait\n".to_vec();
+    std::fs::write(&path, &bytes).unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "cafe.txt");
+    assert_eq!(body_text(&node, w), "caf\u{fffd} au lait\n");
+    poll(&mut server, &mut log, &mut node);
+    assert!(errors_text(&node).contains("cafe.txt: not UTF-8: shown with \u{fffd} for what could not be read; Put is refused so the file is not damaged"), "{:?}", errors_text(&node));
+    for _ in 0..2 {
+        type_and(&mut server, &mut log, &mut node, w, "x", "Put");
+        assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)), "{:?}", exec_status(&node, w));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+    assert!(errors_text(&node).contains("cafe.txt: not UTF-8: Put would damage it"), "{:?}", errors_text(&node));
+    // an Edit w is a Put
+    node.exec(&mut log, ExecCtx::Window(w), "Edit w").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let mut rx = _rx;
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| n.state.window(w).unwrap().execs.values().last().is_some_and(|e| e.status != ExecStatus::Pending)));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    // said once, not at every look
+    assert_eq!(open(&server, &mut log, &mut node, col, &dir, "cafe.txt"), w);
+    poll(&mut server, &mut log, &mut node);
+    assert_eq!(errors_text(&node).matches("shown with").count(), 1);
+    // under another name it is the text shown, and the file is as it was
+    type_and(&mut server, &mut log, &mut node, w, "y", "Put copy.txt");
+    assert_eq!(std::fs::read_to_string(dir.join("copy.txt")).unwrap(), "yxxcaf\u{fffd} au lait\n");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    // made UTF-8 and read again, it is a file like any other
+    std::fs::write(&path, "café\n").unwrap();
+    let again = open(&server, &mut log, &mut node, col, &dir, "cafe.txt");
+    type_and(&mut server, &mut log, &mut node, again, "un ", "Put");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "un café\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Put leaves a new file where the old one was (never the old one cut
+/// short), with its mode, and the watcher's word of it is not a change.
+#[test]
+fn a_put_replaces_the_file_whole_and_is_not_a_change_to_it() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("put-whole");
+    let path = dir.join("run.sh");
+    std::fs::write(&path, "echo one\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o754)).unwrap();
+    let was = std::fs::metadata(&path).unwrap().ino();
+    let w = open(&server, &mut log, &mut node, col, &dir, "run.sh");
+    type_and(&mut server, &mut log, &mut node, w, "# mine\n", "Put");
+    let m = std::fs::metadata(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\necho one\n");
+    assert_eq!(m.mode() & 0o7777, 0o754);
+    assert_ne!(m.ino(), was, "written in place");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "something left beside it");
+    // the events of our own write, and a look: nothing to do
+    assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
+    assert!(server.pump(&mut log, &node, ServerEvent::Rescan).is_empty());
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Putall tries every file: the ones that can be written are, and each
+/// that cannot is said, one line apiece.
+#[test]
+fn putall_writes_what_it_can_and_says_what_it_could_not() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("putall");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    for f in ["a.txt", "b.txt", "sub/c.txt", "d.txt"] {
+        std::fs::write(dir.join(f), "one\n").unwrap();
+    }
+    let wins: Vec<WindowId> = ["a.txt", "b.txt", "sub/c.txt", "d.txt"].iter().map(|f| open(&server, &mut log, &mut node, col, &dir, f)).collect();
+    for w in &wins {
+        node.select(&mut log, ViewId::Body(*w), 0, 0).unwrap();
+        node.insert(&mut log, ViewId::Body(*w), "mine ").unwrap();
+    }
+    // the first changed under its buffer, the third's directory made
+    // somewhere nothing can be written
+    std::fs::write(dir.join("a.txt"), "theirs\n").unwrap();
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub"), "a file now\n").unwrap();
+    node.exec(&mut log, ExecCtx::Top, "Putall").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "theirs\n");
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "mine one\n");
+    assert_eq!(std::fs::read_to_string(dir.join("d.txt")).unwrap(), "mine one\n");
+    assert_eq!(wins.iter().map(|w| dirty(&node, *w)).collect::<Vec<_>>(), vec![true, false, true, false]);
+    let errs: String = node.state.buffers.values().filter(|b| b.kind == WinKind::Errors).map(|b| b.text.to_string()).collect();
+    assert!(errs.contains("a.txt: changed on disk since it was read"), "{errs:?}");
+    assert!(errs.lines().any(|l| l.contains("sub/c.txt: ")), "{errs:?}");
+    let status = node.state.layout.execs.values().last().map(|(_, e)| e.status.clone());
+    assert!(matches!(status, Some(ExecStatus::Failed(ref why)) if why.contains("2 files")), "{status:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file removed (or renamed away) under its window: the text stays, a
+/// clean buffer's too; the window is flagged as one whose file changed,
+/// and Put asks once before writing it back. A name that never had a
+/// file is only a new file.
+#[test]
+fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("deleted");
+    let path = dir.join("f.txt");
+    std::fs::write(&path, "one\n").unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "f.txt");
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
+    perform(&mut node, &mut log, props);
+    assert_eq!(body_text(&node, w), "one\n");
+    assert!(node.state.buffer(b).unwrap().stale);
+    assert!(node.window_verbs(w).contains(&"Get"));
+    // told again, nothing more to say
+    assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
+    // Put: once refused, then the file is back
+    type_and(&mut server, &mut log, &mut node, w, "mine ", "Put");
+    assert!(errors_text(&node).contains("f.txt: no longer on disk; Put again to write it back"), "{:?}", errors_text(&node));
+    assert!(!path.exists());
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine one\n");
+    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+
+    // gone and back as it was (a program that removes a file to write
+    // it): as it was
+    std::fs::remove_file(&path).unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
+    perform(&mut node, &mut log, props);
+    assert!(node.state.buffer(b).unwrap().stale);
+    std::fs::write(&path, "mine one\n").unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
+    perform(&mut node, &mut log, props);
+    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+    assert_eq!(body_text(&node, w), "mine one\n");
+
+    // a new name, never a file: not flagged, and Put makes it unasked
+    let fresh = dir.join("fresh.txt");
+    node.exec(&mut log, ExecCtx::Window(w), "New fresh.txt").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let n = node.state.windows.keys().copied().find(|x| node.window_path(*x) == fresh.to_string_lossy()).expect("the new window");
+    let nb = node.state.window(n).unwrap().body_buffer().unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(fresh.clone()));
+    perform(&mut node, &mut log, props);
+    assert!(!node.state.buffer(nb).unwrap().stale);
+    type_and(&mut server, &mut log, &mut node, n, "new\n", "Put");
+    assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

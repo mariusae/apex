@@ -279,7 +279,7 @@ fn the_watcher_reloads_clean_buffers_and_flags_dirty_ones() {
     assert_eq!(body(&c, w), "mine two\n");
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Put").unwrap();
     c.flush();
-    assert!(wait(&mut c, |r| r.node.state.buffers.values().any(|b| b.kind == apex_core::WinKind::Errors && b.text.to_string().contains("modified since last read"))));
+    assert!(wait(&mut c, |r| r.node.state.buffers.values().any(|b| b.kind == apex_core::WinKind::Errors && b.text.to_string().contains("changed on disk since it was read"))));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "three\n");
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Put").unwrap();
     c.flush();
@@ -656,4 +656,30 @@ fn a_pages_owner_posts_to_its_script_through_the_leading_client() {
     owner.send(&ClientMsg::PostToPage { window: w, json: "{\"hello\":1}".into() });
     assert!(wait(&mut ui, |u| !u.link.page_posts.is_empty()));
     assert_eq!(ui.link.page_posts, vec![(w, "{\"hello\":1}".to_string())]);
+}
+
+/// `end-session` without -f counts what would be lost: text with no
+/// file to its name as well as files not put, and says what is running.
+#[test]
+fn ending_a_session_counts_unnamed_text_and_says_what_runs() {
+    let sock = daemon();
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    // nothing unsaved but text in a window with no name
+    let w = c.node.new_window(&mut c.log, col, "", "").unwrap();
+    c.node.insert(&mut c.log, ViewId::Body(w), "notes, nowhere else\n").unwrap();
+    c.node.exec(&mut c.log, ExecCtx::Top, "Newterm").unwrap();
+    c.flush();
+    assert!(wait(&mut c, |r| r.node.state.windows.values().any(|w| matches!(w.body, Body::Term(_)))));
+    let b = c.node.view_buffer(ViewId::Body(w)).unwrap();
+    let want = c.log.last_seq(Shard::Buffer(b));
+    assert!(wait(&mut c, |r| r.acked(Shard::Buffer(b)) == want));
+    // (the shell starts once its window is seen)
+    let said = |sock: &PathBuf| apex_server::remote::end_session(sock, "main", false).err().map(|e| e.to_string()).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !said(&sock).contains("terminal") && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(said(&sock).contains("1 unsaved window (1 with no file), 1 terminal running; Put them, or end it with -f"), "{:?}", said(&sock));
+    apex_server::remote::end_session(&sock, "main", true).unwrap();
 }

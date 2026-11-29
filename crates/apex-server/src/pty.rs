@@ -21,6 +21,9 @@ pub struct Pty {
     exited: Option<i32>,
 }
 
+/// How long a shell hung up has to go before it is killed.
+const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// What to run, where, and with what in the environment.
 pub struct Options {
     pub program: PathBuf,
@@ -126,8 +129,37 @@ impl Pty {
         self.exited
     }
 
-    /// Hang up: the shell sees its terminal go, as closing a window does.
+    /// Hang up: the shell sees its terminal go, as closing a window does,
+    /// and has a moment to act on it (its history written, its jobs hung
+    /// up in their turn); one that has not gone by then is killed. The
+    /// wait is the terminal's own thread's (`EventLoop::run`), no one
+    /// else's.
     pub fn hangup(&mut self) {
+        if self.exit().is_some() {
+            return;
+        }
+        // the shell leads a session of its own (`spawn`), so its pid
+        // names its group: what it runs in the foreground hears it too
+        let group = -(self.child.id() as i32);
+        // SAFETY: a signal to the group of a child not yet waited for
+        // (so the pid is still its own).
+        unsafe {
+            libc::kill(group, libc::SIGHUP);
+            // (stopped, it would not hear it)
+            libc::kill(group, libc::SIGCONT);
+        }
+        let deadline = std::time::Instant::now() + HANGUP_GRACE;
+        while std::time::Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                self.exited = Some(0);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // SAFETY: as above.
+        unsafe {
+            libc::kill(group, libc::SIGKILL);
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         self.exited = Some(0);
@@ -212,3 +244,37 @@ pub fn program_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hangup_is_a_hangup_and_the_shell_can_act_on_it() {
+        let dir = std::env::temp_dir().join(format!("apex-pty-hup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = "trap 'echo hup > heard; exit 0' HUP; echo > ready; while :; do sleep 0.05; done";
+        let opts = Options { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], dir: dir.clone(), env: HashMap::new() };
+        let mut pty = Pty::spawn(&opts, 80, 24).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !dir.join("ready").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(dir.join("ready").exists(), "the shell never started");
+        pty.hangup();
+        assert_eq!(std::fs::read_to_string(dir.join("heard")).unwrap_or_default(), "hup\n");
+        // and one that will not hear is killed all the same
+        let script = "trap '' HUP; echo > deaf; while :; do sleep 0.05; done";
+        let opts = Options { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], dir: dir.clone(), env: HashMap::new() };
+        let mut pty = Pty::spawn(&opts, 80, 24).unwrap();
+        while !dir.join("deaf").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid = pty.pid() as i32;
+        pty.hangup();
+        // SAFETY: asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

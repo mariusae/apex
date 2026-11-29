@@ -15,6 +15,7 @@ pub mod agent;
 pub mod clip;
 pub mod daemon;
 pub mod drops;
+pub mod files;
 pub mod persist;
 pub mod find;
 pub mod outline;
@@ -100,8 +101,9 @@ pub struct EditRun {
     /// The hash of the window's own file as the program last read or
     /// wrote it.
     own_hash: Option<String>,
-    /// `w` refused to write over the file changed under the buffer.
-    refused_stale: bool,
+    /// `w` refused once to write the window's file over what was there:
+    /// the file, and what that was (`Server::put_warned`).
+    refused: Option<(String, Option<String>)>,
 }
 
 /// The world as an Edit program run by the server reaches it: commands
@@ -115,14 +117,16 @@ struct EditHost {
     /// The buffer's file, absolute.
     own: Option<String>,
     modified: bool,
-    /// The file changed under the buffer, and `w` has not been refused
-    /// once for it: acme's putfile refuses, then writes the next time.
-    stale: bool,
+    /// What the buffer was made from, for `w` to its file: one changed
+    /// under it is not written over unasked, as `Put` has it (acme's
+    /// putfile refuses, then writes the next time).
+    basis: files::Basis,
+    known: std::sync::Arc<std::sync::Mutex<files::Known>>,
     tx: UnboundedSender<ServerEvent>,
     running: std::sync::Arc<std::sync::Mutex<Vec<Running>>>,
     written: Vec<(PathBuf, String)>,
     own_hash: Option<String>,
-    refused_stale: bool,
+    refused: Option<(String, Option<String>)>,
 }
 
 impl apex_edit::Host for EditHost {
@@ -156,23 +160,38 @@ impl apex_edit::Host for EditHost {
             return Err(apex_edit::Error::new(format!("{path} is a directory")));
         }
         let bytes = std::fs::read(path).map_err(|e| apex_edit::Error::new(format!("can't open {path}: {e}")))?;
-        let text = String::from_utf8_lossy(&bytes).to_string();
+        let (text, utf8) = files::decode(bytes);
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         if self.own.as_deref() == Some(path) {
-            self.own_hash = Some(Text::new(&text).content_hash());
+            // the buffer is this text now, and `w` is over what was read
+            let hash = Text::new(&text).content_hash();
+            known.read(Path::new(path), utf8);
+            self.basis = files::Basis { hash: Some(hash.clone()), seen: true, lossy: !utf8, ..Default::default() };
+            self.own_hash = Some(hash);
+        } else if !utf8 {
+            // another file's text, into this one: said, and no more
+            known.note(Path::new(path));
         }
         Ok(text)
     }
 
     fn write(&mut self, path: &str, text: &str) -> apex_edit::Result<()> {
         let own = self.own.as_deref() == Some(path);
-        if own && self.stale {
-            self.refused_stale = true;
-            return Err(apex_edit::Error::new(format!("{path}: modified since last read")));
-        }
-        std::fs::write(path, text).map_err(|e| apex_edit::Error::new(format!("{path}: {e}")))?;
         let hash = Text::new(text).content_hash();
+        if own {
+            if let Err(r) = files::may_write(path, &files::at(Path::new(path)), &self.basis, &hash) {
+                if let Some(was) = r.warned {
+                    self.refused = Some((path.to_string(), was));
+                }
+                return Err(apex_edit::Error::new(r.text));
+            }
+        }
+        files::write(Path::new(path), text.as_bytes()).map_err(|e| apex_edit::Error::new(format!("{path}: {e}")))?;
         self.written.push((PathBuf::from(path), hash.clone()));
         if own {
+            self.known.lock().unwrap_or_else(|e| e.into_inner()).wrote(Path::new(path));
+            self.refused = None;
+            self.basis = files::Basis { hash: Some(hash.clone()), seen: true, ..Default::default() };
             self.own_hash = Some(hash);
         }
         Ok(())
@@ -248,8 +267,20 @@ pub struct Server {
     /// moved (`Daemon::save`).
     pub resume_gen: u64,
     watches: watch::Watches,
-    /// Stale buffers `Put` has refused once (acme: the second Put writes).
-    put_warned: BTreeSet<BufferId>,
+    /// Buffers `Put` has refused once, each with the file it was for and
+    /// what was there then (its text's hash; none, the file gone): the
+    /// same Put over the same thing writes (acme: the second Put writes),
+    /// and one over anything else is refused anew.
+    put_warned: HashMap<BufferId, (String, Option<String>)>,
+    /// What reading the files told that their buffers do not say: which
+    /// were there, and which are not the text shown for them (`files`).
+    known: std::sync::Arc<std::sync::Mutex<files::Known>>,
+    /// Buffers flagged because their file went (`path_changed`): one that
+    /// comes back as it was is as it was.
+    gone: BTreeSet<BufferId>,
+    /// Why the exec being performed failed, though what it did do is to
+    /// be applied (`Putall`, with some files written and some not).
+    failed: Option<String>,
     /// The Edit interpreter for the programs run here, which keeps the
     /// last pattern across them.
     edit: apex_edit::Edit,
@@ -333,7 +364,10 @@ impl Server {
             clips: Vec::new(),
             resume_gen: 0,
             watches,
-            put_warned: BTreeSet::new(),
+            put_warned: HashMap::new(),
+            known: Default::default(),
+            gone: BTreeSet::new(),
+            failed: None,
             edit: apex_edit::Edit::new(),
             running: Default::default(),
             procs: Vec::new(),
@@ -415,9 +449,20 @@ impl Server {
             }
             Ok((d, entries.join("\n") + "\n"))
         } else {
-            let bytes = std::fs::read(path)?;
-            Ok((path.to_string_lossy().to_string(), String::from_utf8_lossy(&bytes).to_string()))
+            let (text, utf8) = files::decode(std::fs::read(path)?);
+            self.known().read(path, utf8);
+            Ok((path.to_string_lossy().to_string(), text))
         }
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, files::Known> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What reading files gave to say (one that is not UTF-8), for the
+    /// errors windows.
+    fn take_notes(&mut self) -> Vec<Proposal> {
+        std::mem::take(&mut self.known().notes).into_iter().map(|(dir, text)| Proposal::Errors { dir: Some(dir), text }).collect()
     }
 
     /// Propose a window of `col` on a file (or a directory listing). The
@@ -451,19 +496,35 @@ impl Server {
             return Err("Put: no file name".into());
         }
         let renamed = name != buf_name;
-        if buf.stale && arg.is_none() && self.put_warned.insert(b) {
-            return Err(format!("{name}: modified since last read"));
-        }
-        self.put_warned.remove(&b);
+        let (disk_hash, stale) = (buf.disk_hash.clone(), buf.stale);
         // acme's trimspaces: autoindent is the leading cause of blanks at
         // the ends of lines, so Put in an autoindent window writes the
         // text without them, and the buffer loses them too, as an undo
         // step of its own
         let autoindent = view.state.window(w).map(|x| x.autoindent).unwrap_or(false);
         let (text, runs) = if autoindent { apex_core::text::trim_trailing_blanks(&text) } else { (text, Vec::new()) };
-        std::fs::write(&name, &text).map_err(|e| format!("{name}: {e}"))?;
         let hash = Text::new(&text).content_hash();
-        self.watches.written.insert(PathBuf::from(&name), hash.clone());
+        // the file as it is this moment, not as the watcher last said: a
+        // change it has yet to tell of is not written over unasked, and a
+        // warning is for what was there when it was given
+        let target = PathBuf::from(&name);
+        let (seen, lossy) = {
+            let known = self.known();
+            (known.seen.contains(&target) || self.watches.written.contains_key(&target), known.lossy.contains(&target))
+        };
+        let warned = self.put_warned.get(&b).filter(|(n, _)| *n == name).map(|(_, was)| was.clone());
+        let basis = files::Basis { hash: disk_hash, stale, seen, lossy, renamed, warned };
+        if let Err(r) = files::may_write(&name, &files::at(&target), &basis, &hash) {
+            if let Some(was) = r.warned {
+                self.put_warned.insert(b, (name, was));
+            }
+            return Err(r.text);
+        }
+        files::write(&target, text.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+        self.put_warned.remove(&b);
+        self.gone.remove(&b);
+        self.known().wrote(&target);
+        self.watches.written.insert(target, hash.clone());
         let mut out = Vec::new();
         if renamed {
             out.push(Proposal::SetPath { window: w, path: name });
@@ -1020,6 +1081,7 @@ impl Server {
                 }
             }
         }
+        props.append(&mut self.take_notes());
         self.flush_procs(log);
         props
     }
@@ -1111,24 +1173,46 @@ impl Server {
     fn path_changed(&mut self, view: &Node, path: &Path) -> Vec<Proposal> {
         let name = path.to_string_lossy().to_string();
         let Some(buf) = view.state.buffers.values().find(|b| b.name == name && b.kind == WinKind::File && !b.scratch) else { return Vec::new() };
-        let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
-        let text = String::from_utf8_lossy(&bytes).to_string();
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            // was there, now gone (deleted, renamed away): the text stays,
+            // a clean buffer's too, and is flagged as a dirty one is whose
+            // file changed, so `Get` shows and `Put` asks first. A name
+            // that never had a file is only new.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let was_here = self.known().seen.contains(path) || self.watches.written.contains_key(path);
+                let Some(hash) = buf.disk_hash.clone().filter(|_| was_here && !buf.stale) else { return Vec::new() };
+                self.gone.insert(buf.id);
+                return vec![Proposal::Stale { buffer: buf.id, hash }];
+            }
+            Err(_) => return Vec::new(),
+        };
+        let (text, utf8) = files::decode(bytes);
         let hash = Text::new(&text).content_hash();
-        if self.watches.written.get(path) == Some(&hash) {
+        if self.watches.written.get(path) == Some(&hash) && !self.gone.contains(&buf.id) {
             return Vec::new(); // our own write
         }
+        self.known().read(path, utf8);
         self.content_changed(buf, text)
     }
 
     /// What the disk now says a buffer's content is: nothing new, a
     /// reload for a clean buffer, or the stale flag for a dirty one.
-    fn content_changed(&self, buf: &apex_core::buffer::Buffer, text: String) -> Vec<Proposal> {
+    fn content_changed(&mut self, buf: &apex_core::buffer::Buffer, text: String) -> Vec<Proposal> {
         let hash = Text::new(&text).content_hash();
+        // a file that went and is back: flagged for going, and no longer
+        let back = self.gone.remove(&buf.id) && buf.stale;
         if buf.disk_hash.as_deref() == Some(hash.as_str()) || (!buf.dirty() && buf.text.content_hash() == hash) {
+            // as it was (a program that removes a file to write it): the
+            // flag goes, and the buffer is as clean or as dirty as before
+            // (a marked one keeps its flag: clearing it would unmark it)
+            if back && !buf.marked {
+                return vec![Proposal::Clean { buffer: buf.id, version: buf.clean_version, hash: Some(hash) }];
+            }
             return Vec::new(); // nothing new
         }
         if buf.dirty() {
-            if buf.stale {
+            if buf.stale && !back {
                 return Vec::new();
             }
             vec![Proposal::Stale { buffer: buf.id, hash }]
@@ -1249,12 +1333,15 @@ impl Server {
         let mut props = Vec::new();
         for (ctx, seq, text, at, from) in todo {
             self.performed.insert((ctx, seq));
+            self.failed = None;
             let r = self.perform(log, view, ctx, seq, &text, at, from);
             self.flush_procs(log);
             match r {
                 Ok(Some(mut p)) => {
                     props.append(&mut p);
-                    props.push(Proposal::Status { ctx, exec: seq, status: ExecStatusOp::Done });
+                    // (done in part: what was done is above, and it failed)
+                    let status = self.failed.take().map_or(ExecStatusOp::Done, ExecStatusOp::Failed);
+                    props.push(Proposal::Status { ctx, exec: seq, status });
                 }
                 Ok(None) => {} // asynchronous; status comes with the result
                 Err(reason) => {
@@ -1264,6 +1351,7 @@ impl Server {
                 }
             }
         }
+        props.append(&mut self.take_notes());
         props
     }
 
@@ -1324,14 +1412,25 @@ impl Server {
                 props.append(&mut self.put(view, w, arg)?);
             }
             "Putall" => {
+                let mut failures = Vec::new();
                 for (w, x) in &view.state.windows {
                     let dirty = x
                         .body_buffer()
                         .and_then(|b| view.state.buffer(b).ok())
                         .is_some_and(|b| b.dirty() && !b.name.is_empty() && b.kind == WinKind::File && !b.scratch);
+                    // every one tried: a file that cannot be written is
+                    // no reason to leave the others unwritten, nor to
+                    // forget the ones that were
                     if dirty {
-                        props.append(&mut self.put(view, *w, None)?);
+                        match self.put(view, *w, None) {
+                            Ok(mut p) => props.append(&mut p),
+                            Err(e) => failures.push(e),
+                        }
                     }
+                }
+                if !failures.is_empty() {
+                    props.push(Proposal::Errors { dir: errdir, text: failures.iter().map(|e| format!("{e}\n")).collect() });
+                    self.failed = Some(format!("Putall: {} not written", if failures.len() == 1 { "1 file".to_string() } else { format!("{} files", failures.len()) }));
                 }
             }
             "Get" => {
@@ -1374,7 +1473,7 @@ impl Server {
                 // by Load (the daemon keeps its own as it goes)
                 let path = arg.map(|a| resolve(&dir, a)).unwrap_or_else(default_dump);
                 let text = serde_json::to_vec_pretty(&self.dump(view)).map_err(|e| e.to_string())?;
-                std::fs::write(&path, text).map_err(|e| format!("Dump: {}: {e}", path.display()))?;
+                files::write(&path, &text).map_err(|e| format!("Dump: {}: {e}", path.display()))?;
             }
             "Load" => {
                 // acme's Load: here, a session of its own made from the
@@ -1450,19 +1549,31 @@ impl Server {
             env: self.command_env(view, ctx),
             own: own.clone(),
             modified: buf.dirty() && buf.kind == WinKind::File && !buf.scratch,
-            stale: buf.stale && !self.put_warned.contains(&b),
+            basis: {
+                let path = own.as_deref().map(PathBuf::from).unwrap_or_default();
+                let known = self.known();
+                files::Basis {
+                    hash: buf.disk_hash.clone(),
+                    stale: buf.stale,
+                    seen: known.seen.contains(&path) || self.watches.written.contains_key(&path),
+                    lossy: known.lossy.contains(&path),
+                    renamed: false,
+                    warned: self.put_warned.get(&b).filter(|(n, _)| Some(n.as_str()) == own.as_deref()).map(|(_, was)| was.clone()),
+                }
+            },
+            known: self.known.clone(),
             tx: self.tx.clone(),
             running: self.running.clone(),
             written: Vec::new(),
             own_hash: None,
-            refused_stale: false,
+            refused: None,
         };
         let (text, dot, version, program) = (buf.text.clone(), (v.q0, v.q1), buf.version, program.to_string());
         let mut edit = self.edit.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let outcome = edit.run_with(&text, dot, own.as_deref(), &program, &mut host).map_err(|e| e.0);
-            let run = EditRun { ctx, exec: seq, window: w, buffer: b, version, dir: dir.to_string_lossy().to_string(), outcome, edit, written: host.written, own_hash: host.own_hash, refused_stale: host.refused_stale };
+            let run = EditRun { ctx, exec: seq, window: w, buffer: b, version, dir: dir.to_string_lossy().to_string(), outcome, edit, written: host.written, own_hash: host.own_hash, refused: host.refused };
             let _ = tx.unbounded_send(ServerEvent::Edit(Box::new(run)));
         });
         Ok(())
@@ -1472,15 +1583,16 @@ impl Server {
     /// changes to the leader (`Proposal::EditDone`), then what it did to
     /// the window's name and the windows it opened or closed.
     fn edit_done(&mut self, view: &Node, run: EditRun) -> Vec<Proposal> {
-        let EditRun { ctx, exec, window: w, buffer: b, version, dir, outcome, edit, written, own_hash, refused_stale } = run;
+        let EditRun { ctx, exec, window: w, buffer: b, version, dir, outcome, edit, written, own_hash, refused } = run;
         self.edit = edit;
         for (path, hash) in written {
             self.watches.written.insert(path, hash);
         }
-        if refused_stale {
-            self.put_warned.insert(b);
+        if let Some(was) = refused {
+            self.put_warned.insert(b, was);
         } else if own_hash.is_some() {
             self.put_warned.remove(&b);
+            self.gone.remove(&b);
         }
         let mut props = Vec::new();
         let errdir = Some(dir.clone());

@@ -10,7 +10,7 @@
 //! runs as the `SERVER` attachment), so tools can work on a headless
 //! session and a UI that attaches later takes it over.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, BufReader, BufWriter};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -288,6 +288,13 @@ pub struct Daemon {
     /// What each session had applied when it was last written down,
     /// terminals' output aside: it is written again once that moves.
     saved: HashMap<String, (BTreeMap<Shard, Seq>, u64)>,
+    /// What went wrong with no one there to be told (a session that
+    /// would not restore): said in the errors window of the session a
+    /// UI next attaches to, the log being nowhere the user looks.
+    notices: Vec<String>,
+    /// The sessions whose last writing down failed: each is told once,
+    /// when it first fails, not again every time it is tried.
+    unsaved: BTreeSet<String>,
     rx: Receiver<Event>,
     tx: Sender<Event>,
 }
@@ -347,7 +354,7 @@ impl Daemon {
                 }
             });
         }
-        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), rx, tx };
+        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx };
         if d.dumps.is_some() {
             d.restore_sessions();
             d.keep_saving();
@@ -512,11 +519,14 @@ impl Daemon {
     fn restore_sessions(&mut self) {
         let Some(dir) = self.dumps.clone() else { return };
         for (path, d) in crate::persist::read_all(&dir) {
+            // by its label if it could be read that far, else its file's
+            let name = d.as_ref().map(|d| d.label.clone()).ok().filter(|l| !l.is_empty()).or_else(|| path.file_stem().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
             match d.and_then(|d| self.restore_session(&d)) {
                 Ok(()) => {}
                 Err(e) => {
                     eprintln!("apexd: {}: not restored: {e}", path.display());
-                    crate::persist::set_aside(&path);
+                    let bad = crate::persist::set_aside(&path);
+                    self.notices.push(format!("the session {name} could not be restored and was set aside as {}: {e}\n", bad.display()));
                 }
             }
         }
@@ -602,6 +612,7 @@ impl Daemon {
     /// change: it goes with the next.
     fn save(&mut self, all: bool) {
         let Some(dir) = self.dumps.clone() else { return };
+        let mut failed = Vec::new();
         for (key, s) in &self.sessions {
             let applied: BTreeMap<Shard, Seq> = s.view.state.applied.iter().filter(|(sh, _)| !matches!(sh, Shard::Term(_))).map(|(a, b)| (*a, *b)).collect();
             // (a terminal's program resume record is not in the log)
@@ -615,9 +626,21 @@ impl Daemon {
             match crate::persist::write(&dir, key, &d) {
                 Ok(()) => {
                     self.saved.insert(key.clone(), applied);
+                    self.unsaved.remove(key);
                 }
-                Err(e) => eprintln!("apexd: session {}: not written down: {e}", s.label),
+                Err(e) => {
+                    eprintln!("apexd: session {}: not written down: {e}", s.label);
+                    if self.unsaved.insert(key.clone()) {
+                        failed.push((key.clone(), e.to_string()));
+                    }
+                }
             }
+        }
+        // said in the session itself, where its user is: what is unsaved
+        // there is all there is of it until this is put right
+        for (key, e) in failed {
+            let text = format!("the session could not be saved to disk: {e}; until it can, what is not Put would be lost with the daemon ({})\n", dir.display());
+            self.after(&key, vec![Proposal::Errors { dir: None, text }]);
         }
     }
 
@@ -653,9 +676,31 @@ impl Daemon {
         let s = &self.sessions[&key];
         let label = s.label.clone();
         if !force {
-            let dirty = s.view.state.buffers.values().filter(|b| b.kind == apex_core::WinKind::File && !b.scratch && b.name.starts_with('/') && b.dirty()).count();
-            if dirty > 0 {
-                return Err(format!("session {label}: {dirty} unsaved window(s); Put them, or end it with -f"));
+            let mut unsaved: BTreeSet<BufferId> = s.view.state.buffers.values().filter(|b| b.kind == apex_core::WinKind::File && !b.scratch && b.name.starts_with('/') && b.dirty()).map(|b| b.id).collect();
+            let files = unsaved.len();
+            // text with no file to its name is the user's all the same,
+            // and nowhere else: Del's rule for it (`Node::window_unsaved`)
+            for (w, x) in &s.view.state.windows {
+                let Some(b) = x.body_buffer().filter(|_| s.view.window_unsaved(*w)).and_then(|b| s.view.state.buffer(b).ok()) else { continue };
+                if !b.name.starts_with('/') && !b.text.is_empty() {
+                    unsaved.insert(b.id);
+                }
+            }
+            if !unsaved.is_empty() {
+                let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+                let mut said = count(unsaved.len(), "unsaved window");
+                if unsaved.len() > files {
+                    said.push_str(&format!(" ({} with no file)", unsaved.len() - files));
+                }
+                // and what ending it would kill, while it is being said
+                let terms = s.server.term_ids().into_iter().filter(|t| s.server.term(*t).is_some_and(|h| !h.exited)).count();
+                // (a script of the session's own, its profile, is not the user's)
+                let commands = s.server.processes().iter().filter(|r| !r.script).count().saturating_sub(terms);
+                let running: Vec<String> = [(terms, "terminal"), (commands, "command")].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| count(n, what)).collect();
+                if !running.is_empty() {
+                    said.push_str(&format!(", {} running", running.join(" and ")));
+                }
+                return Err(format!("session {label}: {said}; Put them, or end it with -f"));
             }
         }
         let sid = s.id;
@@ -869,8 +914,11 @@ impl Daemon {
             let s = self.sessions.get_mut(&key).unwrap();
             s.server.run_attach(&s.view, a, &script);
         }
+        // what there was no one to tell (`notices`): a UI is someone
+        let notices = if kind == AttachmentKind::Ui { std::mem::take(&mut self.notices) } else { Vec::new() };
+        let props = notices.into_iter().map(|text| Proposal::Errors { dir: None, text }).collect();
         // the others learn from the metalog that the leases moved
-        self.after(&key, Vec::new());
+        self.after(&key, props);
     }
 
     fn in_session(&mut self, id: u64, name: &str, m: ClientMsg) {

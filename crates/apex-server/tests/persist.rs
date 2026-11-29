@@ -191,3 +191,62 @@ fn dump_writes_a_session_and_load_makes_one_of_it() {
     let _ = std::fs::remove_dir_all(&files);
     let _ = std::fs::remove_dir_all(&dumps);
 }
+
+fn errors(r: &Remote) -> String {
+    r.node.state.buffers.values().filter(|b| b.kind == WinKind::Errors).map(|b| b.text.to_string()).collect()
+}
+
+/// A dump set aside is said to the user, not only to the daemon's log:
+/// in the errors window of the session a UI next attaches to, once.
+#[test]
+fn a_session_that_would_not_restore_is_said_to_the_next_ui() {
+    let (sock, dumps) = (scratch("sock"), scratch("dumps"));
+    std::fs::create_dir_all(&dumps).unwrap();
+    std::fs::write(dumps.join("0123abcd.json"), "{ not a dump").unwrap();
+    daemon(&sock, &dumps);
+    // a tool is no one to tell
+    let mut tool = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    assert!(!wait_for(&mut tool, Duration::from_millis(300), |r| !errors(r).is_empty()));
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    let bad = dumps.join("0123abcd.json.bad");
+    assert!(wait(&mut c, |r| errors(r).contains(&format!("the session 0123abcd could not be restored and was set aside as {}", bad.display()))), "{:?}", errors(&c));
+    assert!(bad.exists());
+    drop(c);
+    // once: the next to attach is not told again
+    let mut c = Remote::connect(&sock, "main", "ui2").unwrap();
+    let _ = wait_for(&mut c, Duration::from_millis(300), |_| false);
+    assert_eq!(errors(&c).matches("could not be restored").count(), 1);
+    stop(&sock);
+    let _ = std::fs::remove_dir_all(&dumps);
+}
+
+/// A session that cannot be written down (a full disk; here, a file
+/// where its directory should be) says so in its errors window, once
+/// for as long as it goes on failing.
+#[test]
+fn a_session_that_cannot_be_written_down_says_so_once() {
+    let (sock, dumps) = (scratch("sock"), scratch("dumps"));
+    std::fs::write(&dumps, "in the way\n").unwrap();
+    daemon(&sock, &dumps);
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    assert!(wait_for(&mut c, Duration::from_secs(12), |r| errors(r).contains("the session could not be saved to disk: ")), "{:?}", errors(&c));
+    // tried again, and failing still: not said again
+    let _ = wait_for(&mut c, Duration::from_secs(6), |_| false);
+    assert_eq!(errors(&c).matches("could not be saved").count(), 1, "{:?}", errors(&c));
+    stop(&sock);
+    let _ = std::fs::remove_file(&dumps);
+}
+
+fn wait_for(r: &mut Remote, long: Duration, mut done: impl FnMut(&Remote) -> bool) -> bool {
+    let deadline = Instant::now() + long;
+    while Instant::now() < deadline {
+        if done(r) {
+            return true;
+        }
+        match r.step(Duration::from_millis(20)) {
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+    }
+    done(r)
+}

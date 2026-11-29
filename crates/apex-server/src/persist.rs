@@ -60,11 +60,12 @@ pub fn read_all(dir: &Path) -> Vec<(PathBuf, Result<Dump, String>)> {
 }
 
 /// A dump that would not load, put aside where it is (`id.json.bad`)
-/// for its text to be had, and not tried again.
-pub fn set_aside(path: &Path) {
+/// for its text to be had, and not tried again. Where it was put.
+pub fn set_aside(path: &Path) -> PathBuf {
     let mut bad = path.as_os_str().to_owned();
     bad.push(".bad");
-    let _ = std::fs::rename(path, bad);
+    let _ = std::fs::rename(path, &bad);
+    PathBuf::from(bad)
 }
 
 /// What a dump is loaded with: the server's files, and its terminals,

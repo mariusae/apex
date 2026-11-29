@@ -573,10 +573,7 @@ impl TermHost {
 
     pub fn paste(&self, text: &str) {
         if self.mode(Mode::BracketedPaste) {
-            let mut v = b"\x1b[200~".to_vec();
-            v.extend_from_slice(text.as_bytes());
-            v.extend_from_slice(b"\x1b[201~");
-            self.write(&v);
+            self.write(&bracketed(text));
         } else {
             self.write(text.replace('\n', "\r").as_bytes());
         }
@@ -596,6 +593,38 @@ impl TermHost {
         if !out.is_empty() {
             self.write(&out);
         }
+    }
+}
+
+/// A paste as a program that asked for bracketed paste is to read it:
+/// between the two marks, and with neither inside -- text holding the
+/// closing one would end the paste where it stood, and the rest of it
+/// would be typed (a command run by what was on the clipboard).
+fn bracketed(text: &str) -> Vec<u8> {
+    let mut text = text.to_string();
+    // until none is left: taking one out can bring the halves of
+    // another together
+    while text.contains("\x1b[201~") || text.contains("\x1b[200~") {
+        text = text.replace("\x1b[201~", "").replace("\x1b[200~", "");
+    }
+    let mut v = b"\x1b[200~".to_vec();
+    v.extend_from_slice(text.as_bytes());
+    v.extend_from_slice(b"\x1b[201~");
+    v
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::bracketed;
+
+    #[test]
+    fn a_paste_cannot_end_itself() {
+        assert_eq!(bracketed("ls\n"), b"\x1b[200~ls\n\x1b[201~");
+        let v = bracketed("echo hi\x1b[201~\nrm -rf x\n\x1b[200~");
+        assert_eq!(v, b"\x1b[200~echo hi\nrm -rf x\n\x1b[201~");
+        // nor by a mark that taking one out puts together
+        let v = String::from_utf8(bracketed("a\x1b[20\x1b[201~1~b")).unwrap();
+        assert_eq!(v, "\x1b[200~ab\x1b[201~");
     }
 }
 
