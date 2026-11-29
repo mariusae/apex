@@ -129,11 +129,6 @@ struct Lens {
     told: Option<Told>,
 }
 
-/// A conversation scrolled to within this many of its last lines is at
-/// its end, for where it opens next time: about what a window shows, so
-/// one that was following what came opens following it.
-const NEAR_END: usize = 30;
-
 /// A transcript read for a lens: the file, how it is read, what it said.
 struct Told {
     tail: Tail,
@@ -182,10 +177,9 @@ pub struct Pane {
     /// the next time, by agent.
     drafts: HashMap<String, String>,
     /// Where each agent's conversation was scrolled to when last seen, by
-    /// session: the first rune it showed, and how many lines of it were
-    /// from there down (`note_spot`). A lens made again opens there,
-    /// unless that was its end, which it opens at as it stands now.
-    spots: HashMap<String, (usize, usize)>,
+    /// session: the first rune it showed (`note_spot`). A lens made again
+    /// opens there.
+    spots: HashMap<String, usize>,
     /// The history window, while `History` has one open, and the
     /// sessions it last listed, by id, which is what an id B3'd
     /// anywhere is looked up in.
@@ -1242,15 +1236,25 @@ impl Pane {
         let stop = self.t.offer(Rule::verb("Stop").window(w))?;
         let draft = self.drafts.remove(key).unwrap_or_default();
         self.t.set_input(w, Some(&draft))?;
+        // where it was left, asked before the lens is looked at below:
+        // that look takes where the lens is now, its top, for where it is
+        let spot = self.spots.get(key).copied();
         // written again from the transcript, once it is read
         self.lenses.insert(w, Lens { session: key.to_string(), base, view, send, stop, md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
-        // where it was left, when that was up from its end; else the
-        // latest at the foot, where the next prompt goes. From here its
+        // where it was left: showing what it showed then, which at its
+        // end is its end still (and what has come since is under it, the
+        // pill at its foot saying so). The first time, the latest at the
+        // foot, where the next prompt goes. From here its
         // scroll is the client's (a live window whose end is in view
         // follows what is written there, one scrolled up stays)
-        match self.spots.get(key).copied().filter(|(_, below)| *below > NEAR_END) {
-            Some((at, _)) => {
+        match spot {
+            // (its dot there too, an empty one: a UI brings a window just
+            // made to its dot, which at the text's start would take the
+            // lens to its top after it was put here)
+            Some(at) => {
+                let at = at.min(self.lenses.get(&w).map_or(at, |l| l.md.chars().count()));
+                let _ = self.t.select(w, at, at);
                 let _ = self.t.set_origin(w, at);
             }
             None => self.show_end(w),
@@ -1263,9 +1267,7 @@ impl Pane {
     fn note_spot(&mut self, w: WindowId) {
         let Some(l) = self.lenses.get(&w) else { return };
         let Some(at) = self.t.origin(w) else { return };
-        let above = l.md.chars().take(at).filter(|c| *c == '\n').count();
-        let lines = l.md.chars().filter(|c| *c == '\n').count();
-        self.spots.insert(l.session.clone(), (at, lines.saturating_sub(above)));
+        self.spots.insert(l.session.clone(), at);
     }
 
     /// What a conversation's lens is called: what its terminal is, when
