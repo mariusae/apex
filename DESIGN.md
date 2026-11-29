@@ -2857,14 +2857,16 @@ file's preview are documents. MODEL.md says why.
 
 CommonMark, with GitHub's tables, strikethrough and task lists.
 
-- **A source line is a line of the document.** Its markup is not
-  drawn (`**`, `#`, backticks, a list's marker, which is drawn as a
+- **A paragraph is set whole.** Its source lines are joined, a
+  newline within it a space as markdown has it, and it wraps to the
+  window; two spaces or a backslash at a line's end is a break. The
+  runes drawn are still the source's, the space a newline's.
+- **Markup is not drawn.** A line's markup is left out (`**`, `#`, backticks, a list's marker, which is drawn as a
   bullet or its number) and what is left is set as what it is: a
   heading larger and heavier, by its level; emphasis and strong in the
   face's italic and bold; code in the fixed face on a wash; a link in
   the link's ink, B3 on it following it.
-- **Paragraphs wrap** to the window, a list's and a quote's lines
-  hanging under their first rune.
+- **A list's and a quote's lines** hang under their first rune.
 - **A code block** is its lines in the fixed face on a wash the
   block's width; its fences are not drawn.
 - **A table** is a grid: its columns as wide as their widest cell, its
@@ -2895,6 +2897,28 @@ what is said in passing, in the secondary ink
 - Ran `cargo test`
 :::
 ```
+
+And one for what a lens that is a list has, an outline or a history
+to choose from:
+
+```
+:::list
+mod a
+    fn b
+✗ cargo test	2m ago › failed after 3.0s
+:::
+```
+
+- **A list's lines are entries, as written.** Nothing in one is read
+  as markdown (a title is a symbol's name, a command: `*`, `_` and
+  `<T>` are themselves), and its lines are never joined.
+- An entry is set in the interface's face, on a row of its own a
+  little taller than a line of text; indented four spaces, or a tab, a
+  level; the top level a little heavier where there are levels.
+- What follows a tab in it is said of it: in the secondary ink, at the
+  row's right.
+- The entry dot is on -- its whole line selected -- is washed across
+  the row, as a chosen row of a palette is.
 
 - A container's fences are not drawn.
 - **A fold** shows its summary (the rest of its first line) and, open,

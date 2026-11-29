@@ -842,6 +842,16 @@ pub struct Acme {
     /// pill (`hint_says_element`). For B3 the host says, asked as the
     /// pill comes (`hint_ask`) and filled in when it answers.
     pub hint_says: Option<String>,
+    /// The room each window's input strip takes at its body's foot, the
+    /// margins round it with it, as this frame's render laid it out: what
+    /// a document keeps clear after its last line (`DocSrc::under`).
+    pub strip_room: HashMap<WindowId, f32>,
+    /// The documents scrolled up from an end they follow, as of the last
+    /// frame, and whether more has come to each since (`note_ends`).
+    ends_up: HashMap<WindowId, bool>,
+    /// How long each such document's text was when its end was last in
+    /// sight.
+    end_seen: HashMap<WindowId, usize>,
     /// What the host has been asked and has not yet answered, in the
     /// order asked (its answers come in that order, and say nothing of
     /// which they are): the text each was for.
@@ -2230,6 +2240,9 @@ impl Acme {
             hover_view: None,
             lane_hover: None,
             hint_says: None,
+            strip_room: HashMap::new(),
+            ends_up: HashMap::new(),
+            end_seen: HashMap::new(),
             hint_asked: Default::default(),
             hint_known: HashMap::new(),
             hint_at: None,
@@ -3261,10 +3274,22 @@ impl Acme {
                 // earlier chunk's show, still pending
                 let origin = self.node.view_buffer(v).ok().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.view(v).origin).unwrap_or(0);
                 let fits = self.layouts.get(&v).map(|l| (f32::from(l.bounds.size.height) / f32::from(l.line_height)).floor().max(1.) as usize).unwrap_or(0);
-                let in_window = self.text_of(v).is_some_and(|t| at >= origin && t.line_of(at.min(t.len())) < t.line_of(origin) + fits);
+                // a document's lines are not each a row, nor all drawn (a
+                // fold's are not, shut): it follows what comes when its end
+                // was in sight -- scrolled to the bottom -- and not otherwise
+                let doc = matches!(v, ViewId::Body(w) if self.node.window_doc(w));
+                let in_window = if doc {
+                    let room = v.window().and_then(|w| self.strip_room.get(&w).copied()).unwrap_or(0.);
+                    self.layouts.get(&v).is_some_and(|l| l.end_over(px(room)))
+                } else {
+                    self.text_of(v).is_some_and(|t| at >= origin && t.line_of(at.min(t.len())) < t.line_of(origin) + fits)
+                };
                 let pending = self.show_at.get(&v).is_some_and(|(q, _)| at <= *q);
                 if in_window || pending {
-                    self.show_at.insert(v, (end, 3));
+                    // (a document's end at the foot of what shows, over its
+                    // strip, as a conversation's is kept: four quarters)
+                    let end = if doc { self.text_of(v).map_or(end, |t| t.len()) } else { end };
+                    self.show_at.insert(v, (end, if doc { 4 } else { 3 }));
                 }
             }
         }
@@ -3430,10 +3455,9 @@ impl Acme {
                 let mut open: Vec<usize> = self.doc_open.iter().filter(|o| o.0 == w).map(|o| o.1).collect();
                 open.sort_unstable();
                 let foot = self.node.place_status(w).as_ref().and_then(crate::text_element::Foot::of);
-                let under = match (self.layouts.get(&view), self.layouts.get(&ViewId::Input(w))) {
-                    (Some(body), Some(strip)) => f32::from(body.bounds.bottom() - strip.bounds.top()).max(0.) + 8.,
-                    _ => 0.,
-                };
+                // (as this frame's render reckoned it: the layouts of the
+                // last frame are gone by now, and said nothing here)
+                let under = self.strip_room.get(&w).copied().unwrap_or(0.);
                 crate::text_element::DocSrc { doc, open, foot, under }
             }),
             _ => None,
@@ -5632,6 +5656,82 @@ impl Acme {
 
     /// Where the hint's words go, from the frame just drawn (the layouts
     /// are made again in this one): under the hint's first rune.
+    /// Which documents that follow their end (a conversation) are
+    /// scrolled up from it, from the frame just drawn: each gets a pill
+    /// at its foot to go back by (`end_pill`). And how much text each
+    /// had when its end was last in sight, which is how the pill knows
+    /// that more has come since.
+    pub fn note_ends(&mut self) {
+        let mut up = HashMap::new();
+        for (v, l) in &self.layouts {
+            let ViewId::Body(w) = *v else { continue };
+            if !(self.node.window_doc(w) && self.node.window_live(w)) {
+                continue;
+            }
+            if l.end_over(px(self.strip_room.get(&w).copied().unwrap_or(0.))) {
+                self.end_seen.insert(w, l.text_len);
+            } else {
+                let fresh = self.end_seen.get(&w).is_some_and(|seen| l.text_len > *seen);
+                up.insert(w, fresh);
+            }
+        }
+        self.end_seen.retain(|w, _| self.node.state.windows.contains_key(w));
+        self.ends_up = up;
+    }
+
+    /// The pill at the foot of a conversation scrolled up from its end,
+    /// as Manifold's has: an arrow down, and a click on it shows the end
+    /// again, where what comes is followed. While the work behind the
+    /// window goes on, the spinner is in it in the arrow's place; and
+    /// what has come since the end was last in sight puts a dot at its
+    /// corner. None for a window at its end, or not such a document.
+    pub fn end_pill(&self, w: WindowId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use gpui::{div, prelude::*};
+        const SIDE: f32 = 30.;
+        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="black" d="M12 19.5 5.2 12.7a1.1 1.1 0 0 1 1.56-1.56L10.9 15.3V5a1.1 1.1 0 0 1 2.2 0v10.3l4.14-4.16a1.1 1.1 0 0 1 1.56 1.56Z"/></svg>"#;
+        let fresh = *self.ends_up.get(&w)?;
+        let t = crate::theme::theme();
+        let working = self.node.place_status(w).is_some_and(|s| s.state == apex_core::status::State::Working);
+        let ink = crate::text_element::rgb(t.text);
+        let mark = if working {
+            gpui::canvas(|_, _, _| {}, move |b, _, window, _| crate::text_element::paint_spinner(window, b.center(), 6., 1.5, ink)).size(px(16.)).into_any_element()
+        } else {
+            gpui::svg().data(DOWN).size(px(15.)).text_color(gpui::rgb(t.text)).into_any_element()
+        };
+        let shadow = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: point(px(0.), px(1.)), blur_radius: px(5.), spread_radius: px(0.), inset: false };
+        let pill = div()
+            .id(("end-pill", w.0))
+            .relative()
+            .size(px(SIDE))
+            .rounded(px(SIDE / 2.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgb(t.body_bg))
+            .border_1()
+            .border_color(gpui::rgb(t.body_border))
+            .shadow(vec![shadow])
+            .cursor(gpui::CursorStyle::PointingHand)
+            .child(mark)
+            // what has come since the end was last seen: a dot, the accent's,
+            // ringed in the paper so it stands off the pill's edge
+            .children(fresh.then(|| div().absolute().top(px(-2.)).right(px(-2.)).size(px(10.)).rounded(px(5.)).bg(gpui::rgb(t.accent)).border(px(1.5)).border_color(gpui::rgb(t.body_bg))))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |acme, _, _, cx| {
+                    cx.stop_propagation();
+                    let v = ViewId::Body(w);
+                    if let Some(len) = acme.text_of(v).map(|t| t.len()) {
+                        // (at the foot of what shows, over the strip:
+                        // four quarters, `lay_doc`)
+                        acme.show_at.insert(v, (len, 4));
+                    }
+                    cx.notify();
+                }),
+            );
+        Some(div().size_full().flex().items_center().justify_center().child(pill))
+    }
+
     pub fn hint_anchor(&mut self) {
         self.hint_at = self.hint.filter(|_| self.hint_says.is_some()).and_then(|(v, a, _, _)| {
             let l = self.layouts.get(&v)?;
@@ -6257,9 +6357,15 @@ impl Acme {
         // where the caret is, which is where the keys go (`key_view`): a
         // strip has them with the pointer anywhere on its window, not only
         // on the strip, and ⌘↩ typed there sends what was typed
+        // -- when there is something typed to send. With nothing in the
+        // strip and the pointer off it, ⌘↩ is View still: it is how a
+        // conversation is flipped back to its terminal, and the caret is
+        // in the strip the whole time the pointer is on the window
         let pos = self.pointer(window);
-        let strip = match (self.caret_view, self.locate(pos)) {
-            (Some(ViewId::Input(w)), _) | (_, Some((Target::View(ViewId::Input(w)), _))) => Some(w),
+        let typed = |a: &Self, w: WindowId| a.node.state.window(w).ok().and_then(|x| x.input).and_then(|b| a.node.state.buffer(b).ok()).is_some_and(|b| !b.text.to_string().trim().is_empty());
+        let strip = match (self.locate(pos), self.caret_view) {
+            (Some((Target::View(ViewId::Input(w)), _)), _) => Some(w),
+            (_, Some(ViewId::Input(w))) if typed(self, w) => Some(w),
             _ => None,
         };
         if let Some(w) = strip {

@@ -148,10 +148,12 @@ impl Render for Acme {
         }
         self.note_held_bounds();
         self.hint_anchor();
+        self.note_ends();
         self.layouts.clear();
         self.term_layouts.clear();
         self.web_bars.clear();
         self.web_heads.clear();
+        self.strip_room.clear();
         self.status_pills.borrow_mut().clear();
         self.shelf.preview_at.set(None);
         self.shelf.stack_at.set(None);
@@ -221,6 +223,7 @@ impl Render for Acme {
             // tool answers
             .on_action(cx.listener(|this, _: &shell::NavBack, window, cx| this.menu_command("Back", window, cx)))
             .on_action(cx.listener(|this, _: &shell::View, window, cx| this.view_key(window, cx)))
+            .on_action(cx.listener(|this, _: &shell::Lens, window, cx| this.menu_command("View", window, cx)))
             .on_action(cx.listener(|this, _: &shell::NavFwd, window, cx| this.menu_command("Fwd", window, cx)))
             .on_action(cx.listener(|this, _: &shell::Reconnect, window, cx| {
                 this.ask_reconnect(window, cx);
@@ -493,6 +496,12 @@ impl Render for Acme {
                 // the room it takes at the body's foot, the margin under it
                 // and over it with it
                 let foot = float.map_or(0, |(h, _, _)| h + 2 * STRIP_MARGIN);
+                // (known to the body before it is laid out, this frame: a
+                // document keeps that much room after its last line, so its
+                // end can be brought up from under the strip floating there)
+                if foot > 0 {
+                    self.strip_room.insert(w, foot as f32);
+                }
                 let banded = matches!(win.body, Body::Term(_) | Body::Page(_));
                 let float_el = float.map(|(h, lh, vpad)| {
                     let x = bx + text_element::LANE as i32 + STRIP_MARGIN;
@@ -679,6 +688,18 @@ impl Render for Acme {
                         let paper = if win.body == Body::Page(apex_core::Source::Url) { t.column } else { t.body_bg };
                         let band = div().size_full().bg(gpui::rgb(paper)).rounded_bl(px(text_element::CARD_RADIUS)).rounded_br(px(text_element::CARD_RADIUS));
                         area = area.child(at(bx, s.body.y0 + bh, bw, foot, band.into_any_element()));
+                    }
+                    // a conversation scrolled up from its end: the pill back to
+                    // it, in the middle over its foot (over the strip, where
+                    // there is one), on top of the text and under nothing
+                    if let Some(pill) = self.end_pill(w, cx) {
+                        const PILL: i32 = 30;
+                        let y = s.body.y0 + bh - if banded { 0 } else { foot } - PILL - 10;
+                        // (its row a little taller than it: room for its shadow
+                        // and the dot at its corner, which reach past it)
+                        if y > s.body.y0 {
+                            area = area.child(at(bx, y - 6, bw, PILL + 12, pill.into_any_element()));
+                        }
                     }
                     if let Some(f) = float_el {
                         area = area.child(f);

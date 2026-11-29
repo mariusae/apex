@@ -1049,6 +1049,15 @@ impl TextLayout {
     /// the last of them is in view -- acme's `org+nchars == nc`. The
     /// empty line after a final newline need not show.
     pub fn end_shown(&self) -> bool {
+        self.end_over(self.foot)
+    }
+
+    /// Is the text's last line in view with `room` clear under it? A
+    /// conversation is at its end when its last line is over its input
+    /// strip (`room`: the strip's), whether or not the status said under
+    /// that line has room too: a status that comes, or goes, does not
+    /// scroll it up from its end, and what comes next is followed.
+    pub fn end_over(&self, room: Pixels) -> bool {
         if !self.rows_end {
             return false;
         }
@@ -1057,7 +1066,7 @@ impl TextLayout {
         if last.start == self.text_len && self.text_len > 0 {
             last = lines.next().unwrap_or(last);
         }
-        self.text_origin.y + last.y + last.height() + self.foot <= self.bounds.bottom() + px(0.5)
+        self.text_origin.y + last.y + last.height() + room <= self.bounds.bottom() + px(0.5)
     }
 
     pub fn lines_that_fit(&self) -> usize {
@@ -2040,6 +2049,8 @@ pub struct Deco {
     /// A hairline from here to there: a thematic break, in the line's
     /// middle; or under it, a table's head's.
     rule: Option<(Pixels, Pixels, bool)>,
+    /// A list's entry: its row, wholly selected, is washed across.
+    entry: bool,
 }
 
 struct Wash {
@@ -2073,6 +2084,11 @@ const CODE_PAD_V: f32 = 4.;
 const PROMPT_PAD: f32 = 11.;
 const PROMPT_PAD_V: f32 = 6.;
 const COL_GAP: f32 = 18.;
+/// A list's entry: its indent a level, the room right of what is said
+/// of it, and its row's corners when it is the chosen one.
+const ENTRY_IN: f32 = 16.;
+const ENTRY_RIGHT: f32 = 8.;
+const ENTRY_RADIUS: f32 = 6.;
 /// How much of the width a prompt may take, at the right.
 const PROMPT_MOST: f32 = 0.82;
 
@@ -2134,8 +2150,21 @@ impl<'a> DocSet<'a> {
         l.block == crate::doc::Block::Hidden || l.fold.is_some_and(|f| !self.open.contains(&(f as usize)))
     }
 
+    /// Has source line `n` no line of its own in the frame: not drawn, or
+    /// a continuation, flowed into its owner (`Doc::owner`) and drawn
+    /// there.
+    fn skip(&self, n: usize) -> bool {
+        let d = &self.cached.doc;
+        d.flowed(n) || d.lines.get(n).is_some_and(|l| self.gone(l))
+    }
+
     /// Line `n` of the text as the document draws it, its box's top at
-    /// `y` (its first row `above` under that); swept by `hl`.
+    /// `y` (its first row `above` under that); swept by `hl`. A logical
+    /// line's first source line is all of it, to the end of the last
+    /// line flowed into it; each of those is a line of no height after
+    /// it, so the frame still has a line a source line -- but whoever
+    /// asks for the line an offset or a source line is on asks for its
+    /// owner's.
     fn line(&self, window: &Window, n: usize, y: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32) -> Option<LineInfo> {
         let (s, e) = self.text.line_range(n)?;
         let nl = e < self.text_len;
@@ -2143,9 +2172,10 @@ impl<'a> DocSet<'a> {
         let Some(dl) = d.lines.get(n).filter(|l| (l.start, l.end) == (s, e)) else {
             return Some(shape(window, &self.text.slice(s, e), s, e, nl, self.plain, hl, fade, Some(self.room), y, None, None));
         };
-        if self.gone(dl) {
+        if self.gone(dl) || dl.owner != n {
             return Some(LineInfo::gone(s, e, nl, y));
         }
+        let nl = d.lines.get(dl.last).map_or(e, |l| l.end) < self.text_len;
         let mut li = match dl.container {
             // a prompt: at the right, as wide as its widest line and no
             // wider than most of the room, on a wash
@@ -2156,7 +2186,7 @@ impl<'a> DocSet<'a> {
                 let x0 = (self.room - wide - pad * 2.).max(px(0.));
                 let mut li = self.set(window, dl, x0 + pad, most.min(self.room - pad * 2.), hl, fade, true);
                 let (a, z) = d.prompts.get(p as usize).copied().unwrap_or((n, n + 1));
-                let (top, bottom) = (n == a, n + 1 == z);
+                let (top, bottom) = (n == a, dl.last.max(n) + 1 == z);
                 let (up, down) = (if top { px(PROMPT_PAD_V) } else { px(0.) }, if bottom { px(PROMPT_PAD_V) } else { px(0.) });
                 li.above += up;
                 li.below += down;
@@ -2181,8 +2211,8 @@ impl<'a> DocSet<'a> {
             if z.saturating_sub(a) > 64 {
                 return vec![f32::from(most)];
             }
-            let wide = d.lines[a.min(d.lines.len())..z.min(d.lines.len())].iter().filter(|l| !self.gone(l) && l.end <= self.text_len).map(|l| {
-                let li = self.set(window, l, px(0.), most, None, 1., true);
+            let wide = (a.min(d.lines.len())..z.min(d.lines.len())).filter(|&n| !self.skip(n) && d.lines[n].end <= self.text_len).map(|n| {
+                let li = self.set(window, &d.lines[n], px(0.), most, None, 1., true);
                 li.indent + li.subs.iter().map(|&(ds, de)| li.layout.unwrapped_layout.x_for_index(de) - li.layout.unwrapped_layout.x_for_index(ds)).fold(px(0.), |a, b| a.max(b))
             });
             vec![f32::from(wide.fold(px(24.), |a, b| a.max(b)).min(most))]
@@ -2196,11 +2226,11 @@ impl<'a> DocSet<'a> {
         let d = &self.cached.doc;
         self.cached.measured((1, t, self.faces), || {
             let (a, z) = d.tables.get(t as usize).map_or((0, 0), |t| t.lines);
-            let rows: Vec<Vec<f32>> = d.lines[a.min(d.lines.len())..z.min(d.lines.len())]
-                .iter()
-                .filter(|l| matches!(l.block, crate::doc::Block::Row { .. }) && l.end <= self.text_len)
-                .map(|l| {
-                    let cells = crate::doc::display(&self.text.slice(l.start, l.end), l).cells;
+            let rows: Vec<Vec<f32>> = (a.min(d.lines.len())..z.min(d.lines.len()))
+                .filter(|&n| matches!(d.lines[n].block, crate::doc::Block::Row { .. }) && d.lines[n].end <= self.text_len)
+                .map(|n| {
+                    let l = &d.lines[n];
+                    let cells = crate::doc::display(&self.text.slice(l.start, l.end), d, n).cells;
                     let li = self.set(window, l, px(0.), self.room, None, 1., false);
                     let x = |i: usize| f32::from(li.layout.unwrapped_layout.x_for_index(i));
                     cells.iter().map(|&(ds, de)| x(de) - x(ds)).collect()
@@ -2220,11 +2250,19 @@ impl<'a> DocSet<'a> {
         use crate::doc::{Block, Container, Marker};
         let th = crate::theme::theme();
         let d = &self.cached.doc;
-        let (s, e) = (dl.start, dl.end.min(self.text_len));
-        let disp = crate::doc::display(&self.text.slice(s.min(e), e), dl);
+        // (all of its logical line: to the end of the last line flowed
+        // into it)
+        let end = d.lines.get(dl.last).map_or(dl.end, |l| l.end.max(dl.end));
+        let (s, e) = (dl.start, end.min(self.text_len));
+        let disp = crate::doc::display(&self.text.slice(s.min(e), e), d, dl.owner);
         let prompt = matches!(dl.container, Container::Prompt(_));
-        // what the user wrote in the interface's sans, the rest in prose
-        let body = if prompt { &self.sans } else { &self.prose };
+        // what the user wrote in the interface's sans, and a list's
+        // entries; the rest in prose
+        let listed = match dl.container {
+            Container::List(i) => d.lists.get(i as usize),
+            _ => None,
+        };
+        let body = if prompt || listed.is_some() { &self.sans } else { &self.prose };
         let (mut face, mut size, mut lh) = (body.font.clone(), body.size, body.line_height);
         match &dl.block {
             // larger by its level, then the text's size, heavier
@@ -2243,6 +2281,14 @@ impl<'a> DocSet<'a> {
                     face.weight = crate::fonts::weight(gpui::FontWeight::SEMIBOLD);
                 }
             }
+            // an entry: a row of a palette, taller than a line of text,
+            // the top level heavier where there are levels
+            Block::Entry { depth, .. } => {
+                lh = px((f32::from(lh) * 1.6).round());
+                if *depth == 0 && listed.is_some_and(|l| l.levels) {
+                    face.weight = crate::fonts::weight(gpui::FontWeight::SEMIBOLD);
+                }
+            }
             Block::Blank => lh = px((f32::from(lh) / 2.).round()),
             _ => {}
         }
@@ -2251,7 +2297,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }) };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2282,6 +2328,9 @@ impl<'a> DocSet<'a> {
             }
             None => None,
         };
+        if let Block::Entry { depth, .. } = dl.block {
+            x += px(ENTRY_IN) * f32::from(depth);
+        }
         if let Block::Summary(f) = dl.block {
             deco.mark = Some(Mark::Chevron(self.open.contains(&(f as usize)), x + px(FOLD_IN / 2. - 2.)));
             x += px(FOLD_IN);
@@ -2309,7 +2358,7 @@ impl<'a> DocSet<'a> {
         let n = disp.text.len();
         let to_disp = |q: usize| disp.map.partition_point(|&m| m < q).min(n);
         let sweep = match hl {
-            Some((lo, hi, _)) if lo < dl.end && hi > s && lo < hi => Some((to_disp(lo.max(s)), to_disp(hi.min(dl.end)))).filter(|(a, b)| a < b),
+            Some((lo, hi, _)) if lo < end && hi > s && lo < hi => Some((to_disp(lo.max(s)), to_disp(hi.min(end)))).filter(|(a, b)| a < b),
             _ => None,
         };
         let sweep_ink = rgb(th.sweep(matches!(hl, Some((_, _, HlKind::Exec)))).1);
@@ -2322,6 +2371,12 @@ impl<'a> DocSet<'a> {
         if let Some((a, b)) = sweep {
             cuts.extend([a, b]);
         }
+        // what is said of an entry: the secondary ink
+        let said = match dl.block {
+            Block::Entry { .. } => disp.cells.get(1).map(|c| c.0),
+            _ => None,
+        };
+        cuts.extend(said);
         cuts.sort_unstable();
         cuts.dedup();
         let code_line = matches!(dl.block, Block::Code(_));
@@ -2331,7 +2386,7 @@ impl<'a> DocSet<'a> {
             let (a, b) = (w[0], w[1]);
             let style = disp.runs[disp.runs.partition_point(|r| r.1 <= a).min(disp.runs.len().saturating_sub(1))].2;
             let swept = sweep.is_some_and(|(lo, hi)| a >= lo && b <= hi);
-            let base = if style.link.is_some() { link_ink } else { ink_ };
+            let base = if style.link.is_some() { link_ink } else if said.is_some_and(|d| a >= d) { rgb(th.text_dim) } else { ink_ };
             let color = if swept { blend(base, sweep_ink, fade) } else { base };
             let mut f = if style.code && !code_line { Font { weight: face.weight, ..self.mono.font.clone() } } else { face.clone() };
             if style.strong {
@@ -2358,7 +2413,7 @@ impl<'a> DocSet<'a> {
             colors.push((0, 0, ink_));
         }
         // a table's row does not wrap: cut at the window's edge
-        let row = matches!(dl.block, Block::Row { .. });
+        let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. });
         let wrap = (!row).then_some(wrap);
         let text: SharedString = disp.text.into();
         let mut shaped = window
@@ -2379,6 +2434,13 @@ impl<'a> DocSet<'a> {
                 deco.rule = Some((x, x + px(wide), true));
             }
         }
+        // what is said of an entry at the row's right, as a table's cell
+        // is at its column
+        if let (Block::Entry { .. }, [title, detail]) = (&dl.block, &disp.cells[..]) {
+            let w = |c: &(usize, usize)| f32::from(shaped.unwrapped_layout.x_for_index(c.1) - shaped.unwrapped_layout.x_for_index(c.0));
+            let at = crate::doc::detail_start(w(title), w(detail), f32::from(right - x - px(ENTRY_RIGHT)), COL_GAP);
+            to_columns(&mut shaped, &disp.cells, &[0., at]);
+        }
         let mut subs = Vec::new();
         let mut at = 0;
         for b in shaped.wrap_boundaries() {
@@ -2387,14 +2449,15 @@ impl<'a> DocSet<'a> {
             at = ix;
         }
         subs.push((at, text.len()));
-        LineInfo { start: dl.start, end: dl.end, has_newline: dl.end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
+        LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
     }
 
     /// `top_for`, of a document: the row to have at the top so that the
     /// row `q` is on starts `room` down the view, the rows above it each
     /// as high as they are, the lines not drawn no height at all.
     fn top_for(&self, window: &Window, q: usize, room: Pixels, height: Pixels) -> usize {
-        let cl = self.text.line_of(q.min(self.text_len));
+        let d = &self.cached.doc;
+        let cl = d.owner(self.text.line_of(q.min(self.text_len)));
         let Some(li) = self.line(window, cl, px(0.), None, 1.) else { return 0 };
         let r = li.row_of(q);
         let rest = li.lh * (li.subs.len() - r) as f32 + li.below;
@@ -2409,11 +2472,10 @@ impl<'a> DocSet<'a> {
             best = starts[i];
         }
         left -= li.above;
-        let d = &self.cached.doc;
         let mut n = cl;
         while n > 0 {
             n -= 1;
-            if d.lines.get(n).is_some_and(|l| self.gone(l)) {
+            if self.skip(n) {
                 continue;
             }
             let Some(li) = self.line(window, n, px(0.), None, 1.) else { break };
@@ -2486,10 +2548,14 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
     let mut first = 0;
     for pass in 0..2 {
         lines.clear();
-        first = text.line_of(top).min(total.saturating_sub(1));
+        // from the line the origin's row is a row of: its logical line's
+        // first, when it is in a line flowed into that one
+        first = d.owner(text.line_of(top).min(total.saturating_sub(1)));
         let mut y = -shift;
         let mut n = first;
-        while y < height {
+        // (the lines flowed into the last one laid out go with it: they
+        // are in it)
+        while y < height || d.flowed(n) {
             let Some(mut li) = set.line(window, n, y, swept, fade) else { break };
             if n == first {
                 // the rows of the first line above the top one are above
@@ -2507,15 +2573,25 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
             break;
         }
         let want = match (src.show_at, src.want_visible) {
+            // four quarters: the place at the foot of what shows -- a
+            // conversation's end, with what is said under it (the status)
+            // still over the strip
+            (Some((q, quarters)), _) if quarters >= 4 => Some((q, Some((vis - (foot - under) - set.plain.line_height * 1.5).max(px(0.))))),
             (Some((q, quarters)), _) => Some((q, Some(vis * (quarters as f32 / 4.)))),
             (None, true) => Some((src.sel.0, None)),
             _ => None,
         };
         let Some((q, room)) = want else { break };
         let q = q.min(text_len);
-        let cl = text.line_of(q);
+        let cl = d.owner(text.line_of(q));
         let row = cl.checked_sub(first).and_then(|i| lines.get(i)).map(|l| (l.y + l.lh * l.row_of(q) as f32, l.lh));
-        if row.is_some_and(|(ry, h)| ry + h > px(0.) && ry + h <= vis) {
+        // in sight already, and left where it is -- which for the end at
+        // the foot means with what is said under it in sight too: the
+        // last line over the strip and the status under it behind the
+        // strip is not the end shown (`TextLayout::end_shown` would say
+        // it is scrolled up, and what comes would not be followed)
+        let floor = if matches!(src.show_at, Some((_, quarters)) if quarters >= 4) { vis - (foot - under) } else { vis };
+        if row.is_some_and(|(ry, h)| ry + h > px(0.) && ry + h <= floor) {
             break;
         }
         let above_top = cl < first || row.is_some_and(|(ry, _)| ry < px(0.));
@@ -2534,7 +2610,7 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
         let mut n = first;
         while n > 0 && px(over) <= height {
             n -= 1;
-            if d.lines.get(n).is_some_and(|l| set.gone(l)) {
+            if set.skip(n) {
                 continue;
             }
             let Some(li) = set.line(window, n, px(0.), None, 1.) else { break };
@@ -3207,6 +3283,12 @@ impl Element for TextElement {
                     // and then its own height, place and ink's lift
                     if let Some(d) = &line.deco {
                         paint_deco(window, d, line, origin, cx);
+                        // a list's entry dot is all of: the chosen row of
+                        // a palette, washed from edge to edge
+                        if d.entry && q0 < q1 && (q0, q1) == (line.start, line.end) {
+                            let r = Bounds::from_corners(point(origin.x - px(4.), origin.y + line.y), point(right - px(4.), origin.y + line.y + line.lh));
+                            window.paint_quad(fill(r, pal.sel).corner_radii(px(ENTRY_RADIUS)));
+                        }
                     }
                     let (lh, lift) = (line.lh, line.deco.as_ref().map_or(lift, |d| d.lift));
                     let origin = point(origin.x + line.indent, origin.y);
@@ -3596,6 +3678,38 @@ mod doc_tests {
         assert_eq!(l.offset_at(point(px(5.), px(90.))), 50);
         // a rune of the fence is drawn where the next line starts, at its indent
         assert_eq!(l.point_of(20), Some(point(px(30.), px(20.))));
+    }
+
+    #[test]
+    fn an_offset_in_a_line_flowed_into_another_is_on_that_ones_rows() {
+        // a paragraph broken over two source lines, 0..14 and 15..30,
+        // drawn as one line of three rows; then a line of its own
+        let src = format!("{}\n{}\n\nz", "a".repeat(14), "b".repeat(15));
+        let d = crate::doc::Doc::parse(&src);
+        let text = Text::new(&src);
+        let (mut para, cont, mut next) = (line(0, 3, 20., 0., 0.), LineInfo::gone(15, 30, true, px(60.)), line(32, 1, 20., 0., 0.));
+        para.end = d.lines[d.lines[0].last].end;
+        next.y = px(70.);
+        assert_eq!((para.end, d.owner(1)), (30, 0));
+        // an origin in the continuation: laid out from its owner, at the
+        // row the origin is on -- and every row of it a place to scroll to
+        let top = 22;
+        let first = d.owner(text.line_of(top));
+        assert_eq!((first, para.row_of(top)), (0, 2));
+        assert_eq!(para.row_starts(), vec![0, 10, 20]);
+        assert_eq!(DocSet::rows_of(&para).len() + DocSet::rows_of(&cont).len(), 3);
+        let l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))), text_origin: point(px(0.), px(0.)), line_height: px(20.), lines: vec![para, cont, next], rows: vec![0, 10, 20, 32], rows_end: true, text_len: 33, total_lines: 4, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20.; 4], top_row: 0, foot: px(0.), span: None };
+        // the line an offset is on is the first it is in: the owner, not
+        // the continuation after it (which is nowhere)
+        let on = |off: usize| l.lines.iter().position(|x| x.start <= off && off <= x.end);
+        assert_eq!((on(5), on(22), on(30), on(32)), (Some(0), Some(0), Some(0), Some(2)));
+        // (`point_of` finds its line so; where in it needs glyphs, which
+        // nothing here has shaped)
+        // a point under the paragraph's rows is the next line's, never
+        // the continuation's
+        assert_eq!(l.offset_at(point(px(5.), px(75.))), 32);
+        assert_eq!(l.row_from(22, -1), 10);
+        assert_eq!(l.row_from(22, 1), 32);
     }
 
     #[test]

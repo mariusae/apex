@@ -20,7 +20,7 @@ use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
 
-actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, PreviousSession, Profile, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, PrevTab, NextTab, Goto, GotoAll, NextNotification, Waiting, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath]);
+actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, PreviousSession, Profile, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, PrevTab, NextTab, Goto, GotoAll, NextNotification, Waiting, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath]);
 
 /// View ▸ Theme ▸ a palette chosen: kept, and everything in its colours
 /// again, as a change of appearance does.
@@ -163,7 +163,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Waiting for You…", Waiting),
                 MenuItem::action("Back", NavBack),
                 MenuItem::action("Forward", NavFwd),
-                MenuItem::action("View", View),
+                MenuItem::action("View", Lens),
                 MenuItem::action("Reconnect", Reconnect),
                 MenuItem::separator(),
                 MenuItem::action("Enter Full Screen", ToggleFullScreen),
@@ -273,6 +273,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         // a window's other way of being seen, its tool's (DESIGN.md
         // "Lenses"): the word View, run in the window under the pointer
         KeyBinding::new("cmd-enter", View, None),
+        // ⌘E: View too, and only ever View -- ⌘↩ in a window with an input
+        // strip sends what is typed there, so the way from a conversation
+        // back to its terminal wants a key that means nothing else
+        KeyBinding::new("cmd-e", Lens, None),
         KeyBinding::new("cmd-ctrl-f", ToggleFullScreen, None),
         KeyBinding::new("cmd-z", Undo, None),
         KeyBinding::new("cmd-shift-z", Redo, None),

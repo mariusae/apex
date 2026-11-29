@@ -64,6 +64,10 @@ pub enum Block {
     /// A thematic break.
     Rule,
     Blank,
+    /// An entry of a list (`Container::List`), as written: how deep it
+    /// is (four spaces or a tab a level), its title's runes, and those
+    /// of what is said of it, after a tab.
+    Entry { depth: u8, title: (usize, usize), detail: Option<(usize, usize)> },
     /// The first line of fold `Doc::folds[i]`: its summary.
     Summary(u32),
     /// Not drawn at all: a code block's fence, a table's delimiter row,
@@ -78,6 +82,8 @@ pub enum Container {
     /// `Doc::prompts[i]`.
     Prompt(u32),
     Aside,
+    /// `Doc::lists[i]`: its lines entries to choose from, not markdown.
+    List(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +101,12 @@ pub struct Line {
     /// In the body of this fold: not drawn while it is closed.
     pub fold: Option<u32>,
     pub spans: Vec<Span>,
+    /// The logical line it is of: source lines a paragraph is broken
+    /// over, each newline between them a soft break, are one line of the
+    /// document, flowed. `owner` is the first of them (itself, of a line
+    /// that is no continuation), and on that one `last` the last.
+    pub owner: usize,
+    pub last: usize,
 }
 
 impl Line {
@@ -150,6 +162,14 @@ pub struct Code {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct List {
+    /// Its lines, without its fences.
+    pub lines: (usize, usize),
+    /// Its entries are of more depths than one: the top ones heavier.
+    pub levels: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     /// All of it, markup and all.
     pub whole: (usize, usize),
@@ -169,6 +189,7 @@ pub struct Doc {
     pub codes: Vec<Code>,
     /// Each prompt's lines, without its fences.
     pub prompts: Vec<(usize, usize)>,
+    pub lists: Vec<List>,
     /// In the order they start.
     pub links: Vec<Link>,
 }
@@ -230,6 +251,8 @@ struct Build<'a> {
     raw: Vec<Raw>,
     /// A block of the markdown has the line.
     touched: Vec<bool>,
+    /// The line ends in a soft break: the next is the same line, flowed.
+    soft: Vec<bool>,
     doc: Doc,
 }
 
@@ -306,6 +329,32 @@ impl Build<'_> {
         if s < e {
             spans.push(Span { start: s, end: e, style });
         }
+    }
+
+    /// Line `n` of a list: an entry, taken as written. Nothing of it is
+    /// markup but its indent, which is its depth, and the tab before
+    /// what is said of it. A blank one is no row.
+    fn entry(&mut self, n: usize) {
+        let (src, raw) = (self.src, self.raw[n]);
+        let t = src[raw.b0..raw.b1].trim_end_matches('\r');
+        if t.trim().is_empty() {
+            self.doc.lines[n].block = Block::Hidden;
+            return;
+        }
+        let body = t.trim_start_matches([' ', '\t']);
+        let indent = &t[..t.len() - body.len()];
+        let depth = indent.matches('\t').count() + indent.matches(' ').count() / 4;
+        let (a, end) = (raw.b0 + indent.len(), raw.b0 + t.len());
+        let (title, detail) = match body.find('\t') {
+            Some(i) => (a..a + i, Some(a + i + 1..end)),
+            None => (a..end, None),
+        };
+        self.content(&title, Style::default());
+        if let Some(d) = &detail {
+            self.content(d, Style::default());
+        }
+        let runes = |r: &Range<usize>| (self.rune(n, r.start), self.rune(n, r.end));
+        self.doc.lines[n].block = Block::Entry { depth: depth.min(255) as u8, title: runes(&title), detail: detail.as_ref().map(runes) };
     }
 
     /// Where an inline link's destination is in its source `r`:
@@ -519,7 +568,17 @@ impl Build<'_> {
                     let n = self.line_of(r.start);
                     self.doc.lines[n].block = Block::Rule;
                 }
-                Event::SoftBreak | Event::HardBreak => {}
+                // a newline in a paragraph is a space: its line runs on
+                // into the next (a heading is not flowed)
+                Event::SoftBreak => {
+                    if heading.is_none() {
+                        let n = self.line_of(r.start);
+                        self.soft[n] = true;
+                    }
+                }
+                // a hard break ends the line; its spaces or backslash
+                // are markup, in no text
+                Event::HardBreak => {}
             }
         }
     }
@@ -542,8 +601,8 @@ impl Doc {
     /// The document `src` is.
     pub fn parse(src: &str) -> Doc {
         let raw = split(src);
-        let lines: Vec<Line> = raw.iter().map(|l| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, spans: Vec::new() }).collect();
-        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], raw, doc: Doc { lines, ..Doc::default() } };
+        let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, spans: Vec::new(), owner: n, last: n }).collect();
+        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], raw, doc: Doc { lines, ..Doc::default() } };
         // the containers' fences, and the pieces between them
         let mut pieces: Vec<(usize, usize)> = Vec::new();
         let mut from = 0;
@@ -559,15 +618,24 @@ impl Doc {
             let t = full.trim_start_matches([' ', '\t']);
             let word = t.strip_prefix(":::").map(|w| w.trim_end());
             let name = word.map(|w| w.split_whitespace().next().unwrap_or(""));
+            let in_list = matches!(container, Container::List(_));
             let opens = match (fenced, name) {
                 (Some(_), _) | (None, None) => None,
                 (None, Some("")) if word == Some("") && (fold.is_some() || container != Container::None) => Some(0),
+                // (a list's lines are its entries, whatever they say)
+                _ if in_list => None,
+                (None, Some("list")) if fold.is_none() && container == Container::None && word == Some("list") => Some(4),
                 (None, Some("fold")) if fold.is_none() && !matches!(container, Container::Prompt(_)) => Some(1),
                 (None, Some("prompt")) if fold.is_none() && container == Container::None && word == Some("prompt") => Some(2),
                 (None, Some("aside")) if fold.is_none() && container == Container::None && word == Some("aside") => Some(3),
                 _ => None,
             };
             let Some(what) = opens else {
+                b.doc.lines[n].container = container;
+                if in_list {
+                    b.entry(n);
+                    continue;
+                }
                 match fenced {
                     Some(f) if closes(t, f) => fenced = None,
                     Some(_) => {}
@@ -577,7 +645,8 @@ impl Doc {
                 b.doc.lines[n].fold = fold;
                 continue;
             };
-            if from < n {
+            // (a list's lines are not markdown's to read)
+            if from < n && !in_list {
                 pieces.push((from, n));
             }
             from = n + 1;
@@ -587,8 +656,10 @@ impl Doc {
                 0 => match fold.take() {
                     Some(f) => b.doc.folds[f as usize].body.1 = n,
                     None => {
-                        if let Container::Prompt(p) = container {
-                            b.doc.prompts[p as usize].1 = n;
+                        match container {
+                            Container::Prompt(p) => b.doc.prompts[p as usize].1 = n,
+                            Container::List(i) => b.doc.lists[i as usize].lines.1 = n,
+                            _ => {}
                         }
                         container = Container::None;
                     }
@@ -612,11 +683,24 @@ impl Doc {
                     container = Container::Prompt(b.doc.prompts.len() as u32);
                     b.doc.prompts.push((n + 1, b.raw.len()));
                 }
-                _ => container = Container::Aside,
+                3 => container = Container::Aside,
+                _ => {
+                    container = Container::List(b.doc.lists.len() as u32);
+                    b.doc.lists.push(List { lines: (n + 1, b.raw.len()), levels: false });
+                }
             }
         }
-        if from < b.raw.len() {
+        if from < b.raw.len() && !matches!(container, Container::List(_)) {
             pieces.push((from, b.raw.len()));
+        }
+        for i in 0..b.doc.lists.len() {
+            let (a, z) = b.doc.lists[i].lines;
+            let mut depths = b.doc.lines[a..z].iter().filter_map(|l| match l.block {
+                Block::Entry { depth, .. } => Some(depth),
+                _ => None,
+            });
+            let first = depths.next();
+            b.doc.lists[i].levels = depths.any(|d| Some(d) != first);
         }
         for (a, z) in pieces {
             b.markdown(a, z);
@@ -636,7 +720,28 @@ impl Doc {
                 b.content(&r, Style::default());
             }
         }
+        // the logical lines: a line that ends in a soft break and the one
+        // after it, both running text of one piece
+        for n in 1..b.raw.len() {
+            let (p, l) = (&b.doc.lines[n - 1], &b.doc.lines[n]);
+            if b.soft[n - 1] && p.block == Block::Paragraph && l.block == Block::Paragraph && l.marker.is_none() && (p.container, p.fold) == (l.container, l.fold) {
+                let o = p.owner;
+                b.doc.lines[n].owner = o;
+                b.doc.lines[o].last = n;
+            }
+        }
         b.doc
+    }
+
+    /// The first source line of the logical line source line `n` is of:
+    /// the line that is drawn, its continuations flowed into it.
+    pub fn owner(&self, n: usize) -> usize {
+        self.lines.get(n).map_or(n, |l| l.owner)
+    }
+
+    /// Is line `n` a continuation: drawn in the line before it.
+    pub fn flowed(&self, n: usize) -> bool {
+        self.owner(n) != n
     }
 
     /// The line rune `off` is on.
@@ -732,14 +837,28 @@ impl Display {
     }
 }
 
-/// Line `l` (its text `src`) as it is shaped: its markup left out. A
-/// table's row is its cells with a space between each two, which stands
-/// where the cell before it ends; a click past the last rune drawn is
-/// after that rune.
-pub fn display(src: &str, l: &Line) -> Display {
+/// Line `n` of `doc` as it is shaped (`src` its text: from its start to
+/// the end of the last source line flowed into it): its markup left out.
+/// A soft break's newline is one space, which is that newline's rune --
+/// so what is swept across it has the newline, as the source does -- and
+/// what follows it before the next line's text (its indent, a quote's
+/// `>`) is markup. A table's row is its cells with a space between each
+/// two, which stands where the cell before it ends; a click past the
+/// last rune drawn is after that rune.
+pub fn display(src: &str, doc: &Doc, n: usize) -> Display {
     let mut d = Display::default();
-    let end = match &l.block {
-        Block::Row { cells, .. } => {
+    let Some(l) = doc.lines.get(n) else {
+        d.map.push(0);
+        return d;
+    };
+    // a row's cells; an entry's title and what is said of it, as two
+    let cells: Option<Vec<(usize, usize)>> = match &l.block {
+        Block::Row { cells, .. } => Some(cells.clone()),
+        Block::Entry { title, detail, .. } => Some(std::iter::once(*title).chain(*detail).collect()),
+        _ => None,
+    };
+    let end = match &cells {
+        Some(cells) => {
             for (i, &c) in cells.iter().enumerate() {
                 if i > 0 {
                     d.put(' ', cells[i - 1].1, Style::default());
@@ -750,9 +869,37 @@ pub fn display(src: &str, l: &Line) -> Display {
             }
             cells.last().map_or(l.start, |c| c.1)
         }
-        _ => {
-            d.push(src, l.start, &l.spans, (l.start, l.end));
-            l.spans.last().map_or(l.start, |s| s.end)
+        None => {
+            let last = l.last.clamp(n, doc.lines.len() - 1);
+            // the source line the rune is on, and the span of it next
+            let (mut k, mut si) = (n, 0);
+            let mut end = l.start;
+            for (i, c) in src.chars().enumerate() {
+                let r = l.start + i;
+                while k < last && r > doc.lines[k].end {
+                    (k, si) = (k + 1, 0);
+                }
+                let line = &doc.lines[k];
+                if r == line.end && k < last {
+                    // in the style both sides of it have, if they have one
+                    let style = match (d.runs.last(), doc.lines[k + 1].spans.first()) {
+                        (Some(a), Some(b)) if a.2 == b.style => b.style,
+                        _ => Style::default(),
+                    };
+                    d.put(' ', r, style);
+                    continue;
+                }
+                while si < line.spans.len() && line.spans[si].end <= r {
+                    si += 1;
+                }
+                let Some(s) = line.spans.get(si).filter(|s| s.start <= r) else { continue };
+                d.put(if c == '\t' { ' ' } else { c }, r, s.style);
+                if c == '\t' {
+                    d.tabs.push(d.text.len() - 1);
+                }
+                end = r + 1;
+            }
+            end
         }
     };
     d.map.push(end);
@@ -764,6 +911,13 @@ pub fn display(src: &str, l: &Line) -> Display {
 pub fn column_widths(rows: &[Vec<f32>]) -> Vec<f32> {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
     (0..n).map(|k| rows.iter().filter_map(|r| r.get(k)).fold(0f32, |a, b| a.max(*b))).collect()
+}
+
+/// Where what is said of a list's entry starts, from the entry's left:
+/// at the row's right (`room` wide, the detail `detail` wide), or, the
+/// title reaching there, after it and a gap.
+pub fn detail_start(title: f32, detail: f32, room: f32, gap: f32) -> f32 {
+    (title + gap).max(room - detail)
 }
 
 /// Where each column starts, `gap` between each two.
@@ -829,6 +983,15 @@ mod tests {
     /// What is drawn of line `n`.
     fn drawn(src: &str, d: &Doc, n: usize) -> String {
         d.lines[n].spans.iter().map(|s| runes(src, s.start, s.end)).collect::<Vec<_>>().join("|")
+    }
+
+    /// Line `n` as it is shaped, its text the flowed lines' of `src`.
+    fn shaped(src: &str, d: &Doc, n: usize) -> Display {
+        display(&runes(src, d.lines[n].start, d.lines[d.lines[n].last].end), d, n)
+    }
+
+    fn owners(d: &Doc) -> Vec<usize> {
+        (0..d.lines.len()).map(|n| d.owner(n)).collect()
     }
 
     fn blocks(d: &Doc) -> Vec<Block> {
@@ -986,8 +1149,7 @@ mod tests {
         assert_eq!(d.tables, vec![Table { lines: (0, 4), cols: 2 }]);
         assert_eq!(d.lines[5].block, Block::Paragraph);
         // as it is shaped: the cells, a space between, pipes and marks out
-        let line = |n: usize| runes(src, d.lines[n].start, d.lines[n].end);
-        let row = display(&line(2), &d.lines[2]);
+        let row = shaped(src, &d, 2);
         assert_eq!(row.text, "one two x");
         assert_eq!(row.cells, vec![(0, 3), (4, 9)]);
         // the space is where the first cell ends; a byte, the rune it is
@@ -996,7 +1158,7 @@ mod tests {
         assert_eq!(row.map[4], l + 8);
         assert_eq!(runes(src, row.map[8], row.map[8] + 1), "x");
         assert!(row.map.windows(2).all(|w| w[0] <= w[1]), "{:?}", row.map);
-        let head = display(&line(0), &d.lines[0]);
+        let head = shaped(src, &d, 0);
         assert_eq!(head.text, "a b");
         assert!(head.runs.iter().any(|r| r.2.strong));
     }
@@ -1021,7 +1183,7 @@ mod tests {
         let (a, z) = d.link_at(at).unwrap();
         assert_eq!(runes(src, a, z), "/é");
         // the display's map: a byte of a two-byte rune is that rune
-        let disp = display("héllo **wörld** → `ça`", &d.lines[0]);
+        let disp = shaped(src, &d, 0);
         assert_eq!(disp.text, "héllo wörld → ça");
         assert_eq!(&disp.map[..4], &[0, 1, 1, 2]);
         assert_eq!(*disp.map.last().unwrap(), 21, "its end: after the last rune drawn");
@@ -1031,7 +1193,7 @@ mod tests {
     fn a_lines_display_leaves_its_markup_out_and_maps_back() {
         let src = "a **b** c\td";
         let d = Doc::parse(src);
-        let disp = display(src, &d.lines[0]);
+        let disp = shaped(src, &d, 0);
         assert_eq!(disp.text, "a b c d");
         assert_eq!(disp.map, vec![0, 1, 4, 7, 8, 9, 10, 11]);
         assert_eq!(disp.tabs, vec![5]);
@@ -1151,7 +1313,7 @@ mod tests {
         assert_eq!(d.lines.len(), 1);
         assert_eq!((d.lines[0].start, d.lines[0].end, d.lines[0].block.clone()), (0, 0, Block::Blank));
         assert_eq!(d.link_at(0), None);
-        assert_eq!(display("", &d.lines[0]).map, vec![0]);
+        assert_eq!(shaped("", &d, 0).map, vec![0]);
         // and one that ends in a newline has the empty line after it
         assert_eq!(Doc::parse("a\n").lines.len(), 2);
     }
@@ -1185,6 +1347,223 @@ mod tests {
         assert_eq!(d.drawn_about(5), None);
         assert_eq!(d.drawn_about(4).map(|(a, z)| runes(src, a, z)), Some("see ".into()));
         assert_eq!(Doc::parse("```\nx\n```").drawn_about(0), None);
+    }
+
+    #[test]
+    fn a_hard_wrapped_paragraph_is_one_line_with_a_space_where_each_newline_was() {
+        let src = "one two\nthree **four\nfive** six\n\nnext";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 0, 0, 3, 4]);
+        assert_eq!((d.lines[0].last, d.lines[1].last, d.lines[4].last), (2, 1, 4));
+        assert_eq!((d.flowed(0), d.flowed(1), d.flowed(2), d.flowed(3)), (false, true, true, false));
+        // its source lines are still the source's, each with its own spans
+        assert_eq!((d.lines[1].start, d.lines[1].end, drawn(src, &d, 1)), (8, 20, "three |four".into()));
+        let disp = shaped(src, &d, 0);
+        assert_eq!(disp.text, "one two three four five six");
+        // every byte the rune it is: the spaces the newlines
+        let at = |s: &str| disp.text.find(s).unwrap();
+        assert_eq!((disp.map[7], disp.map[at(" five")]), (7, 20));
+        assert_eq!(src.chars().nth(disp.map[7]), Some('\n'));
+        assert_eq!((disp.map[at("three")], disp.map[at("four")], disp.map[at("five")], disp.map[at("six")]), (8, 16, 21, 28));
+        assert!(disp.map.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(*disp.map.last().unwrap(), 31);
+        // strong across the break: the space in it too
+        let strong: Vec<&str> = disp.runs.iter().filter(|r| r.2.strong).map(|r| &disp.text[r.0..r.1]).collect();
+        assert_eq!(strong, vec!["four five"]);
+        // the blank line is the gap between blocks, as ever
+        assert_eq!(d.lines[3].block, Block::Blank);
+        assert_eq!(shaped(src, &d, 4).text, "next");
+    }
+
+    #[test]
+    fn a_hard_break_starts_a_new_line_and_its_marks_are_not_drawn() {
+        let src = "one  \ntwo\\\nthree\nfour";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 1, 2, 2]);
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 1)), ("one".into(), "two".into()));
+        assert_eq!(shaped(src, &d, 0).text, "one");
+        assert_eq!(shaped(src, &d, 2).text, "three four");
+        assert!(blocks(&d).iter().all(|b| *b == Block::Paragraph), "no gap between them");
+    }
+
+    #[test]
+    fn a_list_items_continuation_lines_flow_into_it_indented_or_lazy() {
+        let src = "- one\n  two\nlazy\n- next\n  1. deep\n     er";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 0, 0, 3, 4, 4]);
+        let disp = shaped(src, &d, 0);
+        assert_eq!(disp.text, "one two lazy");
+        // the indent after the newline is markup: one space, the newline
+        assert_eq!((disp.map[3], disp.map[4]), (5, 8));
+        assert_eq!(shaped(src, &d, 4).text, "deep er");
+        assert_eq!((d.lines[0].marker, d.lines[0].list, d.lines[4].list), (Some(Marker::Bullet), 1, 2));
+    }
+
+    #[test]
+    fn a_quotes_paragraph_flows_and_each_continuations_mark_is_not_drawn() {
+        let src = "> one\n> two\nlazy\n\nout";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 0, 0, 3, 4]);
+        let disp = shaped(src, &d, 0);
+        assert_eq!(disp.text, "one two lazy");
+        assert_eq!((disp.map[3], disp.map[4]), (5, 8));
+        assert_eq!(d.lines[0].quote, 1);
+    }
+
+    #[test]
+    fn a_paragraph_flows_in_each_container_and_never_across_a_fence() {
+        let src = ":::prompt\nask\nme\n:::\n:::aside\nby\nthe way\n:::fold s\n- a\n  b\n:::\n:::\nout\nside";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 1, 1, 3, 4, 5, 5, 7, 8, 8, 10, 11, 12, 12]);
+        assert_eq!((shaped(src, &d, 1).text, shaped(src, &d, 5).text, shaped(src, &d, 8).text, shaped(src, &d, 12).text), ("ask me".into(), "by the way".into(), "a b".into(), "out side".into()));
+        assert_eq!((d.lines[9].fold, d.lines[8].fold), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn a_flowed_lines_crlf_is_one_space_and_its_cr_is_not_drawn() {
+        let src = "one\r\ntwo\r\n";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 0, 2]);
+        let disp = shaped(src, &d, 0);
+        assert_eq!(disp.text, "one two");
+        // the space is the newline; the CR before it is no byte of it
+        assert_eq!(disp.map, vec![0, 1, 2, 4, 5, 6, 7, 8]);
+        assert_eq!(src.chars().nth(4), Some('\n'));
+    }
+
+    #[test]
+    fn a_paragraph_ends_where_markdown_ends_it_with_no_blank_line() {
+        let src = "para\n- item\nmore\n```\ncode\n```\ntail\n# head\nlast";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 1, 1, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(shaped(src, &d, 1).text, "item more");
+        assert_eq!(blocks(&d)[3..8], [Block::Hidden, Block::Code(0), Block::Hidden, Block::Paragraph, Block::Heading(1)]);
+        // a heading's lines are not flowed
+        let src = "Title\ngoes on\n===";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_flowed_line_that_is_not_ascii_is_addressed_in_runes() {
+        let src = "naïve *café\n→ thé* fin";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 0]);
+        let disp = shaped(src, &d, 0);
+        assert_eq!(disp.text, "naïve café → thé fin");
+        let at = |s: &str| disp.text.find(s).unwrap();
+        assert_eq!(disp.map[at(" →")], 11);
+        assert_eq!(src.chars().nth(disp.map[at("→")]), Some('→'));
+        assert_eq!(src.chars().nth(disp.map[at("fin")]), Some('f'));
+        assert_eq!(*disp.map.last().unwrap(), src.chars().count());
+        // a link's label across the break is still one link
+        let src = "see [the\ndocs](/d) now";
+        let d = Doc::parse(src);
+        assert_eq!(shaped(src, &d, 0).text, "see the docs now");
+        assert_eq!(d.link_at(10).map(|(a, z)| runes(src, a, z)), Some("/d".into()));
+        assert_eq!(runes(src, d.links[0].label.0, d.links[0].label.1), "the\ndocs");
+    }
+
+    #[test]
+    fn a_lines_owner_is_the_first_line_of_the_line_it_is_flowed_into() {
+        let d = Doc::parse("a\nb\nc\n\nd");
+        assert_eq!((d.owner(0), d.owner(1), d.owner(2), d.owner(3), d.owner(4)), (0, 0, 0, 3, 4));
+        assert_eq!(d.owner(99), 99, "no such line: itself");
+        assert_eq!(d.owner(d.line_at(4)), 0);
+    }
+
+    #[test]
+    fn a_lists_entries_are_taken_as_written_with_nothing_of_them_markup() {
+        let src = "intro\n:::list\n*mod* `a` <T>\n# not a heading\n- > _x_\n```\n\u{200b}:::\n:::fold x\n:::\nafter";
+        let d = Doc::parse(src);
+        let entry = |n: usize| match &d.lines[n].block {
+            Block::Entry { depth, title, detail } => (*depth, runes(src, title.0, title.1), detail.map(|(a, z)| runes(src, a, z))),
+            b => panic!("line {n}: {b:?}"),
+        };
+        assert_eq!(entry(2), (0, "*mod* `a` <T>".into(), None));
+        assert_eq!(entry(3).1, "# not a heading");
+        assert_eq!(entry(4).1, "- > _x_");
+        assert_eq!(entry(5).1, "```");
+        assert_eq!(entry(7).1, ":::fold x");
+        for n in 2..8 {
+            let l = &d.lines[n];
+            assert!(l.spans.iter().all(|s| s.style == Style::default()), "line {n}");
+            assert_eq!(l.container, Container::List(0));
+            assert_eq!((d.owner(n), l.fold), (n, None));
+        }
+        assert!(d.lines[2].hidden().is_empty() && d.lines[3].hidden().is_empty());
+        assert_eq!(shaped(src, &d, 2).text, "*mod* `a` <T>");
+        // a guarded line of colons is an entry, its guard not drawn
+        assert_eq!((drawn(src, &d, 6), shaped(src, &d, 6).text), (":::".into(), ":::".into()));
+        assert_eq!((d.lines[1].block.clone(), d.lines[8].block.clone(), d.lines[9].block.clone()), (Block::Hidden, Block::Hidden, Block::Paragraph));
+        assert_eq!(d.lists, vec![List { lines: (2, 8), levels: false }]);
+        assert!(d.folds.is_empty() && d.headings.is_empty() && d.codes.is_empty() && d.links.is_empty());
+        assert_eq!(drawn(src, &d, 0), "intro");
+    }
+
+    #[test]
+    fn an_entrys_depth_is_its_indent_four_spaces_or_a_tab_a_level() {
+        let src = ":::list\nmod a\n    fn b\n\t\tfn c\n      fn d\n\n:::";
+        let d = Doc::parse(src);
+        let depth = |n: usize| match d.lines[n].block {
+            Block::Entry { depth, .. } => depth,
+            _ => 99,
+        };
+        assert_eq!((depth(1), depth(2), depth(3), depth(4)), (0, 1, 2, 1));
+        assert_eq!((drawn(src, &d, 2), drawn(src, &d, 3)), ("fn b".into(), "fn c".into()));
+        assert_eq!(d.lines[2].hidden(), vec![(d.lines[2].start, d.lines[2].start + 4)]);
+        assert!(d.lists[0].levels);
+        // a blank line in it is no row
+        assert_eq!(d.lines[5].block, Block::Hidden);
+    }
+
+    #[test]
+    fn what_follows_a_tab_in_an_entry_is_said_of_it() {
+        let src = ":::list\n✗ cargo test\t2m ago › failed\tafter 3.0s\n:::";
+        let d = Doc::parse(src);
+        let Block::Entry { title, detail: Some(detail), .. } = d.lines[1].block.clone() else { panic!() };
+        assert_eq!((runes(src, title.0, title.1), runes(src, detail.0, detail.1)), ("✗ cargo test".into(), "2m ago › failed\tafter 3.0s".into()));
+        assert_eq!((title, detail.0), ((8, 20), 21));
+        // only the first tab is not drawn
+        assert_eq!(d.lines[1].hidden(), vec![(20, 21)]);
+        let disp = shaped(src, &d, 1);
+        assert_eq!(disp.text, "✗ cargo test 2m ago › failed after 3.0s");
+        assert_eq!(disp.cells.len(), 2);
+        assert_eq!(&disp.text[disp.cells[1].0..disp.cells[1].1], "2m ago › failed after 3.0s");
+        // the space between them is the tab; each byte its rune
+        assert_eq!(disp.map[disp.cells[0].1], 20);
+        assert_eq!(disp.map[disp.cells[1].0], 21);
+        assert!(disp.map.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn a_lists_lines_are_never_flowed_into_one_another() {
+        let src = ":::list\none\ntwo\n  three\n:::\npara\ngoes on";
+        let d = Doc::parse(src);
+        assert_eq!(owners(&d), vec![0, 1, 2, 3, 4, 5, 5]);
+        assert_eq!((shaped(src, &d, 1).text, shaped(src, &d, 2).text), ("one".into(), "two".into()));
+    }
+
+    #[test]
+    fn an_empty_list_has_no_entries_and_an_unterminated_one_runs_to_the_end() {
+        let d = Doc::parse(":::list\n:::\nx");
+        assert_eq!(d.lists, vec![List { lines: (1, 1), levels: false }]);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Hidden, Block::Paragraph]);
+        let src = "a\n:::list\nb *c*\n:::prompt\nd";
+        let d = Doc::parse(src);
+        assert_eq!(d.lists[0].lines, (2, 5));
+        assert!(d.lines[2..].iter().all(|l| matches!(l.block, Block::Entry { .. }) && l.container == Container::List(0)));
+        assert_eq!(drawn(src, &d, 3), ":::prompt");
+        assert!(d.prompts.is_empty());
+        // a list in a prompt is the prompt's text
+        assert!(Doc::parse(":::prompt\n:::list\n:::").lists.is_empty());
+    }
+
+    #[test]
+    fn what_is_said_of_an_entry_is_at_the_rows_right_or_after_its_title() {
+        assert_eq!(detail_start(100., 60., 400., 16.), 340.);
+        assert_eq!(detail_start(360., 60., 400., 16.), 376., "they would collide: after it and a gap");
+        assert_eq!(detail_start(0., 0., 400., 16.), 400.);
     }
 
     #[test]
