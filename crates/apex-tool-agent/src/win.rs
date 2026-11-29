@@ -1212,15 +1212,16 @@ impl Pane {
     /// document, the draft left last time back in its input strip.
     fn view_for(&mut self, base: WindowId, key: &str) -> apex_tool::Result<bool> {
         let Some(a) = self.agents.get(key).cloned() else { return Ok(false) };
-        let kind = if a.kind.is_empty() { "agent" } else { &a.kind };
-        // its text named in the agent's directory, so that a path in it is
-        // B3'd from where the agent worked, and for the agent, so that
-        // each has its own
-        let path = format!("{}/-{kind}+{}", a.cwd.trim_end_matches('/'), a.short());
+        // where the agent works is where its conversation is: its text is
+        // called by that directory, as the terminal under it is, so that
+        // its tag says the place and a path in it is B3'd from there. Which
+        // agent's it is, its label says (each lens has a buffer of its own
+        // whatever it is called)
+        let path = format!("{}/", a.cwd.trim_end_matches('/'));
         let doc = page::conversation(&a);
         let w = self.t.lens_text(base, &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
-        let _ = self.t.set_label(w, Some(&format!("{kind} {}", a.short())));
+        let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
         let _ = self.t.set_tag(w, "Look Stop");
@@ -1239,6 +1240,22 @@ impl Pane {
         // follows what is written there, one scrolled up stays)
         self.show_end(w);
         Ok(true)
+    }
+
+    /// What a conversation's lens is called: what its terminal is, when
+    /// that has a name -- the title its program gives it, which for an
+    /// agent is what it calls the session ("Apex performance audit"), and
+    /// says more than which agent it is -- else the agent's kind and the
+    /// start of its id.
+    fn lens_label(&self, base: WindowId, a: &agent::Agent) -> String {
+        let kind = if a.kind.is_empty() { "agent" } else { &a.kind };
+        // (a terminal nothing has named is called by its host, or by the
+        // command it was started with: neither says what the session is)
+        let named = |l: &String| !l.trim().is_empty() && *l != apex_server::term::sysname() && l != kind;
+        match self.t.window(base).and_then(|i| i.label).filter(named) {
+            Some(l) => l,
+            None => format!("{kind} {}", a.short()),
+        }
     }
 
     /// A conversation's lens with its end in view.
@@ -1332,6 +1349,13 @@ impl Pane {
             }
             let Some(l) = self.lenses.get(&w) else { continue };
             let Some(a) = self.agents.get(&l.session).cloned() else { continue };
+            // called what its terminal is called now (an agent names its
+            // session once it knows what it is about, and again as that
+            // changes)
+            let label = self.lens_label(l.base, &a);
+            if self.t.window(w).and_then(|i| i.label).as_deref() != Some(label.as_str()) {
+                let _ = self.t.set_label(w, Some(&label));
+            }
             // its transcript: read from its start the first time, as it
             // grows after; another file (a session's own), afresh
             // (as the transcript window finds it: Muse's hooks name none)

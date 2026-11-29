@@ -729,7 +729,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     let lw = c.node.state.window(lens).unwrap();
     assert!(matches!(lw.body, Body::Text(_)) && lw.doc && lw.live.is_some() && lw.owner.is_some(), "a document, the tool's");
-    assert_eq!(name_of(&c, lens), format!("{}/-claude+0b1c1425 (claude 0b1c1425)", proj.display()));
+    assert_eq!(name_of(&c, lens), format!("{}/ (claude 0b1c1425)", proj.display()));
     assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n");
     // its outline its turns, each at what was asked
     let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
