@@ -1804,7 +1804,19 @@ impl Server {
                     let line: Vec<char> = buf.text.slice(s, e).chars().collect();
                     apex_core::expand::man_ref_at(&line, q0 - s).map(|(a, b)| (s + a, s + b))
                 });
-                if let Some((m0, m1)) = man.flatten() {
+                // a click on a place's address, `apex://…`: all of it
+                let place = req.sel.is_none().then(|| {
+                    let n = buf.text.line_of(q0);
+                    let (s, e) = buf.text.line_range(n)?;
+                    let line: Vec<char> = buf.text.slice(s, e).chars().collect();
+                    address_at(&line, q0 - s).map(|(a, b)| (s + a, s + b))
+                });
+                if let Some((a0, a1)) = place.flatten().filter(|(a, b)| address(&buf.text.slice(*a, *b)).is_some()) {
+                    req.text = buf.text.slice(a0, a1);
+                    req.sel = Some(Span { buffer: at.buffer, q0: a0, q1: a1 });
+                    req.alt = None;
+                    trace.push(format!("expanded to {:?}: a place", req.text));
+                } else if let Some((m0, m1)) = man.flatten() {
                     req.text = buf.text.slice(m0, m1);
                     req.sel = Some(Span { buffer: at.buffer, q0: m0, q1: m1 });
                     req.alt = None;
@@ -1852,6 +1864,18 @@ impl Server {
             sel,
         };
         let remaining: Vec<(RuleId, apex_core::state::Rule)> = apex_core::plumb::ordered(&view.state.meta.rules).into_iter().map(|(i, r)| (i, r.clone())).collect();
+        // a place's address is apex's own to follow, before any rule: the
+        // leader goes there, switching session if it is another's
+        if let Some(loc) = address(&req.text).filter(|_| req.verb == "plumb") {
+            let dry = req.dry;
+            trace.push(match (loc.name.starts_with('/'), &loc.pos) {
+                (true, Pos::Line(n)) => format!("apex: would go to {}:{n} in session {}", loc.name, loc.session.as_deref().unwrap_or("")),
+                (true, _) => format!("apex: would go to {} in session {}", loc.name, loc.session.as_deref().unwrap_or("")),
+                (false, _) => format!("apex: would go to window {} in session {}", loc.name, loc.session.as_deref().unwrap_or("")),
+            });
+            self.plumbs.insert(id, Plumb { req, dir, name, kind, base, remaining: Vec::new(), file: None, trace, failed: false, swept });
+            return (id, if dry { self.plumb_trace(id) } else { self.plumb_finish(id, vec![Proposal::Goto { loc }]) });
+        }
         if nothing {
             self.plumbs.insert(id, Plumb { req, dir, name, kind, base, remaining: Vec::new(), file, trace, failed: false, swept });
             return (id, if self.plumbs[&id].req.dry { self.plumb_trace(id) } else { self.plumb_finish(id, Vec::new()) });
@@ -2031,7 +2055,7 @@ impl Server {
         if edit_only {
             // B: a window named anywhere (session.N, a line after), else
             // the text as a path
-            if let Some(loc) = global_window(&text) {
+            if let Some(loc) = global_window(&text).or_else(|| address(&text)) {
                 return self.plumb_finish(id, vec![Proposal::Goto { loc }]);
             }
             let (path, line) = split_line(&text);
@@ -2167,6 +2191,63 @@ pub fn global_window(text: &str) -> Option<Loc> {
         return None;
     }
     Some(Loc { session: Some(session.to_string()), name: win.to_string(), pos: line.map(Pos::Line).unwrap_or(Pos::Keep) })
+}
+
+/// The scheme of a place's address (`address`).
+pub const ADDRESS: &str = "apex://";
+
+/// A place written down, in any session the app knows: the session by
+/// its id (or a prefix of it, four or more), and then a window by its
+/// number or a file by its path on the session's host --
+///
+///     apex://SESSION/#N          apex://SESSION/#N:LINE
+///     apex://SESSION/abs/path    apex://SESSION/abs/path:LINE
+///
+/// -- the path's address as after any file's name (`address_pos`).
+pub fn address(text: &str) -> Option<Loc> {
+    let rest = text.trim().strip_prefix(ADDRESS)?;
+    let (session, place) = rest.split_once('/')?;
+    if session.len() < 4 || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return None;
+    }
+    let session = Some(session.to_string());
+    if let Some(win) = place.strip_prefix('#') {
+        let (n, line) = match win.split_once(':') {
+            Some((n, l)) => (n, Some(l.parse::<usize>().ok()?)),
+            None => (win, None),
+        };
+        let n: u64 = n.parse().ok()?;
+        return Some(Loc { session, name: n.to_string(), pos: line.map(Pos::Line).unwrap_or(Pos::Keep) });
+    }
+    if place.is_empty() {
+        return None;
+    }
+    // the path is the host's, from its root; what follows its last colon
+    // an address, when it reads as one
+    let path = format!("/{place}");
+    let (name, pos) = match path.rsplit_once(':') {
+        Some((p, a)) if !a.is_empty() && !a.contains('/') => (p.to_string(), address_pos(a)),
+        _ => (path, Pos::Keep),
+    };
+    Some(Loc { session, name, pos })
+}
+
+/// The address a click at `at` in `line` is on, if it is on one: from
+/// its scheme to the next blank, less what closes a sentence or a
+/// bracket round it.
+pub fn address_at(line: &[char], at: usize) -> Option<(usize, usize)> {
+    let blank = |c: &char| c.is_whitespace();
+    let at = at.min(line.len());
+    let start = line[..at].iter().rposition(blank).map_or(0, |i| i + 1);
+    let end = line[at..].iter().position(blank).map_or(line.len(), |i| at + i);
+    let token: String = line[start..end].iter().collect();
+    let s = token.find(ADDRESS)?;
+    let from = start + token[..s].chars().count();
+    let mut to = end;
+    while to > from && ".,;:!?)]}>\"'`".contains(line[to - 1]) {
+        to -= 1;
+    }
+    (from <= at && at <= to && to > from + ADDRESS.len()).then_some((from, to))
 }
 
 fn split_line(target: &str) -> (String, Option<usize>) {
@@ -3011,3 +3092,39 @@ mod said {
     }
 }
 
+
+#[cfg(test)]
+mod address_tests {
+    use super::{address, address_at};
+    use apex_core::{Loc, Pos};
+
+    #[test]
+    fn a_place_written_down_is_read_back() {
+        let s = |x: &str| Some(x.to_string());
+        // a window by its number, a file by its path on the host
+        assert_eq!(address("apex://3f2a9c1e/#7"), Some(Loc { session: s("3f2a9c1e"), name: "7".into(), pos: Pos::Keep }));
+        assert_eq!(address("apex://3f2a9c1e/#7:12"), Some(Loc { session: s("3f2a9c1e"), name: "7".into(), pos: Pos::Line(12) }));
+        assert_eq!(address("apex://3f2a-9c1e/src/main.rs:42"), Some(Loc { session: s("3f2a-9c1e"), name: "/src/main.rs".into(), pos: Pos::Line(42) }));
+        assert_eq!(address("apex://3f2a9c1e/src/main.rs"), Some(Loc { session: s("3f2a9c1e"), name: "/src/main.rs".into(), pos: Pos::Keep }));
+        assert_eq!(address("apex://3f2a9c1e/src/a.rs:#120"), Some(Loc { session: s("3f2a9c1e"), name: "/src/a.rs".into(), pos: Pos::Chars(120, 120) }));
+        // not one: no session's id, no place, another scheme, a bad number
+        for bad in ["apex://work/src/x", "apex://3f2a9c1e", "apex://3f2a9c1e/", "apex://3f/#1", "apex://3f2a9c1e/#x", "apex://3f2a9c1e/#7:x", "https://3f2a9c1e/#7", "3f2a9c1e.7"] {
+            assert_eq!(address(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_an_address_takes_all_of_it() {
+        let line: Vec<char> = "see (apex://3f2a9c1e/src/main.rs:42), and more".chars().collect();
+        let text = |r: (usize, usize)| line[r.0..r.1].iter().collect::<String>();
+        // anywhere in it, its end and its scheme too; not the bracket or
+        // the comma round it
+        for at in [5, 12, 30, 35] {
+            assert_eq!(address_at(&line, at).map(text).as_deref(), Some("apex://3f2a9c1e/src/main.rs:42"), "{at}");
+        }
+        // and nothing beside it
+        assert_eq!(address_at(&line, 1), None);
+        assert_eq!(address_at(&line, 40), None);
+        assert_eq!(address_at(&"apex://".chars().collect::<Vec<_>>(), 3), None);
+    }
+}

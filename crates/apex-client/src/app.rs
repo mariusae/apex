@@ -224,6 +224,25 @@ pub fn hint_words(last: &str) -> Option<String> {
         if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
     };
     let (_, what) = last.split_once(": would ")?;
+    if let Some(place) = what.strip_prefix("go to ") {
+        // a place's address: where in it, and that it is another session's
+        let (place, session) = place.rsplit_once(" in session ").unwrap_or((place, ""));
+        let s: String = session.chars().take(8).collect();
+        return Some(match place.strip_prefix("window ") {
+            Some(n) => format!("Go to window {n} in session {s}"),
+            None => {
+                let (path, line) = match place.rsplit_once(':') {
+                    Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, Some(l)),
+                    _ => (place, None),
+                };
+                let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
+                match line {
+                    Some(l) => format!("Go to {} at line {l} in session {s}", short(name, 40)),
+                    None => format!("Go to {} in session {s}", short(name, 40)),
+                }
+            }
+        });
+    }
     if let Some(target) = what.strip_prefix("open ") {
         // a file, by its last name, and the line if it says one
         let (path, line) = match target.rsplit_once(':') {
@@ -646,6 +665,9 @@ pub struct Acme {
     pub(crate) dropped: bool,
     /// A place to go once its file is open (asked of the server).
     pub pending_goto: Option<Loc>,
+    /// The place pending is a file's in a session just switched to: not
+    /// open there, it is to be opened once the session is up.
+    pending_open: bool,
     /// A notification in a tab still attaching (⌘G): taken once it is
     /// here and its window with it.
     pending_note: Option<WindowId>,
@@ -874,6 +896,20 @@ pub(crate) fn ran_fade(since: std::time::Duration) -> Option<f32> {
 }
 
 /// Expand outward from `i` over runes satisfying `pred`.
+/// What B3 at `i` takes with nothing swept: a place's address whole
+/// (`apex://…`, which has runes a file's name has not), else the run of
+/// a file name's runes -- as the host reads it from the same place.
+fn look_range(t: &Text, i: usize) -> (usize, usize) {
+    let n = t.line_of(i.min(t.len()));
+    if let Some((s, e)) = t.line_range(n) {
+        let line: Vec<char> = t.slice(s, e).chars().collect();
+        if let Some((a, z)) = apex_server::address_at(&line, i.saturating_sub(s)) {
+            return (s + a, s + z);
+        }
+    }
+    expand(t, i, is_file_char)
+}
+
 fn expand(t: &Text, i: usize, pred: impl Fn(char) -> bool) -> (usize, usize) {
     let n = t.len();
     let i = i.min(n);
@@ -1168,15 +1204,24 @@ impl Acme {
             return;
         }
         // the session as we know it: by id, a prefix of it, or its label
+        // -- on this host first, then on any other the app has seen (an
+        // address names a session by its id alone, wherever it is)
         let here = crate::shell::Host::of(&self.url);
-        let known = crate::shell::known_sessions().get(&here).and_then(|v| v.iter().find(|s| s.id == id || s.id.starts_with(&id) || s.label == id).cloned());
+        let all = crate::shell::known_sessions();
+        let named = |s: &&apex_server::proto::SessionInfo| s.id == id || s.id.starts_with(&id) || s.label == id;
+        let known = all.get(&here).and_then(|v| v.iter().find(named)).map(|s| (here.clone(), s.clone())).or_else(|| {
+            all.iter().filter(|(h, _)| **h != here).find_map(|(h, v)| v.iter().find(|s| s.id == id || s.id.starts_with(&id)).map(|s| (h.clone(), s.clone())))
+        });
         let url = match known {
-            Some(s) => here.url_of(&s),
+            Some((host, s)) => host.url_of(&s),
             None if apex_server::providers::valid_label(&id).is_ok() => here.url(&id),
             None => here.url(&id.chars().take(8).collect::<String>()).with_id(&id),
         };
         self.switch_to_url(&url, window, cx);
         if !loc.name.is_empty() {
+            // a file not open there yet is opened there, once the session
+            // is up (`sync`); a window by its number is only waited for
+            self.pending_open = !loc.name.chars().all(|c| c.is_ascii_digit());
             self.pending_goto = Some(Loc { session: None, ..loc });
         }
         cx.notify();
@@ -2082,6 +2127,7 @@ impl Acme {
             held: HashMap::new(),
             dropped: false,
             pending_goto: None,
+            pending_open: false,
             pending_note: None,
             pending_switch: None,
             page_cursor_now: false,
@@ -2203,8 +2249,15 @@ impl Acme {
         if let Some(loc) = self.pending_goto.clone() {
             if let Some(w) = self.node.window_named(&loc.name) {
                 self.pending_goto = None;
+                self.pending_open = false;
                 let _ = self.node.land(&mut self.log, &loc);
                 self.want_visible.insert(ViewId::Body(w));
+            } else if self.pending_open && self.connected && self.waiting.is_none() && !self.node.state.layout.cols.is_empty() {
+                // a file's place in a session just come to (an address
+                // followed from another): opened here, as B3 on its path
+                self.pending_open = false;
+                self.pending_goto = None;
+                self.goto(loc);
             }
         }
         // a notification taken in a tab that was still attaching (⌘G)
@@ -4578,7 +4631,7 @@ impl Acme {
         let t = self.text_of(d.view)?;
         let (a, z) = match kind {
             HlKind::Exec => self.exec_word(d.view, &t, d.anchor),
-            HlKind::Look => expand(&t, d.anchor, is_file_char),
+            HlKind::Look => look_range(&t, d.anchor),
         };
         if a == z {
             return None;
@@ -5230,7 +5283,7 @@ impl Acme {
                     Some((_, r)) => r,
                     None => {
                         let t = self.text_of(v)?;
-                        if k == HlKind::Exec { self.exec_word(v, &t, off) } else { expand(&t, off, is_file_char) }
+                        if k == HlKind::Exec { self.exec_word(v, &t, off) } else { look_range(&t, off) }
                     }
                 };
                 (a < z).then_some((v, a, z, k))
@@ -6408,6 +6461,17 @@ impl Acme {
             self.end_session(true, cx);
             return;
         }
+        // Addr: the address of where this is (`apex_server::address`), on
+        // the clipboard -- the window's file at the line of its selection,
+        // or the window by its number where it has no file. B3 on it, in
+        // any session on any host the app knows, comes back here.
+        if word == "Addr" {
+            match self.address_of(ctx) {
+                Some(a) => cx.write_to_clipboard(ClipboardItem::new_string(a)),
+                None => self.notice("Addr: no window here to name\n"),
+            }
+            return;
+        }
         // Send in a terminal, as win's: the selection (swept with B1),
         // typed into the shell with a newline; without one, the server
         // sends the snarf buffer
@@ -6490,6 +6554,25 @@ impl Acme {
             self.want_visible.insert(v);
         }
         self.after();
+    }
+
+    /// The address of `ctx`'s window: its session by id, and its file at
+    /// the line its selection starts on, or the window's number.
+    pub fn address_of(&self, ctx: ExecCtx) -> Option<String> {
+        let ExecCtx::Window(w) = ctx else { return None };
+        let session = &self.node.state.meta.id;
+        if session.is_empty() || self.node.state.window(w).is_err() {
+            return None;
+        }
+        let path = self.node.window_path(w);
+        let file = path.starts_with('/') && matches!(self.node.window_kind(w), WinKind::File | WinKind::Dir);
+        let body = ViewId::Body(w);
+        let line = self.text_of(body).zip(self.node.selection(body).ok()).map(|(t, (q0, _))| t.line_of(q0) + 1);
+        Some(match (file, line) {
+            (true, Some(n)) if self.node.window_kind(w) == WinKind::File => format!("{}{session}{path}:{n}", apex_server::ADDRESS),
+            (true, _) => format!("{}{session}{path}", apex_server::ADDRESS),
+            (false, _) => format!("{}{session}/#{}", apex_server::ADDRESS, w.0),
+        })
     }
 
     pub fn look(&mut self, ctx: ExecCtx, text: &str) {
@@ -7097,6 +7180,8 @@ mod hint_tests {
         assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open https://example.com/x").as_deref(), Some("Open in browser"));
         assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open /tmp/a.pdf").as_deref(), Some("Open on this Mac"));
         assert_eq!(hint_words("9 (lsp, p5): would ask lsp").as_deref(), Some("Ask lsp"));
+        assert_eq!(hint_words("apex: would go to /src/main.rs:42 in session 3f2a9c1e-77").as_deref(), Some("Go to main.rs at line 42 in session 3f2a9c1e"));
+        assert_eq!(hint_words("apex: would go to window 7 in session 3f2a").as_deref(), Some("Go to window 7 in session 3f2a"));
         // the plain thing says nothing: a Look, a rule that passed
         assert_eq!(hint_words("no rule: Look"), None);
         assert_eq!(hint_words("3 (session, p0): text does not match"), None);

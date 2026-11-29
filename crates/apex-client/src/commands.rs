@@ -77,7 +77,12 @@ pub const ABOUT: &[(&str, &str, &[&str])] = &[
     ("View", "Show this window another way, where a tool offers one", &["preview"]),
     ("Send", "Send what is in the input strip", &["submit"]),
     ("Exit", "Close apex's window; the session stays", &["quit"]),
+    ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
 ];
+
+/// The commands that are this client's own to run, beside the session's
+/// (`plumb::BUILTINS`).
+pub const OWN: &[&str] = &["Addr"];
 
 /// What a command says it does and its other names, if it is apex's own
 /// (by its first word: `Edit ,d` is `Edit`).
@@ -262,7 +267,7 @@ impl Acme {
         for (_, t) in recent.into_iter().take(40) {
             add(&mut items, &t, Origin::Recent);
         }
-        for b in apex_core::plumb::BUILTINS {
+        for b in apex_core::plumb::BUILTINS.iter().chain(OWN) {
             add(&mut items, b, Origin::Apex);
         }
         self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, caret_since: Instant::now() });
@@ -385,7 +390,7 @@ mod tests {
             assert!(about(b).is_some(), "{b}");
         }
         for (n, _, _) in ABOUT {
-            assert!(apex_core::plumb::is_builtin(n), "{n}");
+            assert!(apex_core::plumb::is_builtin(n) || super::OWN.contains(n), "{n}");
         }
         assert!(about("Edit ,d").is_some() && about("make").is_none());
     }
