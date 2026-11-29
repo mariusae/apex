@@ -665,9 +665,11 @@ fn an_agent_saying_what_it_is_doing_is_left_to_apex() {
 }
 
 /// ⌘↩ (`View`) in an agent's terminal: its conversation a lens on the
-/// terminal, an input strip under it; Send types the strip's text into
-/// the terminal; View again gives the terminal back, and a draft left in
-/// the strip is there the next time.
+/// terminal, a document (a text of markdown, drawn as what it says), an
+/// input strip under it; Send types the strip's text into the terminal;
+/// View again gives the terminal back, and a draft left in the strip is
+/// there the next time. What the agent is doing is its window's status,
+/// not a line of the text.
 #[test]
 fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     let sock = daemon();
@@ -694,9 +696,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     event::append(&logs, &Event { text: Some("what is in hosts?".into()), ..ev("UserPromptSubmit") }).unwrap();
     event::append(&logs, &Event { text: Some("It names localhost.".into()), ..ev("Stop") }).unwrap();
 
-    let mut t = Tool::attach_to(&sock, "main", "agent").unwrap();
-    // the page's converter: the markdown itself, so the test can read it
-    t.set("Preview.md", "cat");
+    let t = Tool::attach_to(&sock, "main", "agent").unwrap();
     let pane = Pane::start(t, Opts { claude_home: tmp.join("claude-home"), codex_home: tmp.join("codex-home"), ..Opts::new(tmp.clone(), logs.clone()) }).unwrap();
     std::thread::spawn(move || {
         let mut pane = pane;
@@ -720,19 +720,24 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     };
     let lens = view(&mut c);
     assert!(c.node.state.layout.place_of(tw).is_none(), "the terminal under it");
-    // at its end, the first time
+    // a text window of the tool's, drawn as a document: the markdown,
+    // named in the agent's directory for the agent, labelled as its
+    // transcript is
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.window(lens).ok().and_then(|w| w.scroll).is_none() && Instant::now() < deadline {
+    while !(c.node.state.window(lens).is_ok_and(|w| w.doc && w.live.is_some()) && c.node.window_label(lens).is_some()) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert_eq!(c.node.state.window(lens).unwrap().scroll, Some(apex_core::Scroll::Fraction(1.0)));
+    let lw = c.node.state.window(lens).unwrap();
+    assert!(matches!(lw.body, Body::Text(_)) && lw.doc && lw.live.is_some() && lw.owner.is_some(), "a document, the tool's");
+    assert_eq!(name_of(&c, lens), format!("{}/-claude+0b1c1425 (claude 0b1c1425)", proj.display()));
+    assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n");
+    // its outline its turns, each at what was asked
+    let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !(text_of(&c, lens).contains("ax-prompt\">what is in hosts?</pre>") && text_of(&c, lens).contains("It names localhost.")) && Instant::now() < deadline {
+    while outline(&c).is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(text_of(&c, lens).contains("ax-prompt\">what is in hosts?</pre>") && text_of(&c, lens).contains("It names localhost."), "{}", text_of(&c, lens));
-    // each turn marked for the page's outline: its turns
-    assert!(text_of(&c, lens).contains("data-apex-outline=\"1\" data-apex-title=\"what is in hosts?\" data-apex-send=\"what is in hosts?\""), "what B2 on its entry sends again: {}", text_of(&c, lens));
+    assert_eq!(outline(&c), Some(vec![(10, "what is in hosts?".to_string())]));
     // a prompt written in the strip and sent: typed into the terminal,
     // the strip empty
     let strip = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
@@ -747,8 +752,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     assert!(screen(&c).lines().any(|l| l.trim() == "hello-lens"), "the prompt typed and entered: {}", screen(&c));
     assert_eq!(strip(&c).map(|s| s.2).as_deref(), Some(""));
-    // `Send TEXT` (B2 on a turn in its outline): the text sent, a draft
-    // in the strip left as it is
+    // `Send TEXT`: the text sent, a draft in the strip left as it is
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "a draft".into() }, Duration::from_secs(5)).unwrap();
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send echo resent-lens".into() }, Duration::from_secs(5)).unwrap();
@@ -794,8 +798,6 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     let lens = view(&mut c);
     let strip = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
     assert_eq!(strip(&c).map(|s| s.2).as_deref(), Some(""), "a prompt sent came back as a draft");
-    // scrolled up, as its client says: the next time it opens there
-    c.link.window_event(lens, apex_server::proto::WindowEvent::Scrolled { line: 3, end: false });
     // a draft left in the strip, and View: the terminal back
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "half a thought".into() }, Duration::from_secs(5)).unwrap();
@@ -809,14 +811,36 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
         let _ = c.step(Duration::from_millis(20));
     }
     assert!(c.node.state.window(lens).is_err() && c.node.state.layout.place_of(tw).is_some(), "the terminal back");
-    // and View again: the draft where it was, and the page where it was
+    // and View again: the draft where it was
     let lens = view(&mut c);
     assert_eq!(c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| b.text.to_string()).as_deref(), Some("half a thought"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.window(lens).ok().and_then(|w| w.scroll).is_none() && Instant::now() < deadline {
+    // the next turn: what was asked put after what was there, and what
+    // the agent is doing said by its window's status -- the terminal's,
+    // which is its place's, and so the foot of the document -- and not
+    // in the text
+    event::append(&logs, &Event { text: Some("build it".into()), ..ev("UserPromptSubmit") }).unwrap();
+    event::append(&logs, &Event { call: Some("c1".into()), title: Some("Bash: make".into()), ..ev("PreToolUse") }).unwrap();
+    let said = |c: &Remote| c.node.window_status(tw).map(|s| (s.state, s.msg));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !(said(&c) == Some((apex_core::status::State::Working, Some("Running make".into()))) && text_of(&c, lens).ends_with("build it\n:::\n")) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert_eq!(c.node.state.window(lens).unwrap().scroll, Some(apex_core::Scroll::Line(3)), "where it was left");
+    assert_eq!(said(&c), Some((apex_core::status::State::Working, Some("Running make".into()))));
+    assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n\n:::prompt\nbuild it\n:::\n");
+    let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while outline(&c).is_none_or(|o| o.len() < 2) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(outline(&c), Some(vec![(10, "what is in hosts?".to_string()), (64, "build it".to_string())]));
+    // the call over: between its calls it is working, and says so
+    event::append(&logs, &Event { call: Some("c1".into()), ..ev("PostToolUse") }).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while said(&c) != Some((apex_core::status::State::Working, Some("Working".into()))) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(said(&c), Some((apex_core::status::State::Working, Some("Working".into()))));
+    assert!(!text_of(&c, lens).contains("Working") && !text_of(&c, lens).contains("Running"), "how it stands is not in the text");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -875,7 +899,7 @@ fn a_resumed_sessions_lens_is_its_whole_transcript() {
         let _ = c.step(Duration::from_millis(20));
     }
     let text = text_of(&c, lens);
-    assert!(text.contains("data-apex-title=\"the old question\"") && text.contains("ax-prompt\">the old question</pre>") && text.contains("<summary>Ran a command</summary>") && text.contains("<li>Bash: ls old</li>") && text.contains("the old answer"), "{text}");
+    assert!(text.contains(":::prompt\nthe old question\n:::\n") && text.contains(":::fold Ran a command\n- Bash: ls old\n:::\n") && text.contains("the old answer"), "{text}");
     // the terminal resumes another session: the lens is that one's
     std::thread::sleep(Duration::from_millis(20));
     event::append(&logs, &Event { kind: Some("resume".into()), ..ev("2222bbbb-0000", &two, "SessionStart") }).unwrap();
@@ -895,10 +919,10 @@ fn a_resumed_sessions_lens_is_its_whole_transcript() {
     writeln!(f, "{{\"type\":\"attachment\",\"attachment\":{{\"type\":\"queued_command\",\"prompt\":\"from a peer\",\"commandMode\":\"prompt\",\"origin\":{{\"kind\":\"peer\"}}}}}}").unwrap();
     event::append(&logs, &Event { text: Some("and then?".into()), ..ev("2222bbbb-0000", &two, "UserPromptSubmit") }).unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
-    while !has(&c, "ax-prompt\">no, the other one</pre>") && Instant::now() < deadline {
+    while !has(&c, ":::prompt\nno, the other one\n:::") && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(has(&c, "ax-prompt\">and then?</pre>") && has(&c, "ax-prompt\">no, the other one</pre>") && !has(&c, "from a peer"), "{}", text_of(&c, lens));
+    assert!(has(&c, ":::prompt\nand then?\n:::") && has(&c, ":::prompt\nno, the other one\n:::") && !has(&c, "from a peer"), "{}", text_of(&c, lens));
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

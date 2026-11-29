@@ -1,4 +1,6 @@
-//! The page: the last exchange an agent finished, rendered as
+//! An agent's conversation as a document (`Doc`: markdown, which apex
+//! draws; DESIGN.md "Documents"), for its lens; and the page: the last
+//! exchange an agent finished, rendered as
 //! apex-acp's `Preview` renders its own -- what was asked, quoted as
 //! markdown quotes it, and then the answer, through the converter the
 //! session names for markdown (`Preview.md`, `apex md` unless a setting
@@ -24,40 +26,6 @@ pub fn markdown(asked: &str, said: &str) -> String {
     md
 }
 
-/// How a conversation looks, as Manifold's does: what you asked in a
-/// bubble at the right, in the interface's sans as typed in the strip
-/// (what it quotes as code in the code face), the agent's words in the
-/// page's prose; what the agent did on the way
-/// folded to a line that opens; what it said in between quieter; its
-/// answer as the page's own text; what it is doing now beside dots.
-const STYLE: &str = r#"<style>
-.ax-turn { margin: 0 0 2.2em; }
-.ax-turn + .ax-turn { padding-top: 0.6em; }
-pre.ax-prompt { font: 13px/1.45 var(--apex-font, "Lucida Grande", sans-serif); font-feature-settings: var(--apex-font-features, normal);
-  white-space: pre-wrap; word-wrap: break-word; width: fit-content; max-width: 82%; box-sizing: border-box;
-  margin: 0 0 1.1em auto; background: var(--apex-code-bg); border: none; border-radius: 14px; padding: 0.55em 0.9em; }
-p.ax-event, details.ax-steps, p.ax-standing, p.ax-earlier { font-family: var(--apex-mono, Menlo, monospace);
-  font-size: 11.5px; color: var(--apex-dim); margin: 0 0 1em; }
-details.ax-steps summary { cursor: default; list-style: none; }
-details.ax-steps summary::-webkit-details-marker { display: none; }
-details.ax-steps summary::before { content: "›"; display: inline-block; width: 1em; transition: transform 0.12s; }
-details.ax-steps[open] summary::before { transform: rotate(90deg); }
-details.ax-steps[open] { padding-bottom: 0.4em; border-bottom: 1px solid var(--apex-rule); }
-details.ax-steps ul { margin: 0.5em 0 0.5em 1em; padding-left: 1em; }
-details.ax-steps li.ax-failed { text-decoration: line-through; }
-.ax-aside { color: var(--apex-dim); }
-.ax-aside > :first-child { margin-top: 0; }
-.ax-dots { display: inline-flex; gap: 3px; margin-right: 0.55em; vertical-align: calc(0.34em - 2px); }
-.ax-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.35; animation: ax-dot 1.2s infinite linear; }
-.ax-dots i:nth-child(2) { animation-delay: 0.2s; } .ax-dots i:nth-child(3) { animation-delay: 0.4s; }
-@keyframes ax-dot { 0% { opacity: 0.35; } 17% { opacity: 1; } 45%, 100% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .ax-dots i { animation: none; opacity: 0.7; } }
-pre.ax-prompt code { font-family: var(--apex-mono, Menlo, monospace); font-size: 0.92em; background: none; padding: 0; }
-pre.ax-prompt code.ax-block { display: block; margin: 0.3em 0; }
-</style>
-
-"#;
-
 /// A turn: what was asked, and what came of it, in order (a call's
 /// title, its tool's name first, and whether it failed; the agent's words).
 struct Turn<'a> {
@@ -71,9 +39,23 @@ enum Part<'a> {
     Note(&'a str),
 }
 
+/// An agent's conversation as a document (DESIGN.md "Documents"):
+/// markdown and its three containers, nothing else -- what was asked a
+/// `:::prompt`, what the agent did on the way a `:::fold` under a line
+/// that says it, what it said in between an `:::aside`, its answer the
+/// markdown it wrote. How it stands is not here: its window's status
+/// says that, and the client draws it at the document's foot.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Doc {
+    pub md: String,
+    /// Its outline, a turn each: where the first line of what was asked
+    /// is in `md` (in runes), and its title.
+    pub turns: Vec<(usize, String)>,
+}
+
 /// An agent's conversation from its transcript (`transcript::Item`s),
-/// for its lens: a section a turn, the latest last.
-pub fn told(items: &[crate::transcript::Item], a: &crate::agent::Agent) -> String {
+/// for its lens: a turn after a turn, the latest last.
+pub fn told(items: &[crate::transcript::Item]) -> Doc {
     use crate::transcript::Item;
     let failed: std::collections::HashSet<&str> = items.iter().filter_map(|i| match i {
         Item::Result { id, ok: false, .. } => Some(id.as_str()),
@@ -97,143 +79,273 @@ pub fn told(items: &[crate::transcript::Item], a: &crate::agent::Agent) -> Strin
             _ => {}
         }
     }
-    page(&turns, a)
+    doc(&turns)
 }
 
 /// An agent's conversation as its hooks told it (no transcript to read):
 /// what was asked and its last word, a turn each.
-pub fn conversation(a: &crate::agent::Agent) -> String {
+pub fn conversation(a: &crate::agent::Agent) -> Doc {
     let mut turns: Vec<Turn> = a.exchanges.iter().map(|x| Turn { asked: Some(&x.asked), parts: vec![Part::Said(&x.said)] }).collect();
     let finished = a.exchanges.last().map(|x| x.asked.trim()) == a.prompt.as_deref().map(str::trim);
     if let Some(p) = a.prompt.as_deref().filter(|_| !finished && going(a)) {
         turns.push(Turn { asked: Some(p), parts: Vec::new() });
     }
-    page(&turns, a)
+    doc(&turns)
 }
 
 /// How many turns are shown, the latest: the rest said in a line.
 const MOST: usize = 40;
 
-fn page(turns: &[Turn], a: &crate::agent::Agent) -> String {
-    let mut out = String::from(STYLE);
+/// A container: its fence, its lines, its fence, and a blank line.
+fn block(md: &mut String, name: &str, body: &str) {
+    md.push_str(&format!(":::{name}\n{body}\n:::\n\n"));
+}
+
+fn doc(turns: &[Turn]) -> Doc {
+    let mut md = String::new();
+    let mut marks = Vec::new();
     let shown = &turns[turns.len().saturating_sub(MOST)..];
-    if turns.len() > shown.len() {
-        out.push_str(&format!("<p class=\"ax-earlier\">{} earlier turns</p>\n\n", turns.len() - shown.len()));
+    match turns.len() - shown.len() {
+        0 => {}
+        1 => block(&mut md, "aside", "1 earlier turn"),
+        n => block(&mut md, "aside", &format!("{n} earlier turns")),
     }
     if shown.is_empty() {
-        out.push_str("<p class=\"ax-standing\">Nothing asked yet: what you write below is its first prompt.</p>\n\n");
+        block(&mut md, "aside", "Nothing asked yet: what you write below is its first prompt.");
     }
-    let last = shown.len().saturating_sub(1);
-    for (i, t) in shown.iter().enumerate() {
-        // each turn an entry of the page's outline, titled by what was
-        // asked: its outline its turns, and nothing else (no heading of
-        // an answer's)
-        // what was asked, whole, for B2 on its entry to send again; not a
-        // notification's, which the user did not write
-        let mark = t
-            .asked
-            .map(|a| {
-                let send = if notification(a).is_none() { format!(" data-apex-send=\"{}\"", escape(a.trim()).replace('"', "&quot;")) } else { String::new() };
-                format!(" data-apex-outline=\"1\" data-apex-title=\"{}\"{send}", escape(&title(a)).replace('"', "&quot;"))
-            })
-            .unwrap_or_default();
-        out.push_str(&format!("<section class=\"ax-turn\" id=\"turn-{}\"{mark}>\n\n", turns.len() - shown.len() + i));
+    for t in shown {
         if let Some(asked) = t.asked {
+            // each turn an entry of the outline, titled by what was asked,
+            // at the first line of it (its fence is no line of the document)
+            let name = if notification(asked).is_some() { "aside" } else { "prompt" };
+            marks.push((md.chars().count() + name.len() + 4, title(asked)));
             match notification(asked) {
-                Some(note) => out.push_str(&format!("<p class=\"ax-event\">{}</p>\n\n", escape(&note))),
-                None => out.push_str(&format!("<pre class=\"ax-prompt\">{}</pre>\n\n", prompt_html(asked.trim()))),
+                // not the user's: said in passing
+                Some(note) => block(&mut md, name, &plain(&note)),
+                None => block(&mut md, name, &plain(asked.trim())),
             }
         }
         // what it did on the way (up to its last call), and its answer
         let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call { .. })).map_or(0, |i| i + 1);
-        out.push_str(&along(&t.parts[..cut]));
+        along(&t.parts[..cut], &mut md);
         for p in &t.parts[cut..] {
             match p {
-                Part::Said(s) => {
-                    out.push_str(s.trim());
-                    out.push_str("\n\n");
+                Part::Said(s) if !s.trim().is_empty() => {
+                    md.push_str(&guard(s.trim()));
+                    md.push_str("\n\n");
                 }
-                Part::Note(s) => out.push_str(&format!("<p class=\"ax-event\">{}</p>\n\n", escape(s.trim()))),
-                Part::Call { .. } => {}
+                Part::Note(s) => block(&mut md, "aside", &plain(s.trim())),
+                _ => {}
             }
         }
-        if i == last {
-            out.push_str(&standing(a, t));
-        }
-        out.push_str("</section>\n\n");
     }
-    out
+    // one newline at its end: what comes next is put after it, and
+    // nothing before it is written again
+    while md.ends_with("\n\n") {
+        md.pop();
+    }
+    Doc { md, turns: marks }
 }
 
-/// What a turn did on the way: what it said as it went, quieter, and
-/// each run of calls between folded to a line that opens to them.
-fn along(parts: &[Part]) -> String {
-    let mut out = String::new();
+/// What a turn did on the way: what it said as it went, an aside, and
+/// each run of calls between a fold under a line that says what they
+/// did, a call an item of its list (one that failed struck through).
+fn along(parts: &[Part], md: &mut String) {
     let mut run: Vec<(&str, bool)> = Vec::new();
-    let flush = |run: &mut Vec<(&str, bool)>, out: &mut String| {
+    let flush = |run: &mut Vec<(&str, bool)>, md: &mut String| {
         if run.is_empty() {
             return;
         }
-        out.push_str(&format!("<details class=\"ax-steps\"><summary>{}</summary>\n<ul>\n", escape(&summary(run))));
-        for (title, failed) in run.iter() {
-            let class = if *failed { " class=\"ax-failed\"" } else { "" };
-            out.push_str(&format!("<li{class}>{}</li>\n", escape(title)));
-        }
-        out.push_str("</ul>\n</details>\n\n");
+        let items: Vec<String> = run
+            .iter()
+            .map(|(title, failed)| {
+                let t = plain_line(title.replace('\n', " ").trim());
+                if *failed && !t.is_empty() { format!("- ~~{t}~~") } else { format!("- {t}") }
+            })
+            .collect();
+        block(md, &format!("fold {}", summary(run)), &items.join("\n"));
         run.clear();
     };
     for p in parts {
         match p {
             Part::Call { title, failed } => run.push((title, *failed)),
             Part::Said(s) => {
-                flush(&mut run, &mut out);
-                out.push_str(&format!("<div class=\"ax-aside\">\n\n{}\n\n</div>\n\n", s.trim()));
+                flush(&mut run, md);
+                if !s.trim().is_empty() {
+                    block(md, "aside", &guard(s.trim()));
+                }
             }
             Part::Note(s) => {
-                flush(&mut run, &mut out);
-                out.push_str(&format!("<p class=\"ax-event\">{}</p>\n\n", escape(s.trim())));
+                flush(&mut run, md);
+                block(md, "aside", &plain(s.trim()));
             }
         }
     }
-    flush(&mut run, &mut out);
+    flush(&mut run, md);
+}
+
+/// Before a line's `:::`, so that it is no fence of a container: a
+/// zero-width space, which draws as nothing in prose and in code alike
+/// (a backslash would be drawn in a code block) and is no white space
+/// for a reader to trim before looking for the colons.
+const NO_FENCE: char = '\u{200b}';
+
+/// A line of text, which opens and closes no container.
+fn colons(line: &str) -> String {
+    let lead = line.len() - line.trim_start().len();
+    if line[lead..].starts_with(":::") { format!("{}{NO_FENCE}{}", &line[..lead], &line[lead..]) } else { line.to_string() }
+}
+
+/// The code fence a line opens: its rune and how many (CommonMark: three
+/// or more, indented less than four; no backtick after a fence of them).
+fn fence(line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let ch = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = rest.chars().take_while(|c| *c == ch).count();
+    (n >= 3 && !(ch == '`' && rest[n..].contains('`'))).then_some((ch, n))
+}
+
+/// Whether a line closes the fence `(ch, n)` opened.
+fn closes(line: &str, ch: char, n: usize) -> bool {
+    let rest = line.trim_start_matches(' ');
+    let m = rest.chars().take_while(|c| *c == ch).count();
+    line.len() - rest.len() <= 3 && m >= n && rest[m * ch.len_utf8()..].trim().is_empty()
+}
+
+/// The agent's own words, markdown as it wrote them, made safe to stand
+/// among containers: a line of its that begins `:::` is no fence, and a
+/// code block it left open (cut short, or not yet all said) is closed,
+/// so what follows is not taken into it.
+fn guard(text: &str) -> String {
+    let mut out = String::new();
+    let mut open: Option<(char, usize)> = None;
+    for line in text.lines() {
+        match open {
+            Some((ch, n)) if closes(line, ch, n) => open = None,
+            Some(_) => {}
+            None => open = fence(line),
+        }
+        out.push_str(&colons(line));
+        out.push('\n');
+    }
+    if let Some((ch, n)) = open {
+        out.push_str(&ch.to_string().repeat(n));
+        out.push('\n');
+    }
+    out.pop();
     out
 }
 
-/// What was asked, as typed, for its bubble: the text as it is, line
-/// for line, and what it quotes as code -- a `span`, a fenced block --
-/// in the code face. (A `pre`, so that a blank line in it does not end
-/// it as markdown's HTML block.)
-fn prompt_html(text: &str) -> String {
-    let mut out = String::new();
-    let mut parts = text.split("```").enumerate().peekable();
-    while let Some((i, part)) = parts.next() {
-        if i % 2 == 1 && parts.peek().is_some() {
-            // a fenced block: its first line, the language, left out
-            let body = part.split_once('\n').map_or(part, |(first, rest)| if first.trim().contains(' ') { part } else { rest });
-            out.push_str(&format!("<code class=\"ax-block\">{}</code>", escape(body.trim_end_matches('\n'))));
-            continue;
-        }
-        if i % 2 == 1 {
-            out.push_str("```");
-        }
-        // `spans` in what is between
-        let mut inline = part.split('`').enumerate().peekable();
-        while let Some((j, bit)) = inline.next() {
-            if j % 2 == 1 && inline.peek().is_some() && !bit.is_empty() && !bit.contains('\n') {
-                out.push_str(&format!("<code>{}</code>", escape(bit)));
-            } else if j % 2 == 1 {
-                // no span: its backticks as typed
-                out.push('`');
-                out.push_str(&escape(bit));
-                if inline.peek().is_some() {
-                    out.push('`');
-                }
-            } else {
-                out.push_str(&escape(bit));
+/// Text that is not markdown -- what the user asked, a call's title,
+/// a remark -- written so that a document draws it as typed, line for
+/// line: a backslash before what markdown would take for markup, and
+/// only there, so that a name or a path in it is still the word B3
+/// finds (`foo_bar`, `a[0]`, `src/x.rs:12` are left alone). What it
+/// quotes as code is left as it is, and drawn so, as its bubble drew it:
+/// a `span`, a fenced block that is closed, lines set in by four after
+/// a blank one. A list is left a list (`- `, `1. `): it reads as typed.
+fn plain(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    // whether the line before was blank, or code set in
+    let (mut blank, mut code) = (true, false);
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some((ch, n)) = fence(line).filter(|(ch, _)| *ch == '`') {
+            if let Some(j) = (i + 1..lines.len()).find(|j| closes(lines[*j], ch, n)) {
+                out.extend(lines[i..=j].iter().map(|l| colons(l)));
+                (blank, code) = (false, false);
+                i = j + 1;
+                continue;
             }
         }
+        let lead: usize = line.chars().take_while(|c| *c == ' ' || *c == '\t').map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        code = !line.trim().is_empty() && lead >= 4 && (blank || code);
+        out.push(if code { colons(line) } else { plain_line(line) });
+        blank = line.trim().is_empty();
+        i += 1;
+    }
+    out.join("\n")
+}
+
+/// One line of `plain`.
+fn plain_line(line: &str) -> String {
+    let c: Vec<char> = line.chars().collect();
+    let lead = c.iter().take_while(|x| **x == ' ' || **x == '\t').count();
+    let mut out: String = c[..lead].iter().collect();
+    let c = &c[lead..];
+    // what its start would make of the whole line: a rule, the heading
+    // of the line before, a table's second row; a heading; a quote
+    let rule = !c.is_empty() && c.iter().all(|x| "-=|: \t".contains(*x)) && c.iter().any(|x| *x == '-' || *x == '=');
+    let hashes = c.iter().take_while(|x| **x == '#').count();
+    let heading = (1..=6).contains(&hashes) && c.get(hashes).is_none_or(|x| *x == ' ' || *x == '\t');
+    if rule || heading || c.first() == Some(&'>') {
+        out.push('\\');
+    } else if c.starts_with(&[':', ':', ':']) {
+        out.push(NO_FENCE);
+    }
+    let at = |i: usize| c.get(i).copied();
+    let mut i = 0;
+    while i < c.len() {
+        let (prev, next) = (i.checked_sub(1).and_then(at), at(i + 1));
+        match c[i] {
+            '`' => {
+                // a span, when a run as long closes it: as it is
+                let n = c[i..].iter().take_while(|x| **x == '`').count();
+                let mut j = i + n;
+                let mut close = None;
+                while j < c.len() && close.is_none() {
+                    let m = c[j..].iter().take_while(|x| **x == '`').count();
+                    if m == n {
+                        close = Some(j + n);
+                    }
+                    j += m.max(1);
+                }
+                match close {
+                    Some(end) => {
+                        out.extend(&c[i..end]);
+                        i = end;
+                    }
+                    None => {
+                        out.push_str(&"\\`".repeat(n));
+                        i += n;
+                    }
+                }
+                continue;
+            }
+            '*' => out.push_str("\\*"),
+            // inside a word it is no emphasis
+            '_' if !(prev.is_some_and(char::is_alphanumeric) && next.is_some_and(char::is_alphanumeric)) => out.push_str("\\_"),
+            '~' if prev == Some('~') || next == Some('~') => out.push_str("\\~"),
+            '\\' if next.is_none_or(|x| x.is_ascii_punctuation()) => out.push_str("\\\\"),
+            // an entity
+            '&' if c[i + 1..].iter().position(|x| !(x.is_ascii_alphanumeric() || *x == '#')).is_some_and(|k| k > 0 && c[i + 1 + k] == ';') => out.push_str("\\&"),
+            // a link, or what one is defined by
+            '[' if i == 0 || c[i..].windows(2).any(|w| w == [']', '('] || w == [']', '[']) => out.push_str("\\["),
+            x => out.push(x),
+        }
+        i += 1;
     }
     out
+}
+
+/// What to write over a text that holds `old` for it to hold `new`: the
+/// runes `[q0, q1)` of `old` and what goes in their place -- what is the
+/// same at both ends left alone, so a conversation grown at its end is
+/// written at its end and its window does not move. None when nothing
+/// changed.
+pub fn change(old: &str, new: &str) -> Option<(usize, usize, String)> {
+    if old == new {
+        return None;
+    }
+    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let p = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
+    let s = o[p..].iter().rev().zip(n[p..].iter().rev()).take_while(|(a, b)| a == b).count();
+    Some((p, o.len() - s, n[p..n.len() - s].iter().collect()))
 }
 
 /// A call's tool, as its title begins (`Bash: make`).
@@ -316,31 +428,10 @@ fn going(a: &crate::agent::Agent) -> bool {
     matches!(a.state, State::Working | State::Asking | State::Starting)
 }
 
-/// How the agent stands, at the foot of its last turn while it is at it:
-/// what it is doing beside its dots, or that it needs you.
-fn standing(a: &crate::agent::Agent, t: &Turn) -> String {
-    use crate::agent::State;
-    if !going(a) {
-        return String::new();
-    }
-    if a.state == State::Asking {
-        // that it needs you is its tag's to say; here, what about, and where
-        // to answer
-        let what = a.asked.as_deref().map(|c| format!("{c} — a")).unwrap_or_else(|| "A".into());
-        return format!("<p class=\"ax-standing\">{}nswer in its terminal (⌘↩)</p>\n\n", escape(&what));
-    }
-    let now = a.running.last().map(|(_, line)| line.as_str()).or_else(|| t.parts.iter().rev().find_map(|p| match p {
-        Part::Call { title, .. } => Some(*title),
-        _ => None,
-    }));
-    let now = now.map(activity).unwrap_or_else(|| "Working".to_string());
-    // (data-apex-working: the page says its agent is at work, which the
-    // pill at a scrolled-up page's foot shows too)
-    format!("<p class=\"ax-standing\" data-apex-working><span class=\"ax-dots\"><i></i><i></i><i></i></span>{}…</p>\n\n", escape(&now))
-}
-
-/// What a call is doing, in a few words: "Running make", "Reading main.rs".
-fn activity(title: &str) -> String {
+/// What a call is doing, in a few words: "Running make", "Reading
+/// main.rs". The agent's status says it while the call goes, and so the
+/// foot of its conversation does.
+pub fn activity(title: &str) -> String {
     let what = title.split_once(':').map(|(_, w)| w.trim()).unwrap_or("");
     let file = what.rsplit('/').next().unwrap_or(what);
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
@@ -352,16 +443,12 @@ fn activity(title: &str) -> String {
         "WebFetch" | "WebSearch" | "search_web" | "read_url_content" => "Looking on the web".into(),
         "Task" | "Agent" | "subagent_spawn" | "invoke_subagent" => if what.is_empty() { "Asking a subagent".into() } else { format!("Asking a subagent: {}", cut(what, 60)) },
         "TodoWrite" | "update_plan" | "write_todos" => "Updating its to-do list".into(),
+        // no tool's name but words of our own ("compacting the context")
+        t if t.contains(' ') => {
+            let mut c = t.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
         t => format!("Using {t}"),
-    }
-}
-
-/// Markdown as a page, through the session's converter.
-pub fn render_md(t: &Tool, cwd: &Path, md: &str) -> String {
-    let cmd = t.setting("Preview.md").unwrap_or_else(|| "apex md".to_string());
-    match filter(&cmd, md, cwd) {
-        Ok(html) => html,
-        Err(e) => format!("<pre>{}</pre>", escape(&format!("{cmd}: {e}\n\n{md}"))),
     }
 }
 
@@ -426,12 +513,159 @@ mod tests {
         assert_eq!(escape("<a & b>"), "&lt;a &amp; b&gt;");
     }
 
+    use crate::agent::{Agent, Exchange, State};
+    use crate::transcript::Item;
+
+    fn user(t: &str) -> Item {
+        Item::User(t.into())
+    }
+    fn said(t: &str) -> Item {
+        Item::Agent(t.into())
+    }
+    fn call(id: &str, title: &str) -> Item {
+        Item::Call { id: id.into(), title: title.into(), detail: Vec::new() }
+    }
+    fn result(id: &str, ok: bool) -> Item {
+        Item::Result { id: id.into(), ok, text: String::new() }
+    }
+
+    /// Each entry of the outline is where a line of the document begins:
+    /// the line at it.
+    fn lines_at(d: &Doc) -> Vec<(String, String)> {
+        d.turns.iter().map(|(at, title)| (d.md.chars().skip(*at).take_while(|c| *c != '\n').collect(), title.clone())).collect()
+    }
+
     #[test]
-    fn a_prompt_is_its_text_its_code_in_the_code_face() {
-        assert_eq!(prompt_html("fix `make` <now>"), "fix <code>make</code> &lt;now&gt;");
-        assert_eq!(prompt_html("run\n```sh\nmake test\n```\nthen"), "run\n<code class=\"ax-block\">make test</code>\nthen");
-        // a lone backtick, or one across lines, is only a backtick
-        assert_eq!(prompt_html("a ` b"), "a ` b");
-        assert_eq!(prompt_html("a `b\nc` d"), "a `b\nc` d");
+    fn an_exchange_is_a_prompt_and_then_the_answer_as_it_was_written() {
+        let mut a = Agent::new("s");
+        a.exchanges.push(Exchange { asked: "what is in hosts?\n".into(), said: "It names **localhost**.\n\n- one\n- two\n".into() });
+        let d = conversation(&a);
+        assert_eq!(d.md, ":::prompt\nwhat is in hosts?\n:::\n\nIt names **localhost**.\n\n- one\n- two\n");
+        assert_eq!(d.turns, vec![(10, "what is in hosts?".to_string())]);
+        // the same from its transcript
+        assert_eq!(told(&[user("what is in hosts?"), said("It names **localhost**.\n\n- one\n- two")]), d);
+        // a turn going: what was asked, and nothing of how it stands (its
+        // window's status says that)
+        a.state = State::Working;
+        a.prompt = Some("and resolv.conf?".into());
+        a.running.push(("1".into(), "Read: /etc/resolv.conf".into()));
+        let d = conversation(&a);
+        assert_eq!(d.md, ":::prompt\nwhat is in hosts?\n:::\n\nIt names **localhost**.\n\n- one\n- two\n\n:::prompt\nand resolv.conf?\n:::\n");
+        assert_eq!(lines_at(&d), vec![("what is in hosts?".into(), "what is in hosts?".into()), ("and resolv.conf?".into(), "and resolv.conf?".into())]);
+    }
+
+    #[test]
+    fn what_a_turn_did_before_its_answer_is_folded_under_a_line_that_says_it() {
+        let d = told(&[user("fix the build"), call("1", "Read: Makefile"), call("2", "Read: src/main.rs"), call("3", "Bash: make test"), result("3", true), said("Fixed: `make` passes.")]);
+        assert_eq!(d.md, ":::prompt\nfix the build\n:::\n\n:::fold Read 2 files · ran a command\n- Read: Makefile\n- Read: src/main.rs\n- Bash: make test\n:::\n\nFixed: `make` passes.\n");
+        // still at it: the calls so far, no answer
+        let d = told(&[user("fix the build"), call("1", "Read: Makefile")]);
+        assert_eq!(d.md, ":::prompt\nfix the build\n:::\n\n:::fold Read a file\n- Read: Makefile\n:::\n");
+    }
+
+    #[test]
+    fn a_call_that_failed_is_struck_through() {
+        let d = told(&[user("build"), call("1", "Bash: make *.o"), result("1", false), call("2", "Bash: make"), result("2", true), said("Done.")]);
+        assert_eq!(d.md, ":::prompt\nbuild\n:::\n\n:::fold Ran 2 commands\n- ~~Bash: make \\*.o~~\n- Bash: make\n:::\n\nDone.\n");
+    }
+
+    #[test]
+    fn what_it_said_between_its_calls_is_an_aside_and_each_run_of_calls_a_fold() {
+        let d = told(&[user("fix it"), said("Let me look."), call("1", "Read: Makefile"), said("One more.\n\n:::\n"), call("2", "Bash: make"), said("Fixed.")]);
+        assert_eq!(d.md, ":::prompt\nfix it\n:::\n\n:::aside\nLet me look.\n:::\n\n:::fold Read a file\n- Read: Makefile\n:::\n\n:::aside\nOne more.\n\n\u{200b}:::\n:::\n\n:::fold Ran a command\n- Bash: make\n:::\n\nFixed.\n");
+    }
+
+    #[test]
+    fn a_notification_is_an_aside_and_not_a_prompt() {
+        let d = told(&[user("<task-notification>\n<status>completed</status>\n<summary>The build *finished*</summary>\n</task-notification>"), said("Good."), Item::Note("the agent is gone".into())]);
+        assert_eq!(d.md, ":::aside\nThe build \\*finished\\*\n:::\n\nGood.\n\n:::aside\nthe agent is gone\n:::\n");
+        assert_eq!(d.turns, vec![(9, "The build *finished*".to_string())]);
+        // words before anything was asked: a turn with no prompt, and no entry
+        let d = told(&[said("Hello.")]);
+        assert_eq!((d.md.as_str(), d.turns.len()), ("Hello.\n", 0));
+    }
+
+    #[test]
+    fn turns_before_the_latest_forty_are_said_in_a_line() {
+        let items: Vec<Item> = (0..42).flat_map(|i| [user(&format!("q{i}")), said(&format!("a{i}"))]).collect();
+        let d = told(&items);
+        assert!(d.md.starts_with(":::aside\n2 earlier turns\n:::\n\n:::prompt\nq2\n:::\n\na2\n\n:::prompt\nq3\n:::\n"), "{}", d.md);
+        assert!(d.md.ends_with(":::prompt\nq41\n:::\n\na41\n"), "{}", d.md);
+        let want: Vec<(String, String)> = (2..42).map(|i| (format!("q{i}"), format!("q{i}"))).collect();
+        assert_eq!(lines_at(&d), want);
+        assert!(told(&items[..82]).md.starts_with(":::aside\n1 earlier turn\n:::\n\n:::prompt\nq1\n"));
+        assert!(told(&items[..80]).md.starts_with(":::prompt\nq0\n"));
+    }
+
+    #[test]
+    fn nothing_asked_yet_says_so() {
+        let d = conversation(&Agent::new("s"));
+        assert_eq!(d.md, ":::aside\nNothing asked yet: what you write below is its first prompt.\n:::\n");
+        assert_eq!(d.turns, vec![]);
+        assert_eq!(told(&[]), d);
+    }
+
+    #[test]
+    fn a_line_of_colons_in_what_was_said_or_asked_is_no_fence() {
+        // the agent's: in prose and in code, and a block it left open closed
+        let d = told(&[user(":::fold x\n  :::\nand :::this is nothing"), said("As so:\n:::prompt\nhi\n:::\n\n```md\n:::aside\n")]);
+        assert_eq!(d.md, ":::prompt\n\u{200b}:::fold x\n  \u{200b}:::\nand :::this is nothing\n:::\n\nAs so:\n\u{200b}:::prompt\nhi\n\u{200b}:::\n\n```md\n\u{200b}:::aside\n```\n");
+        // every fence left is one of ours
+        let fences: Vec<&str> = d.md.lines().filter(|l| l.trim_start().starts_with(":::")).collect();
+        assert_eq!(fences, vec![":::prompt", ":::"]);
+        // a fence of the agent's that is closed is left as it is
+        assert_eq!(guard("~~~\na\n~~~~\nb"), "~~~\na\n~~~~\nb");
+        assert_eq!(guard("````\n```\nstill"), "````\n```\nstill\n````");
+    }
+
+    #[test]
+    fn text_that_is_not_ascii_is_counted_in_runes() {
+        let d = told(&[user("naïve — 日本語 ✓"), said("Ça marche 🎉"), user("où ça?"), said("Là.")]);
+        assert_eq!(d.md, ":::prompt\nnaïve — 日本語 ✓\n:::\n\nÇa marche 🎉\n\n:::prompt\noù ça?\n:::\n\nLà.\n");
+        assert_eq!(d.turns, vec![(10, "naïve — 日本語 ✓".to_string()), (52, "où ça?".to_string())]);
+        assert_eq!(lines_at(&d), vec![("naïve — 日本語 ✓".into(), "naïve — 日本語 ✓".into()), ("où ça?".into(), "où ça?".into())]);
+    }
+
+    #[test]
+    fn what_was_asked_is_drawn_as_typed_and_its_words_left_whole() {
+        // what would be markup, and only that
+        assert_eq!(plain("# not a heading\n> nor a quote\n---\n|-|-|"), "\\# not a heading\n\\> nor a quote\n\\---\n\\|-|-|");
+        assert_eq!(plain("a * b, **bold**, _em_ and ~~gone~~"), "a \\* b, \\*\\*bold\\*\\*, \\_em\\_ and \\~\\~gone\\~\\~");
+        assert_eq!(plain("see [x](y), ![z](w)\n[a]: b"), "see \\[x](y), !\\[z](w)\n\\[a]: b");
+        assert_eq!(plain("a\\*b &amp; c"), "a\\\\\\*b \\&amp; c");
+        // names, paths and the rest are the words they were
+        let same = "fix foo_bar in ~/src/x.rs:12, a[0] < b && c #3 AT&T C:\\dir\n- one\n- two\n1. three";
+        assert_eq!(plain(same), same);
+        // what it quotes as code stays code: a span, a block that is closed,
+        // lines set in after a blank one
+        let code = "run `make *` then\n```sh\nmake *\n```\n\n    a * b\n    c";
+        assert_eq!(plain(code), code);
+        // and what only looks like it does not
+        assert_eq!(plain("a ` b\n```\nopen *\ntext\n    a * b"), "a \\` b\n\\`\\`\\`\nopen \\*\ntext\n    a \\* b");
+    }
+
+    #[test]
+    fn only_what_changed_is_written_counted_in_runes() {
+        assert_eq!(change("same\n", "same\n"), None);
+        // an append, which is nearly every change
+        assert_eq!(change("ab\n", "ab\ncd\n"), Some((3, 3, "cd\n".into())));
+        assert_eq!(change("", "x"), Some((0, 0, "x".into())));
+        assert_eq!(change("aa", "aaa"), Some((2, 2, "a".into())));
+        // a change in the middle, a cut, the end taken away
+        assert_eq!(change("one two three", "one 2 three"), Some((4, 7, "2".into())));
+        assert_eq!(change("- a\n- b\n:::\n", "- a\n- ~~b~~\n:::\n"), Some((6, 7, "~~b~~".into())));
+        assert_eq!(change("abab", "ab"), Some((2, 4, String::new())));
+        // not bytes
+        assert_eq!(change("héllo wörld\n", "héllo wörld\n✓ 日本\n"), Some((12, 12, "✓ 日本\n".into())));
+        assert_eq!(change("日本語のテキスト", "日本のテキスト"), Some((2, 3, String::new())));
+        assert_eq!(change("ça 🎉 va", "ça 🎊 va"), Some((3, 4, "🎊".into())));
+    }
+
+    #[test]
+    fn a_call_going_is_said_in_a_few_words() {
+        assert_eq!(activity("Bash: make"), "Running make");
+        assert_eq!(activity("Read: src/main.rs"), "Reading main.rs");
+        assert_eq!(activity("Skill"), "Using Skill");
+        assert_eq!(activity("compacting the context"), "Compacting the context");
     }
 }

@@ -105,10 +105,11 @@ struct Detail {
 }
 
 /// An agent's conversation, a lens on its terminal (`View`, ⌘↩): what
-/// was asked and answered, kept up as it goes, an input strip under it
-/// for the next prompt; `View` again, the terminal back. It shows the
-/// agent running in the terminal now: after a `/resume`, the session
-/// resumed, from the start of its transcript.
+/// was asked and answered, a document (markdown in a text of the tool's,
+/// which apex draws: DESIGN.md "Documents"), kept up as it goes, an
+/// input strip under it for the next prompt; `View` again, the terminal
+/// back. It shows the agent running in the terminal now: after a
+/// `/resume`, the session resumed, from the start of its transcript.
 struct Lens {
     session: String,
     /// The terminal it is a lens on.
@@ -117,23 +118,15 @@ struct Lens {
     view: RuleId,
     send: RuleId,
     stop: RuleId,
-    /// The markdown it last showed, so that only a change is written.
+    /// The markdown it last wrote, so that only a change is written,
+    /// and the outline it last gave (a turn each).
     md: String,
-    /// Where the page is, as its client last said (`PageEvent::Scrolled`).
-    at: Option<Spot>,
+    outline: Vec<(usize, String)>,
     /// The session's transcript, read as it grows, and what it has said:
     /// the whole conversation, a resumed session's before this tool saw
     /// it too. None for an agent whose hooks name no transcript (its
     /// exchanges, as the hooks told them, then).
     told: Option<Told>,
-}
-
-/// Where a conversation's lens was: at its end, following it as it
-/// grows, or with this source line (its markdown's) at the top.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Spot {
-    End,
-    Line(u32),
 }
 
 /// A transcript read for a lens: the file, how it is read, what it said.
@@ -183,8 +176,6 @@ pub struct Pane {
     /// What was in a lens's input strip, not sent, when it went: put back
     /// the next time, by agent.
     drafts: HashMap<String, String>,
-    /// Where a lens was when it went, by agent: where the next opens.
-    spots: HashMap<String, Spot>,
     /// The history window, while `History` has one open, and the
     /// sessions it last listed, by id, which is what an id B3'd
     /// anywhere is looked up in.
@@ -226,19 +217,22 @@ pub struct Pane {
 }
 
 /// How an agent stands, as its window's status (OSC 7501's states): at
-/// work, as far along as its plan is done, the call it runs; blocked on
-/// the call it asks to run, or a question; its turn over, done until the
-/// user has `seen` it and idle after; failed, and why; once it has
-/// ended, nothing.
+/// work, as far along as its plan is done, what the call it runs is
+/// doing ("Running make"; between calls, "Working"); blocked on the
+/// call it asks to run, or a question, and where to answer; its turn
+/// over, done until the user has `seen` it and idle after; failed, and
+/// why; once it has ended, nothing. The one account of it: the handle,
+/// the sidebar and the foot of its conversation (a document's foot is
+/// its place's status) all say this.
 fn status_of(a: &agent::Agent, seen: bool) -> Option<apex_tool::Status> {
     use crate::transcript::brief;
     use apex_tool::{Kind, State as S, Status};
     Some(match a.state {
-        State::Working => Status::new(S::Working).progress(a.plan.map(|(done, of)| (done * 100 / of.max(1)).min(100) as u8)).msg(a.running.last().map(|(_, t)| brief(t)).unwrap_or_default()),
+        State::Working => Status::new(S::Working).progress(a.plan.map(|(done, of)| (done * 100 / of.max(1)).min(100) as u8)).msg(a.running.last().map(|(_, t)| brief(&page::activity(t))).unwrap_or_else(|| "Working".into())),
         State::Starting => Status::new(S::Working).msg("Starting"),
         State::Asking => match &a.asked {
-            Some(call) => Status::new(S::Blocked).kind(Some(Kind::Permission)).msg(brief(call)),
-            None => Status::new(S::Blocked).kind(Some(Kind::Question)),
+            Some(call) => Status::new(S::Blocked).kind(Some(Kind::Permission)).msg(format!("{} — answer in its terminal (⌘↩)", brief(call))),
+            None => Status::new(S::Blocked).kind(Some(Kind::Question)).msg("Answer in its terminal (⌘↩)"),
         },
         State::Idle if seen => Status::new(S::Idle),
         State::Idle => Status::new(S::Done),
@@ -351,12 +345,9 @@ impl Pane {
         let presence = event::panes_dir(&opts.dir).join(std::process::id().to_string());
         let _ = std::fs::write(&presence, b"");
         let (session, _) = t.session();
-        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
+        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
         let dir = pane.opts.dir.clone();
         pane.watch(&dir);
-        // where its lenses are scrolled, said as they go (and so the links
-        // in its pages come here: each answered as it would be anyway)
-        pane.t.handle_pages();
         pane.look()?;
         pane.sweep();
         pane.render()?;
@@ -399,25 +390,8 @@ impl Pane {
                 None if self.w.is_none() && !self.t.alive() => return Ok(()),
                 None => {}
                 Some(Event::Deleted { window }) if Some(window) == self.w => return Ok(()),
-                Some(Event::Navigate(n)) => {
-                    let _ = self.t.answer_navigation(&n, apex_tool::NavAnswer::Default);
-                }
-                Some(Event::Page { window, event: apex_tool::PageEvent::Scrolled { line, end } }) => {
-                    if let Some(l) = self.lenses.get_mut(&window) {
-                        l.at = Some(if end { Spot::End } else { Spot::Line(line) });
-                    }
-                }
                 Some(Event::Deleted { window }) => {
                     if let Some(l) = self.lenses.remove(&window) {
-                        // where it was, for the next
-                        match l.at {
-                            Some(s) => {
-                                self.spots.insert(l.session.clone(), s);
-                            }
-                            None => {
-                                self.spots.remove(&l.session);
-                            }
-                        }
                         for r in [l.view, l.send, l.stop] {
                             self.t.withdraw(r);
                         }
@@ -1234,54 +1208,55 @@ impl Pane {
     // ---- the conversation, a lens ----
 
     /// `View` (⌘↩) in an agent's terminal: its conversation in the
-    /// terminal's place, a lens on it (DESIGN.md "Lenses"), the draft
-    /// left last time back in its input strip.
+    /// terminal's place, a lens on it (DESIGN.md "Lenses") drawn as a
+    /// document, the draft left last time back in its input strip.
     fn view_for(&mut self, base: WindowId, key: &str) -> apex_tool::Result<bool> {
         let Some(a) = self.agents.get(key).cloned() else { return Ok(false) };
         let kind = if a.kind.is_empty() { "agent" } else { &a.kind };
-        let dir = format!("{}/", a.cwd.trim_end_matches('/'));
-        let md = page::conversation(&a);
-        let html = page::render_md(&self.t, Path::new(&a.cwd), &md);
-        let w = self.t.lens_page(base, &dir, Some(&format!("{kind} {}", a.short())), &html)?;
+        // its text named in the agent's directory, so that a path in it is
+        // B3'd from where the agent worked, and for the agent, so that
+        // each has its own
+        let path = format!("{}/-{kind}+{}", a.cwd.trim_end_matches('/'), a.short());
+        let doc = page::conversation(&a);
+        let w = self.t.lens_text(base, &path, &doc.md)?;
+        let _ = self.t.set_doc(w, true);
+        let _ = self.t.set_label(w, Some(&format!("{kind} {}", a.short())));
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
         let _ = self.t.set_tag(w, "Look Stop");
+        let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
+        let _ = self.t.set_clean(w);
         let view = self.t.offer(Rule::verb("View").window(w))?;
         let send = self.t.offer(Rule::verb("Send").window(w))?;
         let stop = self.t.offer(Rule::verb("Stop").window(w))?;
         let draft = self.drafts.remove(key).unwrap_or_default();
         self.t.set_input(w, Some(&draft))?;
-        // the page written again from the transcript, once it is read
-        self.lenses.insert(w, Lens { session: key.to_string(), base, view, send, stop, md, at: None, told: None });
+        // written again from the transcript, once it is read
+        self.lenses.insert(w, Lens { session: key.to_string(), base, view, send, stop, md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
-        // then where it was the last time; else the latest at the foot,
-        // where the next prompt goes, and followed as it comes
-        let scroll = match self.spots.get(key) {
-            Some(Spot::Line(line)) => apex_tool::Scroll::Line(*line),
-            _ => apex_tool::Scroll::Fraction(1.0),
-        };
-        let _ = self.t.scroll_page(w, scroll);
+        // the latest at the foot, where the next prompt goes; from here
+        // its scroll is the client's (a live window whose end is in view
+        // follows what is written there, one scrolled up stays)
+        self.show_end(w);
         Ok(true)
+    }
+
+    /// A conversation's lens with its end in view.
+    fn show_end(&mut self, w: WindowId) {
+        if let Some(end) = self.lenses.get(&w).map(|l| l.md.chars().count()) {
+            let _ = self.t.show(w, end);
+        }
     }
 
     /// A word in a conversation lens: View takes it away (its draft kept
     /// for the next), Send gives the agent what is in the strip -- or,
-    /// `Send TEXT` (B2 on a turn in the outline: what was asked then),
-    /// the text, the strip's draft left as it is -- Stop interrupts its
-    /// turn.
+    /// `Send TEXT`, the text, the strip's draft left as it is (what B2
+    /// on a turn in a page's outline ran, what was asked then; a text's
+    /// outline has no way to say it yet) -- Stop interrupts its turn.
     fn lens_verb(&mut self, w: WindowId, rule: RuleId, args: &str) -> apex_tool::Result<bool> {
         let Some(l) = self.lenses.get(&w) else { return Ok(false) };
-        let (base, key, at) = (l.base, l.session.clone(), l.at);
+        let (base, key) = (l.base, l.session.clone());
         if rule == l.view {
-            // where it was, for the next
-            match at {
-                Some(s) => {
-                    self.spots.insert(key.clone(), s);
-                }
-                None => {
-                    self.spots.remove(&key);
-                }
-            }
             // what is in the strip now, and only that, kept for the next
             let draft = self.t.input(w).unwrap_or_default();
             if draft.trim().is_empty() {
@@ -1316,7 +1291,8 @@ impl Pane {
                     // pasted, then Enter: a prompt of several lines is one
                     self.t.term_send(base, &format!("{text}\n"))?;
                 }
-                let _ = self.t.scroll_page(w, apex_tool::Scroll::Fraction(1.0));
+                // what comes of it is at the end
+                self.show_end(w);
             }
         } else if rule == l.stop {
             // the agents' interrupt: Escape
@@ -1327,10 +1303,11 @@ impl Pane {
 
     /// Each conversation lens kept up with its agent: the one running in
     /// its terminal now (another after a `/resume`, from the start of its
-    /// transcript), its transcript read as it grows, written afresh when
-    /// what it says changed (the page at its foot when it did), and its
-    /// strip's draft remembered, so a lens gone (its terminal, the user's
-    /// Del) leaves it for the next.
+    /// transcript), its transcript read as it grows, what changed in what
+    /// it says written and nothing else (nearly always more at its end:
+    /// the view does not move and a selection stays), its outline its
+    /// turns, and its strip's draft remembered, so a lens gone (its
+    /// terminal, the user's Del) leaves it for the next.
     fn render_lenses(&mut self) -> apex_tool::Result<()> {
         let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
         let now: HashMap<WindowId, String> = current_in_windows(&self.agents, &self.session, &windows, self.w).into_iter().map(|(w, a)| (w, a.session.clone())).collect();
@@ -1391,8 +1368,8 @@ impl Pane {
                     t.items.extend(items);
                 }
             }
-            let md = match &l.told {
-                Some(t) if !t.items.is_empty() => page::told(&t.items, &a),
+            let doc = match &l.told {
+                Some(t) if !t.items.is_empty() => page::told(&t.items),
                 _ => page::conversation(&a),
             };
             // the draft is what the strip holds, nothing when it is empty
@@ -1405,15 +1382,24 @@ impl Pane {
                     self.drafts.remove(&session);
                 }
             }
-            if self.lenses.get(&w).is_some_and(|l| l.md == md) {
+            let Some(l) = self.lenses.get(&w) else { continue };
+            if l.md == doc.md {
                 continue;
             }
-            // written anew; a page at its end stays there as it grows (the
-            // page's own doing), one scrolled up stays where it is
-            let html = page::render_md(&self.t, Path::new(&a.cwd), &md);
-            self.t.replace(w, 0, END, &html)?;
+            // against what the text holds (what was last written, unless
+            // something else wrote it): only the runes that differ
+            let held = self.t.read(w).unwrap_or_else(|_| l.md.clone());
+            let turns = l.outline != doc.turns;
+            if let Some((q0, q1, text)) = page::change(&held, &doc.md) {
+                self.t.replace(w, q0, q1, &text)?;
+            }
+            if turns {
+                let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
+            }
+            let _ = self.t.set_clean(w);
             if let Some(l) = self.lenses.get_mut(&w) {
-                l.md = md;
+                l.md = doc.md;
+                l.outline = doc.turns;
             }
         }
         Ok(())
@@ -1620,6 +1606,11 @@ impl Drop for Pane {
     }
 }
 
+/// A conversation's outline: its turns, each where what was asked is.
+fn outline(turns: &[(usize, String)]) -> Vec<apex_tool::OutlineItem> {
+    turns.iter().map(|(at, title)| apex_tool::OutlineItem { level: 1, title: title.clone(), at: *at, ..Default::default() }).collect()
+}
+
 /// An event that may have changed a file's contents or existence: a
 /// write, a creation, a removal, a rename; not an open or a read,
 /// which on Linux every read of ours would be.
@@ -1700,13 +1691,16 @@ mod tests {
         let mut a = Agent::new("s");
         let said = |a: &Agent, seen: bool| super::status_of(a, seen).map(|s| (s.state, s.kind, s.progress, s.msg));
         a.state = State::Working;
-        assert_eq!(said(&a, false), Some((S::Working, None, None, None)));
-        a.running.push(("1".into(), "cargo test\nmore".into()));
+        assert_eq!(said(&a, false), Some((S::Working, None, None, Some("Working".into()))), "between its calls");
+        a.running.push(("1".into(), "Bash: cargo test\nmore".into()));
         a.plan = Some((1, 4));
-        assert_eq!(said(&a, false), Some((S::Working, None, Some(25), Some("cargo test…".into()))), "as far as its plan, the call going");
+        assert_eq!(said(&a, false), Some((S::Working, None, Some(25), Some("Running cargo test…".into()))), "as far as its plan, what the call going is doing");
+        a.running.push(("2".into(), "Read: src/main.rs".into()));
+        assert_eq!(said(&a, false).and_then(|s| s.3).as_deref(), Some("Reading main.rs"), "the last of them");
         a.state = State::Asking;
+        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Question), None, Some("Answer in its terminal (⌘↩)".into()))));
         a.asked = Some("rm -rf target".into());
-        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Permission), None, Some("rm -rf target".into()))));
+        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Permission), None, Some("rm -rf target — answer in its terminal (⌘↩)".into()))), "what about, and where to answer");
         a.state = State::Idle;
         assert_eq!(said(&a, false).map(|s| s.0), Some(S::Done), "its turn over, not yet seen");
         assert_eq!(said(&a, true).map(|s| s.0), Some(S::Idle), "and seen");
