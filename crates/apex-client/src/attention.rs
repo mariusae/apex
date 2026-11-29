@@ -106,6 +106,98 @@ fn advance(queue: &mut Vec<Note>, looked: &HashSet<TabId>, now: &[(TabId, Vec<(W
     came
 }
 
+/// A window that wants the user: a notification raised on it, or its
+/// program blocked or failed -- the place's (a chain of lenses is one,
+/// named by its top, with the most pressing of what its windows say).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Wait {
+    pub tab: TabId,
+    /// The window to go to: the one that says it.
+    pub window: WindowId,
+    /// The place's name, and its session's.
+    pub name: String,
+    pub session: String,
+    /// Its status's state and kind; none, a notification saying no more.
+    pub state: Option<apex_core::status::State>,
+    pub kind: Option<apex_core::status::Kind>,
+    pub says: String,
+    /// Since when (seconds), where a status says.
+    pub since: Option<u64>,
+    /// Worked in since it said this (`visit`), and waiting still.
+    pub visited: bool,
+}
+
+/// A status as it stood when its window was worked in: the window, how
+/// pressing, and since when -- said again, it is another, not visited.
+type Stood = (TabId, WindowId, u8, u64);
+
+/// What has been worked in while it waited (`visit`). The app's own: a
+/// window that is blocked stays in the list, looked at or not, until its
+/// program is unblocked, and this is only how loudly it is listed.
+static VISITED: std::sync::Mutex<Option<HashSet<Stood>>> = std::sync::Mutex::new(None);
+
+/// Does this state wait whether or not it was looked at: blocked, or
+/// failed? (Done is over once seen.)
+pub fn stands(state: apex_core::status::State) -> bool {
+    use apex_core::status::State;
+    matches!(state, State::Blocked | State::Error)
+}
+
+/// Window `w` of tab `tab` worked in (a click, a key): what it says that
+/// still stands is visited.
+pub fn visit(tab: TabId, node: &apex_core::Node, w: WindowId) {
+    if let Some(s) = node.window_status(w).filter(|s| stands(s.state)) {
+        VISITED.lock().unwrap().get_or_insert_with(HashSet::new).insert((tab, w, s.state.rank(), s.since));
+    }
+}
+
+/// What waits in one session (`node`, tab `tab`'s, called `session`),
+/// in no order: a row a place.
+pub fn waits(tab: TabId, session: &str, node: &apex_core::Node) -> Vec<Wait> {
+    let visited = VISITED.lock().unwrap();
+    let l = &node.state.layout;
+    let mut out: Vec<Wait> = Vec::new();
+    let mut ws: Vec<WindowId> = node.state.windows.keys().copied().collect();
+    ws.sort();
+    for w in ws {
+        let status = node.window_status(w);
+        let stands = status.as_ref().is_some_and(|s| stands(s.state));
+        if !stands && !node.window_notified(w) {
+            continue;
+        }
+        // a status with nothing to it (idle, working) under a notification
+        // says no more than the notification does
+        let said = status.filter(|s| crate::sidebar::asks(s.state));
+        let top = l.top_of(w);
+        let rank = said.as_ref().map_or(0, |s| s.state.rank());
+        let wait = Wait {
+            tab,
+            window: w,
+            name: crate::sidebar::names(node, top).0,
+            session: session.to_string(),
+            state: said.as_ref().map(|s| s.state),
+            kind: said.as_ref().and_then(|s| s.kind),
+            says: said.as_ref().and_then(|s| s.text()).unwrap_or_else(|| "Wants you".to_string()),
+            since: said.as_ref().map(|s| s.since).filter(|s| *s > 0),
+            visited: said.as_ref().is_some_and(|s| visited.as_ref().is_some_and(|v| v.contains(&(tab, w, s.state.rank(), s.since)))),
+        };
+        // one row a place: the most pressing of its chain's
+        match out.iter_mut().find(|o| l.top_of(o.window) == top) {
+            Some(o) if rank > o.state.map_or(0, |s| s.rank()) => *o = wait,
+            Some(_) => {}
+            None => out.push(wait),
+        }
+    }
+    out
+}
+
+/// The list's order: by how pressing (blocked, failed, done, then a
+/// notification saying no more); of those alike, the ones not yet
+/// visited first; and then the longest waiting first.
+pub fn order(waits: &mut [Wait]) {
+    waits.sort_by_key(|w| (std::cmp::Reverse(w.state.map_or(0, |s| s.rank())), w.visited, w.since.unwrap_or(u64::MAX)));
+}
+
 /// The tabs the app has looked at: what one already had when it was
 /// first seen is no news.
 #[derive(Default)]
@@ -311,6 +403,27 @@ mod tests {
                 std::fs::write(format!("{out}/{name}.png"), std::slice::from_raw_parts(bytes, len)).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn what_waits_is_listed_most_pressing_first() {
+        use apex_core::status::State;
+        let wait = |n: u64, state: Option<State>, since: Option<u64>, visited: bool| Wait { tab: tab(1), window: WindowId(n), name: String::new(), session: String::new(), state, kind: None, says: String::new(), since, visited };
+        let mut v = vec![
+            wait(1, None, None, false),
+            wait(2, Some(State::Done), Some(50), false),
+            wait(3, Some(State::Error), Some(10), false),
+            wait(4, Some(State::Blocked), Some(30), true),
+            wait(5, Some(State::Blocked), Some(40), false),
+            wait(6, Some(State::Blocked), Some(20), false),
+        ];
+        order(&mut v);
+        // blocked before failed before done before a bare notification;
+        // of the blocked, those not yet looked at first, the longest
+        // waiting of them first
+        assert_eq!(v.iter().map(|w| w.window.0).collect::<Vec<_>>(), vec![6, 5, 4, 3, 2, 1]);
+        // blocked and failed wait whether looked at or not; done does not
+        assert!(stands(State::Blocked) && stands(State::Error) && !stands(State::Done) && !stands(State::Working));
     }
 
     #[test]

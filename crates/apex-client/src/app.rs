@@ -490,6 +490,8 @@ pub struct Acme {
     pub candidates: Vec<apex_server::proto::Candidates>,
     /// ⌘⇧P: the palette of commands to run.
     pub commands: Option<crate::commands::Commands>,
+    /// ⌘⇧J: the list of what waits for the user, in every session.
+    pub waits: Option<crate::waiting::Waits>,
     /// A web window's address being typed in its header.
     pub url_edit: Option<crate::webbar::UrlEdit>,
     /// The title bar's session name being typed, and its sessions
@@ -1975,6 +1977,7 @@ impl Acme {
             sidebar_hosts: Vec::new(),
             sidebar_asked: None,
             commands: None,
+            waits: None,
             completion: None,
             candidates: Vec::new(),
             glide: Default::default(),
@@ -2258,6 +2261,13 @@ impl Acme {
             crate::attention::beep();
             return;
         };
+        self.go_to_waiting(tab, w, window, cx);
+    }
+
+    /// Window `w` of tab `tab`, which waits for the user, gone to: its
+    /// tab forward if it is not this one, the window shown and the
+    /// pointer on it, its notification taken.
+    pub fn go_to_waiting(&mut self, tab: TabId, w: WindowId, window: &mut Window, cx: &mut Context<Self>) {
         if tab != self.tab {
             self.switch_to(tab, window, cx);
             // a parked tab is here at once; one still attaching takes it
@@ -2386,6 +2396,9 @@ impl Acme {
         self.touch_stashed(w);
         let mut any = false;
         for x in self.handle_of(w) {
+            // what it says that stands (blocked, failed) is seen now, and
+            // listed quietly while it still waits (`attention::visit`)
+            crate::attention::visit(self.tab, &self.node, x);
             any |= self.dismiss(x);
             if self.node.window_status(x).is_some_and(|s| s.state == apex_core::status::State::Done) {
                 apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::SetStatus { window: x, status: None }]);
@@ -3661,6 +3674,10 @@ impl Acme {
             cx.notify();
             return;
         }
+        if self.waits.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.finder.is_some() {
             self.close_finder(cx); // a click anywhere else dismisses it
             return;
@@ -4897,7 +4914,7 @@ impl Acme {
     fn overlay_up(&self) -> bool {
         // an address being typed keeps the keys from the pages too
         // and a walk held open by a modifier: the key coming up ends it
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.switcher.is_some() || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.quick.is_some()
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.is_some() || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5568,6 +5585,11 @@ impl Acme {
         if self.commands.is_some() {
             let ks = &e.keystroke;
             self.commands_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
+            return;
+        }
+        if self.waits.is_some() {
+            let ks = &e.keystroke;
+            self.waits_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
             return;
         }
         if self.selector.is_some() {
