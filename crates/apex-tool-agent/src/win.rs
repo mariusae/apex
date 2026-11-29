@@ -129,6 +129,11 @@ struct Lens {
     told: Option<Told>,
 }
 
+/// A conversation scrolled to within this many of its last lines is at
+/// its end, for where it opens next time: about what a window shows, so
+/// one that was following what came opens following it.
+const NEAR_END: usize = 30;
+
 /// A transcript read for a lens: the file, how it is read, what it said.
 struct Told {
     tail: Tail,
@@ -176,6 +181,11 @@ pub struct Pane {
     /// What was in a lens's input strip, not sent, when it went: put back
     /// the next time, by agent.
     drafts: HashMap<String, String>,
+    /// Where each agent's conversation was scrolled to when last seen, by
+    /// session: the first rune it showed, and how many lines of it were
+    /// from there down (`note_spot`). A lens made again opens there,
+    /// unless that was its end, which it opens at as it stands now.
+    spots: HashMap<String, (usize, usize)>,
     /// The history window, while `History` has one open, and the
     /// sessions it last listed, by id, which is what an id B3'd
     /// anywhere is looked up in.
@@ -345,7 +355,7 @@ impl Pane {
         let presence = event::panes_dir(&opts.dir).join(std::process::id().to_string());
         let _ = std::fs::write(&presence, b"");
         let (session, _) = t.session();
-        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
+        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
         let dir = pane.opts.dir.clone();
         pane.watch(&dir);
         pane.look()?;
@@ -1235,11 +1245,27 @@ impl Pane {
         // written again from the transcript, once it is read
         self.lenses.insert(w, Lens { session: key.to_string(), base, view, send, stop, md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
-        // the latest at the foot, where the next prompt goes; from here
-        // its scroll is the client's (a live window whose end is in view
+        // where it was left, when that was up from its end; else the
+        // latest at the foot, where the next prompt goes. From here its
+        // scroll is the client's (a live window whose end is in view
         // follows what is written there, one scrolled up stays)
-        self.show_end(w);
+        match self.spots.get(key).copied().filter(|(_, below)| *below > NEAR_END) {
+            Some((at, _)) => {
+                let _ = self.t.set_origin(w, at);
+            }
+            None => self.show_end(w),
+        }
         Ok(true)
+    }
+
+    /// Where conversation lens `w` is scrolled to now, kept for its
+    /// session (`spots`).
+    fn note_spot(&mut self, w: WindowId) {
+        let Some(l) = self.lenses.get(&w) else { return };
+        let Some(at) = self.t.origin(w) else { return };
+        let above = l.md.chars().take(at).filter(|c| *c == '\n').count();
+        let lines = l.md.chars().filter(|c| *c == '\n').count();
+        self.spots.insert(l.session.clone(), (at, lines.saturating_sub(above)));
     }
 
     /// What a conversation's lens is called: what its terminal is, when
@@ -1268,12 +1294,14 @@ impl Pane {
     /// A word in a conversation lens: View takes it away (its draft kept
     /// for the next), Send gives the agent what is in the strip -- or,
     /// `Send TEXT`, the text, the strip's draft left as it is (what B2
-    /// on a turn in a page's outline ran, what was asked then; a text's
-    /// outline has no way to say it yet) -- Stop interrupts its turn.
+    /// on a turn in its outline runs, with what was asked then, which
+    /// the client reads out of the document) -- Stop interrupts its turn.
     fn lens_verb(&mut self, w: WindowId, rule: RuleId, args: &str) -> apex_tool::Result<bool> {
         let Some(l) = self.lenses.get(&w) else { return Ok(false) };
         let (base, key) = (l.base, l.session.clone());
         if rule == l.view {
+            // where it is scrolled to, for the next time
+            self.note_spot(w);
             // what is in the strip now, and only that, kept for the next
             let draft = self.t.input(w).unwrap_or_default();
             if draft.trim().is_empty() {
@@ -1396,6 +1424,10 @@ impl Pane {
                 Some(t) if !t.items.is_empty() => page::told(&t.items),
                 _ => page::conversation(&a),
             };
+            // where it is scrolled to, as of this look (a lens deleted
+            // out from under us is not there to ask)
+            self.note_spot(w);
+            let Some(l) = self.lenses.get(&w) else { continue };
             // the draft is what the strip holds, nothing when it is empty
             let session = l.session.clone();
             match self.t.input(w).filter(|d| !d.trim().is_empty()) {
