@@ -2643,12 +2643,7 @@ impl Acme {
             let text = v.window().and_then(|w| self.node.state.window(w).ok()).is_some_and(|w| !matches!(w.body, Body::Term(_)));
             return text.then_some(v);
         }
-        // over a keyless page (an agent's conversation), which gpui hears
-        // no moves on: its strip, wherever gpui last saw the pointer
-        if let Some(s) = self.webs.under().and_then(|w| self.page_strip(w)) {
-            return Some(s);
-        }
-        // over any other page the keys are the page's: none of acme's
+        // over a page the keys are the page's: none of acme's
         // texts has them, least of all the one the pointer came from --
         // which is where gpui last saw it, and would keep its caret
         if self.webs.under().is_some() {
@@ -2658,7 +2653,8 @@ impl Acme {
             // a read-only body: its window's input strip has the caret
             Some((Target::View(v), _)) => Some(self.strip_of(v).unwrap_or(v)),
             Some((Target::Term(..), _)) => None,
-            Some((Target::Web(w), _)) => self.page_strip(w).or(self.node.seltext),
+            // a page's scrollbar holds no text: the last selected does
+            Some((Target::Web(_), _)) => self.node.seltext,
             // on no window: no keys, and no ring
             None => None,
         }
@@ -2671,13 +2667,6 @@ impl Acme {
         let ViewId::Body(w) = v else { return None };
         let strip = ViewId::Input(w);
         (self.node.read_only(v) && self.layouts.contains_key(&strip)).then_some(strip)
-    }
-
-    /// The input strip that takes the keys typed over the page in `w`: a
-    /// keyless one's (`Webs::is_keyless`), the page never given them.
-    fn page_strip(&self, w: WindowId) -> Option<ViewId> {
-        let strip = ViewId::Input(w);
-        (self.webs.is_keyless(w) && self.layouts.contains_key(&strip)).then_some(strip)
     }
 
     /// The keys a read-only body keeps when its strip takes the rest: the
@@ -3048,8 +3037,6 @@ impl Acme {
         self.web_events();
         let dismissed = toasted && self.toasts.is_empty();
         // the pages whose keys are their input strips' (`strip_of`)
-        let keyless = self.node.state.windows.values().filter(|x| x.is_page() && self.layouts.contains_key(&ViewId::Input(x.id))).map(|x| x.id).collect();
-        self.webs.set_keyless(keyless);
         if self.overlay_up() {
             self.webs.unfocus(window);
         } else {
@@ -5676,6 +5663,14 @@ impl Acme {
             }
         }
         self.end_seen.retain(|w, _| self.node.state.windows.contains_key(w));
+        // what is kept for a document goes with its window, or when the
+        // window is drawn as a text again: its lines as read, which of
+        // its folds are open
+        if !(self.doc_cache.is_empty() && self.doc_open.is_empty()) {
+            let docs: HashSet<WindowId> = self.node.state.windows.values().filter(|x| x.doc).map(|x| x.id).collect();
+            self.doc_cache.retain(|w, _| docs.contains(w));
+            self.doc_open.retain(|(w, _)| docs.contains(w));
+        }
         self.ends_up = up;
     }
 
@@ -6196,45 +6191,17 @@ impl Acme {
         // the pointer on a page: the key was the page's, which let it go
         // (an arrow at its top or foot) and WebKit passed it up to us --
         // not the last selected text's, a window beside it
-        // -- but for a keyless page, whose keys are its strip's
         let page = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p));
-        if !e.keystroke.modifiers.platform && page.is_some_and(|w| !self.webs.is_keyless(w)) {
+        if !e.keystroke.modifiers.platform && page.is_some() {
             return;
         }
         let pos = self.pointer(window);
-        // over a keyless page -- anywhere on it, not only down its
-        // scrollbar, which is all of a page `locate` knows -- the page is
-        // what the pointer is on, as `key_view` has it for the caret
-        let on = match page.filter(|w| self.page_strip(*w).is_some()) {
-            Some(w) => Some((Target::Web(w), Region::WebScrollbar)),
-            None => self.locate(pos),
-        };
-        let target = match on {
+        let target = match self.locate(pos) {
             // on a toast or a panel: where the keys went before
             None if self.over_overlay(pos) => match self.kept_target() {
                 Some(t) => t,
                 None => return,
             },
-            // a keyless page (an agent's conversation): the keys its strip's,
-            // but for those that move through it or copy from it, which are
-            // the page's, passed to it (it does not have the keys to hear them)
-            Some((Target::Web(w), _)) if self.page_strip(w).is_some() => {
-                let ks = &e.keystroke;
-                if Self::body_keeps(ks) {
-                    match ks.key.as_str() {
-                        "c" if ks.modifiers.platform => {
-                            self.webs.edit(w, "copy");
-                        }
-                        "a" if ks.modifiers.platform => {
-                            self.webs.edit(w, "select-all");
-                        }
-                        k if !ks.modifiers.platform => self.webs.scroll_key(w, k),
-                        _ => {}
-                    }
-                    return;
-                }
-                Target::View(ViewId::Input(w))
-            }
             // a page's scrollbar holds no text: the last selected does
             Some((Target::Web(_), _)) => match self.node.seltext {
                 Some(v) => Target::View(v),
@@ -6499,19 +6466,15 @@ impl Acme {
             self.overlay_edit(what, cx);
             return;
         }
-        // the pointer over a keyless page: paste, cut, undo, redo in its
-        // strip; copy and select all the page's, as below
-        let strip = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).and_then(|w| self.page_strip(w)).filter(|_| !matches!(what, "copy" | "select-all"));
         // the pointer over a page: the page's selection is what Copy
         // means, and Paste goes into its field
-        if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).filter(|_| strip.is_none()) {
+        if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) {
             if self.webs.edit(w, what) {
                 return;
             }
         }
         let pos = self.pointer(window);
         let target = match self.locate(pos) {
-            _ if strip.is_some() => Target::View(strip.unwrap()),
             // on a toast or a panel: where the keys went before
             None if self.over_overlay(pos) => match self.kept_target() {
                 Some(t) => t,

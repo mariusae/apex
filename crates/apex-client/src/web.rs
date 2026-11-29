@@ -700,96 +700,22 @@ const SCROLL_SCRIPT: &str = r#"(function () {
   // to its end, and kept there as it grows: what the log's scroll all
   // the way down means (`Scroll::Fraction(1.0)`), whether or not the
   // page is long enough yet to scroll at all
-  // (`kept`: said by apex for a page its log keeps at its end, a
-  // conversation -- which has the pill below from then on)
-  window.__apexToEnd = function (kept) {
+  window.__apexToEnd = function () {
     atEnd = true;
-    if (kept) follows = true;
     const e = document.scrollingElement || document.documentElement;
     e.scrollTop = e.scrollHeight;
     soon();
-    pill();
   };
-  addEventListener('scroll', function () { if (Date.now() - userAt < 1000) atEnd = end(); soon(); pill(); }, { passive: true, capture: true });
+  addEventListener('scroll', function () { if (Date.now() - userAt < 1000) atEnd = end(); soon(); }, { passive: true, capture: true });
   function grew() {
     if (atEnd && !end()) { const e = document.scrollingElement || document.documentElement; e.scrollTop = e.scrollHeight; }
     soon();
-    pill();
   }
-  // A page kept at its end, scrolled up from it: a round pill at its
-  // foot, as Manifold's conversations have -- an arrow down, and a click
-  // on it goes to the end again. While the page's owner is at work (an
-  // element with data-apex-working, an agent's standing line) its dots
-  // are in the pill in the arrow's place; and what has come since the
-  // end was last in view puts a dot at its corner. It is the document
-  // element's child, not the body's: a page written anew is patched in
-  // its head and body (`morph_script`), which would take it away.
-  let follows = false, seen = 0, fresh = false, el = null, due = false;
-  function said() {
-    const b = document.body;
-    if (!b) return 0;
-    const w = b.querySelector('[data-apex-working]');
-    return b.textContent.length - (w ? w.textContent.length : 0);
-  }
-  function make() {
-    try {
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync(
-        '#apex-end{position:fixed;left:50%;bottom:10px;width:30px;height:30px;margin-left:-15px;box-sizing:border-box;border-radius:50%;' +
-        'background:var(--apex-bg,#fff);color:var(--apex-fg,#222);border:0.5px solid var(--apex-border,#ccc);box-shadow:0 1px 5px rgba(0,0,0,.16);' +
-        'display:none;align-items:center;justify-content:center;cursor:pointer;z-index:2147483647;-webkit-user-select:none}' +
-        '#apex-end.on{display:flex}' +
-        '#apex-end svg{width:15px;height:15px;display:block}' +
-        '#apex-end span{display:none;gap:3px}' +
-        '#apex-end span i{width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.35;animation:apex-end-dot 1.2s infinite linear}' +
-        '#apex-end span i:nth-child(2){animation-delay:.2s}#apex-end span i:nth-child(3){animation-delay:.4s}' +
-        '#apex-end.working svg{display:none}#apex-end.working span{display:inline-flex}' +
-        '#apex-end b{display:none;position:absolute;top:-1px;right:-1px;width:9px;height:9px;box-sizing:border-box;border-radius:50%;' +
-        'background:var(--apex-accent,#2f6fed);border:1.5px solid var(--apex-bg,#fff)}' +
-        '#apex-end.fresh b{display:block}' +
-        '@keyframes apex-end-dot{0%{opacity:.35}17%{opacity:1}45%,100%{opacity:.35}}' +
-        '@media (prefers-reduced-motion:reduce){#apex-end span i{animation:none;opacity:.7}}' +
-        '@media print{#apex-end{display:none!important}}');
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    } catch (x) {}
-    el = document.createElement('div');
-    el.id = 'apex-end';
-    el.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg><span><i></i><i></i><i></i></span><b></b>';
-    // (a press on it is not one in the page: its selection stays)
-    el.addEventListener('mousedown', function (e) { e.preventDefault(); });
-    el.addEventListener('click', function () {
-      // not a scroll of the user's away from the end, on its way there
-      userAt = 0;
-      atEnd = true;
-      const e = document.scrollingElement || document.documentElement;
-      e.scrollTo({ top: e.scrollHeight, behavior: 'smooth' });
-      pill();
-    });
-    document.documentElement.appendChild(el);
-  }
-  function pill() {
-    if (!follows || !document.body) return;
-    const up = !atEnd && !end();
-    if (!up) {
-      seen = said();
-      fresh = false;
-      if (el) el.className = '';
-      return;
-    }
-    if (!el || !el.isConnected) make();
-    if (said() > seen) fresh = true;
-    const working = !!document.body.querySelector('[data-apex-working]');
-    const c = 'on' + (working ? ' working' : '') + (fresh ? ' fresh' : '');
-    if (el.className !== c) el.className = c;
-  }
-  // what the page says changing under it (written anew, patched in place)
-  function changed() { if (follows && !due) { due = true; requestAnimationFrame(function () { due = false; pill(); }); } }
   addEventListener('resize', grew);
   addEventListener('load', soon);
   function watch() {
     try { new ResizeObserver(grew).observe(document.documentElement); } catch (x) {}
     try { new ResizeObserver(grew).observe(document.body); } catch (x) {}
-    try { new MutationObserver(changed).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-apex-working'] }); } catch (x) {}
     soon();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
@@ -869,10 +795,6 @@ pub struct Webs {
     /// The overlays over the pages this frame (the window's coordinates):
     /// the pointer there is not on a page.
     cut: Vec<Bounds<Pixels>>,
-    /// Pages never given the keyboard: those whose window has an input
-    /// strip (an agent's conversation), whose keys are the strip's. The
-    /// page is read and scrolled, the keys passed to it by the UI.
-    keyless: std::collections::HashSet<WindowId>,
     /// The page the pointer was over at the last tick: gpui hears none
     /// of the pointer's moves there, so what has the keys asks this.
     under: Option<WindowId>,
@@ -916,7 +838,7 @@ impl Webs {
         if std::env::var_os("APEX_WEB_DEBUG").is_some() {
             eprintln!("web: views over a plane: {}, proxy port {proxy:?}", plane.is_some());
         }
-        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, focused: None, cursors: HashMap::new(), cut: Vec::new(), keyless: Default::default(), under: None }
+        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, focused: None, cursors: HashMap::new(), cut: Vec::new(), under: None }
     }
 
     /// The shown page under `pos`, if any.
@@ -1167,11 +1089,6 @@ impl Webs {
         self.focused
     }
 
-    /// The pages whose keys are not theirs (`keyless`), as of now.
-    pub fn set_keyless(&mut self, ws: std::collections::HashSet<WindowId>) {
-        self.keyless = ws;
-    }
-
     /// The page the pointer is over, as of the last tick.
     pub fn under(&self) -> Option<WindowId> {
         self.under
@@ -1181,11 +1098,6 @@ impl Webs {
     /// a page would have kept to itself): it is over none, tick or no.
     pub fn left(&mut self) {
         self.under = None;
-    }
-
-    /// Is the page in `w` keyless?
-    pub fn is_keyless(&self, w: WindowId) -> bool {
-        self.keyless.contains(&w)
     }
 
     /// Keys go where the pointer is, as everywhere in acme: over a page
@@ -1199,25 +1111,7 @@ impl Webs {
         };
         let under = self.window_at(pos);
         self.under = under;
-        // a keyless page: the keys stay gpui's. A click in it gives it them
-        // (AppKit's), and they are taken back once the button is up -- not
-        // while it is down, a selection being dragged out -- its selection
-        // kept painted
-        let over = under.filter(|w| !self.keyless.contains(w));
-        if let Some(w) = under.filter(|_| over.is_none()) {
-            if mouse_down() {
-                return;
-            }
-            if focus_ui(window) {
-                if let Some(h) = self.hosts.get(&w) {
-                    let _ = h.view.evaluate_script("window.__apexAway&&__apexAway()");
-                }
-            }
-            if let Some(h) = self.focused.take().and_then(|f| self.hosts.get(&f)) {
-                let _ = h.view.evaluate_script("window.__apexAway&&__apexAway()");
-            }
-            return;
-        }
+        let over = under;
         if over != self.focused {
             // the page left keeps its selection painted; the one come to
             // has it back (`KEEP_SCRIPT`)
@@ -1679,25 +1573,6 @@ impl Webs {
 
     /// The page scrolled so that `frac` (0 to 1) of the way down it is at
     /// the top: acme's B2 in a scrollbar.
-    /// A movement key for a keyless page, which does not have the keys
-    /// to hear it: ↑ ↓ a few lines, page up and down most of a screen,
-    /// home and end its top and foot -- the user's scroll, as WebKit's
-    /// own would be.
-    pub fn scroll_key(&self, w: WindowId, key: &str) {
-        let to = match key {
-            "up" => "e.scrollBy(0, -40)",
-            "down" => "e.scrollBy(0, 40)",
-            "pageup" => "e.scrollBy(0, -0.85 * innerHeight)",
-            "pagedown" => "e.scrollBy(0, 0.85 * innerHeight)",
-            "home" => "e.scrollTo(0, 0)",
-            "end" => "e.scrollTo(0, e.scrollHeight)",
-            _ => return,
-        };
-        if let Some(h) = self.hosts.get(&w) {
-            let _ = h.view.evaluate_script(&format!("(function(){{if(window.__apexUser){{__apexUser();}}const e = document.scrollingElement || document.documentElement; {to};}})();"));
-        }
-    }
-
     pub fn scroll_to_fraction(&self, w: WindowId, frac: f64) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("(function(){{if(window.__apexUser){{__apexUser();}}const e = document.scrollingElement || document.documentElement; e.scrollTo(0, {frac} * e.scrollHeight);}})();"));
@@ -1786,7 +1661,7 @@ if (best) {{
             apex_core::Scroll::Line(line) => Self::follow_line(h, line),
             // all the way down: to its end, and kept there as it grows
             apex_core::Scroll::Fraction(f) if f >= 0.999 => {
-                let _ = h.view.evaluate_script("(function(){if(window.__apexToEnd){__apexToEnd(true);}else{const e = document.scrollingElement || document.documentElement; e.scrollTo(0, e.scrollHeight);}})();");
+                let _ = h.view.evaluate_script("(function(){if(window.__apexToEnd){__apexToEnd();}else{const e = document.scrollingElement || document.documentElement; e.scrollTo(0, e.scrollHeight);}})();");
             }
             apex_core::Scroll::Fraction(f) => {
                 let _ = h.view.evaluate_script(&format!("(function(){{if(window.__apexNotEnd){{__apexNotEnd();}}const e = document.scrollingElement || document.documentElement; e.scrollTo(0, {f} * e.scrollHeight);}})();"));
@@ -1963,21 +1838,6 @@ impl Fetcher {
 /// first responder keeps it until someone takes it, and keys then reach
 /// gpui by a roundabout route (WebKit passing them up the responder
 /// chain) that delivers them twice.
-/// Is a mouse button down now, by the system's account (a page has the
-/// pointer's events, gpui none of them)?
-#[cfg(target_os = "macos")]
-pub fn mouse_down() -> bool {
-    use objc::{class, msg_send, sel, sel_impl};
-    // SAFETY: a class method answering the buttons held now
-    let buttons: u64 = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
-    buttons != 0
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn mouse_down() -> bool {
-    false
-}
-
 /// The keyboard to gpui's view: true when it was elsewhere.
 #[cfg(target_os = "macos")]
 pub fn focus_ui(window: &Window) -> bool {

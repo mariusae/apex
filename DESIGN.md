@@ -2977,12 +2977,22 @@ status says it here too, and there is one account of it.
   zero-width space before its colons, which is not drawn; a backslash
   that escapes markup is not drawn either.
 
+- **A turn in the outline sends its prompt again** on B2. What was
+  asked is read out of the document -- the prompt the entry is in, its
+  escapes taken off (`outline::asked_at`) -- so an outline's entry
+  carries nothing for it.
+- **A conversation opens where it was left** when that was up from its
+  end, and at its end otherwise: the agent tool keeps where each was
+  scrolled to, by session.
+- **What is kept for a document goes with its window**: its lines as
+  read, which of its folds are open.
+
+Gone from the client, a conversation no longer being a page: pages
+that did not take their own keys, with the strip's keys routed round
+them; and the pill to a page's end, which a script drew in the page.
+
 Not done:
 
-- what is kept for a window (its model, its open folds) is not let go
-  when the window closes;
 - the model is read again whole when the text changes, not by the
-  part that changed;
-- a turn in the outline does not send its prompt again on B2;
-- a conversation opens at its end, not where it was last scrolled.
+  part that changed.
 

@@ -300,7 +300,20 @@ impl Acme {
         if let Some((toc, _)) = self.webs.toc(w) {
             return toc.heads.get(i).is_some_and(|h| h.send.is_some());
         }
-        apex_server::outline::run_of(&self.node, w, i).is_some_and(|r| !r.cmd.trim().is_empty())
+        self.outline_asked(w, i).is_some() || apex_server::outline::run_of(&self.node, w, i).is_some_and(|r| !r.cmd.trim().is_empty())
+    }
+
+    /// What was asked at entry `i` of window `w`'s outline, when `w` is a
+    /// document and the entry is in a prompt of it (a conversation's
+    /// turn): the prompt's text, as the user wrote it (`asked_at`).
+    fn outline_asked(&self, w: WindowId, i: usize) -> Option<String> {
+        if !self.node.window_doc(w) {
+            return None;
+        }
+        let entry = apex_server::outline::of(&self.node, w, 0)?.get(i)?.at;
+        let apex_server::outline::At::Text(at) = entry else { return None };
+        let text = self.text_of(apex_core::ViewId::Body(w))?.to_string();
+        asked_at(&text, at)
     }
 
     /// B2 on entry `i` of window `w`'s outline, let go: Send, as B2 means
@@ -310,7 +323,7 @@ impl Acme {
     /// the strip's draft left). Then the window at its end, where it goes
     /// on, and the row blinking before the outline goes.
     pub fn outline_send(&mut self, w: WindowId, i: usize, cx: &mut Context<Self>) {
-        let send = self.webs.toc(w).and_then(|(toc, _)| toc.heads.get(i)).and_then(|h| h.send.clone());
+        let send = self.webs.toc(w).and_then(|(toc, _)| toc.heads.get(i)).and_then(|h| h.send.clone()).or_else(|| self.outline_asked(w, i));
         match send {
             // (the lens scrolls its page to the end itself)
             Some(text) => self.execute(apex_core::ExecCtx::Window(w), &format!("Send {text}"), cx),
@@ -713,6 +726,59 @@ impl Acme {
     }
 }
 
+/// The prompt (`:::prompt`, DESIGN.md "Documents") that rune `at` of a
+/// document's `text` is in, as it was written: its lines, less what was
+/// put there to keep markdown from reading them as markup -- a backslash
+/// before a mark, a zero-width space before a line that would be a fence.
+/// None when `at` is in no prompt.
+pub fn asked_at(text: &str, at: usize) -> Option<String> {
+    let fence = |l: &str| l.trim_start_matches([' ', '\t']).trim_end().to_string();
+    let mut start = 0usize;
+    // the lines of the prompt open at `at`, if one is
+    let mut open: Option<Vec<&str>> = None;
+    let mut inside = false;
+    for line in text.split('\n') {
+        let end = start + line.chars().count();
+        let f = fence(line);
+        match &mut open {
+            None if f == ":::prompt" => open = Some(Vec::new()),
+            // another container's fence, or its end: not a prompt's
+            None => {}
+            Some(_) if f == ":::" => {
+                if inside {
+                    break;
+                }
+                open = None;
+            }
+            Some(lines) => {
+                lines.push(line);
+                inside |= start <= at && at <= end;
+            }
+        }
+        if open.is_none() && start > at {
+            return None;
+        }
+        start = end + 1;
+    }
+    let lines = open.filter(|_| inside)?;
+    let mut out = String::new();
+    for (k, line) in lines.iter().enumerate() {
+        if k > 0 {
+            out.push('\n');
+        }
+        let mut cs = line.trim_end_matches('\r').chars().peekable();
+        while let Some(c) = cs.next() {
+            match c {
+                '\u{200B}' => {}
+                '\\' if cs.peek().is_some_and(|n| n.is_ascii_punctuation()) => {}
+                c => out.push(c),
+            }
+        }
+    }
+    let out = out.trim().to_string();
+    (!out.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,5 +815,27 @@ mod tests {
         assert!(!in_triangle(point(px(110.), px(225.)), a, b, c));
         assert!(!in_triangle(point(px(90.), px(200.)), a, b, c));
         assert!(!in_triangle(point(px(130.), px(200.)), a, b, c));
+    }
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::asked_at;
+
+    #[test]
+    fn a_turns_prompt_is_what_was_asked_as_it_was_written() {
+        let text = ":::aside\n2 earlier turns\n:::\n\n:::prompt\nfix \\*.rs and a\\_b\n\u{200B}:::not a fence\nC:\\\\tmp ünï\n:::\n\nDone.\n\n:::prompt\nnext\n:::\n";
+        let at = |needle: &str| text[..text.find(needle).unwrap()].chars().count();
+        // anywhere in the prompt, its first line's start among them
+        let want = "fix *.rs and a_b\n:::not a fence\nC:\\tmp ünï";
+        assert_eq!(asked_at(text, at("fix")).as_deref(), Some(want));
+        assert_eq!(asked_at(text, at("ünï")).as_deref(), Some(want));
+        assert_eq!(asked_at(text, at("next")).as_deref(), Some("next"));
+        // not in one: an aside, the answer, the fences
+        assert_eq!(asked_at(text, at("2 earlier")), None);
+        assert_eq!(asked_at(text, at("Done.")), None);
+        assert_eq!(asked_at("plain\n", 2), None);
+        // one never shut is still what was asked
+        assert_eq!(asked_at(":::prompt\nhalf", 10).as_deref(), Some("half"));
     }
 }
