@@ -29,6 +29,28 @@ pub fn front_matter_len(text: &str) -> usize {
     0
 }
 
+/// Does `text` want a page: something in it a document does not draw
+/// (DESIGN.md "Documents") and the page does -- a mermaid fence (the one
+/// diagram the page's script draws), a block of raw HTML, display
+/// mathematics. Read as the page reads it, not looked for: a `<br>` in a
+/// line, the word mermaid, `$$` in code are none of them.
+pub fn needs_page(text: &str) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_FOOTNOTES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
+    // only to find `$$`: the page's own reading has no mathematics
+    opts.insert(Options::ENABLE_MATH);
+    Parser::new_ext(&text[front_matter_len(text)..], opts).any(|ev| match ev {
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info.split_whitespace().next() == Some("mermaid"),
+        Event::Start(Tag::HtmlBlock) | Event::DisplayMath(_) => true,
+        _ => false,
+    })
+}
+
 /// Markdown as a whole page, with the stylesheet Preview pages get.
 pub fn markdown_page(text: &str) -> String {
     use pulldown_cmark::{html, Options, Parser};
@@ -126,7 +148,7 @@ const MD_PAGE: &str = "";
 
 #[cfg(test)]
 mod front_matter_tests {
-    use super::{front_matter_len, markdown_page};
+    use super::{front_matter_len, markdown_page, needs_page};
 
     #[test]
     fn a_mermaid_fence_is_a_diagram_to_draw_and_other_fences_stay_code() {
@@ -155,5 +177,45 @@ mod front_matter_tests {
         assert_eq!(front_matter_len("--- not front matter\n---\n"), 0);
         assert_eq!(front_matter_len("---\nunclosed\n"), 0);
         assert_eq!(front_matter_len("# plain\n"), 0);
+    }
+
+    #[test]
+    fn a_mermaid_fence_wants_a_page_and_the_word_in_prose_or_another_fence_does_not() {
+        assert!(needs_page("# t\n\n```mermaid\ngraph TD\n  A-->B\n```\n"));
+        assert!(needs_page("~~~mermaid title=x\nsequenceDiagram\n~~~\n"));
+        assert!(needs_page("- item\n\n  ```mermaid\n  graph TD\n  ```\n"), "in a list");
+        assert!(!needs_page("a mermaid diagram would go here, were there one\n"));
+        assert!(!needs_page("```rust\nlet mermaid = 1;\n```\n"));
+        assert!(!needs_page("```text mermaid\ngraph TD\n```\n"), "not its language");
+        assert!(!needs_page("    ```mermaid\n    indented: code, no fence\n"));
+        assert!(!needs_page("`mermaid` in a line\n"));
+    }
+
+    #[test]
+    fn a_block_of_html_wants_a_page_and_html_in_a_line_does_not() {
+        assert!(needs_page("para\n\n<div align=\"center\">\n<img src=\"x.png\">\n</div>\n\nmore\n"));
+        assert!(needs_page("<details><summary>s</summary>\n\nbody\n\n</details>\n"));
+        assert!(needs_page("<!-- a comment of its own -->\n\ntext\n"), "a comment is a block too, and a document would draw it");
+        assert!(!needs_page("one<br>two, press <kbd>cmd</kbd> and <span>so on</span>\n"));
+        assert!(!needs_page("- [x] done <sub>small</sub>\n\n| a | b |\n|---|---|\n| 1<br>2 | 3 |\n"));
+        assert!(!needs_page("```html\n<div>shown as code</div>\n```\n"));
+        assert!(!needs_page("write `<div>` for a block, and a < b > c\n"));
+    }
+
+    #[test]
+    fn display_mathematics_wants_a_page_and_dollars_do_not() {
+        assert!(needs_page("so:\n\n$$\nx = \\frac{a}{b}\n$$\n"));
+        assert!(needs_page("and $$e = mc^2$$ in a line\n"));
+        assert!(!needs_page("it costs $5, or $10 for two\n"));
+        assert!(!needs_page("the shell's `$$` is its pid\n\n```sh\necho $$\n```\n"));
+        assert!(!needs_page("inline $x + y$ is drawn as it is written\n"));
+    }
+
+    #[test]
+    fn plain_markdown_wants_no_page_and_front_matter_is_not_read_for_it() {
+        assert!(!needs_page(""));
+        assert!(!needs_page("# Title\n\ntext *em* **strong** [link](x.md)\n\n1. one\n2. two\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![img](a.png)\n"));
+        assert!(!needs_page("---\ntitle: <b>x</b>\nmath: $$\n---\n# Title\n"));
+        assert!(needs_page("---\ntitle: x\n---\n\n<div>y</div>\n"));
     }
 }

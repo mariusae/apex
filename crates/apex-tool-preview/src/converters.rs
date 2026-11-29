@@ -26,6 +26,14 @@ pub fn converter(meta: &Meta, ext: &str) -> Option<String> {
     DEFAULTS.iter().find(|(e, _)| *e == ext.to_lowercase()).map(|(_, c)| c.to_string())
 }
 
+/// Is a file with extension `ext` markdown as apex reads it: its
+/// converter the default's, not one a setting names. Such a file `View`
+/// can draw as a document; another converter's page is its own to make.
+pub fn markdown(meta: &Meta, ext: &str) -> bool {
+    let ext = ext.to_lowercase();
+    matches!(ext.as_str(), "md" | "markdown") && converter(meta, &ext).as_deref() == DEFAULTS.iter().find(|(e, _)| *e == ext).map(|(_, c)| *c)
+}
+
 /// Every extension a converter exists for: what Preview is offered on.
 pub fn exts(meta: &Meta) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = DEFAULTS.iter().map(|(e, _)| e.to_string()).collect();
@@ -96,5 +104,19 @@ mod tests {
         assert_eq!(ext_of_pattern(r"(?i)\.(md|markdown|html?|svg)$"), None);
         assert_eq!(ext_of_pattern(r"(?i)\.md$|x$"), None);
         assert_eq!(pattern_of_ext("md"), r"(?i)\.md$");
+    }
+
+    #[test]
+    fn markdown_is_a_document_only_while_no_setting_names_its_converter() {
+        let mut meta = Meta::default();
+        assert!(markdown(&meta, "md") && markdown(&meta, "MD") && markdown(&meta, "markdown"));
+        assert!(!markdown(&meta, "html") && !markdown(&meta, "svg") && !markdown(&meta, "rst") && !markdown(&meta, ""));
+        // the user's own converter: its page, not our drawing
+        meta.settings.entry(AttachmentId(7)).or_default().insert("Preview.md".into(), "pandoc -t html5".into());
+        assert!(!markdown(&meta, "md"));
+        assert!(markdown(&meta, "markdown"), "a setting is one extension's");
+        // turned off: no preview at all, and no document
+        meta.settings.entry(SERVER).or_default().insert("Preview.md".into(), "".into());
+        assert!(!markdown(&meta, "md"));
     }
 }

@@ -14,6 +14,15 @@
 //! Fwd in a preview walk that stack, from page to page. Source plumbs
 //! the file a preview shows.
 //!
+//! `View` (⌘↩) in a file's window is its preview a lens on that window,
+//! and `View` in the lens takes it away, the file left where the lens
+//! was showing. A markdown file's is no page: the lens is a second
+//! window on the file's own buffer, drawn as a document (DESIGN.md
+//! "Documents"), with no converter run and nothing to keep up. Markdown
+//! a document cannot draw (a mermaid fence, a block of HTML, display
+//! mathematics) or that a setting gives a converter of its own is a
+//! page, as any other file's is.
+//!
 //! A preview with no window on its file (a link's) is of the file on
 //! disk -- it runs on the host -- read again as it changes; once a window
 //! is on the file, of that window's text, and following its caret.
@@ -60,8 +69,9 @@ pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via
 
 /// ⌘↩ (`View`) on window `base`, on the file: the file's preview a lens
 /// on that window (DESIGN.md "Lenses"), showing where it shows, until
-/// `View` on the page takes it away again -- the window then put at the
-/// page's top.
+/// `View` on the lens takes it away again -- the window then put at the
+/// lens's top. Markdown is its own text drawn as a document (`run_doc`);
+/// anything else, and markdown that needs one, a page.
 pub fn run_lens(socket: &Path, session: &str, file: &str, base: WindowId) -> Result<(), String> {
     run_with(socket, session, file, None, None, Some(base))
 }
@@ -79,6 +89,15 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
     let Some(converter) = converters::converter(&remote.node.state.meta, &ext) else {
         return Err(format!("Preview: no converter for .{ext} files: apex set Preview.{ext} CMD (a command reading the file on stdin, writing HTML)"));
     };
+    // markdown as apex reads it, in its own window: a document, if what
+    // it says now is all a document draws (decided once, as View is asked)
+    if let Some(base) = lens.filter(|_| converters::markdown(&remote.node.state.meta, &ext)) {
+        let node = &remote.node;
+        let text = node.state.window(base).ok().and_then(|w| w.body_buffer()).and_then(|b| node.state.buffer(b).ok()).map(|b| b.text.to_string());
+        if text.is_some_and(|t| !markdown::needs_page(&t)) {
+            return run_doc(remote, base);
+        }
+    }
     let mut t = Tool { remote, socket: socket.to_path_buf(), session: session.to_string(), file, line, via, converter, source: None, tied: false, disk: None, page: None, dirty: true, last_edit: Instant::now(), rendered: String::new(), followed: None, linked: Vec::new(), lens, top: None };
     t.start()?;
     let r = t.main_loop();
@@ -87,6 +106,69 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
         let _ = h.join();
     }
     r
+}
+
+/// `View` on a markdown file's window `base`: a lens on it that is a
+/// second window on the same buffer, drawn as a document, showing from
+/// where `base` shows. Nothing is converted or kept up -- it is the
+/// file's text -- so all there is to do is stay attached (a lens goes
+/// with its maker) and wait: for `View` in the lens, which puts `base`
+/// where the lens was showing and takes the lens away, or for either
+/// window to go.
+fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
+    let me = remote.attachment();
+    let node = &remote.node;
+    let buf = node.state.window(base).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
+    // the buffer's own name and kind: what `Lens` finds its window by, so
+    // the lens is on this buffer and no file is read (text and hash unused)
+    let (name, kind) = (node.window_path(base), node.window_kind(base));
+    let origin = |r: &Remote, w: WindowId| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin));
+    let showing = origin(&remote, base);
+    let body = LensBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
+    let lens = remote.propose(Proposal::Lens { base, by: me, body }, TIMEOUT)?.ok_or("no lens")?;
+    if remote.node.state.window(lens).ok().and_then(|w| w.body_buffer()) != Some(buf) {
+        // another buffer of the name (it should not be): not the file's
+        // text, so no document of it
+        let _ = remote.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Delete".into() }, TIMEOUT);
+        return Err("the lens is not on the file's buffer".into());
+    }
+    remote.propose(Proposal::Doc { window: lens, on: true }, TIMEOUT)?;
+    // where the window was showing; no selection made, the lens's dot its own
+    if let Some(at) = showing {
+        let _ = remote.propose(Proposal::Origin { view: ViewId::Body(lens), at }, TIMEOUT);
+    }
+    // View in the lens ours (over the session's rule, which the lens,
+    // a window on the file, matches too). No Source, Back or Fwd: those
+    // are a page's, and the source is this
+    let rule = PlumbRule { start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(lens), to: None };
+    let _ = remote.rule_add(rule, 0, true, TIMEOUT);
+    if debug() {
+        eprintln!("preview: document lens {lens} on {base}");
+    }
+    loop {
+        // nothing to do till something is said: no tick
+        let Ok(m) = remote.link.rx.recv() else { return Ok(()) };
+        if !remote.handle(m) {
+            return Ok(());
+        }
+        for p in std::mem::take(&mut remote.link.plumbs) {
+            let ok = p.verb == "View" && p.ctx == ExecCtx::Window(lens);
+            if ok {
+                // the same buffer: the lens's origin is the window's
+                if let Some(at) = origin(&remote, lens) {
+                    let _ = remote.propose(Proposal::Origin { view: ViewId::Body(base), at }, TIMEOUT);
+                }
+                if let Err(e) = remote.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Delete".into() }, TIMEOUT) {
+                    let _ = remote.propose(Proposal::Errors { dir: Some(p.dir.clone()), text: format!("View: {e}\n") }, TIMEOUT);
+                }
+            }
+            remote.plumb_ack(p.id, ok);
+        }
+        // the lens went (View, Del, its window's going): so do we
+        if remote.node.state.window(lens).is_err() || remote.node.state.window(base).is_err() {
+            return Ok(());
+        }
+    }
 }
 
 struct Tool {
