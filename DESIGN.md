@@ -2828,7 +2828,8 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Documents
 
-*Being built (protocol 73).* A window's body can be **drawn as the
+*Built (protocol 73), and not yet seen running: what is drawn has
+been checked only by its tests, never by eye.* A window's body can be **drawn as the
 document its text describes**: markdown shown as what it says --
 headings, lists, tables, code -- in the text's place, by apex's own
 text drawing, not a web view. An agent's conversation and a markdown
@@ -2923,4 +2924,41 @@ status says it here too, and there is one account of it.
 - The agent tool's conversation is a document
   (`apex-tool-agent/src/page.rs`); `View` on a markdown file is one
   (`apex-tool-preview`).
+
+### As built
+
+- **A fold is known by its number** among its document's folds, not
+  by its summary: a tool rewrites a summary as its steps come, and an
+  open fold would shut. Earlier turns dropped from the top shift the
+  numbers.
+- **A table's cells are set at their columns** by moving the glyphs
+  of a row shaped once; widths are kept with the model, by version.
+- **Prose is in the reading face** (the font set's serif, Lucida
+  Bright where there is one) at the text's size, lines 1.15 apart; a
+  prompt in the interface's sans. Headings 1.5, 1.3 and 1.15 times the
+  size, heavier; the lower three the text's size, bold.
+- **A link's pill is on its words**; what is plumbed is where it goes.
+  A link by reference plumbs its words: its definition is not looked
+  up.
+- **A click on a word with markup round it takes the word**, not the
+  markup: `**main.rs**` is `main.rs`.
+- **Code lines wrap**, which the account above does not say; a code
+  block's wash is as wide as its longest line is reckoned, not
+  measured.
+- **Look opens a fold** it lands in. Output arriving does not.
+- **The foot** is one line after the last, from the status of the
+  window's place (an agent's is said on its terminal, under the
+  lens). A program that says its own status (OSC 7501) is quoted.
+- **A content line that would be a fence** is kept from it by a
+  zero-width space before its colons, which is not drawn; a backslash
+  that escapes markup is not drawn either.
+
+Not done:
+
+- what is kept for a window (its model, its open folds) is not let go
+  when the window closes;
+- the model is read again whole when the text changes, not by the
+  part that changed;
+- a turn in the outline does not send its prompt again on B2;
+- a conversation opens at its end, not where it was last scrolled.
 

@@ -17,6 +17,7 @@ mod app;
 mod attention;
 mod contrast;
 mod cursor;
+mod doc;
 mod field;
 mod fonts;
 mod finder;

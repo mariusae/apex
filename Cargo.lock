@@ -262,6 +262,7 @@ dependencies = [
  "gpui_platform",
  "objc",
  "pathfinder_simd",
+ "pulldown-cmark",
  "raw-window-handle",
  "wry",
 ]

@@ -517,6 +517,14 @@ pub struct Acme {
     /// places, found once a version.
     pub looking: Option<crate::look::Live>,
     pub look_cache: std::collections::HashMap<WindowId, (String, Version, std::rc::Rc<Vec<(usize, usize)>>)>,
+    /// Each document's body as read (`doc.rs`), once a version of its
+    /// buffer; its folds that are open (this client's own: each by its
+    /// place among its document's folds, `doc::toggle`); and B1 gone
+    /// down on a fold's summary, with the selection there was, to toggle
+    /// it if it comes up there with nothing swept.
+    pub doc_cache: std::collections::HashMap<WindowId, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
+    pub doc_open: HashSet<(WindowId, usize)>,
+    fold_press: Option<(WindowId, usize, (usize, usize))>,
     /// Each stashed window's card: out of the bunch (working or notified)
     /// or not, and since when -- what its sliding runs from (`sync_pulls`).
     pub pulled: std::collections::HashMap<WindowId, (bool, std::time::Instant)>,
@@ -2095,6 +2103,9 @@ impl Acme {
             noted: Default::default(),
             looking: None,
             look_cache: Default::default(),
+            doc_cache: Default::default(),
+            doc_open: Default::default(),
+            fold_press: None,
             pulled: Default::default(),
             web_cuts: Default::default(),
             switcher: None,
@@ -3080,7 +3091,8 @@ impl Acme {
             }
             let term = matches!(win.body, Body::Term(_));
             let lines = match self.layouts.get(&ViewId::Body(*w)) {
-                Some(tl) => tl.total_lines.saturating_sub(tl.first_line) as i32,
+                // (a document says how many lines it is as high as)
+                Some(tl) => tl.span.unwrap_or(tl.total_lines.saturating_sub(tl.first_line)) as i32,
                 None => win.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.line_count() as i32).unwrap_or(1),
             };
             bodies.insert(*w, (win.mono, lines, term));
@@ -3390,6 +3402,42 @@ impl Acme {
             }
             _ => (0., None),
         };
+        // a body drawn as a document: read once a version, with its folds
+        // that are open, its status for its foot, and the room its input
+        // strip takes over its foot
+        // (not of a body in a strip, which is not drawn: what it is to
+        // show is still wanted when its column is wide)
+        let stripped = {
+            let layout = &self.node.state.layout;
+            let column = match view {
+                ViewId::ColTag(c) => layout.column(c),
+                ViewId::Tag(w) | ViewId::Body(w) | ViewId::Input(w) => layout.place_of(w).map(|(ci, _)| &layout.cols[ci]),
+                ViewId::Top => None,
+            };
+            column.is_some_and(|c| tiling::is_strip(c.r))
+        };
+        let want_visible = !stripped && !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view);
+        let doc = match view {
+            ViewId::Body(w) if !stripped => self.doc_of(w).map(|doc| {
+                // a selection to be shown in a closed fold (Look found it
+                // there) opens it
+                if want_visible {
+                    let q = self.node.selection(view).map_or(0, |s| s.0);
+                    if let Some(f) = doc.doc.fold_of(q) {
+                        self.doc_open.insert((w, f));
+                    }
+                }
+                let mut open: Vec<usize> = self.doc_open.iter().filter(|o| o.0 == w).map(|o| o.1).collect();
+                open.sort_unstable();
+                let foot = self.node.place_status(w).as_ref().and_then(crate::text_element::Foot::of);
+                let under = match (self.layouts.get(&view), self.layouts.get(&ViewId::Input(w))) {
+                    (Some(body), Some(strip)) => f32::from(body.bounds.bottom() - strip.bounds.top()).max(0.) + 8.,
+                    _ => 0.,
+                };
+                crate::text_element::DocSrc { doc, open, foot, under }
+            }),
+            _ => None,
+        };
         let buf = self.node.state.buffer(b).ok()?;
         let v = buf.view(view);
         let tabstop = view.window().and_then(|w| self.node.state.window(w).ok()).map_or(crate::text_element::TABSTOP, |w| w.tabstop.max(1) as usize);
@@ -3486,6 +3534,7 @@ impl Acme {
                 strike: None,
                 want_visible: false,
                 show_at: None,
+                doc: None,
             });
         }
         Some(Source {
@@ -3543,8 +3592,9 @@ impl Acme {
                 _ => None,
             },
             // a window on its way scrolls to what it must show once it lands
-            want_visible: !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view),
+            want_visible,
             show_at: if view.window().is_some_and(|w| self.glide.gliding(w)) { None } else { self.show_at.remove(&view) },
+            doc,
         })
     }
 
@@ -3584,6 +3634,49 @@ impl Acme {
         }
         // a path in the session's directory from there on (only drawn so)
         Head::build_in(&n.window_path(w), label.as_deref(), chip, &verbs, !n.is_url_page(w), kind == WinKind::File && !n.window_scratch(w), &n.state.meta.cwd).with_words(&words)
+    }
+
+    /// Window `w`'s body as a document, when it is drawn as one
+    /// (`Window::doc`): read from its text once a version of its buffer.
+    pub fn doc_of(&mut self, w: WindowId) -> Option<std::rc::Rc<crate::doc::Cached>> {
+        if !self.node.window_doc(w) {
+            return None;
+        }
+        let b = self.node.state.window(w).ok()?.body_buffer()?;
+        let buf = self.node.state.buffer(b).ok()?;
+        match self.doc_cache.get(&w) {
+            Some((cb, v, d)) if *cb == b && *v == buf.version => Some(d.clone()),
+            _ => {
+                let d = std::rc::Rc::new(crate::doc::Cached::new(crate::doc::Doc::parse(&buf.text.to_string())));
+                self.doc_cache.insert(w, (b, buf.version, d.clone()));
+                Some(d)
+            }
+        }
+    }
+
+    /// What B3 at `i` in `view` takes with nothing swept (`look_range`);
+    /// in a document, on a link, where the link goes -- its destination
+    /// in the source, not its label -- and elsewhere no more than is
+    /// drawn together there (a name in `**`, without them).
+    fn look_range_in(&mut self, view: ViewId, t: &Text, i: usize) -> (usize, usize) {
+        let doc = match view {
+            ViewId::Body(w) => self.doc_of(w),
+            _ => None,
+        };
+        let Some(doc) = doc else { return look_range(t, i) };
+        if let Some(dest) = doc.doc.link_at(i) {
+            return dest;
+        }
+        Self::drawn_part(&doc.doc, i, look_range(t, i))
+    }
+
+    /// A click's word `r` in a document, kept to what is drawn together
+    /// about `i`.
+    fn drawn_part(doc: &crate::doc::Doc, i: usize, r: (usize, usize)) -> (usize, usize) {
+        match doc.drawn_about(i) {
+            Some((a, z)) => (r.0.clamp(a, z), r.1.clamp(a, z)),
+            None => r,
+        }
     }
 
     pub fn view_text(&self, view: ViewId) -> String {
@@ -3731,8 +3824,10 @@ impl Acme {
         let base = if l.rows[0] == 0 { 0 } else { 1 << 20 };
         let line = base + at;
         let total = if l.rows_end { base + l.rows.len() } else { usize::MAX / 2 };
-        let below = vec![lh; l.rows.len() - at];
-        let above = vec![lh; at];
+        // (a document's rows are each as high as they are)
+        let px_of = |i: usize| l.row_px.get(i).copied().unwrap_or(lh).max(1.);
+        let below: Vec<f32> = (at..l.rows.len()).map(px_of).collect();
+        let above: Vec<f32> = (0..at).rev().map(px_of).collect();
         let s = match self.smooth.get(&v).copied() {
             Some(s) if s.origin == origin => s,
             _ => Smooth::at(origin),
@@ -4029,6 +4124,13 @@ impl Acme {
                             let _ = self.node.select(&mut self.log, v, a, z);
                         }
                     } else {
+                        // on a fold's summary in a document: let go there
+                        // with nothing swept, it opens or closes
+                        // (`mouse_up`), and the selection is as it was
+                        self.fold_press = match v {
+                            ViewId::Body(w) => self.doc_of(w).and_then(|d| d.doc.summary_at(off)).map(|f| (w, f, self.node.selection(v).unwrap_or((off, off)))),
+                            _ => None,
+                        };
                         let _ = self.node.select(&mut self.log, v, off, off);
                     }
                     self.mouse.b1 = Some(Drag { view: v, anchor: off });
@@ -4490,6 +4592,19 @@ impl Acme {
         }
         match button {
             MouseButton::Left => {
+                // a click on a fold's summary: the fold opened or closed,
+                // and no selection left there
+                if let Some((w, f, was)) = self.fold_press.take() {
+                    let v = ViewId::Body(w);
+                    let caret = self.node.selection(v).ok().filter(|s| s.0 == s.1).map(|s| s.0);
+                    let still = caret.is_some_and(|q| self.doc_of(w).is_some_and(|d| d.doc.summary_at(q) == Some(f)));
+                    if still && self.mouse.b1.is_some() && !self.mouse.chorded {
+                        crate::doc::toggle(&mut self.doc_open, w, f);
+                        let _ = self.node.select(&mut self.log, v, was.0, was.1);
+                        self.sync();
+                        cx.notify();
+                    }
+                }
                 self.mouse.b1 = None;
                 self.mouse.autoscroll = None;
                 self.mouse.term_drag = None;
@@ -4744,8 +4859,14 @@ impl Acme {
         }
         let t = self.text_of(d.view)?;
         let (a, z) = match kind {
-            HlKind::Exec => self.exec_word(d.view, &t, d.anchor),
-            HlKind::Look => look_range(&t, d.anchor),
+            HlKind::Exec => {
+                let r = self.exec_word(d.view, &t, d.anchor);
+                match d.view {
+                    ViewId::Body(w) => self.doc_of(w).map_or(r, |doc| Self::drawn_part(&doc.doc, d.anchor, r)),
+                    _ => r,
+                }
+            }
+            HlKind::Look => self.look_range_in(d.view, &t, d.anchor),
         };
         if a == z {
             return None;
@@ -5399,7 +5520,14 @@ impl Acme {
                     Some((_, r)) => r,
                     None => {
                         let t = self.text_of(v)?;
-                        if k == HlKind::Exec { self.exec_word(v, &t, off) } else { look_range(&t, off) }
+                        match (k, v) {
+                            (HlKind::Look, _) => self.look_range_in(v, &t, off),
+                            (HlKind::Exec, ViewId::Body(w)) => {
+                                let r = self.exec_word(v, &t, off);
+                                self.doc_of(w).map_or(r, |doc| Self::drawn_part(&doc.doc, off, r))
+                            }
+                            (HlKind::Exec, _) => self.exec_word(v, &t, off),
+                        }
                     }
                 };
                 (a < z).then_some((v, a, z, k))

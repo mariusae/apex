@@ -885,6 +885,20 @@ pub struct LineInfo {
     pub atoms: Vec<(usize, usize, Atom)>,
     /// The path's picker's caret, in the head.
     pub caret: Option<usize>,
+    /// How high each of its rows is: the text's line, but in a document
+    /// (a heading's is taller, a blank line's half), whose lines are also
+    /// each set in from the text's left by `indent`, with room `above`
+    /// its first row (in `y` already) and `below` its last.
+    pub lh: Pixels,
+    pub indent: Pixels,
+    pub above: Pixels,
+    pub below: Pixels,
+    /// A document's line that is not drawn (a fence, a closed fold's): no
+    /// height and no glyphs, and in the layout all the same, so that
+    /// every offset is on a line of it.
+    pub gone: bool,
+    /// What a document draws with the line besides its glyphs.
+    pub deco: Option<Box<Deco>>,
 }
 
 impl LineInfo {
@@ -894,8 +908,12 @@ impl LineInfo {
     pub fn to_src(&self, d: usize) -> usize {
         self.map[d.min(self.map.len() - 1)]
     }
-    pub fn height(&self, lh: Pixels) -> Pixels {
-        lh * self.subs.len() as f32
+    pub fn height(&self) -> Pixels {
+        self.lh * self.subs.len() as f32 + self.below
+    }
+    /// A document's line that is not drawn.
+    fn gone(start: usize, end: usize, has_newline: bool, y: Pixels) -> LineInfo {
+        LineInfo { start, end, has_newline, disp: SharedString::default(), map: vec![start], layout: WrappedLine::default(), y, subs: vec![(0, 0)], colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(0.), indent: px(0.), above: px(0.), below: px(0.), gone: true, deco: None }
     }
     /// Where each of the rows it wraps to starts, as rune offsets.
     pub fn row_starts(&self) -> Vec<usize> {
@@ -929,6 +947,15 @@ pub struct TextLayout {
     /// A tag's: its card's pad over its first row and under its last is
     /// those rows' to a click, not the text's start or end.
     pub padded: bool,
+    /// A document's (`doc`): how high each of `rows` is, which of them is
+    /// at the top, the room kept under its last line (its status, an
+    /// input strip over its foot), and how many of the text's lines it
+    /// is as high as from its first on (what the tiling is told).
+    pub doc: bool,
+    pub row_px: Vec<f32>,
+    pub top_row: usize,
+    pub foot: Pixels,
+    pub span: Option<usize>,
 }
 
 impl TextLayout {
@@ -953,19 +980,29 @@ impl TextLayout {
         let mut y = pos.y - self.text_origin.y;
         if pad {
             let last = self.lines.last().unwrap();
-            y = y.max(first.y).min(last.y + last.height(self.line_height) - px(0.5));
+            y = y.max(first.y).min(last.y + last.height() - px(0.5));
         }
         if y < first.y {
-            return first.start;
+            // (a document's first rune may be markup: the first drawn)
+            return if self.doc { first.to_src(0) } else { first.start };
         }
         for line in &self.lines {
-            if y < line.y + line.height(self.line_height) {
-                let rel = point(x.max(px(0.)), y - line.y);
-                let d = match line.layout.closest_index_for_position(rel, self.line_height) {
+            // (a line not drawn has no height, and is never under a point)
+            if y < line.y + line.height() {
+                let mut rel = point((x - line.indent).max(px(0.)), y - line.y);
+                if line.deco.is_some() {
+                    // the room over and under a document's line is its
+                    rel.y = rel.y.max(px(0.)).min((line.lh * line.subs.len() as f32 - px(0.5)).max(px(0.)));
+                }
+                let d = match line.layout.closest_index_for_position(rel, line.lh) {
                     Ok(i) | Err(i) => i,
                 };
                 return line.to_src(d);
             }
+        }
+        // under a document's last line: after the last rune drawn
+        if let Some(l) = self.lines.iter().rev().find(|l| !l.gone).filter(|_| self.doc) {
+            return l.to_src(l.disp.len());
         }
         let last = self.lines.last().unwrap();
         if last.has_newline && self.first_line + self.lines.len() < self.total_lines {
@@ -981,14 +1018,19 @@ impl TextLayout {
     /// last. (The first line's rows above the top one are laid out too,
     /// and are not on screen.)
     pub fn point_of(&self, off: usize) -> Option<Point<Pixels>> {
-        let lh = self.line_height;
-        let line = self.lines.iter().find(|l| l.start <= off && off <= l.end)?;
+        let i = self.lines.iter().position(|l| l.start <= off && off <= l.end)?;
+        // on a line not drawn: where the next that is starts
+        let (line, off) = match &self.lines[i] {
+            l if l.gone => self.lines[i..].iter().find(|l| !l.gone).map(|l| (l, l.start))?,
+            l => (l, off),
+        };
+        let lh = line.lh;
         let d = line.to_disp(off);
         let p = line.layout.position_for_index(d, lh)?;
         if line.y + p.y + lh <= px(0.) {
             return None;
         }
-        Some(point(self.text_origin.x + p.x, self.text_origin.y + line.y + p.y))
+        Some(point(self.text_origin.x + line.indent + p.x, self.text_origin.y + line.y + p.y))
     }
 
     /// The row `n` rows below the one `origin` is on (above when `n` is
@@ -1015,10 +1057,20 @@ impl TextLayout {
         if last.start == self.text_len && self.text_len > 0 {
             last = lines.next().unwrap_or(last);
         }
-        self.text_origin.y + last.y + last.height(self.line_height) <= self.bounds.bottom() + px(0.5)
+        self.text_origin.y + last.y + last.height() + self.foot <= self.bounds.bottom() + px(0.5)
     }
 
     pub fn lines_that_fit(&self) -> usize {
+        if self.doc {
+            // a document's rows are of many heights: those from the top
+            // one that fit (a page of them is a screen, whatever they are)
+            let h = f32::from(self.bounds.size.height);
+            let mut sum = 0.;
+            return self.row_px.iter().skip(self.top_row).take_while(|&&r| {
+                sum += r;
+                sum <= h
+            }).count().max(1);
+        }
         ((self.bounds.size.height / self.line_height) as usize).max(1)
     }
 
@@ -1026,7 +1078,7 @@ impl TextLayout {
     pub fn atom_at(&self, pos: Point<Pixels>) -> Option<Atom> {
         let line = self.lines.first()?;
         let (x, y) = (pos.x - self.text_origin.x, pos.y - self.text_origin.y - line.y);
-        if y < px(0.) || y >= line.height(self.line_height) {
+        if y < px(0.) || y >= line.height() {
             return None;
         }
         let row = (y / self.line_height) as usize;
@@ -1529,6 +1581,8 @@ pub struct Source {
     /// the position `quarters` quarters of the window down (one for new
     /// errors text, three for a program's output into a win).
     pub show_at: Option<(usize, usize)>,
+    /// A body drawn as the document its text describes (`Window::doc`).
+    pub doc: Option<DocSrc>,
 }
 
 pub struct TextElement {
@@ -1579,6 +1633,13 @@ pub struct Prepaint {
     hiding: bool,
     key_caret: Option<bool>,
     bare: bool,
+    /// A document's (`TextLayout`'s), and the status drawn at its foot.
+    doc: bool,
+    row_px: Vec<f32>,
+    top_row: usize,
+    foot_room: Pixels,
+    span: Option<usize>,
+    foot: Option<Foot>,
 }
 
 /// How wide the fade is where a line that does not wrap goes on out of
@@ -1794,6 +1855,12 @@ fn shape(
         head: hn,
         atoms: head.map(|h| h.atoms.clone()).unwrap_or_default(),
         caret: head.and_then(|h| h.caret),
+        lh: fontspec.line_height,
+        indent: px(0.),
+        above: px(0.),
+        below: px(0.),
+        gone: false,
+        deco: None,
     };
     // the line cut where its ink or face changes: the sweep, and a head's
     // parts -- its folders, its name, its label, its verbs
@@ -1912,6 +1979,758 @@ fn shape(
     info
 }
 
+// ---- documents ---------------------------------------------------------
+//
+// A body drawn as the document its markdown describes (DESIGN.md
+// "Documents"; `doc.rs` reads it). The same lines, laid out by the same
+// frame and painted by the same loop: a document's line is a `LineInfo`
+// whose display string leaves its markup out, with a height, an indent
+// and faces of its own, and a `Deco` for what it has besides glyphs.
+
+/// What a document's body is drawn from besides its text.
+pub struct DocSrc {
+    /// The document, as read for this version of its buffer.
+    pub doc: std::rc::Rc<crate::doc::Cached>,
+    /// Its folds that are open, each by its place among them.
+    pub open: Vec<usize>,
+    /// How the work behind its window stands, to be said at its foot.
+    pub foot: Option<Foot>,
+    /// The room an input strip floating over its foot takes of it.
+    pub under: f32,
+}
+
+/// A document's status at its foot (`Node::place_status`): turning while
+/// it works, what it is blocked on, what went wrong; nothing of a place
+/// idle or done.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Foot {
+    pub state: apex_core::status::State,
+    pub kind: Option<apex_core::status::Kind>,
+    pub text: String,
+    pub progress: Option<u8>,
+}
+
+impl Foot {
+    pub fn of(s: &apex_core::state::WindowStatus) -> Option<Foot> {
+        use apex_core::status::State;
+        let text = match s.state {
+            State::Idle | State::Done => return None,
+            State::Working => s.text().unwrap_or_else(|| "Working".into()),
+            State::Blocked | State::Error => s.text()?,
+        };
+        Some(Foot { state: s.state, kind: s.kind, text, progress: s.progress.filter(|_| s.state == State::Working) })
+    }
+}
+
+/// What a document's line has besides its glyphs. Every x is from the
+/// text's left, not the line's indent.
+pub struct Deco {
+    /// The line's face's ink: how far it is lifted, and how tall it is.
+    lift: Pixels,
+    tall: Pixels,
+    /// A block's wash under the line (a code block's, a prompt's).
+    wash: Option<Wash>,
+    /// Inline code, on a small wash each; what is struck through: display
+    /// bytes.
+    chips: Vec<(usize, usize)>,
+    strikes: Vec<(usize, usize)>,
+    /// A quote's bars.
+    bars: Vec<Pixels>,
+    mark: Option<Mark>,
+    /// A hairline from here to there: a thematic break, in the line's
+    /// middle; or under it, a table's head's.
+    rule: Option<(Pixels, Pixels, bool)>,
+}
+
+struct Wash {
+    x0: Pixels,
+    x1: Pixels,
+    /// How far past the line's rows it reaches, and whether its corners
+    /// there are round: a block's first line and its last.
+    up: Pixels,
+    down: Pixels,
+    top: bool,
+    bottom: bool,
+    radius: f32,
+}
+
+/// What is drawn in a line's indent, where: a list item's marker (a
+/// bullet's and a box's middle, a number's left), a fold's chevron.
+enum Mark {
+    Bullet(Pixels),
+    Number(gpui::ShapedLine, Pixels),
+    Task(bool, Pixels),
+    Chevron(bool, Pixels),
+}
+
+/// A quote's indent a level; a fold's lines', under its chevron; the room
+/// in a code block's wash beside its lines, and over and under them; a
+/// prompt's; between a table's columns.
+const QUOTE_IN: f32 = 14.;
+const FOLD_IN: f32 = 14.;
+const CODE_PAD: f32 = 8.;
+const CODE_PAD_V: f32 = 4.;
+const PROMPT_PAD: f32 = 11.;
+const PROMPT_PAD_V: f32 = 6.;
+const COL_GAP: f32 = 18.;
+/// How much of the width a prompt may take, at the right.
+const PROMPT_MOST: f32 = 0.82;
+
+/// The wash code is on, and a prompt: a page's `--apex-code-bg`
+/// (`web::theme_rules`), so a document's is a preview's.
+fn doc_wash() -> Hsla {
+    rgb(if crate::theme::is_dark() { 0x2A2A2C } else { 0xF0F0EE })
+}
+
+/// The face a document's running text is set in: the font set's prose
+/// (`fonts::prose`: Lucida Bright where it is installed, else the
+/// text's own), at the text's size, its lines a little further apart.
+fn prose_spec() -> FontSpec {
+    let spec = crate::fonts::text();
+    let family = crate::fonts::prose(crate::fonts::current());
+    let f = Font { weight: crate::fonts::weight(spec.weight), ..unjoined(with_symbols(font(SharedString::from(family))), spec.features) };
+    FontSpec { font: f, size: spec.size, line_height: px((f32::from(spec.line_height) * 1.15).round()), tabstop: TABSTOP }
+}
+
+/// What a document's lines are set by: its text and what was read of
+/// it, the faces, the room.
+struct DocSet<'a> {
+    text: &'a Text,
+    text_len: usize,
+    cached: &'a crate::doc::Cached,
+    open: &'a [usize],
+    /// The body's own face: a line the document has not (never, the two
+    /// being of one version) is drawn as text.
+    plain: &'a FontSpec,
+    prose: FontSpec,
+    sans: FontSpec,
+    mono: FontSpec,
+    /// A column of the mono face.
+    cell: Pixels,
+    room: Pixels,
+    /// What is measured is measured for these faces (`faces`), and a
+    /// prompt in this room too (`key`).
+    faces: u64,
+    key: u64,
+}
+
+impl<'a> DocSet<'a> {
+    fn new(window: &Window, text: &'a Text, d: &'a DocSrc, plain: &'a FontSpec, room: Pixels) -> DocSet<'a> {
+        use std::hash::{Hash, Hasher};
+        let (prose, sans, mono) = (prose_spec(), font_for(false), font_for(true));
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for f in [&prose, &sans, &mono] {
+            f.font.family.hash(&mut h);
+            f32::from(f.size).to_bits().hash(&mut h);
+        }
+        let faces = h.finish();
+        f32::from(room).to_bits().hash(&mut h);
+        let cell = tab_width(window, &mono) / mono.tabstop.max(1) as f32;
+        DocSet { text, text_len: text.len(), cached: &d.doc, open: &d.open, plain, prose, sans, mono, cell, room, faces, key: h.finish() }
+    }
+
+    /// Is the line not drawn: a fence, or in a fold that is closed.
+    fn gone(&self, l: &crate::doc::Line) -> bool {
+        l.block == crate::doc::Block::Hidden || l.fold.is_some_and(|f| !self.open.contains(&(f as usize)))
+    }
+
+    /// Line `n` of the text as the document draws it, its box's top at
+    /// `y` (its first row `above` under that); swept by `hl`.
+    fn line(&self, window: &Window, n: usize, y: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32) -> Option<LineInfo> {
+        let (s, e) = self.text.line_range(n)?;
+        let nl = e < self.text_len;
+        let d = &self.cached.doc;
+        let Some(dl) = d.lines.get(n).filter(|l| (l.start, l.end) == (s, e)) else {
+            return Some(shape(window, &self.text.slice(s, e), s, e, nl, self.plain, hl, fade, Some(self.room), y, None, None));
+        };
+        if self.gone(dl) {
+            return Some(LineInfo::gone(s, e, nl, y));
+        }
+        let mut li = match dl.container {
+            // a prompt: at the right, as wide as its widest line and no
+            // wider than most of the room, on a wash
+            crate::doc::Container::Prompt(p) => {
+                let pad = px(PROMPT_PAD);
+                let most = (self.room * PROMPT_MOST - pad * 2.).max(px(40.));
+                let wide = self.prompt_width(window, p, most);
+                let x0 = (self.room - wide - pad * 2.).max(px(0.));
+                let mut li = self.set(window, dl, x0 + pad, most.min(self.room - pad * 2.), hl, fade, true);
+                let (a, z) = d.prompts.get(p as usize).copied().unwrap_or((n, n + 1));
+                let (top, bottom) = (n == a, n + 1 == z);
+                let (up, down) = (if top { px(PROMPT_PAD_V) } else { px(0.) }, if bottom { px(PROMPT_PAD_V) } else { px(0.) });
+                li.above += up;
+                li.below += down;
+                if let Some(deco) = li.deco.as_mut() {
+                    deco.wash = Some(Wash { x0, x1: x0 + wide + pad * 2., up, down, top, bottom, radius: 12. });
+                }
+                li
+            }
+            _ => self.set(window, dl, px(0.), self.room, hl, fade, true),
+        };
+        li.has_newline = nl;
+        li.y = y + li.above;
+        Some(li)
+    }
+
+    /// How wide prompt `p` is inside its wash: its widest line, wrapped
+    /// no wider than `most`. (A long one is taken to fill it.)
+    fn prompt_width(&self, window: &Window, p: u32, most: Pixels) -> Pixels {
+        let d = &self.cached.doc;
+        let m = self.cached.measured((2, p, self.key), || {
+            let (a, z) = d.prompts.get(p as usize).copied().unwrap_or((0, 0));
+            if z.saturating_sub(a) > 64 {
+                return vec![f32::from(most)];
+            }
+            let wide = d.lines[a.min(d.lines.len())..z.min(d.lines.len())].iter().filter(|l| !self.gone(l) && l.end <= self.text_len).map(|l| {
+                let li = self.set(window, l, px(0.), most, None, 1., true);
+                li.indent + li.subs.iter().map(|&(ds, de)| li.layout.unwrapped_layout.x_for_index(de) - li.layout.unwrapped_layout.x_for_index(ds)).fold(px(0.), |a, b| a.max(b))
+            });
+            vec![f32::from(wide.fold(px(24.), |a, b| a.max(b)).min(most))]
+        });
+        px(m.first().copied().unwrap_or(f32::from(most)))
+    }
+
+    /// Table `t`'s columns' widths: each its widest cell's, every row
+    /// shaped once to find them.
+    fn columns(&self, window: &Window, t: u32) -> std::rc::Rc<Vec<f32>> {
+        let d = &self.cached.doc;
+        self.cached.measured((1, t, self.faces), || {
+            let (a, z) = d.tables.get(t as usize).map_or((0, 0), |t| t.lines);
+            let rows: Vec<Vec<f32>> = d.lines[a.min(d.lines.len())..z.min(d.lines.len())]
+                .iter()
+                .filter(|l| matches!(l.block, crate::doc::Block::Row { .. }) && l.end <= self.text_len)
+                .map(|l| {
+                    let cells = crate::doc::display(&self.text.slice(l.start, l.end), l).cells;
+                    let li = self.set(window, l, px(0.), self.room, None, 1., false);
+                    let x = |i: usize| f32::from(li.layout.unwrapped_layout.x_for_index(i));
+                    cells.iter().map(|&(ds, de)| x(de) - x(ds)).collect()
+                })
+                .collect();
+            crate::doc::column_widths(&rows)
+        })
+    }
+
+    /// A line that is drawn, set in the room from `left`, `avail` wide:
+    /// its markup left out, in its block's face and size, its styles'
+    /// faces and inks, indented as what it is in asks. `columns`: a
+    /// table's row with its cells at their columns (not while those are
+    /// being measured).
+    #[allow(clippy::too_many_arguments)]
+    fn set(&self, window: &Window, dl: &crate::doc::Line, left: Pixels, avail: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32, columns: bool) -> LineInfo {
+        use crate::doc::{Block, Container, Marker};
+        let th = crate::theme::theme();
+        let d = &self.cached.doc;
+        let (s, e) = (dl.start, dl.end.min(self.text_len));
+        let disp = crate::doc::display(&self.text.slice(s.min(e), e), dl);
+        let prompt = matches!(dl.container, Container::Prompt(_));
+        // what the user wrote in the interface's sans, the rest in prose
+        let body = if prompt { &self.sans } else { &self.prose };
+        let (mut face, mut size, mut lh) = (body.font.clone(), body.size, body.line_height);
+        match &dl.block {
+            // larger by its level, then the text's size, heavier
+            Block::Heading(l) => {
+                let k = [1.5, 1.3, 1.15].get(usize::from(l.saturating_sub(1))).copied().unwrap_or(1.);
+                size = px((f32::from(body.size) * k * 2.).round() / 2.);
+                lh = px((f32::from(body.line_height) * k).round());
+                face.weight = crate::fonts::weight(if *l <= 3 { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::BOLD });
+            }
+            Block::Code(_) => (face, size, lh) = (self.mono.font.clone(), self.mono.size, self.mono.line_height + px(1.)),
+            // a fold's summary: the small fixed face
+            Block::Summary(_) => (face, size) = (self.mono.font.clone(), self.mono.size - px(0.5)),
+            Block::Row { head, .. } => {
+                lh += px(4.);
+                if *head {
+                    face.weight = crate::fonts::weight(gpui::FontWeight::SEMIBOLD);
+                }
+            }
+            Block::Blank => lh = px((f32::from(lh) / 2.).round()),
+            _ => {}
+        }
+        // an aside, a fold and its lines: the secondary ink
+        let dim = dl.container == Container::Aside || dl.fold.is_some() || matches!(dl.block, Block::Summary(_));
+        let ink_ = rgb(if dim { th.text_dim } else { th.text });
+        let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
+        let (lift, tall) = ink(window, &fs);
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None };
+        let (mut above, mut below) = (px(0.), px(0.));
+        // where it is set in from: a quote's bars, a fold's lines under
+        // its chevron, a list's levels (the marker in the indent, so the
+        // rows it wraps to hang under its first rune)
+        let em = f32::from(body.size);
+        let mut x = left;
+        for _ in 0..dl.quote {
+            deco.bars.push(x + px(3.));
+            x += px(QUOTE_IN);
+        }
+        if dl.fold.is_some() {
+            x += px(FOLD_IN);
+        }
+        if dl.list > 0 {
+            x += px((em * 1.7).round()) * f32::from(dl.list);
+        }
+        let shaped_in = |t: String, f: &Font, color: Hsla| {
+            let run = TextRun { len: t.len(), font: f.clone(), color, background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_line(SharedString::from(t), size, &[run], None)
+        };
+        deco.mark = match dl.marker {
+            Some(Marker::Bullet) => Some(Mark::Bullet(x - px(em * 0.75))),
+            Some(Marker::Task(done)) => Some(Mark::Task(done, x - px(em * 0.75))),
+            Some(Marker::Number(k)) => {
+                let line = shaped_in(format!("{k}."), &face, ink_);
+                let at = (x - px(em * 0.4) - line.width).max(left);
+                Some(Mark::Number(line, at))
+            }
+            None => None,
+        };
+        if let Block::Summary(f) = dl.block {
+            deco.mark = Some(Mark::Chevron(self.open.contains(&(f as usize)), x + px(FOLD_IN / 2. - 2.)));
+            x += px(FOLD_IN);
+        }
+        let mut right = left + avail;
+        match dl.block {
+            // code on a wash as wide as its block's widest line, or the
+            // room (in a prompt, which is a wash, none)
+            Block::Code(i) if !prompt => {
+                let (n, c) = (d.line_at(s), d.codes.get(i as usize));
+                let (a, z, cols) = c.map_or((n, n + 1, 0), |c| (c.lines.0, c.lines.1, c.cols));
+                let pad = px(CODE_PAD);
+                let x1 = (x + self.cell * cols as f32 + pad * 2.).min(right).max(x + pad * 2.);
+                let (top, bottom) = (n == a, n + 1 == z);
+                (above, below) = (if top { px(CODE_PAD_V) } else { px(0.) }, if bottom { px(CODE_PAD_V) } else { px(0.) });
+                deco.wash = Some(Wash { x0: x, x1, up: above, down: below, top, bottom, radius: 6. });
+                x += pad;
+                right -= pad;
+            }
+            Block::Rule => deco.rule = Some((x, right, false)),
+            _ => {}
+        }
+        let wrap = (right - x).max(px(20.));
+        // the line cut where its face or ink changes: its styles, the sweep
+        let n = disp.text.len();
+        let to_disp = |q: usize| disp.map.partition_point(|&m| m < q).min(n);
+        let sweep = match hl {
+            Some((lo, hi, _)) if lo < dl.end && hi > s && lo < hi => Some((to_disp(lo.max(s)), to_disp(hi.min(dl.end)))).filter(|(a, b)| a < b),
+            _ => None,
+        };
+        let sweep_ink = rgb(th.sweep(matches!(hl, Some((_, _, HlKind::Exec)))).1);
+        let link_ink = rgb(th.sweep(false).1);
+        let fade = fade.clamp(0., 1.);
+        let mut cuts = vec![0, n];
+        for &(a, b, _) in &disp.runs {
+            cuts.extend([a, b]);
+        }
+        if let Some((a, b)) = sweep {
+            cuts.extend([a, b]);
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        let code_line = matches!(dl.block, Block::Code(_));
+        let mut runs = Vec::new();
+        let mut colors = Vec::new();
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let style = disp.runs[disp.runs.partition_point(|r| r.1 <= a).min(disp.runs.len().saturating_sub(1))].2;
+            let swept = sweep.is_some_and(|(lo, hi)| a >= lo && b <= hi);
+            let base = if style.link.is_some() { link_ink } else { ink_ };
+            let color = if swept { blend(base, sweep_ink, fade) } else { base };
+            let mut f = if style.code && !code_line { Font { weight: face.weight, ..self.mono.font.clone() } } else { face.clone() };
+            if style.strong {
+                f.weight = crate::fonts::weight(gpui::FontWeight::BOLD);
+            }
+            if style.emph {
+                f.style = gpui::FontStyle::Italic;
+            }
+            let join = |v: &mut Vec<(usize, usize)>| match v.last_mut() {
+                Some(last) if last.1 == a => last.1 = b,
+                _ => v.push((a, b)),
+            };
+            if style.code && !code_line {
+                join(&mut deco.chips);
+            }
+            if style.strike {
+                join(&mut deco.strikes);
+            }
+            runs.push(TextRun { len: b - a, font: f, color, background_color: None, underline: None, strikethrough: None });
+            colors.push((a, b, color));
+        }
+        if runs.is_empty() {
+            runs.push(TextRun { len: 0, font: face.clone(), color: ink_, background_color: None, underline: None, strikethrough: None });
+            colors.push((0, 0, ink_));
+        }
+        // a table's row does not wrap: cut at the window's edge
+        let row = matches!(dl.block, Block::Row { .. });
+        let wrap = (!row).then_some(wrap);
+        let text: SharedString = disp.text.into();
+        let mut shaped = window
+            .text_system()
+            .shape_text(text.clone(), size, &runs, if disp.tabs.is_empty() { wrap } else { None }, None)
+            .ok()
+            .and_then(|mut v| if v.is_empty() { None } else { Some(v.remove(0)) })
+            .unwrap_or_default();
+        if !disp.tabs.is_empty() {
+            retab(&mut shaped, &disp.tabs, tab_width(window, &fs), wrap);
+        }
+        if let (Block::Row { table, head, .. }, true) = (&dl.block, columns) {
+            let widths = self.columns(window, *table);
+            let xs = crate::doc::column_starts(&widths, COL_GAP);
+            to_columns(&mut shaped, &disp.cells, &xs);
+            if *head {
+                let wide = xs.last().copied().unwrap_or(0.) + widths.last().copied().unwrap_or(0.);
+                deco.rule = Some((x, x + px(wide), true));
+            }
+        }
+        let mut subs = Vec::new();
+        let mut at = 0;
+        for b in shaped.wrap_boundaries() {
+            let ix = shaped.runs()[b.run_ix].glyphs[b.glyph_ix].index;
+            subs.push((at, ix));
+            at = ix;
+        }
+        subs.push((at, text.len()));
+        LineInfo { start: dl.start, end: dl.end, has_newline: dl.end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
+    }
+
+    /// `top_for`, of a document: the row to have at the top so that the
+    /// row `q` is on starts `room` down the view, the rows above it each
+    /// as high as they are, the lines not drawn no height at all.
+    fn top_for(&self, window: &Window, q: usize, room: Pixels, height: Pixels) -> usize {
+        let cl = self.text.line_of(q.min(self.text_len));
+        let Some(li) = self.line(window, cl, px(0.), None, 1.) else { return 0 };
+        let r = li.row_of(q);
+        let rest = li.lh * (li.subs.len() - r) as f32 + li.below;
+        let mut left = if rest <= height { room.min(height - rest) } else { room }.max(px(0.));
+        let starts = li.row_starts();
+        let mut best = starts[r];
+        for i in (0..r).rev() {
+            if left < li.lh {
+                return best;
+            }
+            left -= li.lh;
+            best = starts[i];
+        }
+        left -= li.above;
+        let d = &self.cached.doc;
+        let mut n = cl;
+        while n > 0 {
+            n -= 1;
+            if d.lines.get(n).is_some_and(|l| self.gone(l)) {
+                continue;
+            }
+            let Some(li) = self.line(window, n, px(0.), None, 1.) else { break };
+            left -= li.below;
+            let starts = li.row_starts();
+            for i in (0..starts.len()).rev() {
+                if left < li.lh {
+                    return best;
+                }
+                left -= li.lh;
+                best = starts[i];
+            }
+            left -= li.above;
+        }
+        best
+    }
+
+    /// A line's rows as a scroll steps across them: where each starts
+    /// and how high it is, the room over the line its first row's and
+    /// the room under it its last's. A line not drawn has none.
+    fn rows_of(li: &LineInfo) -> Vec<(usize, f32)> {
+        if li.gone {
+            return Vec::new();
+        }
+        let starts = li.row_starts();
+        let last = starts.len().saturating_sub(1);
+        starts.iter().enumerate().map(|(i, &s)| (s, f32::from(li.lh + if i == 0 { li.above } else { px(0.) } + if i == last { li.below } else { px(0.) }))).collect()
+    }
+}
+
+/// A document's frame as `lay_doc` lays it out: what a text's is, and
+/// its rows' heights.
+struct DocLaid {
+    lines: Vec<LineInfo>,
+    rows: Vec<usize>,
+    row_px: Vec<f32>,
+    top_row: usize,
+    rows_end: bool,
+    shown: (usize, usize),
+    first: usize,
+    top: usize,
+    shift: Pixels,
+    span: Option<usize>,
+}
+
+/// A document's lines from its origin down, as the frame of a text is
+/// laid out (`prepaint`), each line as high as it is: the same two
+/// passes, the second when something is to be brought into view. The
+/// origin is never left on a line that is not drawn (a scroll would step
+/// from a row nobody sees). `under` of the height is under an input
+/// strip, and nothing is brought there; `foot` is the room kept after
+/// the last line.
+#[allow(clippy::too_many_arguments)]
+fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, usize, HlKind)>, fade: f32, height: Pixels, under: Pixels, foot: Pixels) -> DocLaid {
+    let (text, text_len) = (set.text, set.text_len);
+    let total = text.line_count();
+    let d = &set.cached.doc;
+    let drawn = |top: usize| -> usize {
+        let n = text.line_of(top).min(total.saturating_sub(1));
+        if d.lines.get(n).is_none_or(|l| !set.gone(l)) {
+            return top;
+        }
+        let next = d.lines[n + 1..].iter().find(|l| !set.gone(l)).or_else(|| d.lines[..n].iter().rev().find(|l| !set.gone(l)));
+        next.map_or(top, |l| l.start.min(text_len))
+    };
+    let vis = (height - under).max(height / 2.);
+    let mut top = drawn(src.origin.min(text_len));
+    let mut shift = if src.show_at.is_some() { px(0.) } else { px(src.shift) };
+    let mut lines: Vec<LineInfo> = Vec::new();
+    let mut first = 0;
+    for pass in 0..2 {
+        lines.clear();
+        first = text.line_of(top).min(total.saturating_sub(1));
+        let mut y = -shift;
+        let mut n = first;
+        while y < height {
+            let Some(mut li) = set.line(window, n, y, swept, fade) else { break };
+            if n == first {
+                // the rows of the first line above the top one are above
+                // the view
+                let r = li.row_of(top);
+                if r > 0 {
+                    li.y = -shift - li.lh * r as f32;
+                }
+            }
+            y = li.y + li.height();
+            lines.push(li);
+            n += 1;
+        }
+        if pass == 1 {
+            break;
+        }
+        let want = match (src.show_at, src.want_visible) {
+            (Some((q, quarters)), _) => Some((q, Some(vis * (quarters as f32 / 4.)))),
+            (None, true) => Some((src.sel.0, None)),
+            _ => None,
+        };
+        let Some((q, room)) = want else { break };
+        let q = q.min(text_len);
+        let cl = text.line_of(q);
+        let row = cl.checked_sub(first).and_then(|i| lines.get(i)).map(|l| (l.y + l.lh * l.row_of(q) as f32, l.lh));
+        if row.is_some_and(|(ry, h)| ry + h > px(0.) && ry + h <= vis) {
+            break;
+        }
+        let above_top = cl < first || row.is_some_and(|(ry, _)| ry < px(0.));
+        let room = room.unwrap_or(if above_top { px(0.) } else { vis / 2. });
+        top = drawn(set.top_for(window, q, room, vis));
+        shift = px(0.);
+    }
+    let (mut rows, mut row_px, mut top_row) = (Vec::new(), Vec::new(), 0);
+    let (mut rows_end, mut shown, mut span) = (true, (0, text_len), None);
+    if let Some(l) = lines.first() {
+        let own = DocSet::rows_of(l);
+        let r0 = l.row_of(top).min(own.len());
+        // a screen of rows above the top one, for scrolling back across
+        let mut up: Vec<(usize, f32)> = own[..r0].iter().rev().copied().collect();
+        let mut over: f32 = up.iter().map(|r| r.1).sum();
+        let mut n = first;
+        while n > 0 && px(over) <= height {
+            n -= 1;
+            if d.lines.get(n).is_some_and(|l| set.gone(l)) {
+                continue;
+            }
+            let Some(li) = set.line(window, n, px(0.), None, 1.) else { break };
+            for r in DocSet::rows_of(&li).into_iter().rev() {
+                over += r.1;
+                up.push(r);
+            }
+        }
+        up.reverse();
+        top_row = up.len();
+        up.extend(own[r0..].iter().copied());
+        for li in &lines[1..] {
+            up.extend(DocSet::rows_of(li));
+        }
+        rows_end = first + lines.len() >= total;
+        // the room after the last line is its last row's: scrolled by the
+        // pixel, the end comes up that far off the bottom
+        if let (true, Some(last)) = (rows_end, up.last_mut()) {
+            last.1 += f32::from(foot);
+        }
+        (rows, row_px) = up.into_iter().unzip();
+        let from = rows.get(top_row).copied().unwrap_or(top);
+        let mut end = from;
+        for li in lines.iter().filter(|l| !l.gone) {
+            let starts = li.row_starts();
+            for (i, _) in starts.iter().enumerate() {
+                if li.y + li.lh * i as f32 >= height {
+                    break;
+                }
+                end = starts.get(i + 1).copied().unwrap_or(li.end + usize::from(li.has_newline));
+            }
+        }
+        shown = (from, end.max(from));
+        // as many of the body's lines as it is high from its first line
+        // on, for the tiling: what is laid out as it is, a line each for
+        // what is not
+        let last = lines.last().unwrap_or(l);
+        let high = last.y + last.height() - (l.y - l.above) + foot;
+        let lh = f32::from(set.plain.line_height).max(1.);
+        span = Some((f32::from(high) / lh).ceil().max(1.) as usize + total.saturating_sub(first + lines.len()));
+    }
+    DocLaid { lines, rows, row_px, top_row, rows_end, shown, first, top, shift, span }
+}
+
+/// A table's row laid out again with each of its cells (display bytes)
+/// at its column's x: its glyphs moved, as `retab` moves a line's to
+/// their stops, so that what asks where an offset is agrees with what is
+/// drawn. The space between two cells goes with the cell before it.
+fn to_columns(line: &mut WrappedLine, cells: &[(usize, usize)], xs: &[f32]) {
+    let new = {
+        let lay = &line.unwrapped_layout;
+        let shifts: Vec<Pixels> = cells.iter().zip(xs).map(|(&(ds, _), &x)| px(x) - lay.x_for_index(ds)).collect();
+        let shift = |index: usize| shifts.get(cells.partition_point(|c| c.0 <= index).saturating_sub(1)).copied().unwrap_or(px(0.));
+        let mut runs = lay.runs.clone();
+        for run in &mut runs {
+            for g in &mut run.glyphs {
+                g.position.x += shift(g.index);
+            }
+        }
+        let width = lay.width + shifts.last().copied().unwrap_or(px(0.));
+        let unwrapped = LineLayout { font_size: lay.font_size, width, ascent: lay.ascent, descent: lay.descent, runs, len: lay.len };
+        WrappedLineLayout { unwrapped_layout: Arc::new(unwrapped), wrap_boundaries: Default::default(), wrap_width: None }
+    };
+    let slot: &mut Arc<WrappedLineLayout> = line;
+    *slot = Arc::new(new);
+}
+
+/// What a document's line has under its glyphs: its block's wash, a
+/// quote's bars, its marker, inline code's washes, a rule. `origin` is
+/// the text's, not the line's.
+fn paint_deco(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixels>, cx: &mut App) {
+    let th = crate::theme::theme();
+    let top = origin.y + line.y;
+    let high = line.lh * line.subs.len() as f32;
+    let wash = doc_wash();
+    if let Some(w) = &d.wash {
+        let r = |on: bool| if on { px(w.radius) } else { px(0.) };
+        let b = Bounds::from_corners(point(origin.x + w.x0, top - w.up), point(origin.x + w.x1, top + high + w.down));
+        window.paint_quad(fill(b, wash).corner_radii(gpui::Corners { top_left: r(w.top), top_right: r(w.top), bottom_left: r(w.bottom), bottom_right: r(w.bottom) }));
+    }
+    for &x in &d.bars {
+        let b = Bounds::from_corners(point(origin.x + x, top - line.above), point(origin.x + x + px(3.), top + high + line.below));
+        window.paint_quad(fill(b, rgb(th.body_border)));
+    }
+    let x = |i: usize| line.layout.unwrapped_layout.x_for_index(i);
+    for &(a, b) in &d.chips {
+        for (i, &(ds, de)) in line.subs.iter().enumerate() {
+            let (s, e) = (a.max(ds), b.min(de));
+            if s < e {
+                let sy = top + line.lh * i as f32;
+                let r = Bounds::from_corners(point(origin.x + line.indent + x(s) - x(ds) - px(2.), sy + px(1.)), point(origin.x + line.indent + x(e) - x(ds) + px(2.), sy + line.lh - px(1.)));
+                window.paint_quad(fill(r, wash).corner_radii(px(3.)));
+            }
+        }
+    }
+    let mid = top + line.lh / 2.;
+    let stroke = |window: &mut Window, pts: [Point<Pixels>; 3], w: f32, color: Hsla| {
+        let mut p = gpui::PathBuilder::stroke(px(w));
+        p.move_to(pts[0]);
+        p.line_to(pts[1]);
+        p.line_to(pts[2]);
+        if let Ok(path) = p.build() {
+            window.paint_path(path, color);
+        }
+    };
+    match &d.mark {
+        Some(Mark::Bullet(at)) => {
+            let c = point(origin.x + *at, mid);
+            window.paint_quad(fill(Bounds::new(point(c.x - px(2.), c.y - px(2.)), size(px(4.), px(4.))), rgb(th.text_dim)).corner_radii(px(2.)));
+        }
+        Some(Mark::Number(l, at)) => {
+            let _ = l.paint(point(origin.x + *at, top - d.lift), line.lh, gpui::TextAlign::Left, None, window, cx);
+        }
+        Some(Mark::Task(done, at)) => {
+            let b = Bounds::new(point(origin.x + *at - px(5.5), mid - px(5.5)), size(px(11.), px(11.)));
+            if *done {
+                window.paint_quad(fill(b, rgb(th.accent)).corner_radii(px(2.5)));
+                let c = b.center();
+                stroke(window, [point(c.x - px(3.), c.y), point(c.x - px(1.), c.y + px(2.5)), point(c.x + px(3.), c.y - px(2.5))], 1.5, rgb(th.body_bg));
+            } else {
+                window.paint_quad(gpui::quad(b, px(2.5), gpui::transparent_black(), px(1.), rgb(th.text_dim), gpui::BorderStyle::Solid));
+            }
+        }
+        // a fold's ›, turned down when it is open
+        Some(Mark::Chevron(open, at)) => {
+            let c = point(origin.x + *at, mid);
+            let pts = if *open { [point(c.x - px(3.5), c.y - px(1.5)), point(c.x, c.y + px(2.)), point(c.x + px(3.5), c.y - px(1.5))] } else { [point(c.x - px(1.5), c.y - px(3.5)), point(c.x + px(2.), c.y), point(c.x - px(1.5), c.y + px(3.5))] };
+            stroke(window, pts, 1.25, rgb(th.text_dim));
+        }
+        None => {}
+    }
+    if let Some((x0, x1, under)) = d.rule {
+        let y = if under { top + high - px(1.) } else { mid };
+        window.paint_quad(fill(Bounds::from_corners(point(origin.x + x0, y), point(origin.x + x1, y + px(1.))), rgb(th.body_border)));
+    }
+}
+
+/// What a document's line has over its glyphs: what is struck through.
+/// `origin` is the line's.
+fn paint_deco_over(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixels>) {
+    let x = |i: usize| line.layout.unwrapped_layout.x_for_index(i);
+    for &(a, b) in &d.strikes {
+        let ink = line.colors.iter().find(|c| a >= c.0 && a < c.1).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
+        for (i, &(ds, de)) in line.subs.iter().enumerate() {
+            let (s, e) = (a.max(ds), b.min(de));
+            if s < e {
+                let cy = origin.y + line.y + line.lh * i as f32 + line.lh / 2. - d.lift + px(1.);
+                let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), cy - px(0.5)), point(origin.x + x(e) - x(ds), cy + px(0.5)));
+                window.paint_quad(fill(r, ink));
+            }
+        }
+    }
+}
+
+/// The status at a document's foot, under its last line (`at`: the
+/// text's left, the line's bottom): the spinner every handle has while
+/// it works, with what it says it is doing and how far along; what it is
+/// blocked on, with its state's icon, in the ink a pill that asks has;
+/// what went wrong.
+fn paint_foot(window: &mut Window, f: &Foot, at: Point<Pixels>, cx: &mut App) {
+    use apex_core::status::State;
+    let th = crate::theme::theme();
+    let fs = font_for(false);
+    let lh = fs.line_height;
+    let top = at.y + lh / 2.;
+    if top > window.viewport_size().height {
+        return;
+    }
+    let ink_: Hsla = match f.state {
+        State::Blocked => rgb(mix(th.stale, th.text, 0.5)),
+        State::Error => rgb(th.text),
+        _ => rgb(th.text_dim),
+    };
+    let side = fs.size;
+    let c = point(at.x + side / 2., top + lh / 2.);
+    match f.state {
+        State::Working => paint_work(window, c, SPIN_R, 1.5, rgb(th.accent), f.progress),
+        _ => {
+            if let Some(i) = status_icon(f.state, f.kind) {
+                let name: SharedString = format!("apex-verb-{i}.svg").into();
+                let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), ink_, cx);
+            }
+        }
+    }
+    let words = match f.progress {
+        Some(p) => format!("{} · {p}%", f.text),
+        None => f.text.clone(),
+    };
+    // one line of it: a status is a line
+    let words = words.lines().next().unwrap_or_default().to_string();
+    let run = TextRun { len: words.len(), font: fs.font.clone(), color: ink_, background_color: None, underline: None, strikethrough: None };
+    let line = window.text_system().shape_line(SharedString::from(words), fs.size, &[run], None);
+    let lift = ink_lift(window, &fs);
+    let _ = line.paint(point(at.x + side + px(7.), top - lift), lh, gpui::TextAlign::Left, None, window, cx);
+}
+
 impl IntoElement for TextElement {
     type Element = Self;
     fn into_element(self) -> Self {
@@ -2020,7 +2839,7 @@ impl Element for TextElement {
             // the sweep the text is set for: one under way, else what a
             // modifier-click would take, else what B2 just ran (`ran`),
             // its ink as strong as its wash
-            let (swept, fade) = match (src.hl.or(src.hint), src.ran) {
+            let (mut swept, fade) = match (src.hl.or(src.hint), src.ran) {
                 (Some(h), _) => (Some(h), 1.),
                 (None, Some((lo, hi, f))) if f > 0. => (Some((lo, hi, HlKind::Exec)), f),
                 _ => (None, 1.),
@@ -2031,6 +2850,7 @@ impl Element for TextElement {
             let (mut rows_end, mut shown) = (true, (0, text_len));
             let mut first = 0;
             let mut tag_pill = None;
+            let (mut row_px, mut top_row, mut span, mut foot_room, mut doc_shown) = (Vec::new(), 0, None, px(0.), None);
             if kind != Kind::Body {
                 // what acme's wintaglines asks: how many lines the tag wraps to
                 let mut y = px(0.);
@@ -2064,7 +2884,7 @@ impl Element for TextElement {
                 while let Some((s, e)) = text.line_range(n) {
                     let li = shape(window, &text.slice(s, e), s, e, e < text_len, &fontspec, swept, fade, wrap, y, tint, head.filter(|_| n == 0));
                     wrapped += li.subs.len().max(1);
-                    y += li.height(lh);
+                    y += li.height();
                     lines.push(li);
                     n += 1;
                 }
@@ -2080,6 +2900,38 @@ impl Element for TextElement {
                 if acme.tag_need.insert(view, need) != Some(need) {
                     window.request_animation_frame();
                 }
+            } else if let Some(d) = src.doc.as_ref() {
+                // a document: the same frame, its lines each of a height
+                // of their own (`lay_doc`)
+                let set = DocSet::new(window, text, d, &fontspec, room);
+                let as_shown = |r: (usize, usize, HlKind)| {
+                    let (a, b) = d.doc.doc.shown((r.0, r.1));
+                    (a, b, r.2)
+                };
+                // what a click takes of a link is where it goes, which is
+                // not drawn: the pill and the sweep are its label's
+                swept = swept.map(as_shown);
+                doc_shown = Some((src.hl.map(as_shown), src.hint.map(as_shown), src.ran.map(|(a, b, f)| {
+                    let (a, b) = d.doc.doc.shown((a, b));
+                    (a, b, f)
+                })));
+                let foot_h = if d.foot.is_some() { set.sans.line_height * 2. } else { px(0.) };
+                foot_room = foot_h + px(d.under);
+                let laid = lay_doc(window, &set, &src, swept, fade, height, px(d.under), foot_room);
+                if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
+                    acme.set_origin(view, laid.top);
+                }
+                if laid.shift == px(0.) && src.shift != 0. {
+                    acme.forget_smooth(view);
+                }
+                first = laid.first;
+                lines = laid.lines;
+                rows = laid.rows;
+                rows_end = laid.rows_end;
+                shown = laid.shown;
+                row_px = laid.row_px;
+                top_row = laid.top_row;
+                span = laid.span;
             } else if kind == Kind::Body {
                 // acme's frame: from the origin, which may be anywhere in a
                 // line -- the view starts at the row it is on, the line
@@ -2104,7 +2956,7 @@ impl Element for TextElement {
                             li.y -= lh * li.row_of(top) as f32;
                             y = li.y;
                         }
-                        y += li.height(lh);
+                        y += li.height();
                         lines.push(li);
                         n += 1;
                     }
@@ -2200,10 +3052,10 @@ impl Element for TextElement {
                 total_lines: total,
                 first_line: first,
                 sel: src.sel,
-                hl: src.hl,
-                ran: src.ran,
+                hl: doc_shown.map_or(src.hl, |s| s.0),
+                ran: doc_shown.map_or(src.ran, |s| s.2),
                 head_swept: src.head_swept,
-                hint: src.hint,
+                hint: doc_shown.map_or(src.hint, |s| s.1),
                 marks: src.marks.clone(),
                 strike: src.strike,
                 dirty: src.dirty,
@@ -2224,6 +3076,12 @@ impl Element for TextElement {
                 hiding: src.hiding,
                 key_caret: src.key_caret,
                 bare: src.bare,
+                doc: src.doc.is_some(),
+                row_px,
+                top_row,
+                foot_room,
+                span,
+                foot: src.doc.as_ref().and_then(|d| d.foot.clone()),
             })
         })
     }
@@ -2342,6 +3200,16 @@ impl Element for TextElement {
             let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for line in &pp.lines {
+                    if line.gone {
+                        continue;
+                    }
+                    // a document's line: what it has under its glyphs,
+                    // and then its own height, place and ink's lift
+                    if let Some(d) = &line.deco {
+                        paint_deco(window, d, line, origin, cx);
+                    }
+                    let (lh, lift) = (line.lh, line.deco.as_ref().map_or(lift, |d| d.lift));
+                    let origin = point(origin.x + line.indent, origin.y);
                     let ly = origin.y + line.y;
                     let x = |d: usize| line.layout.unwrapped_layout.x_for_index(d);
                     // the selection a ⌘- or ⌥-click would take (the pointer
@@ -2524,6 +3392,9 @@ impl Element for TextElement {
                         let _ = p.line.paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
                     }
                     paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift);
+                    if let Some(d) = &line.deco {
+                        paint_deco_over(window, d, line, origin);
+                    }
                     // a Look's argument that found nothing: struck through
                     if let Some((a, b)) = pp.strike {
                         let (lo, hi) = (a.max(line.start), b.min(line.end));
@@ -2598,7 +3469,7 @@ impl Element for TextElement {
                         // as tall as the ink (ascender to descender) and a pixel
                         // over each way, centred on the line as the ink is --
                         // not the line's height, which a tag's air makes taller
-                        let tall = (ink(window, &pp.fontspec).1 + px(2.)).min(lh + ext * 2. - px(2.));
+                        let tall = (line.deco.as_ref().map_or_else(|| ink(window, &pp.fontspec).1, |d| d.tall) + px(2.)).min(lh + ext * 2. - px(2.));
                         let cy = ty + (lh - tall) / 2.;
                         if keys {
                             // gliding there, with Smooth Cursor on
@@ -2618,6 +3489,11 @@ impl Element for TextElement {
                             window.paint_quad(fill(Bounds::new(point(cx_, cy + px(0.5)), size(px(1.5), tall - px(1.))), rgb(th.text)).corner_radii(px(0.75)));
                         }
                     }
+                }
+                // a document's foot: how the work behind it stands, after
+                // its last line (and so only when that is laid out)
+                if let (Some(f), true, Some(last)) = (&pp.foot, pp.rows_end, pp.lines.last()) {
+                    paint_foot(window, f, point(origin.x, origin.y + last.y + last.height()), cx);
                 }
             });
 
@@ -2654,12 +3530,86 @@ impl Element for TextElement {
                 scrollbar,
                 layout_box,
                 padded: pp.kind != Kind::Body,
+                doc: pp.doc,
+                row_px: pp.row_px,
+                top_row: pp.top_row,
+                foot: pp.foot_room,
+                span: pp.span,
             };
             let view = self.view;
             self.acme.update(cx, |acme, _| {
                 acme.layouts.insert(view, layout);
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod doc_tests {
+    use super::*;
+
+    /// A line of a document `rows` rows of `lh`, with nothing shaped.
+    fn line(start: usize, rows: usize, lh: f32, above: f32, below: f32) -> LineInfo {
+        let mut l = LineInfo::gone(start, start + rows * 10, true, px(0.));
+        (l.gone, l.lh, l.above, l.below) = (false, px(lh), px(above), px(below));
+        l.map = (start..=start + rows * 10).collect();
+        l.disp = "x".repeat(rows * 10).into();
+        l.subs = (0..rows).map(|r| (r * 10, r * 10 + 10)).collect();
+        l
+    }
+
+    #[test]
+    fn a_lines_rows_are_as_high_as_it_is_and_one_not_drawn_has_none() {
+        let l = line(100, 3, 20., 6., 4.);
+        assert_eq!(l.height(), px(64.), "its rows and the room under them");
+        assert_eq!(DocSet::rows_of(&l), vec![(100, 26.), (110, 20.), (120, 24.)]);
+        assert_eq!(DocSet::rows_of(&line(0, 1, 9., 0., 0.)), vec![(0, 9.)]);
+        let gone = LineInfo::gone(7, 20, true, px(5.));
+        assert_eq!(gone.height(), px(0.));
+        assert!(DocSet::rows_of(&gone).is_empty());
+        assert_eq!((gone.row_of(12), gone.to_disp(15), gone.to_src(0)), (0, 0, 7));
+    }
+
+    #[test]
+    fn a_page_of_a_document_is_the_rows_that_fit_whatever_their_heights() {
+        let mut l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))), text_origin: point(px(0.), px(0.)), line_height: px(17.), lines: Vec::new(), rows: vec![0, 10, 20, 30, 40, 50], rows_end: true, text_len: 60, total_lines: 6, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![30., 30., 40., 10., 50., 20.], top_row: 1, foot: px(0.), span: None };
+        // from the top row: 30, 40 and 10 fit in 100, the 50 after does not
+        assert_eq!(l.lines_that_fit(), 3);
+        l.row_px = vec![30., 300.];
+        assert_eq!(l.lines_that_fit(), 1, "never none");
+        l.doc = false;
+        assert_eq!(l.lines_that_fit(), 5, "a text's: by its line's height");
+    }
+
+    #[test]
+    fn a_click_is_on_no_line_that_is_not_drawn_and_one_there_is_drawn_where_the_next_is() {
+        // a line, a fence not drawn, a line: nothing shaped, so every
+        // point of a line is its start
+        let (a, mut b) = (line(0, 1, 20., 0., 0.), line(40, 1, 20., 0., 0.));
+        b.y = px(20.);
+        b.indent = px(30.);
+        let fence = LineInfo::gone(11, 39, true, px(20.));
+        let l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))), text_origin: point(px(0.), px(0.)), line_height: px(20.), lines: vec![a, fence, b], rows: vec![0, 40], rows_end: true, text_len: 51, total_lines: 3, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20., 20.], top_row: 0, foot: px(0.), span: None };
+        assert_eq!(l.offset_at(point(px(5.), px(10.))), 0);
+        assert_eq!(l.offset_at(point(px(5.), px(25.))), 40, "under the first line: the next drawn, not the fence");
+        // under everything: after the last rune drawn
+        assert_eq!(l.offset_at(point(px(5.), px(90.))), 50);
+        // a rune of the fence is drawn where the next line starts, at its indent
+        assert_eq!(l.point_of(20), Some(point(px(30.), px(20.))));
+    }
+
+    #[test]
+    fn the_foot_says_work_going_on_and_what_blocks_and_nothing_of_idle_or_done() {
+        use apex_core::state::WindowStatus;
+        use apex_core::status::State;
+        let st = |state, msg: Option<&str>, progress| WindowStatus { state, kind: None, progress, msg: msg.map(str::to_string), by: apex_core::SERVER, since: 0 };
+        assert_eq!(Foot::of(&st(State::Idle, Some("make not running"), None)), None);
+        assert_eq!(Foot::of(&st(State::Done, Some("ok"), None)), None);
+        let w = Foot::of(&st(State::Working, Some("Reading"), Some(40))).unwrap();
+        assert_eq!((w.text.as_str(), w.progress), ("Reading", Some(40)));
+        assert!(!Foot::of(&st(State::Working, None, None)).unwrap().text.is_empty());
+        let b = Foot::of(&st(State::Blocked, Some("May I run make?"), Some(3))).unwrap();
+        assert_eq!((b.state, b.text.as_str(), b.progress), (State::Blocked, "May I run make?", None));
     }
 }
 
@@ -2682,6 +3632,11 @@ mod row_tests {
             scrollbar: None,
             layout_box: None,
             padded: false,
+            doc: false,
+            row_px: Vec::new(),
+            top_row: 0,
+            foot: px(0.),
+            span: None,
         }
     }
 

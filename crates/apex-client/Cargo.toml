@@ -24,6 +24,8 @@ block2 = "0.6"
 wry = { version = "0.56", features = ["mac-proxy"] }
 flate2 = "1"
 raw-window-handle = "0.6"
+# documents: markdown read into the lines a body is drawn as (doc.rs)
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 # Avoid pathfinder_simd's broken nightly-only aarch64 SIMD backend.
