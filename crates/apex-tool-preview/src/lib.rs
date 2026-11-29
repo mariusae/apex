@@ -133,8 +133,13 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
         return Err("the lens is not on the file's buffer".into());
     }
     remote.propose(Proposal::Doc { window: lens, on: true }, TIMEOUT)?;
-    // where the window was showing; no selection made, the lens's dot its own
+    // where the window was showing. The lens's dot is put there too, an
+    // empty one at its first line: a UI brings a window just made to its
+    // dot, which at the text's start would take the lens back to its top
+    // after it was put here (nothing shows of an empty dot in a document)
     if let Some(at) = showing {
+        let _ = remote.propose(Proposal::Origin { view: ViewId::Body(lens), at }, TIMEOUT);
+        let _ = remote.propose(Proposal::Select { view: ViewId::Body(lens), q0: at, q1: at }, TIMEOUT);
         let _ = remote.propose(Proposal::Origin { view: ViewId::Body(lens), at }, TIMEOUT);
     }
     // View in the lens ours (over the session's rule, which the lens,
@@ -145,12 +150,16 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     if debug() {
         eprintln!("preview: document lens {lens} on {base}");
     }
+    // where the lens is showing, as last seen: a lens deleted (Del, its
+    // ×) is not there to ask when it is found gone
+    let mut last = origin(&remote, lens);
     loop {
         // nothing to do till something is said: no tick
         let Ok(m) = remote.link.rx.recv() else { return Ok(()) };
         if !remote.handle(m) {
             return Ok(());
         }
+        last = origin(&remote, lens).or(last);
         for p in std::mem::take(&mut remote.link.plumbs) {
             let ok = p.verb == "View" && p.ctx == ExecCtx::Window(lens);
             if ok {
@@ -164,8 +173,15 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
             }
             remote.plumb_ack(p.id, ok);
         }
-        // the lens went (View, Del, its window's going): so do we
+        // the lens went (View, Del, its window's going): so do we, the
+        // window under it left showing what the lens showed, however the
+        // lens went (View put it there already; a Del says nothing first)
         if remote.node.state.window(lens).is_err() || remote.node.state.window(base).is_err() {
+            if let (Some(at), true) = (last, remote.node.state.window(base).is_ok()) {
+                if origin(&remote, base) != Some(at) {
+                    let _ = remote.propose(Proposal::Origin { view: ViewId::Body(base), at }, TIMEOUT);
+                }
+            }
             return Ok(());
         }
     }
