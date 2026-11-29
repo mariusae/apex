@@ -558,7 +558,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             // at a line's start, as an origin always is
             let at = t.line_start(t.line_of(at.min(t.len())));
             node.set_origin(log, view, at)?;
-            Ok(view.window())
+            // (not a window opened or gone to: a UI shows such a window
+            // and brings its dot into view, which would take it from the
+            // very place this puts it)
+            Ok(None)
         }
         Proposal::Show { view, at } => {
             let b = node.view_buffer(view)?;

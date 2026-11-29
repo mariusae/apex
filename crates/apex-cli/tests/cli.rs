@@ -1184,7 +1184,7 @@ fn outline_is_a_lens_to_filter_and_go_to() {
         assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Outline(i)));
     };
     let l = lens(&mut c);
-    assert_eq!(text(&c, l), "One\n    Two\n    Three\n");
+    assert_eq!(text(&c, l), ":::list\nOne\n    Two\n    Three\n:::\n");
     // a click on the third line
     let at = text(&c, l).find("Three").unwrap();
     c.propose(apex_server::Proposal::Select { view: ViewId::Body(l), q0: at + 1, q1: at + 1 }, Duration::from_secs(5)).unwrap();
@@ -1195,10 +1195,10 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     let version = c.node.state.buffer(strip).unwrap().version;
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: strip, version, q0: 0, q1: 0, text: "tw".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && text(&c, l) != "Two\n" {
+    while Instant::now() < deadline && text(&c, l) != ":::list\nTwo\n:::\n" {
         let _ = c.step(Duration::from_millis(50));
     }
-    assert_eq!(text(&c, l), "Two\n");
+    assert_eq!(text(&c, l), ":::list\nTwo\n:::\n");
     let version = c.node.state.buffer(strip).unwrap().version;
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: strip, version, q0: 2, q1: 2, text: "\n".into() }, Duration::from_secs(5)).unwrap();
     gone_to(&mut c, l, 1);

@@ -49,6 +49,13 @@ pub struct Entry {
 pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
     let win = node.state.window(w).ok()?;
     let entries: Vec<Entry> = match win.body {
+        // a document with no outline a tool gave it: its headings, as a
+        // page's are its outline (a markdown file's preview; an agent's
+        // conversation is given its turns)
+        Body::Text(b) if win.doc && node.window_outline(w).is_none() => {
+            let text = node.state.buffer(b).ok()?.text.to_string();
+            headings(&text).into_iter().map(|(level, title, at)| Entry { level: level.clamp(1, 4), title, detail: None, failed: false, at: At::Text(at) }).collect()
+        }
         Body::Text(b) => {
             let o = node.window_outline(w)?;
             let len = node.state.buffer(b).ok()?.text.len();
@@ -76,6 +83,65 @@ pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
         Body::Page(Source::Url) => return None,
     };
     (!entries.is_empty()).then_some(entries)
+}
+
+/// A markdown text's headings: each one's level, its words (the marks
+/// of emphasis and code in them left out), and where its line starts, in
+/// runes. `#` to `######` at a line's start (up to three spaces in), and
+/// a line underlined with `=` or `-`; not what is in a fenced block of
+/// code.
+pub fn headings(text: &str) -> Vec<(u8, String, usize)> {
+    let clean = |s: &str| -> String {
+        let s = s.trim().trim_end_matches('#').trim();
+        s.chars().filter(|c| !matches!(c, '*' | '`' | '\u{200B}')).collect::<String>().replace("__", "")
+    };
+    let mut out: Vec<(u8, String, usize)> = Vec::new();
+    let (mut at, mut fence) = (0usize, None::<(char, usize)>);
+    // the line before, if it could be a heading underlined: its words and
+    // where it starts
+    let mut before: Option<(String, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.chars().count();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let indent = body.len() - body.trim_start_matches(' ').len();
+        let rest = &body[indent..];
+        let marks = |c: char| rest.chars().take_while(|x| *x == c).count();
+        if let Some((c, n)) = fence {
+            if indent <= 3 && marks(c) >= n && rest.trim_start_matches(c).trim().is_empty() {
+                fence = None;
+            }
+            before = None;
+            continue;
+        }
+        if indent <= 3 {
+            if let Some(c) = ['`', '~'].into_iter().find(|c| marks(*c) >= 3) {
+                fence = Some((c, marks(c)));
+                before = None;
+                continue;
+            }
+            let n = marks('#');
+            if (1..=6).contains(&n) && rest[n..].chars().next().is_none_or(|c| c == ' ' || c == '\t') {
+                let title = clean(&rest[n..]);
+                if !title.is_empty() {
+                    out.push((n as u8, title, start));
+                }
+                before = None;
+                continue;
+            }
+            // underlined: the line before is the heading
+            let under = rest.trim_end();
+            if let (Some((title, from)), true) = (before.take(), !under.is_empty() && (under.chars().all(|c| c == '=') || under.chars().all(|c| c == '-'))) {
+                out.push((if under.starts_with('=') { 1 } else { 2 }, title, from));
+                continue;
+            }
+        }
+        // a line of plain words may be underlined by the next (not a
+        // list's, a quote's, a table's, or an indented one)
+        let plain = indent <= 3 && !rest.trim().is_empty() && !rest.starts_with(['-', '*', '+', '>', '|', ':']) && !rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+        before = plain.then(|| (clean(rest), start));
+    }
+    out
 }
 
 /// A command in a window's outline (a terminal's, or a text's that a
@@ -483,5 +549,29 @@ mod tests {
     #[test]
     fn unclosed_at_the_end() {
         assert_eq!(page("<h2>open"), vec![(2, "open".into())]);
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::headings;
+
+    #[test]
+    fn a_documents_headings_are_its_outline() {
+        let text = "# Interface audit\n\nSome words.\n\n## Fixed ##\n\n```\n# not one\n```\n\n### What was *shown* and `done`\n\nÜber\n====\n\nUnder\n---\n\n- an item\n---\n\n#hash tag\n####### seven\n";
+        let got = headings(text);
+        let at = |needle: &str| text[..text.find(needle).unwrap()].chars().count();
+        assert_eq!(
+            got,
+            vec![
+                (1, "Interface audit".to_string(), 0),
+                (2, "Fixed".to_string(), at("## Fixed")),
+                (3, "What was shown and done".to_string(), at("### What")),
+                (1, "Über".to_string(), at("Über")),
+                (2, "Under".to_string(), at("Under\n---")),
+            ],
+            "its headings, by # and by underline: not a comment in code, a rule under a list, a word with a hash, or seven of them"
+        );
+        assert!(headings("").is_empty() && headings("plain\n\nwords\n").is_empty());
     }
 }

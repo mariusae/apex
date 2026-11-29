@@ -6,7 +6,9 @@
 //! and how they went, a page's headings or the entries its maker marked
 //! (an agent's turns).
 //!
-//! The lens is text, an entry a line, indented by its depth: B1 on a
+//! The lens is a document (DESIGN.md "Documents"), its text one list
+//! (`:::list`): an entry a line, indented by its depth, what else there
+//! is to say of it (a command's when and how) after a tab. B1 on a
 //! line, or B3, goes there -- the window under the lens shown at the
 //! entry, the lens gone. Its input strip filters it: what is typed there
 //! keeps the entries whose titles have its letters in order, the first
@@ -14,7 +16,8 @@
 //! the outline changes (a command run, a turn taken, a symbol added).
 //! Its lines are its own outline too, each standing for the entry it
 //! shows (`OutlineItem::of`): a command's line has its dot at its end,
-//! as by its prompt, its buttons the command's.
+//! as by its prompt, its buttons the command's. Taken away without an
+//! entry gone to, it leaves the window under it scrolled where it was.
 //!
 //! A tool like any other, using only the tool API (`apex_tool`): it
 //! reads the outline (`Tool::outline`), shows it, and goes to an entry
@@ -48,7 +51,15 @@ struct Lens {
     text: String,
     dot: (usize, usize),
     rules: Vec<RuleId>,
+    /// Where the window under it was scrolled to when the lens was made
+    /// (a text's): put back there when the lens goes with nowhere gone to.
+    was: Option<usize>,
 }
+
+/// The fences of the list the lens's text is (`:::list`): its entries'
+/// lines are those between them.
+const OPEN: &str = ":::list\n";
+const SHUT: &str = ":::\n";
 
 pub fn run(socket: &Path, session: &str) -> Result<(), String> {
     let mut t = Tool::attach_to(socket, session, "outline").map_err(|e| e.to_string())?;
@@ -114,9 +125,12 @@ fn open(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, base: WindowId) -> 
     let entries = t.outline(base).ok_or("this window has no outline")?;
     let path = t.window(base).map(|i| i.path).unwrap_or_default();
     let current = t.outline_current(base, &entries);
-    let mut l = Lens { base, entries, shown: Vec::new(), selected: None, query: String::new(), text: String::new(), dot: (0, 0), rules: Vec::new() };
+    let was = t.origin(base);
+    let mut l = Lens { base, entries, shown: Vec::new(), selected: None, query: String::new(), text: String::new(), dot: (0, 0), rules: Vec::new(), was };
     l.filter(current);
     let w = t.lens_text(base, &format!("{path}+Outline"), &l.text).map_err(|e| e.to_string())?;
+    // drawn as the list it is, not as its text
+    let _ = t.set_doc(w, true);
     for rule in [Rule::verb("View").window(w).unlisted(), Rule::verb("Send").window(w).unlisted(), Rule::plumb().window(w)] {
         if let Ok(id) = t.offer(rule) {
             l.rules.push(id);
@@ -131,7 +145,19 @@ fn open(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, base: WindowId) -> 
     Ok(())
 }
 
+/// Lens `w` taken away with no entry gone to: the window under it as it
+/// was, scrolled where it was.
 fn close(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
+    let back = lenses.get(&w).and_then(|l| l.was.map(|at| (l.base, at)));
+    shut(t, lenses, w)?;
+    if let Some((base, at)) = back {
+        let _ = t.set_origin(base, at);
+    }
+    Ok(())
+}
+
+/// Lens `w` gone, and its rules.
+fn shut(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
     if let Some(l) = lenses.remove(&w) {
         for r in l.rules {
             t.withdraw(r);
@@ -144,7 +170,7 @@ fn close(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Re
 fn go(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId, i: usize) -> Result<(), String> {
     let Some(l) = lenses.get(&w) else { return Ok(()) };
     let (base, at) = (l.base, l.entries[i].at);
-    close(t, lenses, w)?;
+    shut(t, lenses, w)?;
     t.reveal(base, at).map_err(|e| e.to_string())
 }
 
@@ -159,8 +185,9 @@ fn go_selected(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId)
 fn go_line(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId, q: usize) -> Result<(), String> {
     let Some(l) = lenses.get(&w) else { return Ok(()) };
     let text = t.read(w).map_err(|e| e.to_string())?;
+    // (the list's opening fence is the text's first line)
     let line = text.chars().take(q).filter(|&c| c == '\n').count();
-    match l.shown.get(line).copied() {
+    match line.checked_sub(1).and_then(|k| l.shown.get(k)).copied() {
         Some(i) => go(t, lenses, w, i),
         None => Ok(()),
     }
@@ -217,7 +244,7 @@ fn mirror(t: &mut Tool, w: WindowId, l: &Lens) {
     let mut at = 0;
     let mut items = Vec::new();
     for (k, line) in l.text.split_inclusive('\n').enumerate() {
-        if let Some(&i) = l.shown.get(k) {
+        if let Some(&i) = k.checked_sub(1).and_then(|k| l.shown.get(k)) {
             items.push(OutlineItem { level: l.entries[i].level, title: l.entries[i].title.clone(), at, of: Some(i), ..Default::default() });
         }
         at += line.chars().count();
@@ -235,20 +262,25 @@ impl Lens {
         // indented by depth from the shallowest shown, so a flat list is
         // flush and a filtered one keeps its shape
         let top = self.shown.iter().map(|&i| self.entries[i].level).min().unwrap_or(1);
-        let mut text = String::new();
+        // one list: a line an entry, as it is written (a title is not
+        // markdown, and none of it is read as such), what else is said of
+        // it after a tab
+        let flat = |s: &str| s.replace(['\n', '\t', '\r'], " ");
+        let mut text = String::from(OPEN);
         for &i in &self.shown {
             let e = &self.entries[i];
             text.push_str(&"    ".repeat(e.level.saturating_sub(top) as usize));
             if e.failed {
                 text.push_str("✗ ");
             }
-            text.push_str(&e.title);
+            text.push_str(&flat(&e.title));
             if let Some(d) = &e.detail {
-                text.push_str("    ");
-                text.push_str(d);
+                text.push('\t');
+                text.push_str(&flat(d));
             }
             text.push('\n');
         }
+        text.push_str(SHUT);
         self.text = text;
     }
 
@@ -262,7 +294,8 @@ impl Lens {
         let mut q0 = 0;
         for (n, l) in self.text.split('\n').enumerate() {
             let len = l.chars().count();
-            if n == line {
+            // (after the list's opening fence)
+            if n == line + 1 {
                 self.dot = (q0, q0 + len);
                 let _ = t.select(w, q0, q0 + len);
                 let _ = t.show(w, q0);
@@ -294,7 +327,7 @@ mod tests {
     }
 
     fn lens(entries: Vec<OutlineEntry>, query: &str) -> Lens {
-        Lens { base: WindowId(1), entries, shown: Vec::new(), selected: None, query: query.into(), text: String::new(), dot: (0, 0), rules: Vec::new() }
+        Lens { base: WindowId(1), entries, shown: Vec::new(), selected: None, query: query.into(), text: String::new(), dot: (0, 0), rules: Vec::new(), was: None }
     }
 
     #[test]
@@ -309,7 +342,7 @@ mod tests {
     fn lines_indented_with_detail_and_failure() {
         let mut l = lens(vec![entry(1, "mod a", None, false, 0), entry(2, "fn b", None, false, 5), entry(1, "cargo test", Some("2m ago › failed after 3.0s (exit 101)"), true, 9)], "");
         l.filter(Some(1));
-        assert_eq!(l.text, "mod a\n    fn b\n✗ cargo test    2m ago › failed after 3.0s (exit 101)\n");
+        assert_eq!(l.text, ":::list\nmod a\n    fn b\n✗ cargo test\t2m ago › failed after 3.0s (exit 101)\n:::\n");
         assert_eq!(l.selected, Some(1));
     }
 
@@ -317,7 +350,7 @@ mod tests {
     fn filtered_flush_from_the_shallowest_first_selected() {
         let mut l = lens(vec![entry(1, "mod a", None, false, 0), entry(2, "fn bar", None, false, 5), entry(3, "fn baz", None, false, 9)], "ba");
         l.filter(Some(0));
-        assert_eq!(l.text, "fn bar\n    fn baz\n");
+        assert_eq!(l.text, ":::list\nfn bar\n    fn baz\n:::\n");
         assert_eq!(l.shown, vec![1, 2]);
         assert_eq!(l.selected, Some(1));
     }

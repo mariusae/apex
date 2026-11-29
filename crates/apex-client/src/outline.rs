@@ -282,7 +282,10 @@ impl Acme {
             self.term_scroll(t, delta);
             return;
         }
-        let Some(at) = self.node.window_outline(w).and_then(|o| o.items.get(i)).map(|it| it.at) else { return };
+        // the entry as the outline shown counts them (`outline::of`): a
+        // tool's item, or a document's heading, which no tool gave it
+        let entry = apex_server::outline::of(&self.node, w, 0).and_then(|es| es.get(i).map(|e| e.at));
+        let Some(apex_server::outline::At::Text(at)) = entry else { return };
         let v = apex_core::ViewId::Body(w);
         let Some(start) = self.text_of(v).map(|t| t.line_start(t.line_of(at.min(t.len())))) else { return };
         let _ = self.node.set_origin(&mut self.log, v, start);
@@ -406,7 +409,7 @@ impl Acme {
             return Some((*w, *b));
         }
         if let Some(found) = self.layouts.iter().find_map(|(v, l)| match (v, l.scrollbar) {
-            (apex_core::ViewId::Body(w), Some(bar)) if bar.contains(&pos) && self.node.window_outline(*w).is_some_and(|o| !o.items.is_empty()) => Some((*w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
+            (apex_core::ViewId::Body(w), Some(bar)) if bar.contains(&pos) && (self.node.window_outline(*w).is_some_and(|o| !o.items.is_empty()) || (self.node.window_doc(*w) && apex_server::outline::of(&self.node, *w, 0).is_some())) => Some((*w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
             _ => None,
         }) {
             return Some(found);

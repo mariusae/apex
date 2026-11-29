@@ -1161,6 +1161,23 @@ impl Tool {
         Ok(())
     }
 
+    /// Where window `w`'s text is scrolled to: the place of the first
+    /// rune it shows. None for a window that is not text.
+    pub fn origin(&self, w: WindowId) -> Option<usize> {
+        let node = &self.remote.node;
+        let b = node.state.window(w).ok()?.body_buffer()?;
+        node.state.buffer(b).ok()?.views.get(&ViewId::Body(w)).map(|v| v.origin)
+    }
+
+    /// Window `w`'s text scrolled so that `at` is on its first line: put
+    /// back where it was (`origin`), as a lens going leaves the window
+    /// under it. Dot is not moved, and the window is not brought out.
+    pub fn set_origin(&mut self, w: WindowId, at: usize) -> Result<()> {
+        self.body_of(w)?;
+        self.propose(Proposal::Origin { view: ViewId::Body(w), at })?;
+        Ok(())
+    }
+
     /// `show` at the start of line `n` (1-based).
     pub fn show_line(&mut self, w: WindowId, n: usize) -> Result<()> {
         let at = self.line_start(w, n)?;
