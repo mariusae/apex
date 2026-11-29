@@ -468,6 +468,11 @@ fn a_tool_takes_a_word_apex_knows_and_can_hand_it_back() {
     let _ = elsewhere;
     std::fs::write(&path, "disk again\n").unwrap();
     t.replace(w, 0, END, "second\n").unwrap();
+    // (apex's Put asks first, the file having changed on disk behind it,
+    // and writes when asked again)
+    b2(&mut other, "Put");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(disk(&path), "disk again\n", "a Put over a file changed on disk warns first");
     b2(&mut other, "Put");
     let deadline = Instant::now() + Duration::from_secs(5);
     while disk(&path) != "second\n" && Instant::now() < deadline {

@@ -201,7 +201,7 @@ Sources: [crates/apex-server/src/lib.rs:73-95](crates/apex-server/src/lib.rs#L73
 
 1. A scratch buffer (errors, a preview, a transcript) or a non-file kind cannot be written unless a name is given: `Put: no file name`.
 2. The target is the argument, or the buffer's name. Either is resolved against `dir_of` if relative, so `Put` on a window renamed `notes.txt` writes `dir/notes.txt` and the window takes the absolute path (`SetPath`).
-3. For a **stale** buffer, a `Put` with no argument fails the first time with `NAME: modified since last read` and records the buffer in `put_warned`. A second `Put` writes, as in acme.
+3. The disk is read just before writing (`files::may_write`). If what is there is not what the buffer was read from or written as, the `Put` fails the first time with `NAME: changed on disk since it was read; Put again to overwrite, or Get to reload` and records the buffer, the path and what was found in `put_warned`. A second `Put` over that same content writes, as in acme; over another change, it warns again.
 4. In an **autoindent** window, trailing blanks are removed first (acme's `trimspaces`, `apex_core::text::trim_trailing_blanks`). The server then proposes `PutTrimmed { runs, version, hash }`. The leader deletes those runs as one undo step and marks the buffer clean, unless the buffer has moved past `version`, in which case it stays dirty. With nothing to trim, the proposal is a plain `Clean { version, hash }`.
 5. The written content's hash is stored in `watches.written[path]` so the watcher can recognise the server's own write (below).
 
