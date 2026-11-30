@@ -95,7 +95,25 @@ fn draw(out: &mut Vec<Item>, shape: NodeShape, c: (f32, f32), w: f32, h: f32, u:
     }
 }
 
-pub(super) fn layout(f: &Flow, ctx: &Ctx) -> (Scene, Boxes) {
+/// A flowchart measured: its words, and the graph of boxes they make.
+struct Sized {
+    labels: Vec<Label>,
+    dys: Vec<f32>,
+    titles: Vec<Label>,
+    edge_labels: Vec<Label>,
+    g: graph::Graph,
+}
+
+fn tip(t: crate::model::Tip) -> Tip {
+    match t {
+        crate::model::Tip::None => Tip::None,
+        crate::model::Tip::Arrow => Tip::Arrow,
+        crate::model::Tip::Cross => Tip::Cross,
+        crate::model::Tip::Circle => Tip::Circle,
+    }
+}
+
+fn sized(f: &Flow, ctx: &Ctx) -> Sized {
     let u = ctx.u;
     let wrap = Some(200. * u);
     let labels: Vec<Label> = f.nodes.iter().map(|n| ctx.label(&n.label, ctx.base(), wrap)).collect();
@@ -113,12 +131,6 @@ pub(super) fn layout(f: &Flow, ctx: &Ctx) -> (Scene, Boxes) {
         FlowEnd::Node(n) => graph::End::Node(n),
         FlowEnd::Group(g) => graph::End::Cluster(g),
     };
-    let tip = |t: crate::model::Tip| match t {
-        crate::model::Tip::None => Tip::None,
-        crate::model::Tip::Arrow => Tip::Arrow,
-        crate::model::Tip::Cross => Tip::Cross,
-        crate::model::Tip::Circle => Tip::Circle,
-    };
     let edges = f
         .edges
         .iter()
@@ -126,6 +138,12 @@ pub(super) fn layout(f: &Flow, ctx: &Ctx) -> (Scene, Boxes) {
         .map(|(e, l)| graph::Edge { from: end(e.from), to: end(e.to), label: if l.is_empty() { None } else { Some((l.w + 12. * u, l.h + 4. * u)) }, minlen: e.len, trim: if e.stroke == Stroke::Invisible { (0., 0.) } else { (tip(e.tail).trim(u), tip(e.head).trim(u)) } })
         .collect();
     let g = graph::Graph { dir: f.dir, nodes, edges, clusters, gaps: gaps(u, 48., 20., 16.) };
+    Sized { labels, dys, titles, edge_labels, g }
+}
+
+pub(super) fn layout(f: &Flow, ctx: &Ctx) -> (Scene, Boxes) {
+    let u = ctx.u;
+    let Sized { labels, dys, titles, edge_labels, g } = sized(f, ctx);
     let laid = graph::lay(&g);
 
     // back to front: groups, edges, their labels, nodes
@@ -180,4 +198,98 @@ pub(super) fn layout(f: &Flow, ctx: &Ctx) -> (Scene, Boxes) {
         paint.boxes.nodes.push((c.0 - w / 2., c.1 - h / 2., w, h));
     }
     paint.finish(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Kind, Rough};
+
+    /// Every flowchart of the corpus, measured and laid out.
+    fn corpus() -> Vec<(String, graph::Graph, graph::Laid)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        let ctx = Ctx { m: &Rough, size: 13., u: 1. };
+        let mut out = Vec::new();
+        for file in files {
+            if let Ok(Kind::Flow(f)) = crate::parse::parse(&std::fs::read_to_string(&file).unwrap()) {
+                let g = sized(&f, &ctx).g;
+                let laid = graph::lay(&g);
+                out.push((file.file_name().unwrap().to_string_lossy().to_string(), g, laid));
+            }
+        }
+        assert!(out.len() > 30);
+        out
+    }
+
+    /// The level stretches of a route: where it runs across the flow.
+    fn runs(points: &[(f32, f32)], horiz: bool) -> Vec<(f32, f32, f32)> {
+        let mut out: Vec<(f32, f32, f32)> = Vec::new();
+        for w in points.windows(2) {
+            let ((a, la), (b, lb)) = if horiz { ((w[0].1, w[0].0), (w[1].1, w[1].0)) } else { (w[0], w[1]) };
+            if (la - lb).abs() < 0.01 && (a - b).abs() > 0.5 {
+                match out.last_mut() {
+                    Some(last) if (last.0 - la).abs() < 0.01 => (last.1, last.2) = (last.1.min(a.min(b)), last.2.max(a.max(b))),
+                    _ => out.push((la, a.min(b), a.max(b))),
+                }
+            }
+        }
+        out.retain(|r| r.2 - r.1 > 6.);
+        out
+    }
+
+    #[test]
+    fn no_two_edges_of_the_corpus_run_along_one_level() {
+        let mut wrong = Vec::new();
+        for (name, g, laid) in corpus() {
+            let horiz = matches!(g.dir, crate::model::Dir::LR | crate::model::Dir::RL);
+            let all: Vec<Vec<(f32, f32, f32)>> = laid.edges.iter().map(|r| runs(&r.points, horiz)).collect();
+            for i in 0..all.len() {
+                for j in i + 1..all.len() {
+                    for p in &all[i] {
+                        for q in &all[j] {
+                            if (p.0 - q.0).abs() < 3. && p.1 < q.2 - 1. && q.1 < p.2 - 1. {
+                                wrong.push(format!("{name}: edges {i} and {j} share a level: {p:?} {q:?}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn no_edge_of_the_corpus_crosses_a_group_it_has_no_end_in() {
+        let mut wrong = Vec::new();
+        for (name, g, laid) in corpus() {
+            let around = |mut c: Option<usize>| {
+                let mut all = Vec::new();
+                while let Some(x) = c {
+                    all.push(x);
+                    c = g.clusters[x].parent;
+                }
+                all
+            };
+            let of = |e: graph::End| match e {
+                graph::End::Node(n) => around(g.nodes[n].cluster),
+                graph::End::Cluster(c) => around(Some(c)),
+            };
+            for (i, e) in g.edges.iter().enumerate() {
+                let mine: Vec<usize> = of(e.from).into_iter().chain(of(e.to)).collect();
+                for (c, r) in laid.clusters.iter().enumerate() {
+                    if mine.contains(&c) {
+                        continue;
+                    }
+                    let inside = |p: (f32, f32)| p.0 > r.0 + 1. && p.0 < r.0 + r.2 - 1. && p.1 > r.1 + 1. && p.1 < r.1 + r.3 - 1.;
+                    let crossing = laid.edges[i].points.windows(2).any(|w| (0..=8).any(|s| inside((w[0].0 + (w[1].0 - w[0].0) * s as f32 / 8., w[0].1 + (w[1].1 - w[0].1) * s as f32 / 8.))));
+                    if crossing {
+                        wrong.push(format!("{name}: edge {i} crosses group {c}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

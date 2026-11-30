@@ -206,3 +206,15 @@ fn every_kind_draws_something_from_a_small_example() {
         }
     }
 }
+
+#[test]
+fn a_chain_through_a_diamond_stays_on_one_axis() {
+    // the yes branch goes by way of another node and comes back
+    let d = parse("flowchart TD\n A[start here] --> B{ask?}\n B -- yes --> C[do the long thing first]\n B -- no --> D[carry on]\n C --> D\n D --> E[end]").unwrap();
+    let (_, boxes) = layout_boxes(&d, &Rough, &OPTIONS);
+    let mid = |i: usize| boxes.nodes[i].0 + boxes.nodes[i].2 / 2.;
+    // nodes are in the order they were written: A, B, C, D, E
+    for i in [1, 3, 4] {
+        assert!((mid(i) - mid(0)).abs() < 0.01, "node {i} is at {}, the chain at {}", mid(i), mid(0));
+    }
+}

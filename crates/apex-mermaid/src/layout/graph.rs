@@ -20,6 +20,16 @@
 //! placed inside. A cluster no edge crosses into is laid out alone, in
 //! its own direction, and stands in its parent as one node.
 //!
+//! Where clusters' edges do not run in a ring, each cluster is ranked
+//! as a unit, wholly before the clusters its edges lead into, so that
+//! they stand along the flow and not side by side across it.
+//!
+//! Where two curves in the gap between two ranks would run along each
+//! other, each instead turns at a level of its own in the gap (Pele's
+//! tracks), and the gap grows to hold the levels. What hangs side by
+//! side from one node is set evenly about it, and a node where branches
+//! join again is put back in line with the node they parted at.
+//!
 //! All of it works with ranks running down; other directions are the
 //! same layout turned.
 
@@ -450,11 +460,14 @@ fn flat(g: &Graph) -> Laid {
         es.push(E { idx: i, a, b, rev: false, minlen: e.minlen.max(1), label, chain: Vec::new() });
     }
     // where any edge has a label, every edge spans two ranks for each it asks for: labels are then in ranks between the ranks of nodes, which hold nothing else
-    if es.iter().any(|e| e.label.is_some()) {
+    let doubled = es.iter().any(|e| e.label.is_some());
+    if doubled {
         for e in &mut es {
             e.minlen *= 2;
         }
     }
+    // how far a level is kept from the ranks either side of its gap: Pele's 28, or a little less where every edge has two gaps to turn in
+    let level_margin = if doubled { 20. * u } else { 28. * u };
     let loop_slot = |i: usize| g.edges[i].label.map_or(0., |l| ab(l.0, l.1).1) + 4. * u;
     let mut vs: Vec<V> = Vec::with_capacity(nn);
     for (n, node) in g.nodes.iter().enumerate() {
@@ -511,49 +524,121 @@ fn flat(g: &Graph) -> Laid {
         outs[e.a].push(k);
         ins[e.b].push(k);
     }
-    let mut rank = vec![0usize; nn];
-    let mut waiting: Vec<usize> = ins.iter().map(Vec::len).collect();
-    let mut topo: Vec<usize> = (0..nn).filter(|n| waiting[*n] == 0).collect();
+    // with clusters, each is ranked as a unit: an edge from one into another puts the whole of the second after the whole of the first, so that they stand one after the other along the flow and not side by side across it. Each cluster has a first and a last place for that; where the clusters' edges run in a ring, there is no such order, and nodes are ranked alone
+    let (top, bot) = (|c: usize| nn + 2 * c, |c: usize| nn + 2 * c + 1);
+    let ne = nn + 2 * nc;
+    let mut arcs_out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); ne];
+    let mut arcs_in: Vec<Vec<(usize, usize)>> = vec![Vec::new(); ne];
+    let mut arc = |a: usize, b: usize, len: usize| {
+        arcs_out[a].push((b, len));
+        arcs_in[b].push((a, len));
+    };
+    for c in 0..nc {
+        if let Some(p) = g.clusters[c].parent {
+            arc(top(p), top(c), 0);
+            arc(bot(c), bot(p), 0);
+        }
+    }
+    for n in 0..nn {
+        if let Some(c) = g.nodes[n].cluster {
+            arc(top(c), n, 0);
+            arc(n, bot(c), 0);
+        }
+    }
+    for e in &es {
+        let (ca, cb) = (chain_of(g.nodes[e.a].cluster), chain_of(g.nodes[e.b].cluster));
+        let k = ca.iter().zip(cb).take_while(|(x, y)| x == y).count();
+        arc(if ca.len() > k { bot(ca[k]) } else { e.a }, if cb.len() > k { top(cb[k]) } else { e.b }, e.minlen);
+    }
+    let mut rank = vec![0usize; ne];
+    let mut waiting: Vec<usize> = arcs_in.iter().map(Vec::len).collect();
+    let mut topo: Vec<usize> = (0..ne).filter(|n| waiting[*n] == 0).collect();
     let mut at = 0;
     while at < topo.len() {
         let n = topo[at];
         at += 1;
-        for &k in &outs[n] {
-            let b = es[k].b;
-            rank[b] = rank[b].max(rank[n] + es[k].minlen);
+        for &(b, len) in &arcs_out[n] {
+            rank[b] = rank[b].max(rank[n] + len);
             waiting[b] -= 1;
             if waiting[b] == 0 {
                 topo.push(b);
             }
         }
     }
-    for _ in 0..6 {
-        let mut moved = false;
-        for &n in topo.iter().rev() {
-            if outs[n].len() > ins[n].len() {
-                let slack = outs[n].iter().map(|k| rank[es[*k].b] - rank[n] - es[*k].minlen).min().unwrap_or(0);
-                if slack > 0 {
-                    rank[n] += slack;
-                    moved = true;
+    let units = nc > 0 && topo.len() == ne;
+    if units {
+        // a node in no cluster moves toward the side it has more edges on
+        for _ in 0..6 {
+            let mut moved = false;
+            for &n in topo.iter().rev() {
+                if n < nn && g.nodes[n].cluster.is_none() && arcs_out[n].len() > arcs_in[n].len() {
+                    let slack = arcs_out[n].iter().map(|(b, len)| rank[*b] - rank[n] - len).min().unwrap_or(0);
+                    if slack > 0 {
+                        rank[n] += slack;
+                        moved = true;
+                    }
+                }
+            }
+            for &n in &topo {
+                if n < nn && g.nodes[n].cluster.is_none() && arcs_in[n].len() > arcs_out[n].len() {
+                    let slack = arcs_in[n].iter().map(|(a, len)| rank[n] - rank[*a] - len).min().unwrap_or(0);
+                    if slack > 0 {
+                        rank[n] -= slack;
+                        moved = true;
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+    rank.truncate(nn);
+    if !units {
+        rank = vec![0usize; nn];
+        let mut waiting: Vec<usize> = ins.iter().map(Vec::len).collect();
+        let mut topo: Vec<usize> = (0..nn).filter(|n| waiting[*n] == 0).collect();
+        let mut at = 0;
+        while at < topo.len() {
+            let n = topo[at];
+            at += 1;
+            for &k in &outs[n] {
+                let b = es[k].b;
+                rank[b] = rank[b].max(rank[n] + es[k].minlen);
+                waiting[b] -= 1;
+                if waiting[b] == 0 {
+                    topo.push(b);
                 }
             }
         }
-        for &n in &topo {
-            if ins[n].len() > outs[n].len() {
-                let slack = ins[n].iter().map(|k| rank[n] - rank[es[*k].a] - es[*k].minlen).min().unwrap_or(0);
-                if slack > 0 {
-                    rank[n] -= slack;
-                    moved = true;
+        for _ in 0..6 {
+            let mut moved = false;
+            for &n in topo.iter().rev() {
+                if outs[n].len() > ins[n].len() {
+                    let slack = outs[n].iter().map(|k| rank[es[*k].b] - rank[n] - es[*k].minlen).min().unwrap_or(0);
+                    if slack > 0 {
+                        rank[n] += slack;
+                        moved = true;
+                    }
                 }
             }
-        }
-        if !moved {
-            break;
+            for &n in &topo {
+                if ins[n].len() > outs[n].len() {
+                    let slack = ins[n].iter().map(|k| rank[n] - rank[es[*k].a] - es[*k].minlen).min().unwrap_or(0);
+                    if slack > 0 {
+                        rank[n] -= slack;
+                        moved = true;
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
         }
     }
     // a node nothing leads to, in a cluster, goes with the nodes of its cluster that something does lead to: else it would sit in the first rank and stretch its cluster back to there
     for &c in &{
-        let mut deep: Vec<usize> = (0..nc).collect();
+        let mut deep: Vec<usize> = if units { Vec::new() } else { (0..nc).collect() };
         deep.sort_by_key(|c| (std::cmp::Reverse(chains[*c].len()), *c));
         deep
     } {
@@ -571,15 +656,29 @@ fn flat(g: &Graph) -> Laid {
         v.rank = rank[n] - low;
     }
 
+    // the ranks each cluster's nodes are in, first and last
+    let mut cluster_ranks = vec![(usize::MAX, 0usize); nc];
+    for v in &vs {
+        for &c in chain_of(v.cluster) {
+            cluster_ranks[c] = (cluster_ranks[c].0.min(v.rank), cluster_ranks[c].1.max(v.rank));
+        }
+    }
+
     // ---- dummies where an edge passes a rank, its label in the middle one ----
     let mut segs: Vec<(usize, usize)> = Vec::new();
     for e in &mut es {
         let (ra, rb) = (vs[e.a].rank, vs[e.b].rank);
         let cluster = lca(vs[e.a].cluster, vs[e.b].cluster);
+        // the label midway along the part of the edge that is between its ends' clusters, where it has such a part
+        let (ca, cb) = (chain_of(vs[e.a].cluster), chain_of(vs[e.b].cluster));
+        let k = ca.iter().zip(cb).take_while(|(x, y)| x == y).count();
+        let lo = if ca.len() > k { cluster_ranks[ca[k]].1 } else { ra };
+        let hi = if cb.len() > k { cluster_ranks[cb[k]].0 } else { rb };
+        let label_rank = if rb > ra + 1 { (if lo < hi { (lo + hi) / 2 } else { (ra + rb) / 2 }).clamp(ra + 1, rb - 1) } else { 0 };
         let mut chain = vec![e.a];
         for r in ra + 1..rb {
             let v = match e.label {
-                Some((la, lb)) if r == ra + (rb - ra) / 2 => V { kind: VK::Label, wl: la / 2., wr: la / 2., hh: lb, cluster, rank: r },
+                Some((la, lb)) if r == label_rank => V { kind: VK::Label, wl: la / 2., wr: la / 2., hh: lb, cluster, rank: r },
                 _ => V { kind: VK::Dummy, wl: 0., wr: 0., hh: 0., cluster, rank: r },
             };
             chain.push(vs.len());
@@ -886,7 +985,9 @@ fn flat(g: &Graph) -> Laid {
         list.push(Vec::new());
         list.push(Vec::new());
     }
-    pl.x.extend([0., wide]);
+    // (with half as much again to either side where there are no clusters to be kept from drifting apart, for what is set evenly about something off the middle)
+    let slack = if nc == 0 { wide / 2. } else { 0. };
+    pl.x.extend([-slack, wide + slack]);
     pl.prio.extend([i32::MAX, i32::MAX]);
     pl.memo.extend([0., 0.]);
     pl.stamp.extend([0, 0]);
@@ -899,7 +1000,46 @@ fn flat(g: &Graph) -> Laid {
         pl.arc(rvar(c), wall_r, 0.);
     }
     // then each toward the median of its neighbours, down the ranks and up, the ones with more at stake first
-    let neighbours = |pl: &Places, near: &[usize]| -> Option<f32> { if near.is_empty() { None } else { Some(median(near.iter().map(|n| pl.x[*n]).collect())) } };
+    // where a node wants to be: at the median of its neighbours on the side the sweep comes from. With an even number of them anywhere between the middle two is as good, and of those places it takes the one in line with what is beyond its neighbours: a node where two branches join is then back under the node they parted at
+    let wanted = |pl: &Places, v: usize, downward: bool| -> Option<f32> {
+        let side = |v: usize| if downward { &up[v] } else { &down[v] };
+        let near = side(v);
+        if near.is_empty() {
+            return None;
+        }
+        let mut xs: Vec<f32> = near.iter().map(|n| pl.x[*n]).collect();
+        xs.sort_by(|a, b| a.total_cmp(b));
+        let n = xs.len();
+        if n % 2 == 1 {
+            return Some(xs[n / 2]);
+        }
+        let (lo, hi) = (xs[n / 2 - 1], xs[n / 2]);
+        // back along each branch, while it is a plain chain, to the first node that every branch comes from
+        let node = |mut m: usize| {
+            while vs[m].kind != VK::Real && !side(m).is_empty() {
+                m = side(m)[0];
+            }
+            m
+        };
+        let walks: Vec<Vec<usize>> = near
+            .iter()
+            .map(|m| {
+                let mut walk = vec![node(*m)];
+                while walk.len() < 64 {
+                    let at = walk[walk.len() - 1];
+                    if side(at).len() != 1 {
+                        break;
+                    }
+                    walk.push(node(side(at)[0]));
+                }
+                walk
+            })
+            .collect();
+        match walks[0].iter().find(|m| walks.iter().all(|w| w.contains(m))) {
+            Some(shared) => Some(pl.x[*shared].clamp(lo, hi)),
+            None => Some((lo + hi) / 2.),
+        }
+    };
     for sweep in 0..9 {
         let downward = sweep % 2 == 0;
         for v in 0..nv {
@@ -911,10 +1051,42 @@ fn flat(g: &Graph) -> Laid {
         }
         let order: Vec<usize> = if downward { (0..nr).collect() } else { (0..nr).rev().collect() };
         for r in order {
-            let mut by: Vec<usize> = ranks[r].clone();
+            // what hangs side by side from one neighbour is set about it evenly, as one: two branches leave a node to its left and its right, not one straight on and one aside
+            let side = |v: usize| if downward { &up[v] } else { &down[v] };
+            let row = &ranks[r];
+            let mut together = vec![false; nv];
+            let mut i = 0;
+            while i < row.len() {
+                let from = side(row[i]);
+                let mut j = i + 1;
+                while from.len() == 1 && j < row.len() && side(row[j]).len() == 1 && side(row[j])[0] == from[0] && vs[row[j]].cluster == vs[row[i]].cluster {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    let mut off = vec![0f32; j - i];
+                    for t in 1..j - i {
+                        let (a, b) = (row[i + t - 1], row[i + t]);
+                        off[t] = off[t - 1] + vs[a].wr + vs[b].wl + half(vs[a].kind) + half(vs[b].kind);
+                    }
+                    let base = pl.x[from[0]] - off[j - i - 1] / 2.;
+                    for t in 0..j - i {
+                        together[row[i + t]] = true;
+                        if base + off[t] < pl.x[row[i + t]] {
+                            pl.shift(row[i + t], base + off[t]);
+                        }
+                    }
+                    for t in (0..j - i).rev() {
+                        if base + off[t] > pl.x[row[i + t]] {
+                            pl.shift(row[i + t], base + off[t]);
+                        }
+                    }
+                }
+                i = j;
+            }
+            let mut by: Vec<usize> = ranks[r].iter().copied().filter(|v| !together[*v]).collect();
             by.sort_by_key(|v| std::cmp::Reverse(pl.prio[*v]));
             for v in by {
-                if let Some(want) = neighbours(&pl, if downward { &up[v] } else { &down[v] }) {
+                if let Some(want) = wanted(&pl, v, downward) {
                     pl.shift(v, want);
                 }
             }
@@ -957,6 +1129,98 @@ fn flat(g: &Graph) -> Laid {
     let across = (0..nv).map(|v| pl.x[v] + vs[v].wr).chain((0..nc).filter(|c| span[*c].is_some()).map(|c| pl.x[rvar(c)])).fold(0., f32::max);
     let x = &pl.x;
 
+    // ---- where edges meet their nodes ----
+    // where each end meets its node's side: alone, at the middle, or where that makes the edge straight; several, spread about the middle in the order of where they lead
+    let node_half = |n: usize| ab(g.nodes[n].w, g.nodes[n].h).0 / 2.;
+    let side_span = |n: usize| -> f32 {
+        let a = node_half(n) * 2.;
+        match &g.nodes[n].shape {
+            Shape::Rect(r) => (a - 2. * r.max(12. * u)).max(0.),
+            _ => a * 0.6,
+        }
+    };
+    // (edge, which end: false = at `a`, the lower side of the upper node)
+    let mut port: Vec<[f32; 2]> = vec![[0., 0.]; es.len()];
+    let mut sides: Vec<[Vec<(f32, usize)>; 2]> = (0..nn).map(|_| [Vec::new(), Vec::new()]).collect();
+    for (k, e) in es.iter().enumerate() {
+        sides[e.a][0].push((x[e.chain[1]], k));
+        sides[e.b][1].push((x[e.chain[e.chain.len() - 2]], k));
+    }
+    // spread about the middle of the side first; then each end slides to where its edge runs straight, where that is on the side, keeping the order of the ends and a little room between them
+    for side in 0..2 {
+        for n in 0..nn {
+            let ends = &mut sides[n][side];
+            ends.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+            let count = ends.len();
+            if count == 0 {
+                continue;
+            }
+            let reach = side_span(n) / 2.;
+            let pitch = if count > 1 { (16. * u).min(2. * reach / (count - 1) as f32) } else { 0. };
+            let mut at: Vec<f32> = (0..count).map(|i| (i as f32 - (count - 1) as f32 / 2.) * pitch).collect();
+            for (i, (_, k)) in ends.iter().enumerate() {
+                let e = &es[*k];
+                // what the end's piece of the edge leads to: the edge's next place, or the other node's own end
+                let other = if side == 0 { e.chain[1] } else { e.chain[e.chain.len() - 2] };
+                let toward = x[other] + if e.chain.len() == 2 { port[*k][1 - side] } else { 0. } - x[n];
+                if toward.abs() <= reach {
+                    at[i] = toward;
+                }
+            }
+            let least = (8. * u).min(pitch);
+            for i in 1..count {
+                at[i] = at[i].max(at[i - 1] + least);
+            }
+            for i in (0..count).rev() {
+                at[i] = at[i].min(if i + 1 < count { at[i + 1] - least } else { reach.max(at[i].min(reach)) });
+            }
+            for (i, (_, k)) in ends.iter().enumerate() {
+                port[*k][side] = at[i];
+            }
+        }
+    }
+
+    // ---- levels: where two curves in one gap would run along each other, each turns at a level of its own ----
+    // the place across the ranks of each end of each piece of each edge
+    let piece_x = |k: usize, i: usize| x[es[k].chain[i]] + if i == 0 { port[k][0] } else if i == es[k].chain.len() - 1 { port[k][1] } else { 0. };
+    let mut level: Vec<Vec<Option<usize>>> = es.iter().map(|e| vec![None; e.chain.len() - 1]).collect();
+    let mut levels = vec![0usize; nr];
+    for r in 0..nr.saturating_sub(1) {
+        // (edge, piece, from, to), for the pieces that are not straight
+        let mut pieces: Vec<(usize, usize, f32, f32)> = Vec::new();
+        for (k, e) in es.iter().enumerate() {
+            for i in 0..e.chain.len() - 1 {
+                if vs[e.chain[i]].rank == r {
+                    let (from, to) = (piece_x(k, i), piece_x(k, i + 1));
+                    if (from - to).abs() > 0.5 {
+                        pieces.push((k, i, from, to));
+                    }
+                }
+            }
+        }
+        // two that overlap and do not cross would run side by side
+        let beside = |p: &(usize, usize, f32, f32), q: &(usize, usize, f32, f32)| {
+            let overlap = p.2.min(p.3) < q.2.max(q.3) - 4. * u && q.2.min(q.3) < p.2.max(p.3) - 4. * u;
+            overlap && (p.2 - q.2) * (p.3 - q.3) >= 0.
+        };
+        let mut need: Vec<usize> = (0..pieces.len()).filter(|i| (0..pieces.len()).any(|j| *i != j && beside(&pieces[*i], &pieces[j]))).collect();
+        // the ones heading right, the last to set out first, then the ones heading left: a piece then turns above those it would otherwise cross twice
+        need.sort_by(|i, j| {
+            let (p, q) = (&pieces[*i], &pieces[*j]);
+            let (pr, qr) = (p.3 > p.2, q.3 > q.2);
+            qr.cmp(&pr).then(if pr { q.2.total_cmp(&p.2) } else { p.2.total_cmp(&q.2) }).then(p.0.cmp(&q.0))
+        });
+        let mut placed: Vec<(usize, usize)> = Vec::new();
+        for i in need {
+            let p = &pieces[i];
+            let over = |q: &(usize, usize, f32, f32)| p.2.min(p.3) < q.2.max(q.3) + 8. * u && q.2.min(q.3) < p.2.max(p.3) + 8. * u;
+            let l = placed.iter().filter(|(j, _)| over(&pieces[*j])).map(|(_, l)| l + 1).max().unwrap_or(0);
+            placed.push((i, l));
+            level[p.0][p.1] = Some(l);
+            levels[r] = levels[r].max(l + 1);
+        }
+    }
+
     // ---- places along the ranks ----
     let mut hr = vec![0f32; nr];
     let mut real = vec![false; nr];
@@ -964,7 +1228,15 @@ fn flat(g: &Graph) -> Laid {
         hr[v.rank] = hr[v.rank].max(v.hh);
         real[v.rank] |= v.kind == VK::Real;
     }
-    let sep = |r: usize| if real[r] && real.get(r + 1).copied().unwrap_or(true) { gaps.rank } else { gaps.rank / 2. };
+    let sep = |r: usize| {
+        let plain = if real[r] && real.get(r + 1).copied().unwrap_or(true) { gaps.rank } else { gaps.rank / 2. };
+        // a gap grows to hold its levels: a margin either side and 12 between
+        if levels[r] > 0 {
+            plain.max(2. * level_margin + (levels[r] - 1) as f32 * 12. * u)
+        } else {
+            plain
+        }
+    };
     let pad_t = |c: usize| if !horiz && !flip { title_side(c) } else { gaps.pad };
     let pad_b = |c: usize| if !horiz && flip { title_side(c) } else { gaps.pad };
     let mut top_extra = vec![0f32; nc];
@@ -1020,56 +1292,6 @@ fn flat(g: &Graph) -> Laid {
     }
 
     // ---- edges ----
-    // where each end meets its node's side: alone, at the middle, or where that makes the edge straight; several, spread about the middle in the order of where they lead
-    let node_half = |n: usize| ab(g.nodes[n].w, g.nodes[n].h).0 / 2.;
-    let side_span = |n: usize| -> f32 {
-        let a = node_half(n) * 2.;
-        match &g.nodes[n].shape {
-            Shape::Rect(r) => (a - 2. * r.max(12. * u)).max(0.),
-            _ => a * 0.6,
-        }
-    };
-    // (edge, which end: false = at `a`, the lower side of the upper node)
-    let mut port: Vec<[f32; 2]> = vec![[0., 0.]; es.len()];
-    let mut sides: Vec<[Vec<(f32, usize)>; 2]> = (0..nn).map(|_| [Vec::new(), Vec::new()]).collect();
-    for (k, e) in es.iter().enumerate() {
-        sides[e.a][0].push((x[e.chain[1]], k));
-        sides[e.b][1].push((x[e.chain[e.chain.len() - 2]], k));
-    }
-    for n in 0..nn {
-        for side in 0..2 {
-            let ends = &mut sides[n][side];
-            ends.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
-            let k = ends.len();
-            if k < 2 {
-                continue;
-            }
-            let pitch = (16. * u).min(side_span(n) / (k - 1) as f32);
-            for (i, (_, e)) in ends.iter().enumerate() {
-                port[*e][side] = (i as f32 - (k - 1) as f32 / 2.) * pitch;
-            }
-        }
-    }
-    for (k, e) in es.iter().enumerate() {
-        // an end alone on its side slides to meet a line that is nearly straight
-        let (alone_a, alone_b) = (sides[e.a][0].len() == 1, sides[e.b][1].len() == 1);
-        let (first, last) = (e.chain[1], e.chain[e.chain.len() - 2]);
-        if e.chain.len() == 2 {
-            let d = (x[e.b] + port[k][1]) - (x[e.a] + port[k][0]);
-            if alone_a && d.abs() <= side_span(e.a) / 2. {
-                port[k][0] = d;
-            } else if alone_b && d.abs() <= side_span(e.b) / 2. {
-                port[k][1] = -d;
-            }
-        } else {
-            if alone_a && (x[first] - x[e.a]).abs() <= side_span(e.a) / 2. {
-                port[k][0] = x[first] - x[e.a];
-            }
-            if alone_b && (x[last] - x[e.b]).abs() <= side_span(e.b) / 2. {
-                port[k][1] = x[last] - x[e.b];
-            }
-        }
-    }
     let flow: P = match g.dir {
         Dir::TB => (0., 1.),
         Dir::BT => (0., -1.),
@@ -1079,21 +1301,36 @@ fn flat(g: &Graph) -> Laid {
     for (k, e) in es.iter().enumerate() {
         let (a, b) = (e.a, e.b);
         let (ha, hb) = (ab(g.nodes[a].w, g.nodes[a].h).1 / 2., ab(g.nodes[b].w, g.nodes[b].h).1 / 2.);
-        let mut pts: Vec<P> = vec![(x[a] + port[k][0], yc(vs[a].rank) + ha)];
+        let mut pts: Vec<P> = Vec::new();
         let mut label = None;
-        for &d in &e.chain[1..e.chain.len() - 1] {
+        let last = e.chain.len() - 1;
+        for (i, &d) in e.chain.iter().enumerate() {
             let r = vs[d].rank;
-            if vs[d].kind == VK::Label {
-                label = Some(real_p((x[d], yc(r))));
-            }
-            if hr[r] > 1. {
-                pts.push((x[d], ytop[r]));
-                pts.push((x[d], ytop[r] + hr[r]));
+            if i == 0 {
+                pts.push((x[a] + port[k][0], yc(r) + ha));
+            } else if i == last {
+                pts.push((x[b] + port[k][1], yc(r) - hb));
             } else {
-                pts.push((x[d], yc(r)));
+                if vs[d].kind == VK::Label {
+                    label = Some(real_p((x[d], yc(r))));
+                }
+                // straight past the rank, and past what the clusters there keep around themselves
+                let (from, to) = (ytop[r] - before[r], ytop[r] + hr[r] + after[r]);
+                if to - from > 1. {
+                    pts.push((x[d], from));
+                    pts.push((x[d], to));
+                } else {
+                    pts.push((x[d], yc(r)));
+                }
+            }
+            if i < last {
+                if let Some(l) = level[k][i] {
+                    let y = ytop[r] + hr[r] + after[r] + level_margin + l as f32 * 12. * u;
+                    pts.push((piece_x(k, i), y));
+                    pts.push((piece_x(k, i + 1), y));
+                }
             }
         }
-        pts.push((x[b] + port[k][1], yc(vs[b].rank) - hb));
         let mut pts: Vec<P> = pts.into_iter().map(real_p).collect();
         // onto the outlines: from each side's line in to the shape
         let n = pts.len();
@@ -1279,27 +1516,57 @@ fn smooth(route: &[P], horiz: bool, trim_from: f32, trim_to: f32, u: f32) -> Vec
             pts.insert(1, (s.0 + su.0 * lead, s.1 + su.1 * lead));
         }
     }
+    let n = pts.len();
+    let len = |i: usize| (pts[i].0 - pts[i - 1].0).abs() + (pts[i].1 - pts[i - 1].1).abs();
+    let upright = |i: usize| (pts[i].0 - pts[i - 1].0).abs() < 0.01;
+    // whether the line turns a corner at point i, from running one way to running the other
+    let turns = |i: usize| i > 0 && i + 1 < n && aligned(pts[i - 1], pts[i]) && aligned(pts[i], pts[i + 1]) && len(i) >= 0.01 && len(i + 1) >= 0.01 && upright(i) != upright(i + 1);
     let mut out = vec![pts[0]];
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if aligned(a, b) {
-            // pinned near each end, so the smooth line through the steps stays straight here
-            let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-            if len > 8. {
-                let d = ((b.0 - a.0) / len, (b.1 - a.1) / len);
-                out.push((a.0 + d.0 * 2., a.1 + d.1 * 2.));
-                out.push((b.0 - d.0 * 2., b.1 - d.1 * 2.));
-            }
-            out.push(b);
-            continue;
+    let mut at = pts[0];
+    let line_to = |out: &mut Vec<P>, at: &mut P, b: P| {
+        let a = *at;
+        let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if l < 0.01 {
+            return;
         }
-        let (along, across) = if horiz { (b.0 - a.0, b.1 - a.1) } else { (b.1 - a.1, b.0 - a.0) };
-        let k = along.abs() * ease(across, along) * along.signum();
-        let h = if horiz { (k, 0.) } else { (0., k) };
-        let piece = [a, (a.0 + h.0, a.1 + h.1), (b.0 - h.0, b.1 - h.1), b];
+        // pinned near each end, so the smooth line through the steps stays straight here
+        if l > 8. {
+            let d = ((b.0 - a.0) / l, (b.1 - a.1) / l);
+            out.push((a.0 + d.0 * 2., a.1 + d.1 * 2.));
+            out.push((b.0 - d.0 * 2., b.1 - d.1 * 2.));
+        }
+        out.push(b);
+        *at = b;
+    };
+    let curve_to = |out: &mut Vec<P>, at: &mut P, c1: P, c2: P, b: P| {
+        let piece = [*at, c1, c2, b];
         for s in 1..=10 {
             out.push(crate::curve::bezier_at(&piece, s as f32 / 10.));
         }
+        *at = b;
+    };
+    for i in 1..n {
+        let (a, b) = (pts[i - 1], pts[i]);
+        if !aligned(a, b) {
+            let (along, across) = if horiz { (b.0 - at.0, b.1 - at.1) } else { (b.1 - at.1, b.0 - at.0) };
+            let k = along.abs() * ease(across, along) * along.signum();
+            let h = if horiz { (k, 0.) } else { (0., k) };
+            let from = at;
+            curve_to(&mut out, &mut at, (from.0 + h.0, from.1 + h.1), (b.0 - h.0, b.1 - h.1), b);
+            continue;
+        }
+        if !turns(i) {
+            line_to(&mut out, &mut at, b);
+            continue;
+        }
+        // a wide turn: it takes half of a leg it shares with the next turn, and of a leg that ends at a node all but a short straight run
+        let whole = |l: f32| l - (6. * u).min(l / 4.);
+        let before = if turns(i - 1) { len(i) / 2. } else { whole(len(i)) };
+        let after = if turns(i + 1) { len(i + 1) / 2. } else { whole(len(i + 1)) };
+        let (p, q) = (unit(a, b), unit(b, pts[i + 1]));
+        line_to(&mut out, &mut at, (b.0 - p.0 * before, b.1 - p.1 * before));
+        let end = (b.0 + q.0 * after, b.1 + q.1 * after);
+        curve_to(&mut out, &mut at, (b.0 - p.0 * before * 0.38, b.1 - p.1 * before * 0.38), (b.0 + q.0 * after * 0.38, b.1 + q.1 * after * 0.38), end);
     }
     out
 }
@@ -1415,5 +1682,69 @@ mod tests {
         assert!(p.len() > 2);
         assert!(p.iter().all(|q| q.0 >= l.nodes[0].0 + 30. - 0.01));
         assert!(l.edges[1].label.unwrap().0 > l.nodes[0].0 + 30. + 26.);
+    }
+
+    /// Where a route runs level, across a flow that runs down: (y, from, to).
+    fn level_runs(points: &[P]) -> Vec<(f32, f32, f32)> {
+        let mut out: Vec<(f32, f32, f32)> = Vec::new();
+        for w in points.windows(2) {
+            if (w[0].1 - w[1].1).abs() < 0.01 && (w[0].0 - w[1].0).abs() > 0.5 {
+                match out.last_mut() {
+                    Some(last) if (last.0 - w[0].1).abs() < 0.01 => (last.1, last.2) = (last.1.min(w[0].0.min(w[1].0)), last.2.max(w[0].0.max(w[1].0))),
+                    _ => out.push((w[0].1, w[0].0.min(w[1].0), w[0].0.max(w[1].0))),
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn edges_that_would_run_side_by_side_turn_at_levels_of_their_own() {
+        // four children: two of the edges head right, one beyond the other
+        let l = lay(&graph(Dir::TB, 5, &[(0, 1), (0, 2), (0, 3), (0, 4)]));
+        let mut order: Vec<usize> = (1..5).collect();
+        order.sort_by(|a, b| l.nodes[*a].0.total_cmp(&l.nodes[*b].0));
+        // where each is level: at the middle of its way across, between its two turns
+        let level = |n: usize| {
+            let p = &l.edges[n - 1].points;
+            let mid = (p[0].0 + p[p.len() - 1].0) / 2.;
+            p.iter().min_by(|a, b| (a.0 - mid).abs().total_cmp(&(b.0 - mid).abs())).unwrap().1
+        };
+        let (near, far) = (level(order[2]), level(order[3]));
+        assert!((far - near).abs() >= 12. - 0.01 && far < near, "{near} {far}");
+        // and the gap between the ranks grew to hold them
+        assert!(l.nodes[1].1 - l.nodes[0].1 >= 30. + 56. + 12. - 0.01);
+    }
+
+    #[test]
+    fn a_lone_curve_has_no_level() {
+        let l = lay(&graph(Dir::TB, 3, &[(0, 1), (0, 2)]));
+        assert!(level_runs(&l.edges[0].points).is_empty() && level_runs(&l.edges[1].points).is_empty());
+        assert_eq!(l.nodes[1].1 - l.nodes[0].1, 30. + 48.);
+    }
+
+    #[test]
+    fn where_two_branches_join_the_chain_is_back_on_its_axis() {
+        // 0 -> 1 -> (2 | 3) -> 4 -> 5, the branch through 3 one rank longer
+        let mut g = graph(Dir::TB, 7, &[(0, 1), (1, 2), (1, 3), (3, 6), (2, 4), (6, 4), (4, 5)]);
+        g.nodes[2].w = 200.;
+        let l = lay(&g);
+        for n in [1, 4, 5] {
+            assert!((l.nodes[n].0 - l.nodes[0].0).abs() < 0.01, "node {n}: {:?}", l.nodes);
+        }
+    }
+
+    #[test]
+    fn a_cluster_an_edge_leads_into_is_ranked_after_the_whole_of_the_one_it_leaves() {
+        // cluster 0 holds 0 -> 1 and 2; cluster 1 holds 3 and 4; 0 -> 3
+        let mut g = graph(Dir::LR, 5, &[(0, 1), (0, 3)]);
+        g.clusters.push(Cluster { parent: None, title: (0., 0.), dir: None });
+        g.clusters.push(Cluster { parent: None, title: (0., 0.), dir: None });
+        for (n, c) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1)] {
+            g.nodes[n].cluster = Some(c);
+        }
+        let l = lay(&g);
+        let (a, b) = (l.clusters[0], l.clusters[1]);
+        assert!(a.0 + a.2 <= b.0, "{a:?} {b:?}");
     }
 }
