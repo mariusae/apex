@@ -1,4 +1,6 @@
-//! A session drawn small, for the ctrl-tab switcher's cards: its columns
+//! A session drawn small, for the moments its window is on its way
+//! somewhere (the slide of a session gone to, the overview coming up
+//! and going, a strip's slice): its columns
 //! and windows where the tiling has them, their tags and the text their
 //! bodies show (a terminal's screen, a text's lines from where it is
 //! scrolled to), from the session's own replica -- so a card is live,

@@ -98,10 +98,10 @@ because there is nothing to differ.
 It is the client's word for a session it has attached. The File menu
 says tab; everything else says session. One noun.
 
-### Four of the six ways to change session
+### Three of the five ways to change session
 
-The sidebar, the title bar's strip, the overview (⌘⇧\\), ctrl-tab, ⌘1
-to ⌘9, and ⌘T. Keep the sidebar (to see them), ctrl-tab (to go back),
+The sidebar, the title bar's strip, the overview (⌘⇧\\), ctrl-tab, and
+⌘T (⌘1 to ⌘9 are gone already). Keep the sidebar (to see them), ctrl-tab (to go back),
 and the one palette (to go by name).
 
 ### apex's words in column tags and the top row

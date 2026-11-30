@@ -1497,8 +1497,7 @@ this one (detach, attach).
  The tabs share the bar between
   them, as ghostty's do: every one the same width, the row reaching the
   far right, with `+` after it. Each is a pill inset in the bar, its
-  name centred in it and the key that reaches it (⌘1 to ⌘9) at its
-  right end. The colours are one rule, not a palette: the bar is acme's
+  name centred in it. The colours are one rule, not a palette: the bar is acme's
   own paper, a tab lies a step off it, the pointer on one lifts it
   another step, and the one in front lies a step beyond that
   (`theme::step`, each step 4.5% toward the ink on light paper and
@@ -1549,8 +1548,7 @@ this one (detach, attach).
   menu bar takes its moves), going once the pointer is below it;
   AppKit's own title bar container, which would slide down empty with
   the menu bar, is hidden while full screen lasts.
-  ⌘1…⌘9 go
-  to the Nth tab, and ⌘⇧[ and ⌘⇧] to the tab on either side, wrapping
+  ⌘⇧[ and ⌘⇧] go to the tab on either side, wrapping
   at both ends (macOS hands over the shifted character, so the bindings
   are on ⌘{ and ⌘}). Tabs drag to reorder, as a browser's: a tab held
   with B1 is a click on release until it has moved a few pixels; after
@@ -1591,18 +1589,20 @@ this one (detach, attach).
   it is on wherever that row moves to (`Selector::keeping`); untouched,
   it lands on the first row (the tabs' list on this window's tab). ⌘⇧K switches
   to the session parked most recently, and ⌘, opens (or makes) the
-  host's `~/.apex/profile`. ⌃Tab steps through the connected sessions,
-  the title bar's tabs, live, as a browser steps its tabs
-  (`switcher.rs`): each press switches the window to the next one,
-  most recently settled on first (this one, then the parked ones by
-  when a window last stopped on them; the ones passed through in a
-  walk do not count, so from a walk a→b→c the next ⌃Tab goes back to
-  a), ⌃⇧Tab to the one before; the order is the one
-  when control was pressed and holds while it is held, so the presses
-  walk the list rather than bouncing between the last two; letting go
-  ends the walk where it is, and ⎋ with control still held goes back
-  to where it began. (There is no list to look at: the tabs are the
-  list. ⌘Tab is the system's; no app can take it.)
+  host's `~/.apex/profile`. ⌃Tab walks the connected sessions,
+  the title bar's tabs, as Manifold's ⌥⇥ walks its spaces
+  (`switcher.rs`): most recently settled on first (this one, then the
+  parked ones by when a window last stopped on them), ⌃⇧Tab the other
+  way; the order is the one when control was pressed and holds while
+  it is held, so the presses walk the list rather than bouncing
+  between the last two. Nothing is shown or switched while the walk
+  goes: control let go quickly, the window goes to the one chosen (a
+  tap is the session before, two the one before that); held a fifth of
+  a second, the sessions' cards come up over the window -- each its
+  screen sketched, with what its windows say for themselves
+  (`sketch.rs`, `card.rs`) -- the one chosen ringed, and letting go
+  goes to it. ⎋ with control still held puts the cards away where the
+  walk began. (⌘Tab is the system's; no app can take it.)
   The new tab's picker remembers hosts, not sessions
 (`known-hosts` beside the other state files, seeded from the recent
 sessions; `local` always first). It is a section per host, the host's

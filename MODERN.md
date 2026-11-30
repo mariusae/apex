@@ -223,38 +223,46 @@ windows put away out of the tiling, which is the core's
   stashed window (a Look, the plumber, the finder, a notification)
   brings it back too. The finder and `apex win list` list stashed
   windows where they stood.
-- **ctrl-tab** (`switcher.rs`) walks the sessions live: each press
-  shows the next one in the window at once, sliding in from the right
-  over the one it replaces (which slides out to the left, drawn from its
-  replica for the moment it takes; ctrl-shift-tab the other way), and
-  the walk goes on while control is held; letting go leaves the window
-  where it came to, and escape goes back to where the walk began. The
-  presses walk the sessions most recently settled on first; the ones
-  passed on the way are not taken as settled on. A session not
-  connected yet is being connected as it is passed.
-- **⌘1 to ⌘9 and ⌘\` go to sessions** (`sessionkeys.rs`), as Manifold's
-  spaces: ⌘1 to ⌘8 in the sidebar's order, ⌘9 the last. ⌘ held alone a
-  quarter second shows each one's key, a pill (`⌘2`) by its row in the
-  sidebar; with the sidebar hidden, the sessions' names slide out
-  across the title bar from the session's own, each with its key (a
-  click goes there). Another modifier, or letting go, puts them away; a
-  key with ⌘ (⌘2, then ⌘3) leaves them. ⌘\` (⇧⌘\` back) is Manifold's
-  ⌥⇥, as ⌘⇥ the Mac's apps: the sessions, the most recently settled on
-  first, walked while ⌘ is held -- a tap goes back to the session
-  before -- their cards (each session's window, small and live) coming
-  up after a fifth of a second, the one chosen ringed; letting go of ⌘
-  goes to it, escape stays, a card clicked goes to it. Nothing moves
-  until ⌘ is let go, where ctrl-tab shows each session as it passes.
+- **ctrl-tab** (`switcher.rs`) walks the sessions as Manifold's ⌥⇥
+  walks its spaces, most recently settled on first: a press begins on
+  the session before this one, each press more goes one on
+  (ctrl-shift-tab one back), and nothing is shown or switched while it
+  goes. Control let go quickly, the window goes to the one chosen,
+  sliding in from the right over the one it replaces (which slides out
+  to the left, drawn from its replica for the moment it takes; from the
+  left when the last step was back) -- a tap is the session before, two
+  the one before that. Held a fifth of a second (Manifold's moment), the
+  cards come up over the window, a panel in its middle: a card a
+  session, in the walk's order, in rows of four (three rows at once;
+  more scroll with the ring), each the session's sketch (`sketch.rs`,
+  the sidebar's preview's) over its name, its host when it is not this
+  Mac, and what waits there -- the most pressing status of its windows,
+  as their sidebar rows say it. The one chosen is ringed in the accent;
+  the presses, the arrows and the pointer once it has moved (cards
+  coming up under a pointer at rest choose nothing) move the ring, the
+  window behind staying as it is. Control let go, return, or a click on
+  a card goes to the one chosen; escape puts the cards away where the
+  walk began. A session not connected yet has a card with what its tab
+  is doing in its picture's place, and is being connected when it is
+  gone to. The sketches are made when the cards come up and again when
+  a session changes, not each frame, and nothing in them moves.
 - **⌘⇧\\ (or ⌘') shows every session** (View ▸ Show All Sessions), as Mission
-  Control shows the windows: a grid of cards over the window, as large
-  as the window allows, each its session's window drawn small and live
-  from its replica (a notified one wearing pjw), in the sidebar's order,
-  on an opaque ground. The window shrinks into its card as the grid
-  comes up. One ring, the accent's, is on the card chosen -- this
+  Control shows the windows: a grid of cards over the window, on an
+  opaque ground, in the sidebar's order -- the cards ctrl-tab's walk
+  shows (one component, `switcher.rs`'s `card_cell`: the session's
+  sketch over its name, its host and what waits there, a notified one
+  wearing pjw), all of them at once and as large as the window allows,
+  so each tile has room for more of what its window says: up to eight
+  of its lines where the walk's small cards show three, at the same
+  size of type. The window shrinks into its card as the grid comes up,
+  drawn small and live for that moment (`miniature.rs`) and dissolving
+  into its sketch. One ring, the accent's, is on the card chosen -- this
   session's at first -- and is at once on the one under the pointer or
-  the arrows' next. A click or return goes to it, its card growing to fill
-  the window; escape, a click off the cards or ⌘⇧\\ again goes back to
-  this one the same way.
+  the arrows' next. A click or return goes to it, its window growing
+  out of its card to fill this one; escape, a click off the cards or
+  ⌘⇧\\ again goes back to this one the same way. The cards are made
+  when the grid comes up and again when a session changes, as the
+  walk's are; standing still, the overview asks for no frames.
 - **Web windows** (`webbar.rs`) have a header of their own in the tag's
   place, as the Claude app's browser does: the handle (every button and
   drag of it as any window's -- it moves, grows, maximizes), the address, what the page calls itself, and then Del and back and
@@ -386,14 +394,36 @@ windows put away out of the tiling, which is the core's
   off the toasts (in a page too). An errors window brought back is
   written to as before.
 - **Session previews**: the pointer on a session in the sidebar (not the
-  one shown) brings a sketch of its screen up beside the row, live
+  one shown) brings a sketch of its screen up beside the row
   (`sketch.rs`): not its text drawn small, which is too fine to read and
   says less for it, but its windows where the tiling has them, as
   Manifold's space switcher draws a space -- each a tile with its
   handle's dot, what kind of window it is (a file, a directory, a
-  terminal, a page, an agent's conversation, errors) and its name, its
-  body plain with that kind's icon large in it; the window last worked
-  in ringed in the accent, and the stash's count under it.
+  terminal, a page, an agent's conversation, errors), its name and
+  where it is; the window last worked in ringed in the accent, and the
+  stash's count under it. ctrl-tab's cards are the same drawing.
+- **A window's card** (`card.rs`): in a tile's body, what the window
+  says for itself in a few lines, as Manifold's summary has a block --
+  `card::summary(node, window)`, from the replica alone, so a window in
+  a session not shown has one. A terminal says its last command and
+  how it ended ("running 12s", "took 2.1s", "failed after 5.0s (exit
+  2)", from its prompt marks; a shell that marks nothing, its last
+  row), and so does `win`'s transcript, a terminal in this too, from
+  its outline of commands; an agent's conversation what was last asked and the last line
+  of the answer; a file its lines where it is scrolled to, and
+  "modified"; a directory its first names and how many; an errors
+  window its last lines; a page its site; a lens with nothing of its
+  own (a preview) what is under it, under its own name. Any window
+  whose program or tool says how its work stands (its status) has that
+  as its note, with how long it has waited when it asks for the user --
+  so a tool that reports a status has a card for nothing. A tile shows
+  as many lines as fit at a size that reads (10 px; fewer rather than
+  smaller), a command's and a file's in the fixed face, and one too
+  small for any keeps its bar; the kind's large faint icon is for a
+  window with nothing to say. One that failed or waits on the user has
+  its status's icon in its bar and by its note (the triangle, the hand,
+  the question, the lock) as well as the note's ink: never the colour
+  alone.
 - **Prompt marks** (OSC 133): with `eval "$(apex shell-integration zsh)"`
   (or `bash`) in the shell's startup file, the shell marks each
   command's prompt, output and end, and the terminal carries the marks

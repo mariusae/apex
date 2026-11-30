@@ -27,6 +27,7 @@ mod sketch;
 mod shell;
 mod sidebar;
 mod bunny;
+mod card;
 mod commands;
 mod clipboard;
 mod compose;
@@ -43,7 +44,6 @@ mod fullscreen;
 mod miniature;
 mod restart;
 mod runs;
-mod sessionkeys;
 mod settings;
 mod strips;
 mod switcher;
@@ -148,6 +148,8 @@ impl Render for Acme {
             cx.notify();
         }
         self.note_held_bounds();
+        // the pointer's badge first: what it says the hint's words do not
+        self.hint_pointer(window);
         self.hint_anchor();
         self.note_ends();
         self.layouts.clear();
@@ -195,15 +197,6 @@ impl Render for Acme {
             .on_action(cx.listener(|this, _: &shell::NewTab, _, cx| this.open_selector(cx)))
             .on_action(cx.listener(|this, _: &shell::CloseTab, window, cx| this.close_current_session(window, cx)))
             .on_action(cx.listener(|this, _: &shell::PreviousSession, window, cx| this.previous_session(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab1, window, cx| this.go_to_tab(1, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab2, window, cx| this.go_to_tab(2, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab3, window, cx| this.go_to_tab(3, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab4, window, cx| this.go_to_tab(4, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab5, window, cx| this.go_to_tab(5, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab6, window, cx| this.go_to_tab(6, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab7, window, cx| this.go_to_tab(7, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab8, window, cx| this.go_to_tab(8, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Tab9, window, cx| this.go_to_tab(9, window, cx)))
             .on_action(cx.listener(|this, _: &shell::PrevTab, window, cx| this.cycle_tab(-1, window, cx)))
             .on_action(cx.listener(|this, _: &shell::NextTab, window, cx| this.cycle_tab(1, window, cx)))
             // the host's profile, the session's setup: opened, or made
@@ -298,8 +291,8 @@ impl Render for Acme {
         // under it
         let root = root.pt(px(self.bar_h()));
         let root = if side { root.flex_row().child(self.sidebar(cx)) } else { root };
-        // ctrl-tab: the session just gone to sliding in over the one it
-        // replaced, which slides out beside it
+        // a session just gone to (ctrl-tab let go) sliding in over the one
+        // it replaced, which slides out beside it
         let vp = window.viewport_size();
         let area_left = self.left();
         let (slide_off, outgoing) = self.switch_slide(window, area_left, f32::from(vp.width) - area_left, f32::from(vp.height));
@@ -348,6 +341,11 @@ impl Render for Acme {
                 Some(p) => root.child(gpui::deferred(p).with_priority(3)),
                 None => root,
             };
+            // ctrl-tab's cards, control held
+            let root = match self.switcher_overlay(window, cx) {
+                Some(c) => root.child(gpui::deferred(c).with_priority(3)),
+                None => root,
+            };
             return root.into_any_element();
         }
 
@@ -379,13 +377,14 @@ impl Render for Acme {
         } else {
             CursorStyle::ClosedHand
         };
-        // over what a ⌘- or ⌥-click would take: the link's hand
-        let hinting = self.hint.is_some();
-        let hold = |c: CursorStyle| if dragging { held } else if hinting { CursorStyle::PointingHand } else { c };
+        // over what a ⌘- or ⌥-click would take: the link's hand, badged
+        // with where the click opens or goes to when the host has said
+        let hand = self.hint_hand();
+        let hold = |c: CursorStyle| if dragging { held } else { hand.unwrap_or(c) };
         let pointer = if dragging {
             held
-        } else if hinting {
-            CursorStyle::PointingHand
+        } else if let Some(hand) = hand {
+            hand
         } else if self.over_page(window) {
             cursor::NATIVE_CURSOR // the page's own, set as it asks
         } else {
@@ -780,9 +779,6 @@ impl Render for Acme {
         // and then the whole fading out (`menu.rs`)
         // (the clock B2's ran text goes by too, `app::RAN`)
         const MENU_IN: f32 = 90.;
-        if self.numbered_strip_moving() {
-            window.request_animation_frame();
-        }
         const BLINK: (f32, f32) = (app::RAN.0, app::RAN.1);
         const MENU_OUT: (f32, f32) = (app::RAN.2, app::RAN.3);
         if let Some(m) = &self.menu {
@@ -860,6 +856,11 @@ impl Render for Acme {
         // a session under the pointer in the sidebar: its window, live
         let root = match self.session_preview(cx) {
             Some(p) => root.child(gpui::deferred(p).with_priority(3)),
+            None => root,
+        };
+        // ctrl-tab's cards, control held
+        let root = match self.switcher_overlay(window, cx) {
+            Some(c) => root.child(gpui::deferred(c).with_priority(3)),
             None => root,
         };
         let holes = self.overlay_bounds.clone();
@@ -1670,7 +1671,10 @@ impl app::Acme {
         let (path_fit, proc_fit) = (fit.path, fit.procs);
         let path = self.path_strip(path_fit, cx).map(|b| div().flex_shrink(1.).min_w(px(0.)).flex().flex_row().items_center().child(b).child(bare("title-gap3").w(px(3.))));
         let procs = self.procs_strip(proc_fit, window.viewport_size().width, cx);
-        let top_row = || div().flex_1().min_w_0().h(px(font)).relative().child(text_element::TextElement { acme: me.clone(), view: apex_core::ViewId::Top }).cursor(gpui::CursorStyle::Arrow);
+        // (the arrow, and over a hint in the top row's text the hint's hand:
+        // its badge is what says where a click there goes)
+        let top_pointer = self.hint.filter(|h| h.0 == apex_core::ViewId::Top).and_then(|_| self.hint_hand()).unwrap_or(gpui::CursorStyle::Arrow);
+        let top_row = || div().flex_1().min_w_0().h(px(font)).relative().child(text_element::TextElement { acme: me.clone(), view: apex_core::ViewId::Top }).cursor(top_pointer);
         // apex's full screen on a screen with a notch: the bar in the band
         // beside it, split round it -- nothing behind the camera; its parts
         // fill the left wing in order as far as they fit, the rest the
@@ -1704,10 +1708,7 @@ impl app::Acme {
             })
             // (round a notch, those of them in the left wing)
             .child(div().flex_1().min_w_0().h_full().relative().flex().flex_row().items_center().child(self.title_room_mark(me)).children(path_here).children(procs_here).when(top_here, |d| d.child(top_row())))
-            .when(notch.is_none(), |d| d.child(bare("title-shelf").w(px(self.shelf_room(cx)))))
-            // ⌘ held, the sidebar hidden: the sessions slid out across the
-            // bar from where the session's name is, each with its key
-            .children(self.numbered_strip(lights + TOGGLE_W + 6., h, cx));
+            .when(notch.is_none(), |d| d.child(bare("title-shelf").w(px(self.shelf_room(cx)))));
         // the sidebar shown: its card goes up round the window's buttons
         // and its own, one with them as a Mac app's sidebar is; the bar
         // is the rest's

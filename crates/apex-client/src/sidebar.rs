@@ -57,8 +57,6 @@ impl Acme {
             .map(|(id, _, node)| (id, status_windows(node).into_iter().map(|w| win_line(node, w, crate::strips::dot_in(node, w, None))).collect()))
             .collect();
         let headed = entries.iter().filter(|e| matches!(e, Entry::Host(..))).count() > 1;
-        // ⌘ held: each open session's key by its row
-        let keys: Vec<TabId> = if self.numbers.is_some() { entries.iter().filter_map(|e| if let Entry::Tab(_, t) = e { Some(t.id) } else { None }).collect() } else { Vec::new() };
         for entry in entries {
             let (i, tab) = match entry {
                 // a host's name over its sessions (when there is more than
@@ -220,11 +218,7 @@ impl Acme {
                 .gap(px(8.))
                 .child(avatar)
                 .child(text);
-            // ⌘ held: its key, where the × and the face would be
-            let key = keys.iter().position(|k| *k == id).and_then(|at| crate::sessionkeys::number(at, keys.len()));
-            if let Some(n) = key {
-                row = row.child(crate::sessionkeys::key_pill(n));
-            } else if self.sidebar_hover == Some(id) {
+            if self.sidebar_hover == Some(id) {
             // the pointer on the row: an × to let the session go, as a
             // tab's had (the session stays on its host; the tab goes)
                 row = row.child(
@@ -651,6 +645,16 @@ pub(crate) fn status_windows(node: &Node) -> Vec<WindowId> {
     laid.chain(stashed).filter(|w| node.window_status(*w).is_some_and(|s| s.text().is_some())).collect()
 }
 
+/// What waits in a session, in a line: the most pressing status of its
+/// windows (`status_windows`) -- its state's icon, the window's name and
+/// what it says, and whether it asks for the user, as that window's row
+/// would have it.
+pub(crate) fn waiting(node: &Node) -> Option<(Option<usize>, String, bool)> {
+    let (w, s) = status_windows(node).into_iter().filter_map(|w| Some((w, node.window_status(w)?))).rev().max_by_key(|(_, s)| s.state.rank())?;
+    let text = shortened(&format!("{} — {}", names(node, w).0, s.text()?), 120);
+    Some((crate::text_element::status_icon(s.state, s.kind), text.replace(['\n', '\r', '\t'], " "), asks(s.state) && node.window_notified(w)))
+}
+
 /// How long a status has stood, as a row says it: now, then minutes,
 /// hours, days.
 pub(crate) fn age(since: u64, now: u64) -> String {
@@ -751,6 +755,18 @@ pub(crate) fn icon_element(i: usize, side: f32, ink: u32) -> impl IntoElement {
 
 /// The handle's dot as a row draws it: the same marks, at a row's size.
 pub(crate) fn dot_element(d: &crate::text_element::Dot) -> impl IntoElement {
+    dot_drawn(d, true)
+}
+
+/// The dot as a sketch draws it: the same marks, none of them moving --
+/// work that does not say how far along it is a ring round the handle,
+/// not an arc turning, so a sketch standing on the screen asks for no
+/// frames.
+pub(crate) fn dot_still(d: &crate::text_element::Dot) -> impl IntoElement {
+    dot_drawn(d, false)
+}
+
+fn dot_drawn(d: &crate::text_element::Dot, turning: bool) -> impl IntoElement {
     // a notification's halo behind it, and its ping as it comes
     let note = d.note.map(|age| {
         gpui::canvas(|_, _, _| {}, move |b, _, window, _| crate::text_element::paint_note(window, age, b.center()))
@@ -764,8 +780,16 @@ pub(crate) fn dot_element(d: &crate::text_element::Dot) -> impl IntoElement {
     let at = d.at;
     let spin = d.spin.map(|ink| {
         gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
-            crate::text_element::paint_work(window, b.center(), 5.25, 1.5, rgb(ink).into(), at);
-            window.request_animation_frame();
+            if turning {
+                crate::text_element::paint_work(window, b.center(), 5.25, 1.5, rgb(ink).into(), at);
+                window.request_animation_frame();
+            } else if at.is_some() {
+                crate::text_element::paint_work(window, b.center(), 5.25, 1.5, rgb(ink).into(), at);
+            } else {
+                let r = px(5.25 + 0.75);
+                let ring = gpui::Bounds::new(gpui::point(b.center().x - r, b.center().y - r), gpui::size(r * 2., r * 2.));
+                window.paint_quad(gpui::quad(ring, r, gpui::transparent_black(), px(1.5), rgb(ink), gpui::BorderStyle::Solid));
+            }
         })
         .absolute()
         .top(px(0.))
@@ -901,12 +925,6 @@ impl Acme {
             }
         }
         out
-    }
-
-    /// The open sessions in the order the sidebar lists them, under
-    /// their hosts: what ⌘1 to ⌘9 count (`sessionkeys`).
-    pub fn sidebar_tab_order(&self, cx: &gpui::App) -> Vec<TabId> {
-        self.sidebar_entries(cx).into_iter().filter_map(|e| if let Entry::Tab(_, t) = e { Some(t.id) } else { None }).collect()
     }
 
     /// Host `h` forgotten (the × on its row): out of the known hosts and

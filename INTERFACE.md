@@ -401,6 +401,27 @@ label.
   they are matched to the questions in order.
 - ⌥ says what one of apex's own commands does, and nothing for
   anything else: "Run" on every word is no news.
+- What a ⌘-click would open or go to is said by the pointer, not in
+  words: the link's hand wears a small round badge at its lower right,
+  as Manifold's does (`cursor::wear`, `Acme::hint_pointer`), and no
+  label is drawn. The badge is chosen from the same line of the trace
+  (`hint_badge`, tested beside `hint_words`):
+
+  | The click would | Badge (SF Symbol) |
+  |---|---|
+  | open a file (code, text, anything not below), at a line or not | `doc.text` |
+  | open Markdown | `doc.plaintext` |
+  | open a picture | `photo` |
+  | open a PDF | `doc.richtext` |
+  | open a directory (a path ending in `/`) | `folder` |
+  | go to a window or a place in another session | `square.on.square` |
+  | open a page in the browser | `globe` |
+  | open with whatever this Mac opens it with | `arrow.up.forward.app` |
+  | run a command | `terminal`, and the label too: which command is the news |
+  | ask a tool | none: the label says which |
+
+  The label is still drawn for a command, a tool, ⌥'s own commands, and
+  on a system that lacks a badge's symbol.
 - Not built: labels in terminals, and in a session served in-process.
 
 ---

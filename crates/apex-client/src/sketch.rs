@@ -1,47 +1,29 @@
 //! A session sketched, for the sidebar's preview of another session (the
-//! pointer on its row): not its text drawn small -- a screenshot in all
+//! pointer on its row) and for ctrl-tab's cards (`switcher`), the one
+//! drawing for both: not its text drawn small -- a screenshot in all
 //! but name, too fine to read -- but what is on its screen, as Manifold's
 //! space switcher draws a space: its windows where the tiling has them,
 //! at their sizes, each a tile with its handle's dot, what kind of window
-//! it is and its name, the one last worked in ringed. From the session's
+//! it is and its name, the one last worked in ringed. In a tile with the
+//! room for it, what its window has to say for itself (`card::summary`):
+//! a terminal's last command and how it ended, a file's lines where it
+//! is scrolled to, what an agent was last asked -- as many lines as fit
+//! at a size that reads, fewer rather than smaller. From the session's
 //! own replica, so it is the session as it is now.
 
-use apex_core::{Body, Node, WinKind, WindowId};
+use apex_core::{Node, WindowId};
 use gpui::{div, prelude::*, px, AnyElement};
 
+pub use crate::card::{kind, Kind};
+use crate::card::{Summary, Tone};
 use crate::text_element::{icon_index, rgb, Dot};
 use crate::theme::Theme;
 
-/// What a tile is, by its icon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Text,
-    Dir,
-    Term,
-    Errors,
-    Page,
-    /// A page with an input strip: an agent's conversation.
-    Agent,
-}
-
-impl Kind {
-    /// Its icon's name in `VERB_ICONS`.
-    fn icon(self) -> &'static str {
-        match self {
-            Kind::Text => "kind:text",
-            Kind::Dir => "kind:dir",
-            Kind::Term => "kind:term",
-            Kind::Errors => "kind:errors",
-            Kind::Page => "kind:page",
-            Kind::Agent => "kind:agent",
-        }
-    }
-}
-
 /// A window, as the sketch has it: where it is, in the session's area
 /// taken as the unit square (y down), and what it shows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
+    pub window: WindowId,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -50,37 +32,21 @@ pub struct Tile {
     /// to its tag.
     pub tag: f32,
     pub kind: Kind,
-    pub name: String,
+    /// Its name, and what it says for itself in a few lines.
+    pub summary: Summary,
     pub dot: Dot,
     /// The window last worked in (the session's selected text's).
     pub focused: bool,
 }
 
 /// A session's screen, sketched.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sketch {
     /// Its area's width over its height.
     pub aspect: f32,
     pub tiles: Vec<Tile>,
     /// The windows put away in the stash.
     pub stashed: usize,
-}
-
-/// What kind of window `w` is, by its icon.
-pub fn kind(node: &Node, w: WindowId) -> Kind {
-    let Ok(win) = node.state.window(w) else { return Kind::Text };
-    match win.body {
-        Body::Term(_) => Kind::Term,
-        Body::Page(_) if win.input.is_some() => Kind::Agent,
-        Body::Page(_) => Kind::Page,
-        _ => match node.window_kind(w) {
-            WinKind::Dir => Kind::Dir,
-            WinKind::Errors => Kind::Errors,
-            WinKind::Term => Kind::Term,
-            WinKind::Page => Kind::Page,
-            WinKind::File => Kind::Text,
-        },
-    }
 }
 
 /// Session `node` as it is now, sketched: every window the tiling shows,
@@ -107,8 +73,9 @@ pub fn sketch(node: &Node) -> Sketch {
                 w: (s.r.x1 - s.r.x0) as f32 / aw,
                 h: h / ah,
                 tag: (tag / h).clamp(0., 1.),
+                window: w,
                 kind: kind(node, w),
-                name: crate::sidebar::names(node, w).0,
+                summary: crate::card::summary(node, w),
                 dot: crate::strips::dot_in(node, w, None),
                 focused: focused == Some(w),
             });
@@ -122,43 +89,158 @@ pub fn sketch(node: &Node) -> Sketch {
 const BAR: f32 = 14.;
 /// The space between tiles, and round them.
 const GAP: f32 = 2.;
+/// A line of a tile's body: its type's size (the least that is read at a
+/// glance) and its height; the room round the lines; and the narrowest
+/// tile that has any.
+const TYPE: f32 = 10.;
+const LINE_H: f32 = 13.;
+const PAD: f32 = 4.;
+const LEAST_W: f32 = 64.;
+
+/// How many of a summary's lines (`most` of them at most), and whether
+/// its note, go in a body with room for `cap` rows: the lines first, the
+/// note under them when there is a row left -- but a note that says its
+/// work goes on, failed or waits on the user is kept before any line.
+pub fn fitted(s: &Summary, cap: usize, most: usize) -> (usize, bool) {
+    let pressing = s.note.is_some() && matches!(s.tone, Tone::Running | Tone::Failed | Tone::Attention);
+    let held = s.lines.len().min(most);
+    if pressing {
+        return (held.min(cap.saturating_sub(1)), cap >= 1);
+    }
+    let lines = held.min(cap);
+    (lines, s.note.is_some() && cap > lines)
+}
+
+/// The mark of a summary's tone, by its shape and not its colour alone:
+/// its status's icon (the triangle of one failed, the hand, the question
+/// or the lock of one that waits, the tick of one done), and the ink it
+/// and the note are in -- the terminal's red for one failed (an orange
+/// in every palette), the gold of a status that asks for one waiting,
+/// as its pill and its sidebar row have it.
+fn mark(s: &Summary, t: &Theme) -> (Option<usize>, u32) {
+    use apex_core::status::State;
+    let icon = |state| crate::text_element::status_icon(state, s.asks);
+    match s.tone {
+        Tone::Failed => (icon(State::Error), t.ansi[1]),
+        Tone::Attention => (icon(State::Blocked), crate::text_element::mix(t.stale, t.text, 0.45)),
+        Tone::Done => (icon(State::Done), t.text_dim),
+        Tone::Running | Tone::Plain => (None, t.text_dim),
+    }
+}
 
 impl Sketch {
+    /// The page's own name on a page's tile, where `of` knows it: the
+    /// window showing a page has its title, which the replica has not.
+    pub fn titled(mut self, of: impl Fn(WindowId) -> Option<String>) -> Sketch {
+        for tile in self.tiles.iter_mut().filter(|t| t.kind == Kind::Page) {
+            if let Some(title) = of(tile.window) {
+                tile.summary.title = crate::card::one_line(&title, crate::card::TITLE);
+            }
+        }
+        self
+    }
+
+    /// How tall the sketch's picture is, drawn `w` wide.
+    pub fn height(&self, w: f32) -> f32 {
+        w / self.aspect.max(0.1)
+    }
+
     /// The sketch drawn `w` wide (its height its area's for that width),
-    /// in `t`'s colours: the ground the columns stand on, a tile a window
-    /// -- its bar its dot, its icon and its name, its body plain paper
-    /// with its icon large in it where there is room -- the window last
-    /// worked in ringed in the accent; under it, the stash's count.
+    /// in `t`'s colours, and under it the stash's count.
     pub fn element(&self, w: f32, t: &Theme) -> AnyElement {
-        let h = w / self.aspect.max(0.1);
-        let mut map = div().relative().w(px(w)).h(px(h)).bg(rgb(t.border));
+        let mut card = div().flex().flex_col().child(self.picture(w, t, crate::card::GLANCE));
+        if self.stashed > 0 {
+            card = card.child(div().px(px(8.)).py(px(4.)).text_size(px(11.)).text_color(rgb(t.text_dim)).child(self.stashed_words()));
+        }
+        card.into_any_element()
+    }
+
+    /// "2 stashed", when any are.
+    pub fn stashed_words(&self) -> String {
+        if self.stashed == 1 { "1 stashed".to_string() } else { format!("{} stashed", self.stashed) }
+    }
+
+    /// The picture alone, `w` wide: the ground the columns stand on, a
+    /// tile a window -- its bar its dot, its icon, its name and where it
+    /// is, and the mark of one that failed or waits; its body paper, with
+    /// what the window says in it where there is room (`fitted`: `most`
+    /// of its lines at most, a glance's few on a small card, all it
+    /// holds on a large one), its
+    /// icon large and faint where it says nothing -- the window last
+    /// worked in ringed in the accent. Nothing in it moves.
+    pub fn picture(&self, w: f32, t: &Theme, most: usize) -> AnyElement {
+        let h = self.height(w);
+        let mut map = div().relative().flex_none().w(px(w)).h(px(h)).bg(rgb(t.border)).overflow_hidden();
         if self.tiles.is_empty() {
             map = map.flex().items_center().justify_center().text_size(px(11.)).text_color(rgb(t.text_dim)).child("No windows");
         }
+        let fixed = crate::fonts::mono().family;
         for tile in &self.tiles {
             let (x, y) = (tile.x * w + GAP / 2., tile.y * h + GAP / 2.);
             let (tw, th) = ((tile.w * w - GAP).max(0.), (tile.h * h - GAP).max(0.));
             if tw < 6. || th < 3. {
                 continue;
             }
+            let s = &tile.summary;
             let bar = BAR.min(th).max(tile.tag * th).min(th);
             let icon = icon_index(tile.kind.icon());
+            let (sign, ink) = mark(s, t);
             let mut head = div().flex_none().h(px(bar)).w_full().flex().items_center().gap(px(4.)).px(px(4.)).bg(rgb(t.tag_bg)).overflow_hidden();
             if bar >= 8. {
                 if tw > 24. {
-                    head = head.child(div().flex_none().child(crate::sidebar::dot_element(&tile.dot)));
+                    head = head.child(div().flex_none().child(crate::sidebar::dot_still(&tile.dot)));
                 }
                 if tw > 40. {
                     head = head.child(crate::sidebar::icon_element(icon, 9., t.text_dim));
                 }
                 // (at 11, the least that is read; a bar squeezed under that goes without)
                 if tw > 56. && bar >= 11. {
-                    head = head.child(div().flex_1().min_w_0().truncate().text_size(px(11.)).line_height(px(bar)).text_color(rgb(t.text)).child(tile.name.clone()));
+                    let place = s.place.clone().filter(|_| tw > 150.);
+                    let name = div().truncate().text_size(px(11.)).line_height(px(bar)).text_color(rgb(t.text)).child(s.title.clone());
+                    head = match place {
+                        Some(p) => head
+                            .child(name.flex_none().max_w(px(tw * 0.55)))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(TYPE)).line_height(px(bar)).text_color(rgb(t.text_dim)).child(p)),
+                        None => head.child(name.flex_1().min_w_0()),
+                    };
+                }
+                // one failed, or waiting on the user: said in the bar,
+                // which a tile too small for a body still has
+                if let Some(i) = sign.filter(|_| tw > 40. && matches!(s.tone, Tone::Failed | Tone::Attention)) {
+                    head = head.child(crate::sidebar::icon_element(i, 9., ink));
                 }
             }
-            let mut body = div().flex_1().min_h_0().w_full().bg(rgb(t.body_bg)).flex().items_center().justify_center();
-            if th - bar > 30. && tw > 30. {
-                body = body.child(crate::sidebar::icon_element(icon, 16., theme_faint(t)));
+            let room = th - bar;
+            let cap = if tw >= LEAST_W { ((room - PAD) / LINE_H).floor().max(0.) as usize } else { 0 };
+            let (lines, note) = fitted(s, cap, most);
+            let mut body = div().flex_1().min_h_0().w_full().bg(rgb(t.body_bg)).overflow_hidden();
+            if lines > 0 || note {
+                body = body.flex().flex_col().px(px(PAD)).pt(px(PAD / 2.)).text_size(px(TYPE)).line_height(px(LINE_H)).text_color(rgb(t.text_dim));
+                for l in s.shown(lines) {
+                    let row = div().flex_none().h(px(LINE_H)).w_full().truncate().child(l.clone());
+                    body = body.child(if s.code { row.font_family(fixed) } else { row });
+                }
+                if let Some(n) = s.note.clone().filter(|_| note) {
+                    // how far along, after what it says
+                    let n = match s.progress.filter(|_| s.tone == Tone::Running) {
+                        Some(at) => format!("{n} · {at}%"),
+                        None => n,
+                    };
+                    body = body.child(
+                        div()
+                            .flex_none()
+                            .h(px(LINE_H))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .text_color(rgb(ink))
+                            .children(sign.map(|i| crate::sidebar::icon_element(i, 9., ink)))
+                            .child(div().flex_1().min_w_0().truncate().child(n)),
+                    );
+                }
+            } else if s.is_blank() && room > 30. && tw > 30. {
+                body = body.flex().items_center().justify_center().child(crate::sidebar::icon_element(icon, 16., theme_faint(t)));
             }
             let mut el = div()
                 .absolute()
@@ -177,12 +259,7 @@ impl Sketch {
             }
             map = map.child(el);
         }
-        let mut card = div().flex().flex_col().child(map);
-        if self.stashed > 0 {
-            let words = if self.stashed == 1 { "1 stashed".to_string() } else { format!("{} stashed", self.stashed) };
-            card = card.child(div().px(px(8.)).py(px(4.)).text_size(px(11.)).text_color(rgb(t.text_dim)).child(words));
-        }
-        card.into_any_element()
+        map.into_any_element()
     }
 }
 
@@ -194,7 +271,7 @@ fn theme_faint(t: &Theme) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apex_core::{AttachmentKind, Log, Rect};
+    use apex_core::{AttachmentKind, Log, Rect, WinKind};
 
     fn session() -> (Log, Node, apex_core::ColumnId) {
         let mut log = Log::new();
@@ -217,7 +294,7 @@ mod tests {
         assert_eq!(s.tiles.len(), 2);
         assert!((s.aspect - 1000. / 600.).abs() < 0.01);
         let (ta, tb) = (&s.tiles[0], &s.tiles[1]);
-        assert_eq!((ta.name.as_str(), ta.kind, ta.focused), ("a.rs", Kind::Text, true));
+        assert_eq!((ta.summary.title.as_str(), ta.kind, ta.focused), ("a.rs", Kind::Text, true));
         assert_eq!((tb.kind, tb.focused), (Kind::Dir, false));
         // in the unit square, one over the other, the column's whole width
         for t in &s.tiles {
@@ -225,5 +302,33 @@ mod tests {
         }
         assert!(ta.y + ta.h <= tb.y + 0.001 || tb.y + tb.h <= ta.y + 0.001, "they overlap: {ta:?} {tb:?}");
         let _ = b;
+    }
+
+    #[test]
+    fn a_tile_carries_what_its_window_says() {
+        let (mut log, mut node, col) = session();
+        let a = node.new_window(&mut log, col, "/tmp/proj/a.rs", "fn main() {}\n").unwrap();
+        let dir = apex_core::node::Spec { kind: WinKind::Dir, ..Default::default() };
+        let b = node.new_window_as(&mut log, col, "/tmp/proj/", "a.rs\nb.rs\n", &dir).unwrap();
+        let web = node.open_web_window(&mut log, col, "https://example.com/docs").unwrap();
+        let s = sketch(&node).titled(|w| (w == web).then(|| "Example\nDomain".to_string()));
+        let of = |w| s.tiles.iter().find(|t| t.window == w).map(|t| &t.summary).unwrap();
+        assert_eq!((of(a).title.as_str(), of(a).place.as_deref(), of(a).lines.clone(), of(a).code), ("a.rs", Some("/tmp/proj/"), vec!["fn main() {}".to_string()], true));
+        assert_eq!((of(b).note.as_deref(), of(b).lines.len()), (Some("2 entries"), 2));
+        // a page's own name, from the window showing it; only a page's
+        assert_eq!((of(web).title.as_str(), of(web).place.as_deref()), ("Example Domain", Some("example.com")));
+        assert_eq!(sketch(&node).titled(|_| Some("x".into())).tiles.iter().filter(|t| t.summary.title == "x").count(), 1);
+    }
+
+    #[test]
+    fn a_small_tile_shows_fewer_lines_and_keeps_what_presses() {
+        let lines = vec!["one".to_string(), "two".to_string(), "three".to_string()];
+        let quiet = Summary { lines: lines.clone(), note: Some("modified".into()), ..Default::default() };
+        assert_eq!([0, 1, 3, 4].map(|cap| fitted(&quiet, cap, 3)), [(0, false), (1, false), (3, false), (3, true)]);
+        // failed: that it did before what it ran
+        let failed = Summary { lines, note: Some("failed (exit 2)".into()), tone: Tone::Failed, ..Default::default() };
+        assert_eq!([0, 1, 2, 4].map(|cap| fitted(&failed, cap, 3)), [(0, false), (0, true), (1, true), (3, true)]);
+        // nothing said: nothing drawn, whatever the room
+        assert_eq!(fitted(&Summary::default(), 5, 3), (0, false));
     }
 }

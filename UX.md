@@ -197,8 +197,9 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   disagreements found are fixed one by one; the cure is one function
   they all ask, and a test that the indicator and the routing agree
   for each kind of window. Medium.
-- **Keys and clicks swallowed without a sign**: any key but Esc during
-  the ctrl-tab walk; every key and click while looking under a lens;
+- **Keys and clicks swallowed without a sign**: any key during the ctrl-tab walk
+  that is not its own (Esc; the arrows and return once its cards are
+  up); every key and click while looking under a lens;
   the click that dismisses a palette; keys on a held window. A beep,
   at least. Small each.
 - **The palettes do not behave alike.** ⌘P and ^F wrap at the ends,

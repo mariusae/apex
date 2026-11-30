@@ -214,60 +214,173 @@ struct Smooth {
 /// version -- changed, it is another text.
 type HintKey = (ViewId, usize, usize, Version);
 
+/// What a click would do, as the last line of the host's account of
+/// its rules says it (a dry plumb's trace: `Server::plumb_advance`):
+/// read once here, for the hint's words and the pointer's badge both.
+#[derive(Debug, PartialEq)]
+enum Would<'a> {
+    /// A window of another session, by its number.
+    GoWindow(&'a str, &'a str),
+    /// A place in another session: its path, its line, the session.
+    GoTo(&'a str, Option<&'a str>, &'a str),
+    /// A file or a directory opened in this session, and the line.
+    Open(&'a str, Option<&'a str>),
+    Run(&'a str),
+    /// What this machine does for the session: a verb and what it is given.
+    Client(&'a str, &'a str),
+    /// A tool asked.
+    Ask(&'a str),
+}
+
+impl<'a> Would<'a> {
+    /// None for a line that says nothing would be done: no rule took
+    /// the text (a Look), or a rule passed it by.
+    fn read(last: &'a str) -> Option<Would<'a>> {
+        // an address's line, when it ends in one
+        let lined = |s: &'a str| match s.rsplit_once(':') {
+            Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, Some(l)),
+            _ => (s, None),
+        };
+        let (_, what) = last.split_once(": would ")?;
+        if let Some(place) = what.strip_prefix("go to ") {
+            let (place, session) = place.rsplit_once(" in session ").unwrap_or((place, ""));
+            return Some(match place.strip_prefix("window ") {
+                Some(n) => Would::GoWindow(n, session),
+                None => {
+                    let (path, line) = lined(place);
+                    Would::GoTo(path, line, session)
+                }
+            });
+        }
+        if let Some(target) = what.strip_prefix("open ") {
+            let (path, line) = lined(target);
+            return Some(Would::Open(path, line));
+        }
+        if let Some(cmd) = what.strip_prefix("run ") {
+            return Some(Would::Run(cmd));
+        }
+        if let Some(rest) = what.strip_prefix("ask the client to ") {
+            let (verb, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            return Some(Would::Client(verb, args));
+        }
+        what.strip_prefix("ask ").map(Would::Ask)
+    }
+}
+
+/// A path's last name: what a reader knows a file by.
+fn last_name(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+}
+
 /// What a click would do, from the last line of the host's account of
-/// its rules (a dry plumb's trace: `Server::plumb_advance`), in a few
-/// words for the hint -- or nothing, when it is the plain thing (no rule
-/// takes it: a Look) or says nothing a reader could use.
+/// its rules, in a few words for the hint -- or nothing, when it is the
+/// plain thing (no rule takes it: a Look) or says nothing a reader could
+/// use. Where the pointer's badge says as much (`hint_badge`), the badge
+/// is shown and not the words (`words_drawn`).
 pub fn hint_words(last: &str) -> Option<String> {
     let short = |s: &str, n: usize| {
         let s = s.trim();
         if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
     };
-    let (_, what) = last.split_once(": would ")?;
-    if let Some(place) = what.strip_prefix("go to ") {
-        // a place's address: where in it, and that it is another session's
-        let (place, session) = place.rsplit_once(" in session ").unwrap_or((place, ""));
-        let s: String = session.chars().take(8).collect();
-        return Some(match place.strip_prefix("window ") {
-            Some(n) => format!("Go to window {n} in session {s}"),
-            None => {
-                let (path, line) = match place.rsplit_once(':') {
-                    Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, Some(l)),
-                    _ => (place, None),
-                };
-                let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
-                match line {
-                    Some(l) => format!("Go to {} at line {l} in session {s}", short(name, 40)),
-                    None => format!("Go to {} in session {s}", short(name, 40)),
-                }
-            }
-        });
-    }
-    if let Some(target) = what.strip_prefix("open ") {
+    // (a session by the start of its name, which is long)
+    let brief = |session: &str| session.chars().take(8).collect::<String>();
+    Some(match Would::read(last)? {
+        Would::GoWindow(n, session) => format!("Go to window {n} in session {}", brief(session)),
+        Would::GoTo(path, Some(l), session) => format!("Go to {} at line {l} in session {}", short(last_name(path), 40), brief(session)),
+        Would::GoTo(path, None, session) => format!("Go to {} in session {}", short(last_name(path), 40), brief(session)),
         // a file, by its last name, and the line if it says one
-        let (path, line) = match target.rsplit_once(':') {
-            Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, Some(l)),
-            _ => (target, None),
-        };
-        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
-        return Some(match line {
-            Some(l) => format!("Open {} at line {l}", short(name, 40)),
-            None => format!("Open {}", short(name, 40)),
-        });
+        Would::Open(path, Some(l)) => format!("Open {} at line {l}", short(last_name(path), 40)),
+        Would::Open(path, None) => format!("Open {}", short(last_name(path), 40)),
+        Would::Run(cmd) => format!("Run {}", short(cmd, 40)),
+        // open, as the Finder would
+        Would::Client("open", args) if args.starts_with("http://") || args.starts_with("https://") => "Open in browser".to_string(),
+        Would::Client("open", _) => "Open on this Mac".to_string(),
+        Would::Client(v, args) => short(&format!("{v} {args}"), 40),
+        Would::Ask(tool) => format!("Ask {}", short(tool, 30)),
+    })
+}
+
+/// What the pointer's hand is badged with over a hint (`cursor::wear`):
+/// where a click goes, as Manifold's link cursor says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// A file of text: code, prose, anything not one of the rest.
+    Text,
+    /// Markdown, which opens as a document.
+    Markdown,
+    Picture,
+    Pdf,
+    Folder,
+    /// A window or a place in another session.
+    Elsewhere,
+    /// A page, in the browser.
+    Browser,
+    /// Whatever this Mac opens it with.
+    Mac,
+    /// A command run.
+    Run,
+}
+
+impl Badge {
+    /// The SF Symbol in the badge: Manifold's for the same things.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Badge::Text => "doc.text",
+            Badge::Markdown => "doc.plaintext",
+            Badge::Picture => "photo",
+            Badge::Pdf => "doc.richtext",
+            Badge::Folder => "folder",
+            Badge::Elsewhere => "square.on.square",
+            Badge::Browser => "globe",
+            Badge::Mac => "arrow.up.forward.app",
+            Badge::Run => "terminal",
+        }
     }
-    if let Some(cmd) = what.strip_prefix("run ") {
-        return Some(format!("Run {}", short(cmd, 40)));
+
+    /// Whether the badge says all the hint's words would: that it opens,
+    /// or goes somewhere, and what kind of thing. A command run is not
+    /// said by a badge -- which command is the news.
+    pub fn says_it(self) -> bool {
+        self != Badge::Run
     }
-    if let Some(rest) = what.strip_prefix("ask the client to ") {
-        // what this machine does for the session: open, as the Finder would
-        let (verb, args) = rest.split_once(' ').unwrap_or((rest, ""));
-        return Some(match verb {
-            "open" if args.starts_with("http://") || args.starts_with("https://") => "Open in browser".to_string(),
-            "open" => "Open on this Mac".to_string(),
-            v => short(&format!("{v} {args}"), 40),
-        });
+
+    /// A file's badge, by its name: the kinds that open as something
+    /// other than text told apart, and no more.
+    fn of_file(path: &str) -> Badge {
+        if path.ends_with('/') {
+            return Badge::Folder;
+        }
+        let name = last_name(path).to_ascii_lowercase();
+        match name.rsplit_once('.').map_or("", |(_, ext)| ext) {
+            "md" | "markdown" => Badge::Markdown,
+            "pdf" => Badge::Pdf,
+            "png" | "jpg" | "jpeg" | "gif" | "heic" | "webp" | "svg" | "ico" | "tiff" | "bmp" => Badge::Picture,
+            _ => Badge::Text,
+        }
     }
-    what.strip_prefix("ask ").map(|tool| format!("Ask {}", short(tool, 30)))
+}
+
+/// The badge for what a click would do, from the same line `hint_words`
+/// reads: a file by its kind (the line it opens at needs no badge of its
+/// own), a directory, another session's place, the browser, this Mac, a
+/// command. None where there is nothing to say, and for a tool asked,
+/// whose name the words give.
+pub fn hint_badge(last: &str) -> Option<Badge> {
+    Some(match Would::read(last)? {
+        Would::GoWindow(..) | Would::GoTo(..) => Badge::Elsewhere,
+        Would::Open(path, _) => Badge::of_file(path),
+        Would::Run(_) => Badge::Run,
+        Would::Client("open", args) if args.starts_with("http://") || args.starts_with("https://") => Badge::Browser,
+        Would::Client("open", _) => Badge::Mac,
+        Would::Client(..) | Would::Ask(_) => return None,
+    })
+}
+
+/// The words drawn by the hint's pill: none where the pointer wears a
+/// badge that says them (`badged`: the hand could be made with it), all
+/// of them otherwise -- a command, a tool, or no badge to show.
+pub fn words_drawn(says: Option<&str>, badge: Option<Badge>, badged: bool) -> Option<&str> {
+    says.filter(|_| !(badged && badge.is_some_and(Badge::says_it)))
 }
 
 /// The spring that brings a body back past an end: critically damped, so
@@ -535,12 +648,14 @@ pub struct Acme {
     /// the caret and the wheel: the outline of where a dragged window
     /// would land.
     pub web_cuts: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<Pixels>, Pixels)>>>,
-    /// ctrl-tab, control still held: the walk through the sessions.
+    /// ctrl-tab, control still held: the walk through the sessions (its
+    /// cards up once it has been held a moment), and how many walks
+    /// there have been, which tells one's timer from the next's.
     pub switcher: Option<crate::switcher::Switcher>,
-    /// ⌘ down alone, since when: its keys show if it stays so a moment
-    /// (`sessionkeys`); and since when they have shown.
-    pub command_down: Option<std::time::Instant>,
-    pub numbers: Option<std::time::Instant>,
+    pub switcher_serial: u64,
+    /// The sidebar's preview's sketch as last made: whose, and of what
+    /// state of its session.
+    pub preview_sketch: std::cell::RefCell<Option<(crate::pool::TabId, std::collections::BTreeMap<apex_core::Shard, apex_core::Seq>, std::rc::Rc<crate::sketch::Sketch>)>>,
     /// A session sliding in (ctrl-tab), and the overview up (⌘⇧\).
     pub switch_slide: Option<crate::switcher::SwitchSlide>,
     pub overview: Option<crate::switcher::Overview>,
@@ -844,9 +959,16 @@ pub struct Acme {
     pub hint: Option<(ViewId, usize, usize, HlKind)>,
     /// What a click on the hint would do, in a few words, when that is
     /// more than the plain thing (a Look, a command run): drawn by the
-    /// pill (`hint_says_element`). For B3 the host says, asked as the
-    /// pill comes (`hint_ask`) and filled in when it answers.
+    /// pill (`hint_says_element`) unless the pointer's badge says it.
+    /// For B3 the host says, asked as the pill comes (`hint_ask`) and
+    /// filled in when it answers.
     pub hint_says: Option<String>,
+    /// And as a badge on the pointer's hand: where the click opens or
+    /// goes to (`hint_pointer`). The host's answer, with the words.
+    pub hint_badge: Option<Badge>,
+    /// The badge the pointer wore in the last frame, to know when it
+    /// comes or changes: the cursor is set then, not at the next move.
+    hint_wore: Option<Badge>,
     /// The room each window's input strip takes at its body's foot, the
     /// margins round it with it, as this frame's render laid it out: what
     /// a document keeps clear after its last line (`DocSrc::under`).
@@ -862,7 +984,7 @@ pub struct Acme {
     /// which they are): the text each was for.
     hint_asked: std::collections::VecDeque<HintKey>,
     /// What it said of each, kept while the text is as it was.
-    hint_known: HashMap<HintKey, Option<String>>,
+    hint_known: HashMap<HintKey, (Option<String>, Option<Badge>)>,
     /// Where the words go: under the hint's first rune, as the last
     /// frame laid it out, and its line's height.
     hint_at: Option<(Point<Pixels>, Pixels)>,
@@ -1225,11 +1347,6 @@ impl Acme {
         let tabs = Pool::tabs(cx);
         let at = tabs.iter().position(|t| t.id == self.tab)?;
         tabs.get(at + 1).or_else(|| at.checked_sub(1).and_then(|i| tabs.get(i))).map(|t| t.id)
-    }
-
-    /// cmd-N: the Nth tab.
-    pub fn go_to_tab(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to_numbered(n, window, cx);
     }
 
     /// ⌘⇧[ and ⌘⇧]: the tab on either side of this one, in the order the
@@ -2018,14 +2135,14 @@ impl Acme {
                                 // a walk whose key came up where gpui did not
                                 // hear it (a page had the keys): ended as the
                                 // key coming up ends it
-                                let (cmd, ctrl) = crate::web::modifiers_down();
+                                let (_, ctrl) = crate::web::modifiers_down();
                                 if acme.switcher.is_some() && !ctrl {
                                     acme.switcher_commit(window, cx);
                                 }
-                                if !cmd && (acme.numbers.is_some() || acme.command_down.is_some()) {
-                                    acme.command_released(window, cx);
-                                } else if cmd {
-                                    acme.command_poll(window, cx);
+                                // the cards up: one whose session has
+                                // changed drawn again
+                                if acme.switcher_refresh(cx) {
+                                    cx.notify();
                                 }
                                 // apex's full screen: the menu bar only for the
                                 // pointer at the very top (`fullscreen`)
@@ -2125,8 +2242,8 @@ impl Acme {
             pulled: Default::default(),
             web_cuts: Default::default(),
             switcher: None,
-            command_down: None,
-            numbers: None,
+            switcher_serial: 0,
+            preview_sketch: Default::default(),
             switch_slide: None,
             overview: None,
             url_edit: None,
@@ -2247,6 +2364,8 @@ impl Acme {
             hover_view: None,
             lane_hover: None,
             hint_says: None,
+            hint_badge: None,
+            hint_wore: None,
             strip_room: HashMap::new(),
             ends_up: HashMap::new(),
             end_seen: HashMap::new(),
@@ -4773,10 +4892,6 @@ impl Acme {
             cx.notify();
         }
         self.alt_tapped(e.modifiers);
-        // ⌘ alone: the sessions' keys in a moment
-        if e.modifiers.platform != prev.platform || self.command_down.is_some() || self.numbers.is_some() {
-            self.command_mods(&e.modifiers, window, cx);
-        }
         // gpui takes ctrl-tab for typing (tab has a character, control or
         // not) and hides the pointer for it; while control is down, no key
         // is typing, so none hides it
@@ -4788,7 +4903,8 @@ impl Acme {
         if self.update_hint(at) {
             cx.notify();
         }
-        // control let go: the ctrl-tab walk ends where it stands
+        // control let go: the ctrl-tab walk ends, the window gone to the
+        // session it chose
         if self.switcher.is_some() && !e.modifiers.control {
             self.switcher_commit(window, cx);
             return;
@@ -5326,8 +5442,10 @@ impl Acme {
     /// Is a gpui overlay up that a native view would hide?
     fn overlay_up(&self) -> bool {
         // an address being typed keeps the keys from the pages too
-        // and a walk held open by a modifier: the key coming up ends it
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.is_some() || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
+        // and a walk's cards, held up by a modifier: the key coming up
+        // ends it (a walk not yet shown takes nothing from a page: let
+        // go quickly, it is over before anything was seen)
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5610,15 +5728,18 @@ impl Acme {
         changed
     }
 
-    /// The hint has changed: what a click on it would do, said beside it
-    /// when that is more than the plain thing. ⌥ on one of apex's own
-    /// commands: what the command does, known here. ⌘: what the session's
-    /// rules would do with the text -- asked of the host without doing it
-    /// (a dry plumb, as B3 would send it), once for a text as it stands;
-    /// the pill is drawn meanwhile, and the words come when the answer
-    /// does (`hint_answers`). Nothing waits on it.
+    /// The hint has changed: what a click on it would do, said when that
+    /// is more than the plain thing -- by a badge on the pointer's hand
+    /// where it opens something or goes somewhere, in words beside the
+    /// pill otherwise. ⌥ on one of apex's own commands: what the command
+    /// does, known here, in words. ⌘: what the session's rules would do
+    /// with the text -- asked of the host without doing it (a dry plumb,
+    /// as B3 would send it), once for a text as it stands; the pill is
+    /// drawn meanwhile under the plain hand, and the badge or the words
+    /// come when the answer does (`hint_answers`). Nothing waits on it.
     fn hint_ask(&mut self) {
         self.hint_says = None;
+        self.hint_badge = None;
         let Some((v, a, z, kind)) = self.hint else { return };
         let Some(text) = self.text_of(v).map(|t| t.slice(a, z)) else { return };
         if kind == HlKind::Exec {
@@ -5628,8 +5749,8 @@ impl Acme {
         let Ok(buffer) = self.node.view_buffer(v) else { return };
         let version = self.node.state.buffer(buffer).map(|b| b.version).unwrap_or(0);
         let key: HintKey = (v, a, z, version);
-        if let Some(known) = self.hint_known.get(&key) {
-            self.hint_says = known.clone();
+        if let Some((says, badge)) = self.hint_known.get(&key) {
+            (self.hint_says, self.hint_badge) = (says.clone(), *badge);
             return;
         }
         if self.hint_asked.contains(&key) {
@@ -5672,6 +5793,7 @@ impl Acme {
         self.menu = None;
         self.hint = None;
         self.hint_says = None;
+        self.hint_badge = None;
         self.hint_at = None;
         self.hint_asked.clear();
         self.hint_known.clear();
@@ -5688,19 +5810,18 @@ impl Acme {
         for lines in std::mem::take(&mut link.traces) {
             let Some(key) = self.hint_asked.pop_front() else { continue };
             let says = lines.last().and_then(|l| hint_words(l));
+            let badge = lines.last().and_then(|l| hint_badge(l));
             // (kept while it is not many: a text changed is another key)
             if self.hint_known.len() > 512 {
                 self.hint_known.clear();
             }
-            self.hint_known.insert(key, says.clone());
+            self.hint_known.insert(key, (says.clone(), badge));
             if self.hint.is_some_and(|(v, a, z, k)| k == HlKind::Look && (v, a, z) == (key.0, key.1, key.2)) {
-                self.hint_says = says;
+                (self.hint_says, self.hint_badge) = (says, badge);
             }
         }
     }
 
-    /// Where the hint's words go, from the frame just drawn (the layouts
-    /// are made again in this one): under the hint's first rune.
     /// Which documents that follow their end (a conversation) are
     /// scrolled up from it, from the frame just drawn: each gets a pill
     /// at its foot to go back by (`end_pill`). And how much text each
@@ -5785,8 +5906,50 @@ impl Acme {
         Some(div().size_full().flex().items_center().justify_center().child(pill))
     }
 
+    /// The pointer over a hint: the link's hand, badged with where the
+    /// click opens or goes to once the host has said (`hint_badge`), the
+    /// plain hand until then and where there is nothing to badge it with.
+    /// Called as a frame is made, with the hint as it now is; the texts
+    /// then ask for `hint_hand`. gpui sets a cursor only when the style
+    /// it wants changes, and the badged hand is one style whatever its
+    /// badge (`cursor::BADGED_HAND`): so as a badge comes or changes the
+    /// window's cursor rects are made again and the hand set at once --
+    /// the answer comes when it comes, and the pointer need not move to
+    /// show it. As the hint goes the style asked is another (the arrow),
+    /// which gpui sets itself, as it did the plain hand's going.
+    pub fn hint_pointer(&mut self, window: &Window) {
+        let badge = self.hint.and(self.hint_badge);
+        let worn = badge.and_then(|b| crate::cursor::wear(b.symbol()).map(|another| (b, another)));
+        let was = std::mem::replace(&mut self.hint_wore, worn.map(|(b, _)| b));
+        if !window.is_window_active() {
+            return;
+        }
+        match worn {
+            Some((b, another)) if another || was != Some(b) => crate::dragdata::cursor_again(window, crate::cursor::BADGED_HAND),
+            // the badge gone and the hint still there (another text, not
+            // yet answered for): the plain hand, as promptly
+            None if was.is_some() && self.hint.is_some() => crate::dragdata::cursor_again(window, gpui::CursorStyle::PointingHand),
+            _ => {}
+        }
+    }
+
+    /// The style a text asks for while there is a hint: the hand, badged
+    /// or plain, as `hint_pointer` found it for this frame.
+    pub fn hint_hand(&self) -> Option<gpui::CursorStyle> {
+        self.hint?;
+        Some(if self.hint_wore.is_some() { crate::cursor::BADGED_HAND } else { gpui::CursorStyle::PointingHand })
+    }
+
+    /// The words the pill draws: the hint's, unless the pointer's badge
+    /// says them (`words_drawn`).
+    fn hint_words_drawn(&self) -> Option<&str> {
+        words_drawn(self.hint_says.as_deref(), self.hint_badge, self.hint_wore.is_some())
+    }
+
+    /// Where the hint's words go, from the frame just drawn (the layouts
+    /// are made again in this one): under the hint's first rune.
     pub fn hint_anchor(&mut self) {
-        self.hint_at = self.hint.filter(|_| self.hint_says.is_some()).and_then(|(v, a, _, _)| {
+        self.hint_at = self.hint.filter(|_| self.hint_words_drawn().is_some()).and_then(|(v, a, _, _)| {
             let l = self.layouts.get(&v)?;
             Some((l.point_of(a)?, l.line_height))
         });
@@ -5794,9 +5957,12 @@ impl Acme {
 
     /// The hint's words: a small label under the pill, in the sweep's own
     /// ink on the panel's paper -- never over the text the click takes.
+    /// A command it would run, a tool it would ask; what it would open
+    /// or go to is the pointer's badge to say (`hint_pointer`), and no
+    /// words are drawn for it.
     pub fn hint_says_element(&self, viewport: gpui::Size<Pixels>) -> Option<gpui::AnyElement> {
         use gpui::{div, prelude::*};
-        let (says, (at, lh), (_, _, _, kind)) = (self.hint_says.clone()?, self.hint_at?, self.hint?);
+        let (says, (at, lh), (_, _, _, kind)) = (self.hint_words_drawn()?.to_string(), self.hint_at?, self.hint?);
         let t = crate::theme::theme();
         let ink = t.sweep(kind == HlKind::Exec).1;
         // kept in the window: over the pill where there is no room under
@@ -6125,11 +6291,10 @@ impl Acme {
         // typing: the caret solid while it goes on
         self.caret_since = std::time::Instant::now();
         self.caret_on = true;
-        // ctrl-tab: the next session, switched to live, while control is
-        // held; escape then goes back to where it began
+        // ctrl-tab: the walk through the sessions, while control is held
+        // (`switcher`); the keys are its own until control is let go
         {
             let ks = &e.keystroke;
-            self.command_key(&ks.modifiers, cx);
             // the overview up: the keys are its (the arrows, return, escape)
             if self.overview.is_some() {
                 let key = ks.key.clone();
@@ -6141,9 +6306,8 @@ impl Acme {
                 return;
             }
             if self.switcher.is_some() {
-                if ks.key == "escape" {
-                    self.close_switcher(window, cx);
-                }
+                let key = ks.key.clone();
+                self.switcher_key(&key, window, cx);
                 return;
             }
         }
@@ -6462,11 +6626,10 @@ impl Acme {
     /// it jumped under the hand whenever the window came forward (a new
     /// window, the dock, cmd-tab).
     pub fn window_activated(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // the keys gone elsewhere: ⌘'s letting go will not be heard here,
-        // nor control's, which ends the ctrl-tab walk -- it ends where it
-        // stands, not left up to swallow every key when apex is back
+        // the keys gone elsewhere: control's letting go, which ends the
+        // ctrl-tab walk, will not be heard here -- it ends now, not left
+        // up to swallow every key when apex is back
         if !active {
-            self.command_released(window, cx);
             if self.switcher.is_some() {
                 self.switcher_commit(window, cx);
             }
@@ -7702,25 +7865,76 @@ mod laptop_tests {
 
 #[cfg(test)]
 mod hint_tests {
-    use super::hint_words;
+    use super::{hint_badge, hint_words, words_drawn, Badge};
 
     #[test]
-    fn a_hint_says_what_the_rules_would_do() {
-        // the host's account of its rules, its last line: who, and what
-        assert_eq!(hint_words("3 (session, p0): would open /src/apex/main.rs:42").as_deref(), Some("Open main.rs at line 42"));
-        assert_eq!(hint_words("3 (session, p0): would open /src/apex/docs/").as_deref(), Some("Open docs"));
-        assert_eq!(hint_words("7 (session, p0): would run man 3 printf").as_deref(), Some("Run man 3 printf"));
-        assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open https://example.com/x").as_deref(), Some("Open in browser"));
-        assert_eq!(hint_words("1 (apex-ui, p0): would ask the client to open /tmp/a.pdf").as_deref(), Some("Open on this Mac"));
-        assert_eq!(hint_words("9 (lsp, p5): would ask lsp").as_deref(), Some("Ask lsp"));
-        assert_eq!(hint_words("apex: would go to /src/main.rs:42 in session 3f2a9c1e-77").as_deref(), Some("Go to main.rs at line 42 in session 3f2a9c1e"));
-        assert_eq!(hint_words("apex: would go to window 7 in session 3f2a").as_deref(), Some("Go to window 7 in session 3f2a"));
-        // the plain thing says nothing: a Look, a rule that passed
-        assert_eq!(hint_words("no rule: Look"), None);
-        assert_eq!(hint_words("3 (session, p0): text does not match"), None);
-        assert_eq!(hint_words("3 (session, p0): x.rs: no such file"), None);
+    fn a_hint_says_what_the_rules_would_do_in_words_and_as_a_badge() {
+        // the host's account of its rules, its last line (who, and what):
+        // the words for it, and the badge on the pointer's hand
+        let table: &[(&str, Option<&str>, Option<Badge>)] = &[
+            ("3 (session, p0): would open /src/apex/main.rs:42", Some("Open main.rs at line 42"), Some(Badge::Text)),
+            ("3 (session, p0): would open /src/apex/docs/", Some("Open docs"), Some(Badge::Folder)),
+            ("3 (session, p0): would open /src/apex/DESIGN.md", Some("Open DESIGN.md"), Some(Badge::Markdown)),
+            ("3 (session, p0): would open notes.markdown:7", Some("Open notes.markdown at line 7"), Some(Badge::Markdown)),
+            ("3 (session, p0): would open shots/Window.PNG", Some("Open Window.PNG"), Some(Badge::Picture)),
+            ("3 (session, p0): would open /tmp/a.pdf", Some("Open a.pdf"), Some(Badge::Pdf)),
+            ("3 (session, p0): would open Makefile", Some("Open Makefile"), Some(Badge::Text)),
+            ("7 (session, p0): would run man 3 printf", Some("Run man 3 printf"), Some(Badge::Run)),
+            ("1 (apex-ui, p0): would ask the client to open https://example.com/x", Some("Open in browser"), Some(Badge::Browser)),
+            ("1 (apex-ui, p0): would ask the client to open /tmp/a.pdf", Some("Open on this Mac"), Some(Badge::Mac)),
+            ("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", Some("reveal /tmp/a.pdf"), None),
+            ("9 (lsp, p5): would ask lsp", Some("Ask lsp"), None),
+            ("apex: would go to /src/main.rs:42 in session 3f2a9c1e-77", Some("Go to main.rs at line 42 in session 3f2a9c1e"), Some(Badge::Elsewhere)),
+            ("apex: would go to /src/docs/ in session 3f2a", Some("Go to docs in session 3f2a"), Some(Badge::Elsewhere)),
+            ("apex: would go to window 7 in session 3f2a", Some("Go to window 7 in session 3f2a"), Some(Badge::Elsewhere)),
+            // the plain thing says nothing: a Look, a rule that passed
+            ("no rule: Look", None, None),
+            ("3 (session, p0): text does not match", None, None),
+            ("3 (session, p0): x.rs: no such file", None, None),
+        ];
+        for (line, words, badge) in table {
+            assert_eq!(hint_words(line).as_deref(), *words, "{line}");
+            assert_eq!(hint_badge(line), *badge, "{line}");
+        }
         // a long command is cut, not spread across the window
         assert!(hint_words(&format!("7 (session, p0): would run {}", "x".repeat(200))).unwrap().chars().count() < 50);
+    }
+
+    #[test]
+    fn what_opens_or_goes_somewhere_is_a_badge_and_no_words() {
+        let drawn = |line: &str, badged: bool| {
+            let says = hint_words(line);
+            words_drawn(says.as_deref(), hint_badge(line), badged).map(str::to_string)
+        };
+        // Open and Go to: the badge says it
+        for line in [
+            "3 (session, p0): would open /src/apex/main.rs:42",
+            "3 (session, p0): would open /src/apex/docs/",
+            "1 (apex-ui, p0): would ask the client to open https://example.com/x",
+            "1 (apex-ui, p0): would ask the client to open /tmp/a.pdf",
+            "apex: would go to /src/main.rs:42 in session 3f2a9c1e-77",
+            "apex: would go to window 7 in session 3f2a",
+        ] {
+            assert!(["Open", "Go to"].iter().any(|w| hint_words(line).unwrap().starts_with(w)), "{line}");
+            assert_eq!(drawn(line, true), None, "{line}");
+            // (and with no hand to badge -- a system without the symbol
+            // -- the words say it as they did)
+            assert_eq!(drawn(line, false), hint_words(line), "{line}");
+        }
+        // a command run keeps its words under its badge: which command is
+        // the news; and a tool asked, or anything else of the client's,
+        // has only words
+        assert_eq!(drawn("7 (session, p0): would run man 3 printf", true).as_deref(), Some("Run man 3 printf"));
+        assert_eq!(drawn("9 (lsp, p5): would ask lsp", true).as_deref(), Some("Ask lsp"));
+        assert_eq!(drawn("9 (lsp, p5): would ask lsp", false).as_deref(), Some("Ask lsp"));
+        assert_eq!(drawn("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", false).as_deref(), Some("reveal /tmp/a.pdf"));
+        // nothing to say: nothing drawn
+        assert_eq!(drawn("no rule: Look", true), None);
+        // every badge has its symbol, and only the command's leaves the words
+        let all = [Badge::Text, Badge::Markdown, Badge::Picture, Badge::Pdf, Badge::Folder, Badge::Elsewhere, Badge::Browser, Badge::Mac, Badge::Run];
+        let symbols: std::collections::HashSet<_> = all.iter().map(|b| b.symbol()).collect();
+        assert_eq!(symbols.len(), all.len());
+        assert_eq!(all.iter().filter(|b| !b.says_it()).collect::<Vec<_>>(), vec![&Badge::Run]);
     }
 }
 

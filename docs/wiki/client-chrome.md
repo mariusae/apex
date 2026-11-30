@@ -13,7 +13,9 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 | `shell.rs` (parts) | The key bindings, `SIDEBAR_W`, `pjw`, and the session picker (`Selector`, `Row`, `Host`, `Loading`), known hosts and sessions, recent sessions |
 | `titlebar.rs` | Session name (click to rename), the chevron's session menu |
 | `sidebar.rs` | Vertical tabs per host, the shown session's windows, stash and processes, the status lines of windows in every session, and the sidebar button's glyph and badge |
-| `switcher.rs` | ctrl-tab walk with a slide, the ⌘⇧\ overview grid, sidebar row previews |
+| `switcher.rs` | ctrl-tab walk (a tap switches, a hold shows the sessions' cards), the slide, the ⌘⇧\ overview grid (the same cards, larger), sidebar row previews |
+| `sketch.rs` | `Sketch`: a session's windows as tiles where the tiling has them, for the sidebar's preview and ctrl-tab's cards |
+| `card.rs` | `Summary`: a window in a few lines by its kind (a terminal's last command and how it ended, a `win` transcript's the same from its outline, a file's lines, an agent's last prompt), from the replica alone |
 | `miniature.rs` | `Mini`: a session, window or column drawn small and live from a replica |
 | `shelf.rs` | The stash as a fan of cards in the title bar, with a live preview |
 | `strips.rs` | Stashed columns (sheet edges) and minimized columns (slim cards with handles); `dot_in`, the handle's dot for any replica |
@@ -99,7 +101,7 @@ Three things end a tab's life in the window:
 - **A session ended under the window** (a `Ended` report during sync, or `End` finishing in `end_session`) sets `leave_requested`. `leave` then lets the tab go and switches to `next_tab`, or closes the window with `close_now` when nothing else is connected.
 - **Closing the window** parks the session through `park_into_pool`.
 
-Other keyboard paths are cmd-1…9 (`go_to_tab`) and ⌘⇧[ / ⌘⇧] (`cycle_tab`, wrapping); ⌘⇧W is bound to `CloseTab`.
+The other keyboard path is ⌘⇧[ / ⌘⇧] (`cycle_tab`, wrapping); ⌘⇧W is bound to `CloseTab`.
 
 ```mermaid
 sequenceDiagram
@@ -174,7 +176,7 @@ Sources: [main.rs:1144-1146](crates/apex-client/src/main.rs#L1144-L1146), [main.
 
 When the sidebar is toggled on (⌃⌘S, `theme::sidebar()`), it is a 236 px column (`SIDEBAR_W`) holding a card inset 6 px (`sidebar::INSET`). `sidebar_entries` groups rows by host: this Mac first, then known hosts, then any other host a tab is on. Under each host it lists the app's tabs (`Entry::Tab`), then that host's other sessions in a fainter style (`Entry::Known`; clicking one calls `switch_to_url`). Host headers appear only when there is more than one host, and say "unreachable" when the last ask failed. `sidebar_refresh` asks every host for its sessions in the background when the sidebar shows and again each minute; a host that fails keeps what it had before as `Loading::Failed(before, why)`.
 
-A tab row shows an initial avatar (accent-coloured for the current tab), the name, and a second line: the tab word, or else the host for a remote session. Hovering shows an × that closes the current session or calls `Pool::let_go` on another; otherwise a notified tab other than the current one shows pjw. Hovering a row also draws `session_preview`, a 320 px live miniature of a parked session beside the row. Right-click opens the rename picker.
+A tab row shows an initial avatar (accent-coloured for the current tab), the name, and a second line: the tab word, or else the host for a remote session. Hovering shows an × that closes the current session or calls `Pool::let_go` on another; otherwise a notified tab other than the current one shows pjw. Hovering a row also draws `session_preview`, a 320 px sketch of a parked session beside the row (`sketch.rs`, below: its windows as tiles, each with what it says for itself). Right-click opens the rename picker.
 
 #### Window rows and statuses
 
@@ -206,19 +208,45 @@ Sources: [sidebar.rs:34-313](crates/apex-client/src/sidebar.rs#L34-L313), [sideb
 - a terminal's grid, in runs of the cell colours;
 - a page as plain paper with its name, since a page's native WKWebView belongs only to the shown session.
 
-`snapshot_window` draws a single window and `snapshot_column_at` a single column. `Mini::paint` scales the result to fit a width. `paint_tilted` takes a `Tilt` that can lean a card back with a slope. Because each card is rebuilt from the replica every frame, the cards are live.
+`snapshot_window` draws a single window and `snapshot_column_at` a single column. `Mini::paint` scales the result to fit a width. `paint_tilted` takes a `Tilt` that can lean a card back with a slope. A `Mini` is rebuilt from the replica each frame it is drawn, so it is live. It is used where the real window is on its way somewhere: the ctrl-tab slide, the overview's rise and pick, a strip's slice and the shelf.
 
 Sources: [miniature.rs:1-80](crates/apex-client/src/miniature.rs#L1-L80), [miniature.rs:82-185](crates/apex-client/src/miniature.rs#L82-L185), [miniature.rs:187-307](crates/apex-client/src/miniature.rs#L187-L307)
 
 ### The ctrl-tab walk
 
-On the first ctrl-tab, `switcher_step` freezes an order in a `Switcher`: this tab, then `Pool::by_recency`. Each press steps the index (ctrl-shift-tab goes back) and calls `slide_to`. `slide_to` snapshots the outgoing session as a `Mini`, calls `switch_to`, and starts a 220 ms `SwitchSlide`. During the slide, the new content is offset by `dir * width * (1 - ease(t))` while the outgoing miniature slides out beside it. Because `switch_to` skips `note_settled` while a `Switcher` exists, sessions passed on the way are not counted as settled. Releasing control calls `switcher_commit`, which settles on the current tab. The 100 ms tick also commits if control has come up without gpui seeing it, for example while a page had the keys. Escape (`close_switcher`) slides back to the first entry.
+The walk follows Manifold's ⌥⇥. On the first ctrl-tab, `switcher_step` freezes an order (this tab, then `Pool::by_recency`) in a `Walk`, a plain state machine with no gpui in it: `begin` puts the index on the session before this one (ctrl-shift-tab: the last), `step` moves it, and `release` returns the session to go to and the side it slides in from, or nothing when the walk has come round to where it began. Nothing is drawn and nothing is switched while the walk goes on.
+
+`switcher_step` also starts a timer of `HOLD` (200 ms, Manifold's). If control comes up first, `switcher_commit` takes the walk and calls `slide_to` on its release: a tap goes to the previous session, two taps to the one before. `slide_to` snapshots the outgoing session as a `Mini`, calls `switch_to`, and starts a 220 ms `SwitchSlide`: the new content is offset by `dir * width * (1 - ease(t))` while the outgoing miniature slides out beside it. If control is still down when the timer fires, `switcher_held` builds one `Card` per session and marks the walk shown.
+
+`switcher_overlay` then draws the cards in a centred panel in the popover colours: rows of at most four, at most three rows at once (`rows`; with more, the rows scroll to keep the ring in sight, `scrolled`). A card is the session's `Sketch` fitted into a fixed 1.6:1 picture, then its avatar, name, pjw when it is notified, its host when remote, and under those `sidebar::waiting` (the most pressing window status), the tab word, or the stash count. The chosen card has an accent border; every card reserves the border's room, so the ring is never clipped. A session with no replica here (attaching, offline) shows its tab word where the picture would be. With the cards up, ctrl-tab, ctrl-shift-tab and the arrows move the ring (`switcher_key`), return or a click on a card commits, and escape (`close_switcher`) drops the walk and leaves the window where it was. A card's `on_mouse_move` calls `Walk::pointer`, which ignores the pointer until it is 2 px from where it was when the cards came up, so cards appearing under a resting pointer do not take the choice.
+
+Cards are not rebuilt per frame. Each holds its `Sketch` behind an `Rc` with a stamp (the replica's `state.applied`); the 100 ms tick calls `switcher_refresh`, which rebuilds only cards whose stamp or label changed and notifies only then. The sketch draws still dots (`sidebar::dot_still`), so nothing asks for animation frames while the cards stand. The tick also commits if control has come up without gpui seeing it, for example while a page had the keys, and `switcher_held` asks the system the same before showing. Only a shown walk counts in `overlay_up` (which takes the keys from pages).
+
+### Sketches and cards
+
+`sketch::sketch(node)` makes a `Sketch`: every visible window as a `Tile` in the unit square, with its kind, its handle's `Dot`, whether it was last worked in, and its `card::Summary`. `Sketch::picture(w, theme)` draws it `w` wide: each tile a bar (dot, kind icon, title, place where wide enough, and the status icon of one that failed or waits) over a body. The body shows the summary's lines and note in 10 px type on 13 px rows, as many as `fitted` allows for the tile's height (a note that is running, failed or asking is kept before any line); a tile under 64 px wide or with no room keeps only its bar, and one with nothing to say shows its kind's icon large and faint. `Sketch::element` adds the stash count under the picture, for the sidebar's preview; `session_preview` caches its sketch by the same stamp.
+
+`card::summary(node, w)` is pure (no gpui) and decides by `card::kind`:
+
+| Kind | Lines | Note and tone |
+|---|---|---|
+| Terminal | the last `PromptMark` with a command: its `cmd` (fixed face); with no marks, the last non-empty grid row | no `ended`: running, "running 12s"; exit 0: done, "took 2.1s"; otherwise failed, "failed after 5.0s (exit 2)"; "its shell ended" once the terminal has exited |
+| Agent conversation (a text or buffer page with an input strip) | the last `:::prompt` container made one line, and the last line of the answer after it, markdown marks stripped (`plain`) | from its status |
+| File | up to three non-blank lines from the body view's origin (fixed face; a markdown file's as words) | "modified" when `window_unsaved` |
+| Directory | its first three names | "12 entries" |
+| +Errors | its last three non-blank lines | from its status only |
+| Web page | none (the tile keeps its icon) | title: its label, the page's own title for the shown session (`Sketch::titled`), else the address's last step; place: its host |
+| A lens with no lines of its own | its base's lines, place and note, under the lens's title | |
+
+After the kind's part, `said` applies `Node::place_status` to any window: working is running, blocked is attention (with its kind, for the icon), error is failed, done is done; the status text becomes the note, with its age appended when it asks for the user and has stood a minute. Every string goes through `one_line`, which collapses whitespace and control characters and cuts to a bound (`TITLE`, `PLACE`, `LINE`, `NOTE`) with an ellipsis.
 
 ### The overview (⌘⇧\)
 
-`toggle_overview` opens an `Overview` (bound to ⌘⇧\, ⌘| and ⌘'). `overview_grid` picks the column count that gives the largest cards with the layout's aspect ratio inside 48 px padding, capped at 45% of the window's width. `overview_overlay` animates the current session's card shrinking from the full window into its grid slot over 260 ms (`OVERVIEW_RISE`) while the others fade in from 92% size. An accent ring shows the focus. Hover and the arrow keys move the focus (`overview_key`), and return or a click picks a card. Escape, a click off the cards, or ⌘⇧\ again picks the current tab. The picked card grows to fill the window over 240 ms (`OVERVIEW_PICK`), and then `overview_tick` calls `switch_to` and `note_settled`. `session_card` draws a session that is neither shown nor parked as its state word, or "not connected".
+`toggle_overview` opens an `Overview` (bound to ⌘⇧\, ⌘| and ⌘') and builds one `Card` per tab, in the sidebar's order, with the same `switcher_card` the walk uses. `overview_overlay` draws them with the same `card_cell` and `card_face` as the walk: the layout is the walk's `laid` with other limits (`overview_rows` tries every column count and keeps the one giving the largest cards, capped at 45% of the window's width, with every row shown), and each tile may show up to `card::LINES` (8) of its summary's lines where the walk's small cards show `card::GLANCE` (3). The type is the same size; a larger card has more rows, not larger letters. The ground is opaque. An accent ring shows the focus. Hover and the arrow keys move the focus (`overview_key`), and return or a click picks a card. Escape, a click off the cards, or ⌘⇧\ again picks the current tab.
 
-Sources: [switcher.rs:20-166](crates/apex-client/src/switcher.rs#L20-L166), [switcher.rs:168-473](crates/apex-client/src/switcher.rs#L168-L473), [shell.rs:300-302](crates/apex-client/src/shell.rs#L300-L302)
+The two transitions use a miniature only while they run. As the grid comes up (260 ms, `OVERVIEW_RISE`), the cards and the ground fade in while the current session's window, drawn as a live `Mini` by `session_card`, shrinks from the window's area into its card's picture and fades out over the sketch already there. When a card is picked (240 ms, `OVERVIEW_PICK`), that session's `Mini` fades in over its sketch and grows to the window while the rest fades, and then `overview_tick` calls `switch_to` and `note_settled`. Between the two nothing animates and no frame is requested: the 100 ms tick's `switcher_refresh` rebuilds a card whose replica stamp or label changed (and the whole list when a tab has come or gone) and notifies only then.
+
+Sources: [switcher.rs](crates/apex-client/src/switcher.rs), [sketch.rs](crates/apex-client/src/sketch.rs), [card.rs](crates/apex-client/src/card.rs), [shell.rs:300-302](crates/apex-client/src/shell.rs#L300-L302)
 
 ## Stash shelf, column strips and glides
 

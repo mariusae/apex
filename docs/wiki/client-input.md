@@ -99,7 +99,7 @@ Terminal sweeps end the same way, from the grid text. A B2 inside a terminal sel
 
 ### The ⌘/⌥ hint
 
-While ⌘ alone or ⌥ alone is held over text, and no button is down, `update_hint` computes what a click would take there: B3's range for ⌘, B2's for ⌥. The rule is the same as `take_range_at`. The result is stored in `self.hint`, and the text element draws it as a pill in that button's sweep colour (`Source::hint`). The pointer turns into the pointing hand. `update_hint` runs again on every move and modifier change, and after every warp, because no event reports that a warp moved the pointer ([app.rs:4646-4711](crates/apex-client/src/app.rs#L4646-L4711), [text_element.rs:2102-2130](crates/apex-client/src/text_element.rs#L2102-L2130)).
+While ⌘ alone or ⌥ alone is held over text, and no button is down, `update_hint` computes what a click would take there: B3's range for ⌘, B2's for ⌥. The rule is the same as `take_range_at`. The result is stored in `self.hint`, and the text element draws it as a pill in that button's sweep colour (`Source::hint`). The pointer turns into the pointing hand. For ⌘ the host is asked what its rules would do with the text (a dry plumb, `hint_ask`); when it answers, a click that would open something or go somewhere puts a badge on the hand saying what (`hint_badge`, `hint_pointer`: a file by its kind, a folder, another session, the browser, this Mac), and one that would run a command or ask a tool draws a few words under the pill (`hint_words`, `hint_says_element`; a command gets the terminal badge as well). `update_hint` runs again on every move and modifier change, and after every warp, because no event reports that a warp moved the pointer ([app.rs:4646-4711](crates/apex-client/src/app.rs#L4646-L4711), [text_element.rs:2102-2130](crates/apex-client/src/text_element.rs#L2102-L2130)).
 
 Sources: [app.rs:3322-3633](crates/apex-client/src/app.rs#L3322-L3633), [app.rs:3798-4068](crates/apex-client/src/app.rs#L3798-L4068), [app.rs:4646-4770](crates/apex-client/src/app.rs#L4646-L4770), [app.rs:5490-5623](crates/apex-client/src/app.rs#L5490-L5623)
 
@@ -215,7 +215,7 @@ The same element paints the other input feedback. That includes the B2 and B3 sw
 
 ### Mouse cursors
 
-`render` chooses the system cursor for acme's area. Over text it is the arrow, not the I-beam, because a click in apex does much more than place an insertion point. It is the pointing hand while a hint is showing, and the closed hand while a layout box is dragged. A column edge being dragged gets ResizeLeftRight, and a window edge ResizeUpDown. Over a page it is `cursor::NATIVE_CURSOR` ([main.rs:303-342](crates/apex-client/src/main.rs#L303-L342)).
+`render` chooses the system cursor for acme's area. Over text it is the arrow, not the I-beam, because a click in apex does much more than place an insertion point. It is the pointing hand while a hint is showing -- badged, as `cursor::BADGED_HAND`, once the host has said where the click goes; the hand whose badge it is is chosen by `cursor::wear`, and `Acme::hint_pointer` sets it at once when the badge comes or changes, since gpui sets a cursor only when the style changes -- and the closed hand while a layout box is dragged. A column edge being dragged gets ResizeLeftRight, and a window edge ResizeUpDown. Over a page it is `cursor::NATIVE_CURSOR` ([main.rs:303-342](crates/apex-client/src/main.rs#L303-L342)).
 
 `cursor.rs` exists because gpui only selects system cursors by name. `install()` swaps the implementations of three `NSCursor` class methods:
 
