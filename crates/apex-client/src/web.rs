@@ -1709,11 +1709,14 @@ impl Webs {
     }
 
     /// The page of `w` went to `url`, by its own doing: remember, so the
-    /// name following it is not taken for a move to load; it is loading.
+    /// name following it is not taken for a move to load. (Whether it is
+    /// loading is not said here: where a page is is told when its load
+    /// starts and again when it ends, after the word that it has ended,
+    /// and a page taken for loading on that second telling pulsed on for
+    /// half a minute after it had come.)
     pub fn navigated(&mut self, w: WindowId, url: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.url = url.to_string();
-            h.loading = Some(std::time::Instant::now());
             // a new document: whether a tool owns it is to be said again
             h.owned = None;
         }
