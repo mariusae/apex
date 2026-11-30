@@ -203,13 +203,26 @@ pub fn status_icon(state: apex_core::status::State, kind: Option<apex_core::stat
 }
 
 /// A window's status as its tag draws it, on a pill at the right of its
-/// first row: what it says, whether it asks for the user, and its
-/// state's icon.
+/// first row: what it says, whether it wants the user (`activity::
+/// Look::wants`), and before its words how its work stands, as every
+/// other place says it -- the three dots while it works (`icon`, still
+/// here: the handle's arc beside it is what moves), a dot in its tone
+/// when it wants the user (`tone`), nothing once seen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatusChip {
     pub text: String,
     pub asks: bool,
     pub icon: Option<usize>,
+    pub tone: Option<crate::activity::Tone>,
+}
+
+impl StatusChip {
+    /// The pill of a place whose status says `text` and whose work
+    /// stands as `look`.
+    pub fn of(text: String, look: Option<crate::activity::Look>) -> StatusChip {
+        let working = matches!(look, Some(crate::activity::Look::Working(_)));
+        StatusChip { text, asks: look.is_some_and(|l| l.wants()), icon: working.then(|| icon_index("status:working")), tone: look.and_then(|l| l.tone()) }
+    }
 }
 
 /// Where an icon is in `VERB_ICONS`.
@@ -1767,6 +1780,8 @@ pub struct Tint {
 struct Pill {
     line: gpui::ShapedLine,
     icon: Option<usize>,
+    /// The dot of one that wants the user, in its tone's colour.
+    dot: Option<u32>,
     gap: Pixels,
     hue: u32,
     ink: Hsla,
@@ -1792,14 +1807,14 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
     };
     // half a space between the icon and the words
     let gap = shaped(" ").width / 2.;
-    let side = if s.icon.is_some() { fontspec.size + gap } else { px(0.) };
+    let side = if s.icon.is_some() || s.tone.is_some() { fontspec.size + gap } else { px(0.) };
     let mut words: Vec<char> = s.text.chars().collect();
     loop {
         let text: String = if words.len() < s.text.chars().count() { format!("{}…", words.iter().collect::<String>().trim_end()) } else { s.text.clone() };
         let line = shaped(&text);
         let width = px(PILL_PAD * 2.) + side + line.width;
         if width <= most || words.len() <= 1 {
-            return (width <= most).then_some(Pill { line, icon: s.icon, gap, hue, ink, width });
+            return (width <= most).then_some(Pill { line, icon: s.icon, dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width });
         }
         words.pop();
     }
@@ -3616,8 +3631,9 @@ impl Element for TextElement {
                         }
                     }
                     // the status on its pill at the right of the first row,
-                    // in the accent's tint (the stale gold's, when it asks
-                    // for the user): its state's icon, half a space, its words
+                    // in the accent's tint (the stale gold's, when it wants
+                    // the user): how its work stands (the dots, or a dot in
+                    // its tone), half a space, its words
                     if let Some(p) = pp.pill.as_ref().filter(|_| line.head > 0) {
                         let x1 = right - px(PILL_RIGHT);
                         let x0 = x1 - p.width;
@@ -3628,7 +3644,15 @@ impl Element for TextElement {
                             pills.borrow_mut().insert(w, r);
                         }
                         let mut x = x0 + px(PILL_PAD);
-                        if let Some(i) = p.icon {
+                        if let Some(tone) = p.dot {
+                            // wanting the user: a dot in its tone, in the
+                            // icon's room
+                            let side = pp.fontspec.size.min(tall - px(2.));
+                            let c = point(x + side / 2., ly + lh / 2.);
+                            let r = (side * 0.3).max(px(3.));
+                            window.paint_quad(fill(Bounds::new(point(c.x - r, c.y - r), size(r * 2., r * 2.)), rgb(tone)).corner_radii(r));
+                            x += side + p.gap;
+                        } else if let Some(i) = p.icon {
                             let side = pp.fontspec.size.min(tall - px(2.));
                             let c = point(x + side / 2., ly + lh / 2.);
                             let name: SharedString = format!("apex-verb-{i}.svg").into();
@@ -4088,12 +4112,19 @@ mod head_tests {
         // a status is not in the head's text but kept for its pill, at
         // the row's right; a path shortened keeps it
         let working = super::status_icon(apex_core::status::State::Working, None);
-        let chip = super::StatusChip { text: "Building".into(), asks: false, icon: working };
+        let chip = super::StatusChip { text: "Building".into(), asks: false, icon: working, tone: None };
+        assert_eq!(super::StatusChip::of("Building".into(), Some(crate::activity::Look::Working(Some(4)))), chip, "at work: the dots");
+        // wanting the user: a dot in its tone, and the gold; seen, its
+        // words alone, said plainly
+        let wants = super::StatusChip::of("Failed".into(), Some(crate::activity::Look::Failed { read: false }));
+        assert_eq!((wants.asks, wants.icon, wants.tone), (true, None, Some(crate::activity::Tone::Failed)));
+        let seen = super::StatusChip::of("Failed".into(), Some(crate::activity::Look::Failed { read: true }));
+        assert_eq!((seen.asks, seen.icon, seen.tone), (false, None, None));
         let s = Head::build_in("/a/b/notes.md", Some("mine"), Some(chip.clone()), &["Del", "Nothing", "Put"], true, true, "");
         assert_eq!(s.text, h.text, "the same head as without it");
         assert_eq!(s.status.as_ref(), Some(&chip));
         assert_eq!(s.elided(1).status, Some(chip));
-        let empty = super::StatusChip { text: String::new(), asks: false, icon: None };
+        let empty = super::StatusChip { text: String::new(), asks: false, icon: None, tone: None };
         assert_eq!(Head::build_in("/a/b/notes.md", None, Some(empty), &[], true, true, "").status, None, "nothing to say, no pill");
         // a directory's name is its last folder; a URL is whole; no path
         // is Untitled

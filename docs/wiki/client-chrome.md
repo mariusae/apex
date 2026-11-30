@@ -11,9 +11,10 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 | `pool.rs` | `Pool` global: the app's tabs (`TabId`, `Tab`, `State`), the parked sessions, recency order, launching links in the background |
 | `app.rs` (parts) | `switch_to`, `park`, `adopt_parked`, `leave`, `close_current_session`, `tab_word`, `tab_notified`, `other_badge`, `next_notification`, `tabs_tick`, the 100 ms tick |
 | `shell.rs` (parts) | The key bindings, `SIDEBAR_W`, `pjw`, and the session picker (`Selector`, `Row`, `Host`, `Loading`), known hosts and sessions, recent sessions |
+| `activity.rs` | How a window's work stands and a session's (`Look`, `look`, `urgency`, `session_look`, `finished`), and the shared drawings: the corner mark, the row glyph and its wave |
 | `titlebar.rs` | Session name (click to rename), the chevron's session menu |
-| `sidebar.rs` | The sessions as a grid of tiles grouped by host, the shown session's windows as one flat list of rows (stashed and hidden ones last), the foot's chevron for the windows' menu, and the sidebar button's glyph and badge |
-| `switcher.rs` | ctrl-tab walk (a tap switches, a hold shows the sessions' cards), the slide, the ⌘⇧\ overview grid (the same cards, larger), the card of a sidebar tile under the pointer |
+| `sidebar.rs` | Vertical tabs per host, the shown session's windows as one flat list of quiet rows under it (stashed and hidden ones last), the windows of other sessions that wait for the user, the foot's chevron for the windows' menu, and the sidebar button's glyph and badge |
+| `switcher.rs` | ctrl-tab walk (a tap switches, a hold shows the sessions' cards), the slide, the ⌘⇧\ overview grid (the same cards, larger), the card of a sidebar session row under the pointer |
 | `sketch.rs` | `Sketch`: a session's windows as tiles where the tiling has them, for the sidebar's cards (a session's, and one window's on a row's) and ctrl-tab's cards |
 | `card.rs` | `Summary`: a window in a few lines by its kind (a terminal's last command and how it ended, a `win` transcript's the same from its outline, a file's lines, an agent's last prompt), from the replica alone |
 | `miniature.rs` | `Mini`: a session, window or column drawn small and live from a replica |
@@ -127,7 +128,7 @@ Sources: [app.rs:905-1010](crates/apex-client/src/app.rs#L905-L1010), [app.rs:10
 
 ## The session picker
 
-⌘T, the sidebar's dashed plus tile and the title menu's "New Session…" all call `open_selector`, which calls `open_picker`. At launch with nothing to reopen, `main.rs` opens it too. The picker's state is a `Selector` holding:
+⌘T, the sidebar's "New Session" row and the title menu's "New Session…" all call `open_selector`, which calls `open_picker`. At launch with nothing to reopen, `main.rs` opens it too. The picker's state is a `Selector` holding:
 
 - the open tabs, and recently closed sessions not open here (from the `recent-sessions` file, one per host and label);
 - the known hosts, with this Mac first (`known_hosts` reads the `known-hosts` file, and `open_picker` adds the window's own host if missing);
@@ -143,7 +144,7 @@ Each host is asked in the background by `ask_host`. A remote host with no apex y
 | `Open(url)` | A session a host has, or one recently closed, and not already listed |
 | `Create(url, host)` | Make a session with the typed name, on each host that lacks one by that name (only if `valid_label` accepts it) |
 | `NewHost` | The "Add a host…" form (`Connect`: a provider from `providers::available()`, and a host) |
-| `Rename(name)` | Shown when opened with `open_rename` (Rename… in a sidebar tile's menu) |
+| `Rename(name)` | Shown when opened with `open_rename` (right-click on a sidebar row) |
 | `Note(text)` | Unpickable: an invalid label |
 
 `choose` dispatches the picked row. `GoTo` calls `switch_to`, `Open` and `Create` call `switch_to_url` (and so `Pool::open`), and `Rename` calls `rename_session` for this session or `rename_other`, which runs the daemon's rename locally or `apex rename-session` remotely and then `renamed_recent`. Picking a session saves the open tabs with `save_open`. `keeping` keeps the cursor on its row while answers arrive and rows move, and until the user moves or types (`moved`), the cursor lands on the window's own session once its host answers.
@@ -163,10 +164,10 @@ Sources: [shell.rs:805-840](crates/apex-client/src/shell.rs#L805-L840), [shell.r
 
 Bare parts of the bar move the window on drag and zoom it on double-click.
 
-The sidebar button is a 24 px square holding `sidebar_glyph` (a window with a panel down its left) and, over its corner, `sidebar_badge`. The badge is how another session wanting the user is shown in the bar. It is built from `Acme::badge_shown`, a copy of `other_badge` kept by `tabs_tick` (see below). It is drawn on the button in both layouts, so it is visible whether or not the sidebar is out. The badge is one of two marks:
+The sidebar button is a 24 px square holding `sidebar_glyph` (a window with a panel down its left) and, over its corner, `sidebar_badge`. The badge is how another session wanting the user is shown in the bar. It is built from `Acme::badge_shown`, a copy of `other_badge` kept by `tabs_tick` (see below). It is drawn on the button in both layouts, so it is visible whether or not the sidebar is out. The badge is an 8 px dot ringed by the button's ground, and its colour says why:
 
-- the icon of the window's status, in the stale gold mixed toward the text colour, on a small disc of the button's ground, when that session's window has a status that asks for the user (`Done`, `Blocked`, `Error`);
-- otherwise a small blue accent dot ringed by the button's ground, when the notification says no more than that.
+- the tone of the window's status (`activity::Tone`: gold for `Blocked`, blue for `Done`, dark red for `Error`) when the notification is one a status raised. A standing notification means the status has not been seen, so a failure looked at is no longer here;
+- otherwise the accent, when the notification says no more than that.
 
 `titlebar.rs` draws the session's name. Clicking it turns it into a `LineEdit` field with everything selected: return renames the session if the new name is non-empty and has no whitespace, and escape cancels. The chevron toggles a menu of every tab. The menu marks the current tab with ✓, shows a remote tab's host, shows `tab_word` (for example "watching" or "offline"), and puts the pjw glyph on other tabs with notifications. It ends with "New Session…". The chevron itself no longer carries a badge; that is the sidebar button's job. pjw is never used for the session being shown.
 
@@ -174,31 +175,23 @@ Sources: [main.rs:1144-1146](crates/apex-client/src/main.rs#L1144-L1146), [main.
 
 ### The sidebar
 
-When the sidebar is toggled on (⌃⌘S, `theme::sidebar()`), it is a 236 px column (`SIDEBAR_W`) holding a card inset 6 px (`sidebar::INSET`). The card has three parts, top to bottom: a grid of session tiles, the shown session's windows as one flat list of rows, and a foot row whose chevron opens the windows' menu. `sidebar_refresh` asks every host for its sessions in the background when the sidebar shows and again each minute; a host that fails keeps what it had before as `Loading::Failed(before, why)`.
+When the sidebar is toggled on (⌃⌘S, `theme::sidebar()`), it is a 236 px column (`SIDEBAR_W`) holding a card inset 6 px (`sidebar::INSET`). The card holds one scrolling list (hosts, their sessions, and windows under sessions) and, pinned under it, a foot row whose chevron opens the windows' menu. `sidebar_refresh` asks every host for its sessions in the background when the sidebar shows and again each minute; a host that fails keeps what it had before as `Loading::Failed(before, why)`.
 
-#### Session tiles
+#### Hosts and sessions
 
-`sidebar::tiles(hosts, tabs)` is the pure function that orders the tiles: this Mac's sessions first, then each other host's together in the hosts' order (a host that only a tab is on comes after the known ones). Under each host come the app's tabs (`Who::Tab`), then that host's other sessions (`Who::Known`). Each `Tile` carries its remote host's index (`remote`, none for this Mac) and whether that host failed to answer (`down`). There are no host header rows.
+`sidebar::entries(hosts, tabs)` is the pure function that orders the list: this Mac first, then the other hosts in their order (a host that only a tab is on comes after the known ones). An `Entry::Host` header is emitted only when there is more than one host; it says "unreachable" when the last ask failed and, for a remote host with no session open here, carries the host so that hovering shows an × to forget it. Under each host come the app's tabs (`Entry::Tab`), then that host's other sessions (`Entry::Known`, a ring avatar and dim name; clicking one calls `switch_to_url`).
 
-`tile_grid` lays the tiles out absolutely: `TILE` 36 px square, `TILE_GAP` 6, `PER_ROW` five across (204 px, the card less its hairline and `PAD` 9 on each side). A tile shows the session's initial on a 20 px disc: accent on the raised fill (`chosen_row`, with a faint shadow) for the shown session, the idle disc on a faint fill for another tab, a ring with no fill for a session not open in the app, and a dimmed disc for a tab whose `tab_word` says it is not simply up. The last tile is dashed with a plus and opens the session picker.
+`session_row` draws a tab: an 18 px initial avatar with the session's one mark over its upper right (`activity::corner`, for every session including the shown one; see [How work stands](#how-work-stands-activityrs)), the name, and a second line with the tab word or else the host for a remote session. No session row has a background except the hover tint. The shown session is told apart by its accent-coloured avatar and its name in the full ink at medium weight; the others have the idle grey avatar and names in the secondary ink. Hovering shows an × that closes the current session or calls `Pool::let_go` on another; otherwise a notified tab other than the current one shows pjw. Right-click opens the rename picker. Hovering also draws `session_preview` beside the sidebar: the same `card_face` ctrl-tab uses (the session's sketch over its name, host and what waits), for a parked session.
 
-Remote hosts are told apart by an underline, as Manifold's `SpaceStrip` does it. `runs(remotes, per_row)` returns one `Run` per row for each stretch of consecutive tiles on the same remote host, so a run that crosses a row's end is underlined on both rows. The line is 2 px thick, 4.5 px under the tiles and 2 px in from the run's ends; when any host is remote, rows get 8 px more room (`UNDERLINE_ROOM`). `host_colors` assigns each host one of three colours from an FNV-1a hash of its name, taking the next free one on a clash, and `host_line` deepens or lightens it until it stands 3:1 off the sidebar's ground. A host that did not answer gets a dashed line.
+#### Other sessions: only what wants the user
 
-`tile_mark(node)` computes the corner mark from a session's replica (this window's node, or a parked one from `Pool::parked_nodes`):
+A session that is not shown lists none of its windows, with one exception. `waiting_rows(node)` returns the places whose look wants the user (`Look::wants`): blocked, or done or failed with the notification still standing. Those rows come out under the session's row in the same style as the shown session's rows, with a second line saying what they wait for and since when; clicking one calls `go_in_tab`, which switches to that tab and lands on the window. A window that is only working does not come out, and neither does one whose failure has been seen.
 
-| Mark | When | Drawn as |
-|---|---|---|
-| `Waits(Some(icon))` | a window's place status is blocked or failed, or done with its notification standing | the status's icon in the stale gold |
-| `Waits(None)` | a notification with no such status | pjw's face (not on the shown session's own tile) |
-| `Working` | some window's place is working | a small accent dot |
-
-The marks differ by shape, not by colour alone. They replace the old listing of other sessions' status windows; ⌘⇧J still lists everything that waits.
-
-Clicking a tile switches to its tab (`switch_to`), or opens a known session (`switch_to_url`). Right-click opens `tile_menu_panel`, a popover with what the old row offered: Rename… (`open_rename`) and Close Tab (`close_current_session` or `Pool::let_go`) for a tab; Open, and Forget *host* when none of that host's sessions is open, for a known session. Hovering draws `session_preview` beside the sidebar: for a parked session the same `card_face` ctrl-tab uses (its sketch over its name, host and what waits), otherwise a small label with the name, host and tab word. A host that is down adds "unreachable".
+`other_sessions` computes each parked session's look (`activity::session_look`) and the waiting rows from each parked replica (`Pool::parked_nodes`) and caches them in `others_seen` by a stamp of the replica's applied sequence numbers, so a parked session is read again only when it has changed.
 
 #### Window rows
 
-`sidebar::rows(node, ringed, page)` is the pure function behind the list. It returns one `WinRow` per window of the shown session:
+`sidebar::rows(node, ringed, page)` is the pure function behind the shown session's list, drawn under its session row and indented 10 px (`INDENT`). It returns one `WinRow` per window of the shown session:
 
 1. windows in the tiling, column by column and top to bottom; the first row of each later column has `column` set, which draws 8 px more room above it;
 2. windows hidden behind one grown to its column or to the row (`away`);
@@ -208,15 +201,15 @@ The `away` group is drawn in the dim ink under a hairline. Only the top of a len
 
 | Part | Where it comes from |
 |---|---|
-| Glyph | `glyph(node, w)`: `Glyph::Status(icon)` when the window waits for the user or failed; `Glyph::Dot` (from `strips::dot_in`) when it is working or modified; otherwise `Glyph::Kind(card::kind)`. Dots are drawn with `dot_still`, so the sidebar requests no animation frames |
+| Glyph | `glyph(node, w)`: `Glyph::Look(look)` while the place's look has anything to show (working, or wanting the user), drawn by `activity::glyph`; `Glyph::Dot` (from `strips::dot_in`, drawn with `dot_still`) when it is only modified; otherwise `Glyph::Kind(card::kind)`. The working wave is the only thing in the sidebar that requests frames, and only while a row shows it |
 | Name | `title(node, w, page, room)`: a page's own title; a file's or directory's path from the session's directory, fitted by `fit_path`; a label, with the directory's last part after it for a terminal or transcript |
-| Second line | `waits`: the status text in one line, only for a window that waits for the user |
+| Second line | `waits` and `since`: the status text in one line and how long it has stood (`age`), only for a window whose look wants the user (`activity::wanting`) |
 
 `fit_path` reuses `webbar::fit`: the path's first folder is kept as an address's host is, the folders after it are put away behind `/⋯`, and the name is never cut (`crates/⋯/sidebar.rs`). When even that does not fit, the name stands alone.
 
 Clicking a row calls `reveal_window`, or `unstash` for a stashed window. Hovering shows an × that runs `Del` in the window. After the pointer has rested 450 ms (`REST`), `window_preview` draws a card beside the sidebar: a one-tile `Sketch` holding the window's `card::summary`, cached in `row_card` by window and replica stamp so the summary is not recomputed each frame. A lens's card names what it is over (`sidebar::over`).
 
-The last row, "New", executes `New` in the last column. Any running processes follow under a hairline: `proc_row` gives each the same actions as its pill (× kills, B1 goes to its output, B3 to where it was run from).
+The last row of the session's windows, "New", executes `New` in the last column. Processes are not listed in the sidebar; they are pills in the title bar.
 
 Since the statuses change without input, `tabs_tick` (see below) includes every session's status texts in what it compares, so the sidebar redraws when one changes.
 
@@ -246,13 +239,13 @@ The walk follows Manifold's ⌥⇥. On the first ctrl-tab, `switcher_step` freez
 
 `switcher_step` also starts a timer of `HOLD` (200 ms, Manifold's). If control comes up first, `switcher_commit` takes the walk and calls `slide_to` on its release: a tap goes to the previous session, two taps to the one before. `slide_to` snapshots the outgoing session as a `Mini`, calls `switch_to`, and starts a 220 ms `SwitchSlide`: the new content is offset by `dir * width * (1 - ease(t))` while the outgoing miniature slides out beside it. If control is still down when the timer fires, `switcher_held` builds one `Card` per session and marks the walk shown.
 
-`switcher_overlay` then draws the cards in a centred panel in the popover colours: rows of at most four, at most three rows at once (`rows`; with more, the rows scroll to keep the ring in sight, `scrolled`). A card is the session's `Sketch` fitted into a fixed 1.6:1 picture, then its avatar, name, pjw when it is notified, its host when remote, and under those `sidebar::waiting` (the most pressing window status), the tab word, or the stash count. The chosen card has an accent border; every card reserves the border's room, so the ring is never clipped. A session with no replica here (attaching, offline) shows its tab word where the picture would be. With the cards up, ctrl-tab, ctrl-shift-tab and the arrows move the ring (`switcher_key`), return or a click on a card commits, and escape (`close_switcher`) drops the walk and leaves the window where it was. A card's `on_mouse_move` calls `Walk::pointer`, which ignores the pointer until it is 2 px from where it was when the cards came up, so cards appearing under a resting pointer do not take the choice.
+`switcher_overlay` then draws the cards in a centred panel in the popover colours: rows of at most four, at most three rows at once (`rows`; with more, the rows scroll to keep the ring in sight, `scrolled`). A card is the session's `Sketch` fitted into a fixed 1.6:1 picture, then its avatar, name, pjw when it is notified, its host when remote, at the label's right the session's mark at 8 px (`activity::mark`: the dot or the ring), and under those `sidebar::waiting` (the window whose look is the session's, and what it says; gold when it wants the user), the tab word, or the stash count. The overview's `session_card` label carries the same mark. The chosen card has an accent border; every card reserves the border's room, so the ring is never clipped. A session with no replica here (attaching, offline) shows its tab word where the picture would be. With the cards up, ctrl-tab, ctrl-shift-tab and the arrows move the ring (`switcher_key`), return or a click on a card commits, and escape (`close_switcher`) drops the walk and leaves the window where it was. A card's `on_mouse_move` calls `Walk::pointer`, which ignores the pointer until it is 2 px from where it was when the cards came up, so cards appearing under a resting pointer do not take the choice.
 
 Cards are not rebuilt per frame. Each holds its `Sketch` behind an `Rc` with a stamp (the replica's `state.applied`); the 100 ms tick calls `switcher_refresh`, which rebuilds only cards whose stamp or label changed and notifies only then. The sketch draws still dots (`sidebar::dot_still`), so nothing asks for animation frames while the cards stand. The tick also commits if control has come up without gpui seeing it, for example while a page had the keys, and `switcher_held` asks the system the same before showing. Only a shown walk counts in `overlay_up` (which takes the keys from pages).
 
 ### Sketches and cards
 
-`sketch::sketch(node)` makes a `Sketch`: every visible window as a `Tile` in the unit square, with its kind, its handle's `Dot`, whether it was last worked in, and its `card::Summary`. `Sketch::picture(w, theme)` draws it `w` wide: each tile a bar (dot, kind icon, title, place where wide enough, and the status icon of one that failed or waits) over a body. The body shows the summary's lines and note in 10 px type on 13 px rows, as many as `fitted` allows for the tile's height (a note that is running, failed or asking is kept before any line); a tile under 64 px wide or with no room keeps only its bar, and one with nothing to say shows its kind's icon large and faint. `session_preview` (the card of a sidebar tile under the pointer) keeps its `Card` and reuses the sketch while the stamp is the same; `window_preview` draws a one-tile `Sketch` for a row's card.
+`sketch::sketch(node)` makes a `Sketch`: every visible window as a `Tile` in the unit square, with its kind, its handle's `Dot`, its `Look`, whether it was last worked in, and its `card::Summary`. `Sketch::picture(w, theme)` draws it `w` wide: each tile a bar (the look's mark when there is one to show, a 7 px dot in its tone or a still hollow ring, else the handle's dot; then kind icon, title, and place where wide enough) over a body. The body shows the summary's lines and note in 10 px type on 13 px rows, as many as `fitted` allows for the tile's height (a note that is running, failed or asking is kept before any line); a tile under 64 px wide or with no room keeps only its bar, and one with nothing to say shows its kind's icon large and faint. `session_preview` (the card of a sidebar session row under the pointer) keeps its `Card` and reuses the sketch while the stamp is the same; `window_preview` draws a one-tile `Sketch` for a row's card.
 
 `card::summary(node, w)` is pure (no gpui) and decides by `card::kind`:
 
@@ -292,7 +285,7 @@ Sources: [shelf.rs:24-163](crates/apex-client/src/shelf.rs#L24-L163), [shelf.rs:
 
 A column can be shown as a strip in two ways:
 
-- **Stashed** (B3 on its box). `strip_element` draws three sheet edges at the right of the row; a notified window in the column tints the edges toward the accent. Hovering it (`strip_tick`, also driven from the 100 ms tick through `native_mouse`) opens `strip_slice`: a live `snapshot_column_at` miniature at the width the column would come back to, from `restore` as a millionth of the row (default a third, clamped to 240 px up to half the row), placed on the side with more room. Clicking the slice calls `bring_back_column`. The slice closes 150 ms after the pointer leaves, and stays while a button is held.
+- **Stashed** (B3 on its box). `strip_element` draws three sheet edges at the right of the row; at its head is the mark of the most pressing look among the column's windows (`activity::strongest`: a dot in its tone, or the ring for work going on), and the edges are tinted toward the accent while anything there wants the user or is notified. Hovering it (`strip_tick`, also driven from the 100 ms tick through `native_mouse`) opens `strip_slice`: a live `snapshot_column_at` miniature at the width the column would come back to, from `restore` as a millionth of the row (default a third, clamped to 240 px up to half the row), placed on the side with more room. Clicking the slice calls `bring_back_column`. The slice closes 150 ms after the pointer leaves, and stays while a button is held.
 - **Minimized.** `minimized_element` draws a slim card with the column grip at the top and each window's handle dot where the window stands (`window_dot`). Clicking a dot calls `press_handle` for that window; clicking anywhere else is the column box (`press_col_box`).
 
 `window_dot` is a thin wrapper over `dot_in(node, w, note)`, which builds a handle's `Dot` from any replica: unsaved, live (a live window or a page from a URL), working, and progress. The sidebar uses `dot_in` for a row's glyph when its window is working or modified, and for the card of a row the pointer rests on.
@@ -304,6 +297,55 @@ Sources: [strips.rs:1-24](crates/apex-client/src/strips.rs#L1-L24), [strips.rs:2
 The core moves windows instantly. `glided_layout` returns a copy of the layout in which any window or column whose rectangle changed since the last frame sits partway along a 160 ms ease-out cubic (`ease`) from the old rectangle to the new. A move begun before the last one finished restarts from the last target with an 80 ms `HURRY`. A window that appears among existing ones opens down from its top edge. Resizing the window, switching tabs (`row` holds both the row rectangle and the `TabId`) or turning off View ▸ Layout Animations makes everything snap into place.
 
 Sources: [glide.rs:1-147](crates/apex-client/src/glide.rs#L1-L147), [shell.rs:74](crates/apex-client/src/shell.rs#L74)
+
+## How work stands (`activity.rs`)
+
+Every place that says how a window's work stands asks one pure function, `activity::look(node, w)`, and every place that says it of a session asks `activity::session_look(node)`. The rule is Manifold's (its DESIGN.md §3.7), in its words: **motion is at work, a filled dot wants you — its colour why — and nothing once seen.**
+
+### The definition
+
+`look` reads the place's status (`Node::place_status`: the most pressing status in a lens chain, shown by the chain's top) and whether any window of the chain is notified.
+
+| Rule | `Look` | Notes |
+|---|---|---|
+| status `Working` | `Working(progress)` | a program's OSC 7501 or OSC 9;4, an agent's hooks through `apex tool agent`, any tool's `set_status` |
+| status `Blocked` | `NeedsYou(kind)` | never cleared by looking at the window |
+| status `Done` | `Done { read }` | `read` is "no notification stands on the place" |
+| status `Error` | `Failed { read }` | likewise |
+| status `Idle`, or none | none | |
+
+Nothing is inferred. A shell at its prompt, a command that merely runs (OSC 133 marks say so and the window's card does), a page loading and the session's processes have no look. A text edited and then changed on disk is not a look either; it stays the handle's gold.
+
+"Seen" is the notification taken. The daemon raises one when a status comes to ask (`Server::status_flags`); the client lowers it when the window is worked in (`Acme::attend`: a click, a key, the wheel), when ⌘J goes to it, or by attend-on-finish: `Acme::attend_finished` runs on the 100 ms tick and attends the window with the keys when `activity::finished` says its place is done or failed and unread, the app is in front, and the notification has stood for a quarter of a second (so the tool that said the status sees it raised before it is taken). There is no `read` bit on the wire.
+
+### The roll-up
+
+`Look::urgency` orders looks: needs you (0), failed and unread (1), done and unread (2), working (3). Read looks rank past those and are never shown. `activity::strongest` takes the most pressing of several; `session_look` applies it to `activity::places(node)`, the windows in the tiling and then the stashed. The window with the keys is not excluded. One mark, never a count.
+
+### The drawings
+
+| Element | Where | Working | Wants the user | Read, or none |
+|---|---|---|---|---|
+| `activity::glyph` (13 px) | a sidebar window row | three 3 px dots, 4.5 px apart, in the ink: a light going along them, period 1.2 s, each 0.2 s after the one before, never dimmer than 0.35 (`light`); lit in proportion when progress is known (`lit`), still | one 7.25 px dot in its tone | the row's kind icon, or its modified dot |
+| `activity::corner` (7 px on a 10 px knockout) | a session's avatar | a hollow ring, 1.5 px stroke, ink at 0.8 | a dot in its tone | nothing |
+| `activity::mark` (7 or 8 px) | a sketch tile's bar, a ctrl-tab card's label, the overview's label, a put-away strip's head | the same ring | the same dot | the handle's dot (tile); nothing (labels, strip) |
+| the tag's pill (`StatusChip::of`) | a window's tag | the three-dot icon before its words, still | a dot in its tone before its words, the pill in the gold | its words alone |
+| `activity::dot` | ⌘⇧J's rows, the sidebar button's badge | not listed | a dot in its tone (the accent for a bare notification; the dim ink for a blocked row already looked at) | not listed |
+
+The tones are `Theme::tone_needs`, `tone_done` and `tone_failed` (`Theme::tone`): a gold of the stale handle's family, a blue and a dark red per palette and appearance. A status's colour is all that tells the three apart, and the reader is red-green colour-blind, so they were chosen under Machado's deuteranopia and protanopia simulations: every two are 30 or more apart in CIELAB to every eye and 8 or more apart in L*, and each is 3 to 1 on the sidebar, its hovered and chosen rows, a tag, the paper and a popover. `theme::default_tests::the_tones_are_three_to_a_deuteranope_on_every_ground` holds every palette to that.
+
+Frames: the wave asks for its next frame through `text_element::draw_again_at` 50 ms on (20 a second), only from the paint of a row that shows it, so it coalesces with a tag's spinner and stops when the sidebar is hidden or no row works. Under the system's Reduce Motion (`NSWorkspace.accessibilityDisplayShouldReduceMotion`) it is drawn still and asks for none. Every other drawing is still.
+
+### Where apex departs from Manifold
+
+- A tag's handle keeps its turning arc while its window works and its pulse while a page loads. The handle is acme's and says more than status.
+- `stale` (edited, and changed on disk) stays the handle's gold and is not "needs you".
+- Nothing is asleep: there is no moon.
+- A session's mark is a corner badge on a round avatar, not on a square.
+- ⌘⇧J's list, the second line under a row that wants the user, `waiting_rows` and pjw for a tool's notification are apex's own and stay; they follow the one function.
+- The Dock shows the latest notification's symbol, not a count. It follows the seen rule because a notification is what has not been seen.
+
+Sources: [activity.rs](crates/apex-client/src/activity.rs), [sidebar.rs](crates/apex-client/src/sidebar.rs), [sketch.rs](crates/apex-client/src/sketch.rs), [strips.rs](crates/apex-client/src/strips.rs), [attention.rs](crates/apex-client/src/attention.rs), [theme.rs](crates/apex-client/src/theme.rs)
 
 ## Notifications, the Dock and toasts
 
@@ -321,7 +363,7 @@ The Dock badge shows the queue length; `badge` skips the AppKit call if the labe
 
 ### The sidebar button's badge
 
-Separately from the Dock queue, the window keeps `others_noted`, a map from `(TabId, WindowId, Seq)` to the `Instant` the window first saw each notification of *another* session. `tabs_tick` fills it from `Pool::notifications` (leaving out the shown tab) and drops entries that have gone. `other_badge` picks the entry with the latest `(Instant, Seq)`, finds that tab's parked node, and, if the window's status there asks for the user, takes the icon of its state. The result is `Option<(TabId, WindowId, Option<usize>)>`: `Some(Some(icon))` draws the icon, `Some(None)` draws the blue dot, and `None` draws nothing (see [Title bar](#the-title-bar)).
+Separately from the Dock queue, the window keeps `others_noted`, a map from `(TabId, WindowId, Seq)` to the `Instant` the window first saw each notification of *another* session. `tabs_tick` fills it from `Pool::notifications` (leaving out the shown tab) and drops entries that have gone. `other_badge` picks the entry with the latest `(Instant, Seq)`, finds that tab's parked node, and, if the window's status there asks for the user, takes its tone (`activity::Tone::of`). The result is `Option<(TabId, WindowId, Option<Tone>)>`: `Some(Some(tone))` draws a dot in that tone, `Some(None)` draws the accent dot, and `None` draws nothing (see [Title bar](#the-title-bar)).
 
 Sources: [attention.rs:1-160](crates/apex-client/src/attention.rs#L1-L160), [app.rs:2026-2056](crates/apex-client/src/app.rs#L2026-L2056), [app.rs:2085-2114](crates/apex-client/src/app.rs#L2085-L2114), [app.rs:596-598](crates/apex-client/src/app.rs#L596-L598), [main.rs:170](crates/apex-client/src/main.rs#L170), [shell.rs:276-278](crates/apex-client/src/shell.rs#L276-L278)
 
@@ -400,7 +442,7 @@ flowchart TD
     TE --> TB
 ```
 
-`tabs_tick` compares three things with what was last drawn: a tuple of (id, URL, notified, word) for every tab; the statuses of every session's windows (`status_windows`, shown tab and parked ones) as (tab, window, text) together with the current minute whenever any exist; and the sidebar button's badge from `other_badge`. The minute makes the sidebar's ages ("now", "3m") redraw as they pass. It is the only thing that redraws the window when a parked session or a background attach changes a tab, a status or the badge. The same tick keeps spinners turning: it notifies while a window is working (`any_working`) or waiting on a tab (`acme.waiting.is_some()`).
+`tabs_tick` compares three things with what was last drawn: a tuple of (id, URL, notified, word) for every tab; the statuses of every session's windows (`status_windows`, shown tab and parked ones) as (tab, window, text), with each session's looks (`activity::look` of its places, which change when a status is seen though its words do not), together with the current minute whenever any exist; and the sidebar button's badge from `other_badge`. The minute makes the sidebar's ages ("now", "3m") redraw as they pass. It is the only thing that redraws the window when a parked session or a background attach changes a tab, a status or the badge. The same tick calls `attend_finished` (see [How work stands](#how-work-stands-activityrs)) and keeps spinners turning: it notifies while a window is working (`any_working`) or waiting on a tab (`acme.waiting.is_some()`).
 
 Sources: [app.rs:1698-1755](crates/apex-client/src/app.rs#L1698-L1755), [app.rs:2008-2056](crates/apex-client/src/app.rs#L2008-L2056), [pool.rs:189-218](crates/apex-client/src/pool.rs#L189-L218)
 

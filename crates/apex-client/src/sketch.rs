@@ -1,11 +1,14 @@
 //! A session sketched, for the sidebar's card of another session (the
-//! pointer on its tile) and for ctrl-tab's cards (`switcher`), the one
+//! pointer on its row) and for ctrl-tab's cards (`switcher`), the one
 //! drawing for both -- and a single window so, for the card of a row the
 //! pointer rests on (`sidebar`): not its text drawn small -- a screenshot in all
 //! but name, too fine to read -- but what is on its screen, as Manifold's
 //! space switcher draws a space: its windows where the tiling has them,
-//! at their sizes, each a tile with its handle's dot, what kind of window
-//! it is and its name, the one last worked in ringed. In a tile with the
+//! at their sizes, each a tile with its handle's dot -- or, its work
+//! having something to show, the mark of how that stands (`activity`: a
+//! dot in its tone for what wants the user, a hollow ring for what
+//! works) -- what kind of window it is and its name, the one last worked
+//! in ringed. In a tile with the
 //! room for it, what its window has to say for itself (`card::summary`):
 //! a terminal's last command and how it ended, a file's lines where it
 //! is scrolled to, what an agent was last asked -- as many lines as fit
@@ -36,6 +39,9 @@ pub struct Tile {
     /// Its name, and what it says for itself in a few lines.
     pub summary: Summary,
     pub dot: Dot,
+    /// How its work stands (`activity::look`): drawn in the dot's place
+    /// while there is anything to show for it.
+    pub look: Option<crate::activity::Look>,
     /// The window last worked in (the session's selected text's).
     pub focused: bool,
 }
@@ -78,6 +84,7 @@ pub fn sketch(node: &Node) -> Sketch {
                 kind: kind(node, w),
                 summary: crate::card::summary(node, w),
                 dot: crate::strips::dot_in(node, w, None),
+                look: crate::activity::look(node, w),
                 focused: focused == Some(w),
             });
         }
@@ -152,8 +159,8 @@ impl Sketch {
     }
 
     /// The picture alone, `w` wide: the ground the columns stand on, a
-    /// tile a window -- its bar its dot, its icon, its name and where it
-    /// is, and the mark of one that failed or waits; its body paper, with
+    /// tile a window -- its bar its dot or how its work stands, its icon,
+    /// its name and where it is; its body paper, with
     /// what the window says in it where there is room (`fitted`: `most`
     /// of its lines at most, a glance's few on a small card, all it
     /// holds on a large one), its
@@ -179,7 +186,15 @@ impl Sketch {
             let mut head = div().flex_none().h(px(bar)).w_full().flex().items_center().gap(px(4.)).px(px(4.)).bg(rgb(t.tag_bg)).overflow_hidden();
             if bar >= 8. {
                 if tw > 24. {
-                    head = head.child(div().flex_none().child(crate::sidebar::dot_still(&tile.dot)));
+                    // how its work stands, where it says: a dot in its
+                    // tone when it wants the user, a hollow ring while it
+                    // works (still: a sketch asks for no frames); else
+                    // its handle's dot -- modified, live, clean
+                    let lead = match crate::activity::mark(tile.look, crate::activity::CORNER, t.text, t) {
+                        Some(m) => div().flex_none().size(px(9.)).flex().items_center().justify_center().child(m),
+                        None => div().flex_none().child(crate::sidebar::dot_still(&Dot { spin: None, at: None, ..tile.dot })),
+                    };
+                    head = head.child(lead);
                 }
                 if tw > 40. {
                     head = head.child(crate::sidebar::icon_element(icon, 9., t.text_dim));
@@ -194,11 +209,6 @@ impl Sketch {
                             .child(div().flex_1().min_w_0().truncate().text_size(px(TYPE)).line_height(px(bar)).text_color(rgb(t.text_dim)).child(p)),
                         None => head.child(name.flex_1().min_w_0()),
                     };
-                }
-                // one failed, or waiting on the user: said in the bar,
-                // which a tile too small for a body still has
-                if let Some(i) = sign.filter(|_| tw > 40. && matches!(s.tone, Tone::Failed | Tone::Attention)) {
-                    head = head.child(crate::sidebar::icon_element(i, 9., ink));
                 }
             }
             let room = th - bar;
@@ -309,6 +319,13 @@ mod tests {
         // a page's own name, from the window showing it; only a page's
         assert_eq!((of(web).title.as_str(), of(web).place.as_deref()), ("Example Domain", Some("example.com")));
         assert_eq!(sketch(&node).titled(|_| Some("x".into())).tiles.iter().filter(|t| t.summary.title == "x").count(), 1);
+        // and how its work stands, by the one rule (`activity::look`): a
+        // tile at rest has none, and keeps its handle's dot
+        assert!(s.tiles.iter().all(|t| t.look.is_none()));
+        let st = apex_core::state::WindowStatus { state: apex_core::status::State::Working, kind: None, progress: None, msg: None, by: apex_core::SERVER, since: 0 };
+        node.set_window_status(&mut log, a, Some(st)).unwrap();
+        let s = sketch(&node);
+        assert_eq!(s.tiles.iter().map(|t| (t.window == a, t.look)).filter(|(_, l)| l.is_some()).collect::<Vec<_>>(), [(true, Some(crate::activity::Look::Working(None)))]);
     }
 
     #[test]

@@ -214,12 +214,27 @@ The pane test `an_agent_saying_what_it_is_doing_is_left_to_apex` starts a termin
 
 ### The client
 
-The client only reads `Node::window_status`; it is a follower and never interprets records. Four places draw it:
+The client only reads `Node::window_status` and the session's notifications; it is a follower and never interprets records. What it draws of a status's *state* comes from one pure function, `activity::look(node, w)` in `apex-client/src/activity.rs`, which every surface asks. The rule is Manifold's: **motion is at work, a filled dot wants you — its colour why — and nothing once seen.**
 
-- The sidebar's `win_line` takes the status's text (shortened to 120 characters), its `since` (shown as an age by `age`: now, then minutes, hours, days), whether the state `asks` for the user (done, blocked, error), and an icon. `status_windows` lists the windows that have a status with something to say, laid out first and then stashed, the latest put away first.
-- The tag draws the status as a pill at the right of its first row (`StatusChip { text, asks, icon }`, built in `app.rs`).
-- `status_icon` picks the SF Symbol by state and kind: working, done, question (blocked with `Question`), lock (`Auth`), hand (other blocked), error. Idle has no icon.
-- The sidebar button's badge (`other_badge` in `app.rs`, drawn by `sidebar_badge`) shows another session's latest notification. If that window's status asks for the user, the badge is the status's icon in the stale gold; if the status no longer asks, it is a blue dot. The tab strip redraws when any session's window statuses change (`tabs_tick`).
+| Place status (`Node::place_status`) | Notification on the place | `Look` | Shown as |
+|---|---|---|---|
+| `Working` | either | `Working(progress)` | three dots with a light going along them (lit in proportion when progress is known); a hollow ring where nothing moves |
+| `Blocked` | either | `NeedsYou(kind)` | a gold dot, until the program goes on |
+| `Done` | standing | `Done { read: false }` | a blue dot |
+| `Done` | taken | `Done { read: true }` | nothing |
+| `Error` | standing | `Failed { read: false }` | a dark red dot |
+| `Error` | taken | `Failed { read: true }` | nothing |
+| `Idle`, or none | either | none | nothing |
+
+There is no `read` bit on the wire: the notification the daemon raises when a status comes to ask (`status_flags`) *is* "not yet read", and taking it (`ClientMsg::Unnotify`) is reading. Nothing is inferred from a terminal being busy: a command that merely runs (OSC 133) and a page that loads have no look. `Look::urgency` ranks them (needs you, failed unread, done unread, working); `activity::session_look(node)` is the most pressing over a session's places, stashed ones included, and is what a session's avatar, a card's label and the put-away strip show. `activity::finished` is the test for attend-on-finish: a place that finishes or fails while its window has the keys and the app is in front is attended at once (`Acme::attend_finished`, on the 100 ms tick, once the notification has stood a quarter of a second so the tool that said the status sees it raised).
+
+Where the client draws it:
+
+- The sidebar's window rows (`sidebar::glyph`, `win_row`): the look's glyph (`activity::glyph`), and for a look that wants the user a second line with the status's text (shortened to 120 characters) and its `since` as an age (`age`: now, then minutes, hours, days). A session's avatar carries `activity::corner`. `waiting_rows` brings out another session's windows whose look wants the user.
+- The tag draws the status as a pill at the right of its first row (`StatusChip::of(text, look)`, built in `app.rs`): its words always, and before them the three dots while it works or a dot in its tone when it wants the user. A seen failure keeps its words and loses its dot and its gold.
+- `status_icon` still picks the icon by state and kind for a document's foot and a card's note; the marks above no longer use it.
+- The sidebar button's badge (`other_badge` in `app.rs`, drawn by `sidebar_badge`) shows another session's latest notification: a dot in the tone of the status that raised it, or in the accent when the notification says no more. `tabs_tick` redraws when any session's statuses or looks change.
+- ⌘⇧J (`attention::waits`) lists the places whose look wants the user and windows with a bare notification. A failure that has been seen is not listed; a blocked window is listed until its program goes on.
 
 What is shown is the terminal's to decide: the core only keeps the records and says "what is shown is the terminal's to decide" in its module comment. See [Sessions, Tabs and Window Chrome](client-chrome.md).
 
@@ -230,7 +245,7 @@ Sources: [crates/apex-cli/src/main.rs:604-626](crates/apex-cli/src/main.rs#L604-
 - **Whole replacement.** Because a record is replaced whole, a program must repeat `app`, `progress` and the like with each report. The unit test shows `state=working` after a report with an `app` leaves `app` empty.
 - **Root versus ids.** The root record has the empty `id` and `app_of` falls back to it, so one `app=deploy` on the root names the program for every child. `summary` prefers a working root's progress, and `top` prefers the root among records of the same rank.
 - **Done and error persist.** `settle` keeps them, so a finished result stays visible, and the window stays notified, until the user takes the notification or a later report or a clear removes the record. Idle also persists but does not ask for the user.
-- **Taking a notification is not clearing a status.** Lowering the notification leaves the status as it was; only a different asking state raises it again.
+- **Taking a notification is not clearing a status.** Lowering the notification leaves the status as it was; only a different asking state raises it again. To the client, though, it is what marks a done or failed status as read (`activity::look`): the status's words stay on the window's pill, and its marks go everywhere else.
 - **Age survives progress.** `set_window_status` keeps `since` when only progress changed, so the sidebar's age counts how long the state has stood, not how long since the last tick.
 - **Whose status goes when.** A `SERVER` status is the session's and stays; a tool's goes with the tool. The server only takes away a status it set (`terms_status` checks `by == SERVER`), so a tool's is never clobbered by a 9;4 stop.
 - **Bounded memory.** The 256-record cap, 4 KB body cap and 8-segment ids bound what a program can make the daemon hold and replicate. Each change re-sends the whole sorted list, so the entry is at most that large.

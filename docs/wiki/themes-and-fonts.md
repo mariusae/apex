@@ -49,6 +49,7 @@ A `Theme` is a flat struct of packed `0xRRGGBB` values. The layout is the same f
 - **accent:** `accent` marks what is live, chosen or focused.
 - **borders and columns:** `border` replaces acme's black borders, and `column` is the colour of a column where no window is.
 - **handle colours:** `dirty`, `stale`, `fenced` and `progress`.
+- **status tones:** `tone_needs`, `tone_done` and `tone_failed` (`Theme::tone`): the colour of a status's dot that wants the user (a gold, a blue, a dark red), per palette and appearance. They are the only thing that tells the three apart, so a test holds them 30 apart in CIELAB and 8 apart in lightness under simulated deuteranopia and protanopia, and 3 to 1 on every ground a dot is drawn on. Acme's are fields beside its palette, since its own stale gold is not 3 to 1 on its papers; its pinned colours are unchanged. See [Sessions, Tabs and Window Chrome](client-chrome.md#how-work-stands-activityrs).
 - **sweep colours:** `exec_hl` for B2 and `look_hl` for B3.
 - **chrome:** `strip` for the title bar and sidebar, and the overlays' `panel_*` and `field_sel`.
 - **terminal and diff colours:** the terminal's sixteen ANSI colours (`ansi`), and apex diff's line tints (`diff_add`, `diff_del`).

@@ -259,7 +259,7 @@ until the notification goes. Dirty, live or working still shows in the
 handle itself, and a halo is a shape apart from any of their colours.
 Every handle shows it: a tag's, a minimized column's, a stash card's.
 (The sidebar's row for a window draws none: its glyph is the icon of
-the status that waits, and its session's tile carries the mark.)
+the status that waits, and its session's row carries the mark.)
 
 A notification moves nothing. (It once did: `Node::notice`, proposed
 as the daemon recorded one, undid a maximize that hid the window so its
@@ -2725,6 +2725,11 @@ lens does beyond that is its tool's.
   the line, or take itself away if it would rather the text were seen.
 - **The status is the place's.** The handle shows the most pressing
   status in the chain: an agent done under its conversation is done.
+  So does every other place that says how a window's work stands
+  (`activity::look` in the client: its row, its session's disc, a
+  sketch, ⌘⇧J -- Manifold's one rule, "motion is at work, a filled dot
+  wants you -- its colour why -- and nothing once seen"): a chain is
+  one place, its notification any of its windows'.
 - **Not written down.** A dump leaves lenses out: a page lens is its
   tool's to make again, and an editor lens is gone with its process.
 

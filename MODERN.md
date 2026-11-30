@@ -146,63 +146,74 @@ windows put away out of the tiling, which is the core's
   Its bare parts move the window and a double click there zooms
   it; the tiling's line for the top tag lies above acme's area (the
   row's rectangle starts a line up), the tag drawn in the bar instead.
-- **Sidebar** (`sidebar.rs`; hidden until View ▸ Show Sidebar), a
-  browser's as Dia has it, in Manifold's card: inset from the window's
-  edges, running up round the window's buttons and its own toggle, one
-  with them as Reflect's is (the title bar -- the session's name, the
-  top row, the stash -- is the rest's, right of it). Three things in
-  it, and almost no chrome.
-  *The sessions, a grid of tiles at its top*: a tile a session, 36
-  square, five across, its initial on its disc as its row had it; the
-  one shown raised (the lifted fill, a faint shadow), the others flat
-  on a faint fill. Every known host's are there -- this Mac's first,
-  then each other host's together, a host's run of tiles underlined in
-  its colour as Manifold underlines another machine's spaces (one line
-  across the run, 2 thick and 4.5 under the tiles, a run broken by a
-  row's end underlined on each row; the colours Manifold's three, a
-  host's its own from its name; no line under this Mac's, and no room
-  left for lines when no host is remote); no host has a row of its own.
-  Those open in the app are their tabs, the others fainter (a ring for
-  a disc), a click opening one. Each host is asked for its sessions in
-  the background as the sidebar shows and each minute it stays (what
-  it had last shown until it answers, and kept, its line dashed and
-  its card saying unreachable, if it does not). A tile's corner says
-  how its session's work stands, by shape and not colour alone: a dot
-  while a window there works, its status's icon (the hand, the
-  question, the lock, the triangle, the tick) when one waits for the
-  user, pjw's face for a tool's notification with no status. The
-  pointer on a tile brings its card up beside the sidebar -- the
-  session sketched, its name, its host, what waits there; B3 on one
-  has what its row's B3 and × had (Rename…, Close Tab; for one not
-  open, Open, and its host forgotten when none of the host's is open).
-  The last tile, dashed, with a plus, opens the picker.
-  *The shown session's windows, one flat list*: a row a window, 30
-  high -- one glyph in a 16-point box and its name at 13, nothing else.
+- **Sidebar** (`sidebar.rs`; hidden until View ▸ Show Sidebar), as Manifold's: the
+  sessions as vertical tabs in a card inset from the window's edges,
+  running up round the window's buttons and its own toggle, one with
+  them as Reflect's is (the title bar -- the top
+  row, the stash -- is the rest's, right of it) -- every known host's, under the host's name
+  (this Mac first) when there is more than one: those open in the app
+  as their tabs, the others fainter (a ring for a disc), a click opening one. Each host is
+  asked for its sessions in the background as the sidebar shows and
+  each minute it stays (what it had last shown until it answers, and
+  kept, marked unreachable, if it does not; the pointer on a host with
+  nothing open here has an × to forget it).
+  *A session is a row*, 30 high: its initial on an 18-point disc and
+  its name at 13, under it what its tab is doing when it is not simply
+  up, else its host. No session's row has a ground but the pointer's
+  faint one, the shown one's neither: that one is told by its disc in
+  the accent and its name in the full ink, medium; the others' discs
+  are grey and their names in the secondary ink. B1 shows it, B3
+  renames it, the pointer on it has an × that lets it go and brings its
+  card up beside the sidebar. New Session, the last row, opens the
+  picker.
+  *The shown session's windows are under it, one flat list*, 10 in from
+  its row so the tree reads: a row a window, 28 high -- one glyph in a
+  16-point box and its name at 13, nothing else.
   All of them: those in the tiling in its order, column by column, a
   little more room (8) where a column ends and no heading; then,
   fainter under a hairline, those out of it -- hidden behind a window
   grown to its column or the row, and stashed, the latest put away
   first. A window under a lens is its lens's row. The glyph is the
   window's kind (the sketches' icons), unless the window has something
-  to say, when it is its handle's mark as its tag has it: the ring of
-  one working, the filled dot of one modified, its status's icon in
-  the gold of one that waits or failed -- the still forms the sketches
-  draw, so the sidebar asks for no frames. A file's name is its path
+  to say: how its work stands, by the one rule (below, *How work
+  stands*) -- three dots, a light going along them, while it works
+  (lit as far as it says it has come, when it says); one dot when it
+  wants the user, its colour why (gold: it needs you; blue: done;
+  red: failed), until seen; else, modified, its handle's filled dot.
+  The wave is the one thing in the sidebar that asks for frames, and
+  only while a row shows it. A file's name is its path
   from the session's directory, cut in its middle when it is long
   (`crates/⋯/sidebar.rs`: its first folder kept as an address keeps
   its host, `webbar::fit`), a page's what the page calls itself, a
   terminal's its label and its directory's last part. Only a window
-  that waits for the user says more, on a second line; anything else
+  that wants the user says more, on a second line (what it waits
+  for, and since when); anything else
   is on the card the pointer brings up once it has rested on the row
   (`card::summary`, drawn as a sketch's tile: name, place, lines,
-  note). The window with the keys has the one raised pill; no other
+  note). The window with the keys has the one raised pill, the only
+  raised thing in the sidebar; no other
   row has a ground but the pointer's faint one. A click reveals a
   window and lands on it, as taking a notification does (a stashed one
   comes back); the pointer on a row has a × that closes it. The last
-  row is New, a plus in the dim ink: what New does in the last
-  column's tag. What runs for the session follows, under a hairline.
-  *The foot*: a quiet row with a chevron at its right, which opens the
-  windows' menu over it (also ⌘⇧A; below).
+  of them is New, a plus in the dim ink: what New does in the last
+  column's tag. What runs for the session is not here: its pills in
+  the title bar are enough.
+  *Every session's disc carries how its work stands*, the shown one's
+  too: one mark over its upper right, cut out of the disc by the row's
+  ground -- a dot in its tone for the most pressing of what wants the
+  user there, else a hollow ring while any window of it works (an
+  agent, a build that says so), still; nothing otherwise.
+  *The other sessions stay idle but for what wants the user*: one not
+  shown lists none of its windows, except those that want the user
+  (blocked, looked at or not; done or failed and not yet seen), which
+  come out from under its row as rows like any window's, each saying
+  what it waits for and since when, a click going to it in its
+  session. A window that merely works there does not come out, nor
+  one whose failure has been seen. pjw's face is for a tool's
+  notification.
+  *The foot*: under the list, which scrolls as one, a quiet row with a
+  chevron at its right, which opens the windows' menu over it (also
+  ⌘⇧A; below).
   Shown or not by the title bar's button (⌃⌘S, View ▸ Show/Hide
   Sidebar), it stands beside the content; hidden, the content has the
   whole window. Nothing brings it out by itself (the pointer at the
@@ -305,8 +316,9 @@ windows put away out of the tiling, which is the core's
   session, in the walk's order, in rows of four (three rows at once;
   more scroll with the ring), each the session's sketch (`sketch.rs`,
   the sidebar's preview's) over its name, its host when it is not this
-  Mac, and what waits there -- the most pressing status of its windows,
-  as their sidebar rows say it. The one chosen is ringed in the accent;
+  Mac, at the label's right the session's one mark (the dot or the
+  ring its disc has in the sidebar), and under it the window that
+  makes it so and what it says. The one chosen is ringed in the accent;
   the presses, the arrows and the pointer once it has moved (cards
   coming up under a pointer at rest choose nothing) move the ring, the
   window behind staying as it is. Control let go, return, or a click on
@@ -359,9 +371,9 @@ windows put away out of the tiling, which is the core's
   the address the page follows -- only not drawn. `Web` with nothing
   given or selected makes a blank page, its address field ready to type
   in (the core allows a web window with no address for it).
-- **Letting a session go.** B3 on a session's tile in the sidebar has
-  Close Tab (as its row had an ×, and the tabs before it): the tab
-  goes, the session stays on its host.
+- **Letting a session go.** The pointer on a session's row in the
+  sidebar shows an × (in place of the pjw a notified one wears), as the
+  tabs had: the tab goes, the session stays on its host.
 - **Column edges.** The line between two columns takes the ↔ pointer, and
   a drag of it moves only the line (`tiling::rowmovecol`, what the
   column box's resize does): the columns either side wider and narrower,
@@ -468,7 +480,7 @@ windows put away out of the tiling, which is the core's
   seconds unless the pointer is on it, and at once on a click anywhere
   off the toasts (in a page too). An errors window brought back is
   written to as before.
-- **Session previews**: the pointer on a session's tile in the sidebar (not the
+- **Session previews**: the pointer on a session's row in the sidebar (not the
   one shown's) brings a sketch of its screen up beside the sidebar, over
   its name, its host and what waits there
   (`sketch.rs`): not its text drawn small, which is too fine to read and
@@ -496,10 +508,12 @@ windows put away out of the tiling, which is the core's
   as many lines as fit at a size that reads (10 px; fewer rather than
   smaller), a command's and a file's in the fixed face, and one too
   small for any keeps its bar; the kind's large faint icon is for a
-  window with nothing to say. One that failed or waits on the user has
-  its status's icon in its bar and by its note (the triangle, the hand,
-  the question, the lock) as well as the note's ink: never the colour
-  alone.
+  window with nothing to say. A tile's bar begins with how its
+  window's work stands (a dot in its tone when it wants the user, a
+  hollow ring while it works -- still: a sketch asks for no frames),
+  else with its handle's dot; a note that failed or waits on the user
+  keeps its icon by it (the triangle, the hand, the question, the
+  lock) as well as its ink.
 - **Prompt marks** (OSC 133): with `eval "$(apex shell-integration zsh)"`
   (or `bash`) in the shell's startup file, the shell marks each
   command's prompt, output and end, and the terminal carries the marks
@@ -897,17 +911,49 @@ windows put away out of the tiling, which is the core's
   gone, the link goes to the next under the shells already running: no
   dead agent in an old shell. A daemon no connection started keeps its
   own agent (a Mac's); `apex env` says where the link points.
+- **How work stands: one rule** (`activity.rs`), Manifold's, in its
+  words: *motion is at work, a filled dot wants you -- its colour why
+  -- and nothing once seen.* A window has a look only by what its
+  program or its tool says (OSC 7501, OSC 9;4, an agent's hooks, a
+  tool's status): working; blocked (it needs you); done; failed.
+  Nothing is inferred -- a shell at its prompt, a command merely
+  running, a page loading, a process of the session's are not at
+  work. Done and failed are *not yet seen* while the window's
+  notification stands, and seen once it is taken: by working in the
+  window (a click, a key, the wheel), by ⌘J going to it, or by its
+  finishing while it has the keys and apex is in front, which reads
+  it at once. Seen, a failure marks nothing -- no row, no disc, no
+  list -- though its pill still says Failed, plainly. Blocked is never
+  cleared by looking. Of several (a session's windows, a column put
+  away) the most pressing: needs you, failed, done, working; one mark,
+  never a count. Everything asks the one function: a window's row
+  (the dots; the dot), a session's disc and a card's label (the dot;
+  the ring), what comes out from under a session not shown, a
+  sketch's tiles, a strip's head, the sidebar button's badge, ⌘⇧J's
+  list, a tag's pill (the dots or the dot before its words). The
+  tones are the theme's (`Theme::tone`): a gold, a blue, a dark red,
+  chosen under a simulation of red-green colour blindness and apart
+  in lightness as well as hue, each a mark on every ground. Where
+  apex departs from Manifold: a tag's handle keeps its turning arc
+  while its window works and its pulse while a page loads; a text
+  changed on disk under its edits is the handle's gold, not "needs
+  you"; nothing is asleep (no moon); a session's mark is on its disc's
+  corner, not the disc drawn hollow; the Dock carries the latest
+  notification's symbol, not a count; and there is no `read` on the
+  wire -- the notification standing is the status not yet read.
 - **A status is said once** (as Manifold has it): in words only in its
   window's tag (the pill), and, one that waits for the user, on the
   second line of the sidebar's row for it (any other on the row's
   card);
   that it wants the user only by its handle's halo; per scope one mark
-  more (the session's square, each session's tile, the Dock). No toast
+  more (the session's square, each session's row -- with, under it, its
+  windows that wait -- the Dock). No toast
   and no line in +Errors for an agent asking or failing, nothing moved
   in the layout, no badge on the sidebar's button while the sidebar is
   open. Anything done in the window -- a click, a key, the wheel --
-  takes its notification and a Done with it; a pill still blocked or
-  failed stays, said plainly.
+  takes its notification and a Done with it; a pill still blocked
+  stays and wants the user still, one failed stays said plainly and
+  is seen.
 - **B4 on a box minimizes** -- shift-B1 on a laptop, which is B4
   everywhere (`tiling::colminimize`, `rowminimize`): on a
   window's box (or handle), the window down to its tag where it stands,

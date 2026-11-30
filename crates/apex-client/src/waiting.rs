@@ -1,8 +1,9 @@
 //! ⌘⇧J: everything waiting for the user, in every session the app has
 //! open -- shown in this window or parked in a tab -- in one list: the
-//! windows a tool has raised a notification on, and those whose program
-//! is blocked or has failed, whether or not they were looked at since
-//! (`attention::waits`). The most pressing first; Return goes to the one
+//! places that want the user by the one rule (`activity`: blocked,
+//! looked at since or not; done or failed and not yet seen), and the
+//! windows a tool has raised a notification on that says no more
+//! (`attention::waits`). A failure that has been seen is not listed. The most pressing first; Return goes to the one
 //! chosen as ⌘J goes to the oldest.
 
 use std::time::Instant;
@@ -125,14 +126,13 @@ impl Acme {
         for (i, r) in rows.iter().enumerate().skip(first).take(ROWS) {
             let picked = i == cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Look);
-            // one looked at and still waiting is said quietly: its icon and
-            // its words in the secondary ink, not the gold that asks
+            // its dot, in the tone of why it wants the user (gold, blue,
+            // red; a notification that says no more, the accent). One
+            // blocked that has been looked at and waits still is said
+            // quietly: its dot and its words in the secondary ink
             let asks = crate::text_element::mix(t.stale, t.panel_text, 0.45);
-            let ink = if r.visited { t.panel_dim } else { asks };
-            let icon = match r.state.and_then(|s| crate::text_element::status_icon(s, r.kind)) {
-                Some(i) => crate::sidebar::icon_element(i, 14., ink).into_any_element(),
-                None => div().flex_none().size(px(7.)).rounded(px(3.5)).bg(gpui::rgb(if r.visited { t.panel_dim } else { t.accent })).into_any_element(),
-            };
+            let tone = r.state.and_then(crate::activity::Tone::of).map_or(t.accent, |tone| t.tone(tone));
+            let icon = crate::activity::dot(7.25, if r.visited { t.panel_dim } else { tone });
             let (tab, win) = (r.tab, r.window);
             list = list.child(
                 crate::shell::palette_row(picked, crate::shell::Act::Look)

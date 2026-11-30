@@ -444,7 +444,7 @@ fn said(node: &Node, w: WindowId, now_secs: u64, s: &mut Summary) {
         s.progress = st.progress.filter(|_| matches!(st.state, State::Working | State::Blocked));
     }
     let Some(text) = st.text() else { return };
-    let stood = Some(age(st.since, now_secs)).filter(|a| crate::sidebar::asks(st.state) && a != "now" && st.since > 0);
+    let stood = Some(age(st.since, now_secs)).filter(|a| crate::activity::asks(st.state) && a != "now" && st.since > 0);
     s.note = Some(match stood {
         Some(a) => format!("{} · {a}", one_line(&text, NOTE - a.chars().count() - 3)),
         None => one_line(&text, NOTE),

@@ -43,6 +43,15 @@ pub struct Theme {
     pub dirty: u32,
     pub stale: u32,
     pub fenced: u32,
+    /// Why a status's dot wants the user (`activity::Tone`, `tone`): the
+    /// gold of one that needs the user, the blue of one done, the red of
+    /// one failed -- told apart by a reader who is red-green colour-blind
+    /// by how light each is as well as by its hue, and each a mark (3 to
+    /// 1) on every ground a dot is drawn on
+    /// (`the_tones_are_three_to_a_deuteranope_on_every_ground`).
+    pub tone_needs: u32,
+    pub tone_done: u32,
+    pub tone_failed: u32,
     /// Work going on: the bar across the top of a terminal whose program
     /// says so (OSC 9;4), and on light the colour a working handle's stipple breathes from,
     /// so the two say the same thing. A blue chosen under a deuteranopia
@@ -106,6 +115,9 @@ pub const LIGHT: Theme = Theme {
     dirty: 0x424A53,
     stale: 0x9A6700,
     fenced: 0xB35900,
+    tone_needs: GH_L.0,
+    tone_done: GH_L.1,
+    tone_failed: GH_L.2,
     progress: 0x0969DA,
     exec_hl: 0xB35900,
     look_hl: 0x0969DA,
@@ -149,6 +161,9 @@ pub const DARK: Theme = Theme {
     dirty: 0xADBAC7,
     stale: 0xC69026,
     fenced: 0xE0823D,
+    tone_needs: GH_D.0,
+    tone_done: GH_D.1,
+    tone_failed: GH_D.2,
     progress: 0x539BF5,
     exec_hl: 0xAE5622,
     look_hl: 0x316DCA,
@@ -172,6 +187,37 @@ pub const DARK: Theme = Theme {
     acme: false,
 };
 
+/// The tones of a status's dot, each palette's, light and dark: (needs
+/// the user, done, failed) -- a gold of the stale handle's family, a
+/// blue, a dark red. Chosen under a simulation of deuteranopia and of
+/// protanopia (Machado, Oliveira and Fernandes 2009, severity 1), since
+/// the reader has lightness and blue against yellow to tell colours by
+/// and no more: to such an eye the gold and the red are two yellows, so
+/// they are far apart in lightness (25 and more in L*), and the blue,
+/// the one hue left, is a step in lightness from each besides. On light
+/// grounds the gold is the lightest that is still a mark there (the
+/// palette's stale gold, where that is 3 to 1), the blue under it and
+/// the red darkest; on dark ones the red is the darkest that is still a
+/// mark, the blue over it and the gold lightest -- lighter than the
+/// stale gold by night, which left the three no room. Every two are 30
+/// or more apart in CIELAB to every eye and 8 or more in L*, and each
+/// is 3 to 1 on every ground a dot is drawn on
+/// (`the_tones_are_three_to_a_deuteranope_on_every_ground`).
+const CLASSIC_L: (u32, u32, u32) = (0xA17C00, 0x134AC5, 0x76080F);
+const CLASSIC_D: (u32, u32, u32) = (0xFDDD00, 0x84B2FD, 0xD8625A);
+/// Acme's: its own stale gold (#c79a00) is not 3 to 1 on its papers and
+/// its blue is its modified handle's, so these are beside acme's
+/// palette, which stays as acme has it.
+const ACME_T: (u32, u32, u32) = (0xA68018, 0x3E60A7, 0x7C1021);
+const TERRA_L: (u32, u32, u32) = (0xA37D00, 0x134AC5, 0x760909);
+const TERRA_D: (u32, u32, u32) = (0xFBD509, 0x8CB2F1, 0xF14254);
+const SPECTRUM_L: (u32, u32, u32) = (0xAC8400, 0x3E60A7, 0x7C111D);
+/// (Spectrum's accent by night is a clay red: its failed red is as far
+/// from that as a red that is a mark there can be.)
+const SPECTRUM_D: (u32, u32, u32) = (0xFDDD00, 0x8CB2F1, 0xF93825);
+const GH_L: (u32, u32, u32) = (0x9A6700, 0x2C488E, 0x650011);
+const GH_D: (u32, u32, u32) = (0xFEDD4D, 0x83BDF5, 0xD86162);
+
 /// The colours a palette chooses; the rest of a theme follows from them
 /// (`make`), as GitHub's are laid out: popovers (sheets, menus) on
 /// `popover`, a chosen row in `chosen` with white on it, B2 and B3's
@@ -193,6 +239,8 @@ struct Keys {
     dirty: u32,
     stale: u32,
     fenced: u32,
+    /// The tones of a status's dot: needs the user, done, failed.
+    tones: (u32, u32, u32),
     exec: u32,
     look: u32,
     popover: u32,
@@ -219,6 +267,9 @@ const fn make(k: Keys) -> Theme {
         dirty: k.dirty,
         stale: k.stale,
         fenced: k.fenced,
+        tone_needs: k.tones.0,
+        tone_done: k.tones.1,
+        tone_failed: k.tones.2,
         progress: k.accent,
         exec_hl: k.exec,
         look_hl: k.look,
@@ -269,7 +320,7 @@ const ANSI_ACME: [u32; 16] = [0x24292F, 0xB35900, 0x0550AE, 0x4D2D00, 0x0969DA, 
 pub const CLASSIC_LIGHT: Theme = make(Keys {
     paper: 0xFCFCF2, sel: 0xF1E9A6, thumb: 0xD4D4C4, header: 0xEAF4F7, header_sel: 0xBCE3ED, line: 0xD6DCDD,
     ink: 0x202224, dim: 0x636567, faint: 0x6D6F71, accent: 0x007D9C, chosen: 0x007D9C, column: 0xF5F5EA, sidebar: 0xE8EFF1,
-    dirty: 0x1F2E86, stale: 0xA17C00, fenced: 0xCE3262, exec: 0xC85A00, look: 0x2A5DB0,
+    dirty: 0x1F2E86, stale: 0xA17C00, fenced: 0xCE3262, tones: CLASSIC_L, exec: 0xC85A00, look: 0x2A5DB0,
     popover: 0xFFFFFF, hover: 0xF0F4F5, danger_hover: 0xFBE3EA, ansi: ANSI_LIGHT, diff_add: 0xE1F3F8, diff_del: 0xFFF0DA,
 });
 
@@ -285,7 +336,7 @@ pub const CLASSIC_LIGHT: Theme = make(Keys {
 pub const CLASSIC_DARK: Theme = make(Keys {
     paper: 0x2A2722, sel: 0x554A1D, thumb: 0x504D46, header: 0x2A3436, header_sel: 0x2D4D55, line: 0x3E3B36,
     ink: 0xE1DED4, dim: 0xA6A39A, faint: 0xA8A59C, accent: 0x63B1C9, chosen: 0x007D9C, column: 0x23201C, sidebar: 0x273032,
-    dirty: 0x6277C7, stale: 0xFDDD00, fenced: 0xE0547A, exec: 0xC85A00, look: 0x2A5DB0,
+    dirty: 0x6277C7, stale: 0xFDDD00, fenced: 0xE0547A, tones: CLASSIC_D, exec: 0xC85A00, look: 0x2A5DB0,
     popover: 0x34312B, hover: 0x3E3B35, danger_hover: 0x4A2230,
     ansi: [0x504C46, 0xF79E53, 0x4FBEA9, 0xC88E00, 0x4F96FC, 0xB688D9, 0x3FC5CD, 0xA8A49C, 0x6C6862, 0xFFAF5D, 0x80DCC0, 0xDEA700, 0x6CAFFF, 0xD7C1FF, 0x70CCCF, 0xEBE8DF],
     diff_add: 0x1E3540, diff_del: 0x3E2F1E,
@@ -310,7 +361,7 @@ pub const ACME: Theme = Theme {
     ..make(Keys {
         paper: 0xFFFFEA, sel: 0xEEEE9E, thumb: 0x99994C, header: 0xEAFFFF, header_sel: 0x9EEEEE, line: 0x8888CC,
         ink: 0x000000, dim: 0x000000, faint: 0x444444, accent: 0x000099, chosen: 0x448844, column: 0xFFFFFF, sidebar: 0xEAFFFF,
-        dirty: 0x000099, stale: 0xC79A00, fenced: 0xAA0000, exec: 0xAA0000, look: 0x006600,
+        dirty: 0x000099, stale: 0xC79A00, fenced: 0xAA0000, tones: ACME_T, exec: 0xAA0000, look: 0x006600,
         popover: 0xEAFFEA, hover: 0xD9F3D9, danger_hover: 0xFBE3EA, ansi: ANSI_ACME, diff_add: 0xE1F3F8, diff_del: 0xFFF0DA,
     })
 };
@@ -325,7 +376,7 @@ pub const ACME: Theme = Theme {
 pub const TERRA_LIGHT: Theme = make(Keys {
     paper: 0xFAF7F0, sel: 0xEFE3B8, thumb: 0xD6CDBE, header: 0xF0EBE1, header_sel: 0xE6DCC0, line: 0xDDD5C8,
     ink: 0x2A2520, dim: 0x696058, faint: 0x706860, accent: 0x55703A, chosen: 0x55703A, column: 0xEFEAE0, sidebar: 0xF3EFE6,
-    dirty: 0x2A2520, stale: 0xA37D00, fenced: 0x9B2C4A, exec: 0xA4501F, look: 0x3B5B7A,
+    dirty: 0x2A2520, stale: 0xA37D00, fenced: 0x9B2C4A, tones: TERRA_L, exec: 0xA4501F, look: 0x3B5B7A,
     popover: 0xFDFBF6, hover: 0xEFEAE0, danger_hover: 0xF6E3E6,
     ansi: [0x2A2520, 0xAC4600, 0x007164, 0x836336, 0x2A5798, 0x71366C, 0x007799, 0x6B625A, 0x5A524A, 0xA85200, 0x477B6B, 0x7E6E3A, 0x456DC7, 0x84549C, 0x407985, 0x8A8075],
     diff_add: 0xE0E9F4, diff_del: 0xFBE6D8,
@@ -339,7 +390,7 @@ pub const TERRA_LIGHT: Theme = make(Keys {
 pub const TERRA_DARK: Theme = make(Keys {
     paper: 0x221E1B, sel: 0x4A4128, thumb: 0x524B44, header: 0x2D2924, header_sel: 0x3A3324, line: 0x433D37,
     ink: 0xEBE4DA, dim: 0xABA297, faint: 0xA2998E, accent: 0x94A982, chosen: 0x55703A, column: 0x1C1916, sidebar: 0x282420,
-    dirty: 0xEBE4DA, stale: 0xD9B25A, fenced: 0xEE8EA2, exec: 0xB8602E, look: 0x5A8DC6,
+    dirty: 0xEBE4DA, stale: 0xD9B25A, fenced: 0xEE8EA2, tones: TERRA_D, exec: 0xB8602E, look: 0x5A8DC6,
     popover: 0x2D2924, hover: 0x37322D, danger_hover: 0x4A2A30,
     ansi: [0x4A423A, 0xE57B34, 0x7AAF9A, 0xD5B465, 0x8FA7E3, 0xBC8FB7, 0xA3D3D2, 0xB5ACA1, 0x877D72, 0xFF944F, 0x99C4B1, 0xE6C881, 0x9EBFFA, 0xCDAACF, 0xB9EBE9, 0xF2ECE3],
     diff_add: 0x1E2B3A, diff_del: 0x3F2A1C,
@@ -356,7 +407,7 @@ pub const TERRA_DARK: Theme = make(Keys {
 pub const SPECTRUM_LIGHT: Theme = make(Keys {
     paper: 0xFFFFFF, sel: 0x92C3F5, thumb: 0xD0D0D0, header: 0xF6F5F8, header_sel: 0xDCE9F7, line: 0xE3E3E3,
     ink: 0x0B0B0B, dim: 0x666666, faint: 0x6E6E6E, accent: 0xC6613F, chosen: 0xC6613F, column: 0xFAFAFA, sidebar: 0xFAFAFA,
-    dirty: 0x0B0B0B, stale: 0xAC8400, fenced: 0xA4273E, exec: 0xC6613F, look: 0x0073E6,
+    dirty: 0x0B0B0B, stale: 0xAC8400, fenced: 0xA4273E, tones: SPECTRUM_L, exec: 0xC6613F, look: 0x0073E6,
     popover: 0xFFFFFF, hover: 0xF2F2F2, danger_hover: 0xFBE4E8, ansi: ANSI_LIGHT, diff_add: 0xEBF4FD, diff_del: 0xFAEBE6,
 });
 
@@ -367,7 +418,7 @@ pub const SPECTRUM_LIGHT: Theme = make(Keys {
 pub const SPECTRUM_DARK: Theme = make(Keys {
     paper: 0x1B1A1D, sel: 0x0D5382, thumb: 0x4A4A4E, header: 0x312F34, header_sel: 0x1F3E58, line: 0x3A383D,
     ink: 0xEFEFEF, dim: 0xA4A4A4, faint: 0xA2A2A2, accent: 0xD97757, chosen: 0xC6613F, column: 0x141316, sidebar: 0x1F1F1F,
-    dirty: 0xEFEFEF, stale: 0xE6B422, fenced: 0xFF93A1, exec: 0xC6613F, look: 0x0A6FC4,
+    dirty: 0xEFEFEF, stale: 0xE6B422, fenced: 0xFF93A1, tones: SPECTRUM_D, exec: 0xC6613F, look: 0x0A6FC4,
     popover: 0x312F34, hover: 0x3A383D, danger_hover: 0x4A2230, ansi: ANSI_DARK, diff_add: 0x162B39, diff_del: 0x3F2C25,
 });
 
@@ -564,6 +615,16 @@ impl Theme {
     /// secondary ink, `of` its ground left.
     pub fn chip(&self, under: u32, of: f32) -> u32 {
         mix(self.text_dim, under, of)
+    }
+
+    /// The colour of a status's dot that wants the user, by why
+    /// (`activity::Tone`).
+    pub fn tone(&self, tone: crate::activity::Tone) -> u32 {
+        match tone {
+            crate::activity::Tone::Needs => self.tone_needs,
+            crate::activity::Tone::Done => self.tone_done,
+            crate::activity::Tone::Failed => self.tone_failed,
+        }
     }
 
     /// An initial on a disc of colour `disc` (a session's avatar): white
@@ -933,6 +994,61 @@ mod default_tests {
             assert!(apart_to_all(wash, t.body_sel) >= 10., "{who}: B3's wash {:.1} from the selection", apart_to_all(wash, t.body_sel));
             assert!(ratio(t.text, m) >= TEXT, "{who}: the ink on a mark");
             assert!(ratio(t.text, t.body_sel) >= TEXT, "{who}: the ink on the selection");
+        }
+    }
+
+    /// The reader is red-green colour-blind, and a status's dot says why
+    /// it wants the user by its colour alone (`activity`): so in every
+    /// palette, light and dark, the three tones -- needs you, done,
+    /// failed -- are 30 or more apart in CIELAB, each from each, to a
+    /// deuteranope, a protanope and anyone, and 8 or more apart in
+    /// lightness (L*) to each of them, which is what tells the gold from
+    /// the red when both are yellows. And each is a mark on every ground
+    /// a dot is drawn on -- the sidebar, its row under the pointer and
+    /// its chosen row, a tag, the paper, a popover: 3 to 1 there, and 20
+    /// or more from it to every eye. (Acme by night is acme by day but
+    /// for the chosen row, which no ink of acme's reads on: its tones
+    /// are held to its own grounds.)
+    #[test]
+    fn the_tones_are_three_to_a_deuteranope_on_every_ground() {
+        const APART: f64 = 30.;
+        const LIGHTNESS: f64 = 8.;
+        const OFF_THE_GROUND: f64 = 20.;
+        for p in PALETTES {
+            for dark in [false, true] {
+                let t = of(p, dark);
+                let who = name(p, dark);
+                let tones = [("needs you", t.tone_needs), ("done", t.tone_done), ("failed", t.tone_failed)];
+                assert_eq!(tones.map(|(_, c)| c), [crate::activity::Tone::Needs, crate::activity::Tone::Done, crate::activity::Tone::Failed].map(|x| t.tone(x)));
+                for i in 0..3 {
+                    for j in i + 1..3 {
+                        let ((a, x), (b, y)) = (tones[i], tones[j]);
+                        for eye in EYES {
+                            let d = apart_to(x, y, eye);
+                            assert!(d >= APART, "{who}: {a} {x:06x} and {b} {y:06x} are {d:.1} apart to {eye:?}");
+                            let l = (seen_by(x, eye)[0] - seen_by(y, eye)[0]).abs();
+                            assert!(l >= LIGHTNESS, "{who}: {a} {x:06x} and {b} {y:06x} are {l:.1} apart in lightness to {eye:?}");
+                        }
+                    }
+                }
+                let mut grounds = vec![("the sidebar", t.strip), ("the sidebar's hovered row", step_in(t.strip, 1, dark)), ("a tag", t.tag_bg), ("the paper", t.body_bg), ("a popover", t.panel_bg)];
+                if p != Palette::Acme || !dark {
+                    grounds.push(("the sidebar's chosen row", crate::sidebar::chosen_row(dark)));
+                }
+                for (what, c) in tones {
+                    for &(on, g) in &grounds {
+                        assert!(ratio(c, g) >= MARK, "{who}: {what} {c:06x} on {on} {g:06x} is {:.2}", ratio(c, g));
+                        let d = apart_to_all(c, g);
+                        assert!(d >= OFF_THE_GROUND, "{who}: {what} {c:06x} is {d:.1} from {on} {g:06x}");
+                    }
+                }
+                // the gold the lightest of the three, the blue under it,
+                // the red darkest: to every eye
+                for eye in EYES {
+                    let l = |c: u32| seen_by(c, eye)[0];
+                    assert!(l(t.tone_needs) > l(t.tone_done) && l(t.tone_done) > l(t.tone_failed), "{who}: gold, blue, red from light to dark to {eye:?}");
+                }
+            }
         }
     }
 

@@ -667,7 +667,7 @@ pub struct Acme {
     /// there have been, which tells one's timer from the next's.
     pub switcher: Option<crate::switcher::Switcher>,
     pub switcher_serial: u64,
-    /// The card of the session whose tile the pointer is on, as last
+    /// The card of the session whose row the pointer is on, as last
     /// made: its sketch is kept while its session has not changed.
     pub preview_card: std::cell::RefCell<Option<crate::switcher::Card>>,
     /// The card of the window whose row the pointer rests on, as last
@@ -676,19 +676,22 @@ pub struct Acme {
     /// A session sliding in (ctrl-tab), and the overview up (⌘⇧\).
     pub switch_slide: Option<crate::switcher::SwitchSlide>,
     pub overview: Option<crate::switcher::Overview>,
-    /// The sidebar's tile under the pointer (its place among them): its
+    /// The sidebar's session row under the pointer: its × shows, and its
     /// session's card stands beside it.
-    pub tile_hover: Option<usize>,
-    /// The tile B3 was pressed on, its menu up beside it: its place, and
-    /// the tile as it was then.
-    pub tile_menu: Option<(usize, crate::sidebar::Tile)>,
+    pub sidebar_hover: Option<crate::pool::TabId>,
+    /// The sidebar's host row under the pointer (its place in the list).
+    pub host_hover: Option<usize>,
+    /// The sessions not shown as the sidebar last read them from their
+    /// replicas, each with what told that state of it from the next: its
+    /// row's mark, and its windows that wait (`other_sessions`).
+    pub others_seen: std::cell::RefCell<HashMap<crate::pool::TabId, (u64, (Option<crate::activity::Look>, std::rc::Rc<Vec<crate::sidebar::WinRow>>))>>,
     /// The sidebar's window row under the pointer, and since when: its ×
     /// shows, and its card once the pointer has rested.
     pub win_hover: Option<WindowId>,
     pub win_hover_since: std::time::Instant,
-    /// Where each tile was drawn in the sidebar (by its place among
-    /// them), and each window's row.
-    pub sidebar_rows: std::rc::Rc<std::cell::RefCell<HashMap<usize, gpui::Bounds<Pixels>>>>,
+    /// Where each session's row was drawn in the sidebar, and each
+    /// window's.
+    pub sidebar_rows: std::rc::Rc<std::cell::RefCell<HashMap<crate::pool::TabId, gpui::Bounds<Pixels>>>>,
     pub win_rows: std::rc::Rc<std::cell::RefCell<HashMap<WindowId, gpui::Bounds<Pixels>>>>,
     /// Errors just written, shown as toasts by their columns.
     pub toasts: Vec<crate::toasts::Toast>,
@@ -877,7 +880,7 @@ pub struct Acme {
     /// the minute it was then (their ages counted in minutes).
     statuses_shown: (u64, Vec<(TabId, WindowId, String)>),
     /// The sidebar button's badge as last drawn (`other_badge`).
-    pub badge_shown: Option<(TabId, WindowId, Option<usize>)>,
+    pub badge_shown: Option<(TabId, WindowId, Option<crate::activity::Tone>)>,
     /// Bodies scrolled by the trackpad, as a native view scrolls: by the
     /// pixel between whole lines, and past either end. Only this client's;
     /// the origin line is what the session has.
@@ -2200,6 +2203,11 @@ impl Acme {
                                 if acme.tabs_tick(cx) {
                                     cx.notify();
                                 }
+                                // what finished in the window with the
+                                // keys: read, the user being there
+                                if acme.attend_finished() {
+                                    cx.notify();
+                                }
                                 // a lost link attached again, a wake noticed
                                 if acme.link_tick(window, cx) {
                                     cx.notify();
@@ -2308,8 +2316,9 @@ impl Acme {
             toasts_at: Default::default(),
             diag_seen: Default::default(),
             diag_primed: false,
-            tile_hover: None,
-            tile_menu: None,
+            sidebar_hover: None,
+            host_hover: None,
+            others_seen: Default::default(),
             win_hover: None,
             win_hover_since: std::time::Instant::now(),
             sidebar_rows: Default::default(),
@@ -2560,6 +2569,12 @@ impl Acme {
         let nodes = Pool::parked_nodes(cx).into_iter().filter(|(id, _, _)| *id != self.tab).map(|(id, _, n)| (id, n));
         for (id, node) in std::iter::once((self.tab, &self.node)).chain(nodes) {
             statuses.extend(crate::sidebar::status_windows(node).into_iter().map(|w| (id, w, node.window_status(w).and_then(|s| s.text()).unwrap_or_default())));
+            // and how each session's work stands, which a status seen
+            // changes though its words do not (`activity`)
+            let looks: Vec<(WindowId, crate::activity::Look)> = crate::activity::places(node).filter_map(|w| Some((w, crate::activity::look(node, w)?))).collect();
+            if !looks.is_empty() {
+                statuses.push((id, WindowId(u64::MAX), format!("{looks:?}")));
+            }
         }
         let minute = if statuses.is_empty() { 0 } else { crate::sidebar::now_secs() / 60 };
         let statuses = (minute, statuses);
@@ -2577,12 +2592,13 @@ impl Acme {
 
     /// Another session's latest notification, for the sidebar button's
     /// badge (the app's queue's, as the Dock's is): its tab, its window,
-    /// and the icon of the status that asks for the user there (done,
-    /// blocked, error), if it is that.
-    pub fn other_badge(&self, cx: &gpui::App) -> Option<(TabId, WindowId, Option<usize>)> {
+    /// and the tone of the status that wants the user there (blocked,
+    /// done, failed -- not yet seen, its notification standing), if it
+    /// is that.
+    pub fn other_badge(&self, cx: &gpui::App) -> Option<(TabId, WindowId, Option<crate::activity::Tone>)> {
         let n = crate::attention::queue(cx).into_iter().rev().find(|(t, _, _)| *t != self.tab)?;
-        let icon = crate::attention::mark_of(cx, n).and_then(|(state, kind)| crate::text_element::status_icon(state, kind));
-        Some((n.0, n.1, icon))
+        let tone = crate::attention::mark_of(cx, n).and_then(|(state, _)| crate::activity::Tone::of(state));
+        Some((n.0, n.1, tone))
     }
 
     /// The word after a tab's name: what it is doing, when that is
@@ -2654,7 +2670,14 @@ impl Acme {
     /// notification's window is; picking it is attending to it.
     pub fn reveal_window(&mut self, w: WindowId, cx: &mut Context<Self>) {
         let _ = self.dismiss(w);
-        self.show(w);
+        // gone to, not looked for in: the window is where it was left --
+        // its text is not brought to its dot (`show`'s doing, right for a
+        // Look and wrong here: a conversation's dot is wherever it was
+        // last set, and going to one by its row put it at its top)
+        self.node.seltext = Some(ViewId::Body(w));
+        if self.shelf.peeking() != Some(w) {
+            let _ = self.node.reveal(&mut self.log, w);
+        }
         self.node.warp = Some(Warp::NewWindow(w));
         self.after();
         cx.notify();
@@ -2745,15 +2768,17 @@ impl Acme {
     /// notification, if any, dismissed -- and, a lens on the top of its
     /// chain, those of the windows under it, whose its handle shows: an
     /// agent done under its conversation is attended to there. A Done
-    /// status goes with it, its news taken; one still blocked or failed
-    /// stays, said plainly now (its pill no longer asks).
+    /// status goes with it, its news taken; one failed stays, seen now
+    /// and said plainly (its pill no longer asks, and no row, disc or
+    /// list marks it: `activity`); one blocked wants the user still,
+    /// whatever is looked at.
     pub(crate) fn attend(&mut self, w: WindowId) {
         // worked in in the stash's preview: first among its cards after
         self.touch_stashed(w);
         let mut any = false;
         for x in self.handle_of(w) {
-            // what it says that stands (blocked, failed) is seen now, and
-            // listed quietly while it still waits (`attention::visit`)
+            // blocked, it is looked at now, and listed quietly while it
+            // still waits (`attention::visit`)
             crate::attention::visit(self.tab, &self.node, x);
             any |= self.dismiss(x);
             if self.node.window_status(x).is_some_and(|s| s.state == apex_core::status::State::Done) {
@@ -2764,6 +2789,29 @@ impl Acme {
         if any {
             self.after();
         }
+    }
+
+    /// What finishes under the user's eyes is read as it does (Manifold's
+    /// way, `activity::finished`): the window with the keys, the app in
+    /// front, its place done or failed and its notification standing --
+    /// attended to at once, as a key in it would. Not until the
+    /// notification has stood a moment here: whoever said the status (a
+    /// tool following its notification, `apex tool agent`) is to see it
+    /// raised before it is taken. Each tick; true when anything was read.
+    pub fn attend_finished(&mut self) -> bool {
+        const GRACE: f32 = 0.25;
+        if !self.app_active {
+            return false;
+        }
+        let Some(w) = self.key_window().filter(|w| crate::activity::finished(&self.node, *w)) else { return false };
+        // its place's top, whose handle speaks for the windows under it
+        let top = self.node.state.layout.top_of(w);
+        // (a notification not shown here was taken as it came)
+        if self.note_age(top).is_some_and(|age| age < GRACE) {
+            return false;
+        }
+        self.attend(top);
+        true
     }
 
     /// Is this window in front?
@@ -3788,9 +3836,10 @@ impl Acme {
         });
         // its status, for its pill at the row's right (cut short there
         // as the room it has asks)
-        // asking for the user while its notification stands; seen, said plainly
-        let notified = self.window_notified(w);
-        let chip = n.place_status(w).and_then(|s| Some(crate::text_element::StatusChip { text: s.text()?, asks: crate::sidebar::asks(s.state) && notified, icon: crate::text_element::status_icon(s.state, s.kind) }));
+        // how its work stands before its words (`activity`): wanting the
+        // user while blocked, or done or failed and not yet seen; seen,
+        // said plainly
+        let chip = n.place_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
         // the path's picker down: the path being chosen, typed in place
         if let Some(p) = self.picker.as_ref().filter(|p| p.window == w) {
             return Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd).with_words(&words);
@@ -5470,7 +5519,7 @@ impl Acme {
         // and a walk's cards, held up by a modifier: the key coming up
         // ends it (a walk not yet shown takes nothing from a page: let
         // go quickly, it is over before anything was seen)
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tile_menu.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5815,7 +5864,6 @@ impl Acme {
         self.url_edit = None;
         self.session_edit = None;
         self.session_menu = false;
-        self.tile_menu = None;
         self.win_hover = None;
         self.menu = None;
         self.hint = None;
@@ -6420,11 +6468,6 @@ impl Acme {
         if self.session_edit.is_some() {
             let ks = &e.keystroke;
             self.session_edit_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
-            return;
-        }
-        if self.tile_menu.is_some() && e.keystroke.key == "escape" {
-            self.tile_menu = None;
-            cx.notify();
             return;
         }
         if self.session_menu && e.keystroke.key == "escape" {

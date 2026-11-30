@@ -82,18 +82,14 @@ impl Acme {
         let t = crate::theme::theme();
         let c = self.node.state.layout.cols[ci].id;
         let open = self.strip_open == Some(c);
-        // what in it waits for the user (a notification; a program blocked
-        // or failed, looked at or not): the strip tinted, and the most
-        // pressing status's icon at its head, so it is not blank while
-        // something put away in it asks
-        let waits: Vec<apex_core::state::WindowStatus> = self.node.state.layout.cols[ci]
-            .wins
-            .iter()
-            .filter_map(|s| self.node.window_status(s.window).filter(|st| crate::attention::stands(st.state) || (crate::sidebar::asks(st.state) && self.window_notified(s.window))))
-            .collect();
-        let notified = !waits.is_empty() || self.node.state.layout.cols[ci].wins.iter().any(|s| self.window_notified(s.window));
-        let mark = waits.iter().max_by_key(|s| s.state.rank()).and_then(|s| crate::text_element::status_icon(s.state, s.kind));
-        let asks = crate::text_element::mix(t.stale, t.text, 0.45);
+        // how the work put away in it stands (`activity`): the most
+        // pressing of its windows' looks at its head -- a dot in its tone
+        // for what wants the user, a hollow ring for what works -- so it
+        // is not blank while something in it goes on; and the strip
+        // tinted while anything there wants the user (blocked; done or
+        // failed and not yet seen; a tool's notification)
+        let look = crate::activity::strongest(self.node.state.layout.cols[ci].wins.iter().map(|s| crate::activity::look(&self.node, s.window)));
+        let notified = look.is_some_and(|l| l.wants()) || self.node.state.layout.cols[ci].wins.iter().any(|s| self.window_notified(s.window));
         let edge = if notified { crate::text_element::mix(t.tag_bg, t.accent, 0.12) } else if open { crate::theme::step(t.tag_bg, 1) } else { t.tag_bg };
         let line = t.body_border;
         let sheets = canvas(
@@ -115,7 +111,7 @@ impl Acme {
             .relative()
             .cursor(gpui::CursorStyle::OpenHand)
             .child(sheets)
-            .children(mark.map(|i| div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().child(crate::sidebar::icon_element(i, 11., asks))))
+            .children(crate::activity::mark(look, crate::activity::CORNER, t.text, &t).map(|m| div().absolute().top(px(9.)).left_0().right_0().flex().justify_center().child(m)))
             .on_mouse_down(MouseButton::Left, press(MouseButton::Left))
             .on_mouse_down(MouseButton::Middle, press(MouseButton::Middle))
             .on_mouse_down(MouseButton::Right, press(MouseButton::Right))

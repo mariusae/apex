@@ -3,7 +3,9 @@
 //! says about them: its icon bounces when one comes while no window of
 //! the app's is in front, and carries the latest, as the sidebar
 //! button's badge does another session's: the symbol of the status that
-//! asks for the user (done, blocked, failed), or a blue dot.
+//! asks for the user (done, blocked, failed), or a blue dot. A
+//! notification is what has not been seen (`activity`): a failure looked
+//! at is no longer carried, here or on the Dock.
 //!
 //! A session's own notifications are in the order they were raised, but
 //! the entry that raised each (`Notification::at`) is a sequence in that
@@ -68,7 +70,7 @@ pub type Mark = Option<(apex_core::status::State, Option<apex_core::status::Kind
 /// Notification `n`'s mark, from its session as it is now: shown in a
 /// window, or parked.
 pub fn mark_of(cx: &App, (tab, w, _): Note) -> Mark {
-    let asks = |node: &apex_core::Node| node.window_status(w).filter(|s| crate::sidebar::asks(s.state)).map(|s| (s.state, s.kind));
+    let asks = |node: &apex_core::Node| node.window_status(w).filter(|s| crate::activity::asks(s.state)).map(|s| (s.state, s.kind));
     for h in cx.windows().into_iter().filter_map(|w| w.downcast::<Acme>()) {
         if let Ok(a) = h.read(cx) {
             if a.tab == tab {
@@ -106,9 +108,10 @@ fn advance(queue: &mut Vec<Note>, looked: &HashSet<TabId>, now: &[(TabId, Vec<(W
     came
 }
 
-/// A window that wants the user: a notification raised on it, or its
-/// program blocked or failed -- the place's (a chain of lenses is one,
-/// named by its top, with the most pressing of what its windows say).
+/// A place that wants the user (`activity::look`: blocked; done or
+/// failed and not yet seen), or a window a tool raised a notification on
+/// that says no more -- the place's (a chain of lenses is one, named by
+/// its top, with the most pressing of what its windows say).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Wait {
     pub tab: TabId,
@@ -136,57 +139,53 @@ type Stood = (TabId, WindowId, u8, u64);
 /// program is unblocked, and this is only how loudly it is listed.
 static VISITED: std::sync::Mutex<Option<HashSet<Stood>>> = std::sync::Mutex::new(None);
 
-/// Does this state wait whether or not it was looked at: blocked, or
-/// failed? (Done is over once seen.)
-pub fn stands(state: apex_core::status::State) -> bool {
-    use apex_core::status::State;
-    matches!(state, State::Blocked | State::Error)
-}
-
-/// Window `w` of tab `tab` worked in (a click, a key): what it says that
-/// still stands is visited.
+/// Window `w` of tab `tab` worked in (a click, a key): blocked, which
+/// looking at clears nothing of, it is visited. (Done and failed are
+/// over once seen: `activity`.)
 pub fn visit(tab: TabId, node: &apex_core::Node, w: WindowId) {
-    if let Some(s) = node.window_status(w).filter(|s| stands(s.state)) {
+    if let Some(s) = node.window_status(w).filter(|s| s.state == apex_core::status::State::Blocked) {
         VISITED.lock().unwrap().get_or_insert_with(HashSet::new).insert((tab, w, s.state.rank(), s.since));
     }
 }
 
 /// What waits in one session (`node`, tab `tab`'s, called `session`),
-/// in no order: a row a place.
+/// in no order: a row a place. A place that wants the user is listed by
+/// the status that says so, at the window that says it; one with only a
+/// notification on it -- a tool's, saying no more, or one left on a
+/// status that asks nothing -- as wanting the user and no more. What has
+/// been seen (a failure looked at, a turn done and read) is not listed.
 pub fn waits(tab: TabId, session: &str, node: &apex_core::Node) -> Vec<Wait> {
     let visited = VISITED.lock().unwrap();
     let l = &node.state.layout;
+    let mut tops: Vec<WindowId> = node.state.windows.keys().map(|w| l.top_of(*w)).collect();
+    tops.sort();
+    tops.dedup();
     let mut out: Vec<Wait> = Vec::new();
-    let mut ws: Vec<WindowId> = node.state.windows.keys().copied().collect();
-    ws.sort();
-    for w in ws {
-        let status = node.window_status(w);
-        let stands = status.as_ref().is_some_and(|s| stands(s.state));
-        if !stands && !node.window_notified(w) {
+    for top in tops {
+        let chain = l.chain(top);
+        let wants = crate::activity::look(node, top).is_some_and(|k| k.wants());
+        let noted = chain.iter().copied().find(|w| node.window_notified(*w));
+        if !wants && noted.is_none() {
             continue;
         }
-        // a status with nothing to it (idle, working) under a notification
-        // says no more than the notification does
-        let said = status.filter(|s| crate::sidebar::asks(s.state));
-        let top = l.top_of(w);
-        let rank = said.as_ref().map_or(0, |s| s.state.rank());
-        let wait = Wait {
+        // the window that says it: the most pressing of the chain's, the
+        // top's of those alike (as `Node::place_status` has it)
+        let said = if wants { chain.iter().rev().filter_map(|&w| Some((w, node.window_status(w)?))).max_by_key(|(_, s)| s.state.rank()) } else { None };
+        let (window, said) = match said {
+            Some((w, s)) => (w, Some(s)),
+            None => (noted.unwrap_or(top), None),
+        };
+        out.push(Wait {
             tab,
-            window: w,
+            window,
             name: crate::sidebar::names(node, top).0,
             session: session.to_string(),
             state: said.as_ref().map(|s| s.state),
             kind: said.as_ref().and_then(|s| s.kind),
             says: said.as_ref().and_then(|s| s.text()).unwrap_or_else(|| "Wants you".to_string()),
             since: said.as_ref().map(|s| s.since).filter(|s| *s > 0),
-            visited: said.as_ref().is_some_and(|s| visited.as_ref().is_some_and(|v| v.contains(&(tab, w, s.state.rank(), s.since)))),
-        };
-        // one row a place: the most pressing of its chain's
-        match out.iter_mut().find(|o| l.top_of(o.window) == top) {
-            Some(o) if rank > o.state.map_or(0, |s| s.rank()) => *o = wait,
-            Some(_) => {}
-            None => out.push(wait),
-        }
+            visited: said.as_ref().is_some_and(|s| visited.as_ref().is_some_and(|v| v.contains(&(tab, window, s.state.rank(), s.since)))),
+        });
     }
     out
 }
@@ -422,8 +421,58 @@ mod tests {
         // of the blocked, those not yet looked at first, the longest
         // waiting of them first
         assert_eq!(v.iter().map(|w| w.window.0).collect::<Vec<_>>(), vec![6, 5, 4, 3, 2, 1]);
-        // blocked and failed wait whether looked at or not; done does not
-        assert!(stands(State::Blocked) && stands(State::Error) && !stands(State::Done) && !stands(State::Working));
+    }
+
+    #[test]
+    fn a_failure_seen_is_no_longer_listed_and_one_blocked_stays() {
+        use apex_core::state::WindowStatus;
+        use apex_core::status::State;
+        use apex_core::{AttachmentKind, Log, Node, Rect, SERVER};
+        let mut log = Log::new();
+        let (a, _) = log.attach(AttachmentKind::Ui, "ui");
+        let mut node = Node::new(a);
+        node.catch_up(&log).unwrap();
+        let col = node.init_session(&mut log).unwrap();
+        node.resize_layout(&mut log, Rect::new(0, 0, 1000, 600)).unwrap();
+        let status = |state, msg: &str| WindowStatus { state, kind: None, progress: None, msg: Some(msg.to_string()), by: SERVER, since: 5 };
+        let build = node.new_window(&mut log, col, "/tmp/proj/build", "").unwrap();
+        let agent = node.new_window(&mut log, col, "/tmp/proj/agent", "").unwrap();
+        let tool = node.new_window(&mut log, col, "/tmp/proj/tool", "").unwrap();
+        let busy = node.new_window(&mut log, col, "/tmp/proj/busy", "").unwrap();
+        // (the daemon's part: a notification as a status comes to ask)
+        let note = |log: &mut Log, node: &mut Node, w: WindowId, on: bool| {
+            if on { log.notify(SERVER, w) } else { log.unnotify(w) };
+            node.catch_up(log).unwrap();
+        };
+        node.set_window_status(&mut log, build, Some(status(State::Error, "make failed"))).unwrap();
+        note(&mut log, &mut node, build, true);
+        node.set_window_status(&mut log, agent, Some(status(State::Blocked, "Wants to run make"))).unwrap();
+        note(&mut log, &mut node, agent, true);
+        // a tool's notification, saying no more; and one merely at work
+        note(&mut log, &mut node, tool, true);
+        node.set_window_status(&mut log, busy, Some(status(State::Working, "Indexing"))).unwrap();
+        let listed = |node: &Node| {
+            let mut v = waits(tab(7), "main", node);
+            order(&mut v);
+            v.iter().map(|w| (w.window, w.state, w.says.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&node), [(agent, Some(State::Blocked), "Wants to run make".to_string()), (build, Some(State::Error), "make failed".to_string()), (tool, None, "Wants you".to_string())]);
+        // all three looked at (their notifications taken): the failure
+        // is seen and goes, its status standing still; the tool's goes
+        // with its notification; the blocked one stays until its program
+        // goes on
+        for w in [build, agent, tool] {
+            note(&mut log, &mut node, w, false);
+        }
+        assert_eq!(node.window_status(build).map(|s| s.state), Some(State::Error));
+        assert_eq!(listed(&node), [(agent, Some(State::Blocked), "Wants to run make".to_string())]);
+        // done: listed while not yet seen, and no longer
+        node.set_window_status(&mut log, agent, Some(status(State::Done, "Built"))).unwrap();
+        assert_eq!(listed(&node), []);
+        note(&mut log, &mut node, agent, true);
+        assert_eq!(listed(&node), [(agent, Some(State::Done), "Built".to_string())]);
+        note(&mut log, &mut node, agent, false);
+        assert_eq!(listed(&node), []);
     }
 
     #[test]
