@@ -679,17 +679,6 @@ mod tests {
 /// ones, this machine's, the destination's — and actions below a
 /// divider. Every session is a URL: `local:///name`,
 /// `ssh://user@host/name`, `sprite://box/name`.
-/// Peter J. Weinberger's face: the mark a tab carries when a tool in its
-/// session wants the user, where a bell was. Plan 9 has shown this face
-/// for the same reason since faces(1); this is its outline, from
-/// plan9port's `pjw.char.ps` (`assets/pjw.svg`), drawn `h` high in the
-/// tab's own ink.
-pub fn pjw(h: f32, ink: u32) -> impl IntoElement {
-    const PJW: &[u8] = include_bytes!("../assets/pjw.svg");
-    /// The face's own proportions: its outline is 201 wide by 259 tall.
-    const RATIO: f32 = 201. / 259.;
-    gpui::svg().data(PJW).flex_none().h(px(h)).w(px((h * RATIO).round())).text_color(rgb(ink))
-}
 
 /// Manifold's command palette, which ⌘T's picker and the finder are
 /// drawn as: `panel` centred across the window, its top 30% of the way

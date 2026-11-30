@@ -79,9 +79,8 @@ windows put away out of the tiling, which is the core's
   filled dirty, gold stale; live rings it in the accent and lights its
   middle; working turns a spinner's arc round it. A notified window's
   header takes a pale tint of the accent, as Mail tints a flagged row.
-  pjw's face is only ever for another session wanting the user: on the
-  title bar's chevron, by its row in the sidebar and the chevron's list,
-  on its card in the overview -- never for this one. Column boxes are
+  Another session wanting the user is said by its avatar's mark alone
+  (pjw's face, which once said it, is gone). Column boxes are
   drag grips; the
   session's square, having nothing to drag, is bare.
   B1 on the top row past its text drags the Mac window, as a title bar
@@ -139,10 +138,8 @@ windows put away out of the tiling, which is the core's
   sidebar's button, the session (`titlebar.rs`), a divider, then acme's
   top tag, as editable as ever. The session is its name in bold -- a
   click makes it a field, return renames the session on its daemon --
-  and a chevron that drops the sessions down (this one checked, a
-  notified one wearing pjw, New Session after them; a click goes to
-  one); pjw sits on the chevron, a badge, while another session wants
-  the user.
+  and a chevron that drops the sessions down (this one checked, New
+  Session after them; a click goes to one).
   Its bare parts move the window and a double click there zooms
   it; the tiling's line for the top tag lies above acme's area (the
   row's rectangle starts a line up), the tag drawn in the bar instead.
@@ -209,8 +206,7 @@ windows put away out of the tiling, which is the core's
   come out from under its row as rows like any window's, each saying
   what it waits for and since when, a click going to it in its
   session. A window that merely works there does not come out, nor
-  one whose failure has been seen. pjw's face is for a tool's
-  notification.
+  one whose failure has been seen.
   *The foot*: under the list, which scrolls as one, a quiet row with a
   chevron at its right, which opens the windows' menu over it (also
   ⌘⇧A; below).
@@ -331,8 +327,7 @@ windows put away out of the tiling, which is the core's
   Control shows the windows: a grid of cards over the window, on an
   opaque ground, in the sidebar's order -- the cards ctrl-tab's walk
   shows (one component, `switcher.rs`'s `card_cell`: the session's
-  sketch over its name, its host and what waits there, a notified one
-  wearing pjw), all of them at once and as large as the window allows,
+  sketch over its name, its host and what waits there), all of them at once and as large as the window allows,
   so each tile has room for more of what its window says: up to eight
   of its lines where the walk's small cards show three, at the same
   size of type. The window shrinks into its card as the grid comes up,
@@ -372,7 +367,7 @@ windows put away out of the tiling, which is the core's
   given or selected makes a blank page, its address field ready to type
   in (the core allows a web window with no address for it).
 - **Letting a session go.** The pointer on a session's row in the
-  sidebar shows an × (in place of the pjw a notified one wears), as the
+  sidebar shows an ×, as the
   tabs had: the tab goes, the session stays on its host.
 - **Column edges.** The line between two columns takes the ↔ pointer, and
   a drag of it moves only the line (`tiling::rowmovecol`, what the

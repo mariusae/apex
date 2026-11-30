@@ -48,7 +48,6 @@ use apex_core::{Node, WindowId};
 use crate::app::Acme;
 use crate::card::Kind;
 use crate::pool::{Pool, Tab, TabId};
-use crate::shell::pjw;
 use crate::activity::Look;
 use crate::shell::{Host, Loading};
 use crate::text_element::Dot;
@@ -539,8 +538,7 @@ impl Acme {
     /// accent and its name in the full ink, the others' discs grey and
     /// their names in the secondary ink. Over its disc's upper right,
     /// the shown one's too, how its work stands (`activity::corner`: one
-    /// mark, still). At its right, for one not shown, pjw's face when a
-    /// tool there wants the user -- or, under the pointer, an × that lets the
+    /// mark, still). At its right, under the pointer, an × that lets the
     /// session go (the session stays on its host; the tab goes). B1
     /// shows it, B3 renames it, and the pointer on it has its card
     /// (`session_preview`).
@@ -554,7 +552,6 @@ impl Acme {
         // what the tab is doing, else where it is when elsewhere
         let word = self.tab_word(&tab, cx);
         let second = word.clone().or_else(|| (!u.is_local()).then(|| u.arg.clone()));
-        let notified = self.tab_notified(id, cx);
         let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into());
         let disc = if current { t.accent } else { avatar_idle(theme::is_dark()) };
         let avatar = div()
@@ -632,9 +629,6 @@ impl Acme {
                         }),
                     ),
             );
-        } else if notified && !current {
-            // pjw is for another session wanting the user, never this one
-            row = row.child(div().flex_none().child(pjw(14., t.text)));
         }
         let url = u.clone();
         row.on_hover(cx.listener(move |this, over: &bool, _, cx| {

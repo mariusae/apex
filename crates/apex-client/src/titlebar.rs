@@ -3,7 +3,7 @@
 //! A click on the name makes it a field: return renames the session (on
 //! its daemon, as the picker's rename does), escape or a click elsewhere
 //! leaves it as it was. A click on the chevron brings the sessions down
-//! under it -- this one checked, another notified one wearing pjw -- and a
+//! under it -- this one checked -- and a
 //! click on one goes to it; New Session opens the picker.
 
 use std::time::Instant;
@@ -183,7 +183,6 @@ impl Acme {
             let current = id == self.tab;
             let name = if current { self.session_label() } else { tab.url.session.clone() };
             let host = (!tab.url.is_local()).then(|| tab.url.arg.clone());
-            let notified = !current && self.tab_notified(id, cx);
             // where it stands, when it does not lead: the same word the
             // tabs and the sidebar say
             let word = self.tab_word(&tab, cx);
@@ -194,7 +193,6 @@ impl Acme {
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when_some(host, |d, host| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(t.panel_dim)).child(host)))
                     .when_some(word, |d, word| d.child(div().flex_none().text_size(px(12.)).italic().text_color(rgb(t.panel_dim)).child(word)))
-                    .when(notified, |d| d.child(div().flex_none().child(crate::shell::pjw(12., t.accent))))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {

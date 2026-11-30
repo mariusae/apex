@@ -44,7 +44,7 @@ tiling in `crates/apex-core/src/tiling.rs`) are also under plan9port's
 MIT license, in [LICENSE.plan9port](LICENSE.plan9port).
 
 What Apex bundles or builds in keeps its own license: the fonts, Nerd
-Fonts' symbols, Mermaid and pjw's face, as listed in
+Fonts' symbols and Mermaid, as listed in
 `crates/apex-client/assets/README.md`; `third_party/pathfinder_simd`
 (MIT or Apache-2.0); Ghostty's terminal library, built from source by
 `crates/ghostty-vt-sys` (MIT); and plan9port's `rc`, in the app (MIT).

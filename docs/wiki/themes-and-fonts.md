@@ -244,7 +244,6 @@ Sources: [crates/apex-client/src/titlefit.rs:1-120](crates/apex-client/src/title
 | `SymbolsNerdFontMono-Regular.ttf` | `text_element::install_symbols` | Nerd Fonts 3.5.1 symbols-only, MIT. Registered with CoreText for this process only (gpui's own font source will not load a family with no `m` in it) and named as every font's fallback (`SYMBOLS`), so icons and powerline arrows draw without a patched font. |
 | `fonts/go`, `mona`, `monaspace` | `fonts::FACES` | Copied from Manifold's `Frameworks/`; BSD and OFL licences beside them |
 | `fonts/inter`, `jetbrains`, `geist` | `fonts::FACES` | Bundled with their licence files, though the README does not list them yet |
-| `pjw.svg` | `shell::pjw` | Peter Weinberger's face from plan9port's PostScript prologue, filled even-odd; marks another session wanting the user |
 | `mermaid.min.js.gz` | `web.rs` (`mermaid_js`) | Mermaid 12.0.0, gzipped; given to pages that have mermaid blocks, which ask for it with `mermaid:` (`Webs::give_mermaid`) |
 | `glass.svg`, `space-bunny.svg` | — | Present in the directory but not described in the README |
 

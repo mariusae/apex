@@ -268,8 +268,7 @@ pub fn palette(kind: Kind) -> Palette {
 /// hollow when the window is clean and filled when it is not (gold when
 /// the file has also changed on disk since); a process behind it rings
 /// it in the accent and lights its middle; work going on turns an arc
-/// round it, the system's spinner; a tool wanting the user tints the
-/// header and puts pjw's face at its far end. Any mark goes with any other.
+/// round it, the system's spinner. Any mark goes with any other.
 /// The handle is acme's layout box all the same: B1, B2 and B3 on it do
 /// what they always have.
 #[derive(Debug, Clone, Copy, PartialEq)]

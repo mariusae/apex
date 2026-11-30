@@ -156,7 +156,7 @@ pub(crate) struct Card {
     /// What its tab is doing when it is not simply up, as its sidebar
     /// row says it: "connecting…", "offline".
     word: Option<String>,
-    /// A tool there wants the user (pjw's face on its row).
+    /// A tool there has a notification standing (the card is made again when it comes or goes).
     notified: bool,
     /// How its work stands (`activity::session_look`), and the window
     /// that makes it so, in a line: its name and what it says
@@ -494,7 +494,6 @@ impl Acme {
             .gap(px(6.))
             .child(div().flex_none().size(px(14.)).rounded_full().flex().items_center().justify_center().bg(rgb(disc)).text_color(rgb(t.initial_ink(disc))).text_size(px(9.)).font_weight(crate::fonts::weight(FontWeight::BOLD)).child(initial))
             .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL })).text_color(rgb(t.panel_text)).child(c.name.clone()))
-            .when(c.notified, |d| d.child(div().flex_none().child(crate::shell::pjw(13., t.panel_text))))
             .when_some(c.host.clone(), |d, host| d.child(div().flex_none().max_w(px(w * 0.45)).truncate().text_size(px(11.)).text_color(rgb(t.panel_dim)).child(host)))
             // how its work stands, at the label's right: the one mark, as
             // on its disc in the sidebar (a dot in its tone, or the ring)
@@ -797,7 +796,6 @@ impl Acme {
             parked.iter().find(|(p, _, _)| *p == id).map(|(_, _, n)| snapshot(n, &t))
         };
         let word = if mini.is_none() { Pool::state(cx, id).word().unwrap_or("not connected").to_string() } else { String::new() };
-        let notified = self.tab_notified(id, cx);
         // how its work stands, from its replica (`activity::session_look`)
         let look = if shown { self.connected.then(|| crate::activity::session_look(&self.node)).flatten() } else { parked.iter().find(|(p, _, _)| *p == id).and_then(|(_, _, n)| crate::activity::session_look(n)) };
         let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into());
@@ -823,7 +821,6 @@ impl Acme {
                     .child(initial),
             )
             .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(t.text)).child(name))
-            .when(notified && !shown, |d| d.child(div().flex_none().child(crate::shell::pjw(13., t.accent))))
             .when_some(url.filter(|u| !u.is_local()).map(|u| u.arg), |d, host| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(t.text_dim)).child(host)))
             // the one mark, at the label's right, as a walk's card has it
             .children(crate::activity::mark(look, crate::activity::LABEL, t.text, &t));
