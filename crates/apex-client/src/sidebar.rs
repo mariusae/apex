@@ -59,11 +59,13 @@ pub const TILE: f32 = 36.;
 pub const TILE_GAP: f32 = 6.;
 pub const PER_ROW: usize = 5;
 const AVATAR: f32 = 20.;
-/// A host's underline, Manifold's (`SpaceStrip`): more room between rows
-/// when there are underlines, so each is its row's; how far under its
-/// tiles a line is, how thick, and how far in from its run's ends.
-pub const UNDERLINE_ROOM: f32 = 8.;
-const UNDERLINE_DROP: f32 = 4.5;
+/// A host's underline, after Manifold's (`SpaceStrip`): more room between
+/// rows when there are underlines, so each is its row's -- nearer its own
+/// tiles (3) than the next row's (5), and no more than that, the rows
+/// kept close; how far under its tiles a line is, how thick, and how far
+/// in from its run's ends.
+pub const UNDERLINE_ROOM: f32 = 4.;
+const UNDERLINE_DROP: f32 = 3.;
 const UNDERLINE_W: f32 = 2.;
 const UNDERLINE_IN: f32 = 2.;
 /// The more room over a row where a column ends.
@@ -783,73 +785,7 @@ impl Acme {
                     }),
                 ),
         );
-        let procs = self.running_procs();
-        if !procs.is_empty() {
-            list = list.child(hairline());
-            for p in &procs {
-                list = list.child(self.proc_row(p, cx));
-            }
-        }
         list
-    }
-
-    /// A process's row: live as a terminal's handle is, its name, and a
-    /// × that ends it. B1 goes to its output, B3 to where it was run
-    /// from, as its pill's do.
-    fn proc_row(&self, p: &apex_core::state::Proc, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme::theme();
-        let hover = theme::step(t.strip, 1);
-        let press = theme::step(t.strip, 2);
-        let id = p.id;
-        let d = crate::text_element::dot(&t, false, false, true, false, None);
-        div()
-            .id(("proc", id))
-            .flex_none()
-            .h(px(ROW_H))
-            .px(px(8.))
-            .rounded(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_default()
-            .hover(move |s| s.bg(rgb(hover)))
-            .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(dot_still(&d)))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(rgb(t.text_dim)).child(p.name.clone()))
-            .child(
-                div()
-                    .id(("proc-kill", id))
-                    .flex_none()
-                    .size(px(18.))
-                    .rounded(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(13.))
-                    .text_color(rgb(t.text_dim))
-                    .hover(move |s| s.bg(rgb(press)).text_color(rgb(t.text)))
-                    .child("×")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.kill_proc(id, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.proc_output(id, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, _, _, cx| {
-                    this.proc_origin(id, cx);
-                    cx.stop_propagation();
-                }),
-            )
     }
 
     /// A window's row: its glyph in a 16 pt box and its name; under the

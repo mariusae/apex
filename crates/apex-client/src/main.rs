@@ -1670,8 +1670,8 @@ impl app::Acme {
         // away, and the rest moves up to the edge
         let lights = if self.fullscreen { 8. } else { LIGHTS_W };
         // the session: its name (a click to rename it), the chevron for
-        // the others, a mark when one of them wants the user -- not while
-        // the sidebar is out, which says all that; then acme's top row,
+        // the others, a mark when one of them wants the user -- the
+        // sidebar out or in, whose tiles have only a letter; then acme's top row,
         // and the stash's room at the right end
         // the session's host and directory, the crumbs to change it by;
         // its processes; the top row -- each as much as the room allows
@@ -1703,9 +1703,16 @@ impl app::Acme {
             .border_b(px(0.5))
             .border_color(gpui::rgb(t.body_border))
             .when(!side, |d| d.child(bare("title-lights").w(px(lights))).child(toggle).child(bare("title-gap0").w(px(6.))))
-            // the sidebar out, the session's name is in it: the chip
-            // leads the bar
-            .when(side, |d| d.child(div().relative().flex_none().ml(px(8.)).mr(px(6.)).children(self.standing_chip(cx)).children(self.standing_card_panel(cx))))
+            // the sidebar out, its tiles say a session by a letter: the
+            // name leads the bar here too, as it does with the sidebar in
+            .when(side, |d| {
+                d.child(bare("title-gap0").w(px(8.)))
+                    .child(self.session_title(h, cx))
+                    .child(div().relative().flex_none().ml(px(4.)).children(self.standing_chip(cx)).children(self.standing_card_panel(cx)))
+                    .child(bare("title-gap").w(px(10.)))
+                    .child(div().flex_none().w(px(1.)).h(px(16.)).bg(gpui::rgb(t.body_border)))
+                    .child(bare("title-gap2").w(px(8.)))
+            })
             // the sidebar out: the top row flush with it, as the columns
             // under it are, its square over their grips
             .when(!side, |d| {
