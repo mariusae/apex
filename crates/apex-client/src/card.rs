@@ -573,6 +573,28 @@ mod tests {
         bounded(&s);
     }
 
+    /// (`app::first_base`, here for the session this module's tests make.)
+    #[test]
+    fn the_key_that_closes_a_lens_closes_the_window_under_it_too() {
+        let (mut log, mut node, col) = session();
+        let base = node.new_window(&mut log, col, "/tmp/proj/a.md", "# a\n").unwrap();
+        let plain = node.new_window(&mut log, col, "/tmp/proj/b.rs", "").unwrap();
+        let by = node.attachment;
+        let b1 = node.create_buffer_as(&mut log, "/tmp/proj/+one", "", None, WinKind::File, true).unwrap();
+        let one = node.lens_text(&mut log, base, b1, by).unwrap();
+        let b2 = node.create_buffer_as(&mut log, "/tmp/proj/+two", "", None, WinKind::File, true).unwrap();
+        let two = node.lens_text(&mut log, one, b2, by).unwrap();
+        // from anywhere in the chain, its foot; a window with no lens, itself
+        for w in [base, one, two] {
+            assert_eq!(crate::app::first_base(&node, w), base);
+        }
+        assert_eq!(crate::app::first_base(&node, plain), plain);
+        // and the foot closed, the lenses on it are closed
+        node.delete_window(&mut log, crate::app::first_base(&node, two)).unwrap();
+        assert!([base, one, two].iter().all(|w| node.state.window(*w).is_err()));
+        assert!(node.state.window(plain).is_ok());
+    }
+
     #[test]
     fn a_conversation_says_what_was_last_asked_and_how_its_agent_stands() {
         let (mut log, mut node, col) = session();

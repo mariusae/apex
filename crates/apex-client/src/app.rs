@@ -383,6 +383,20 @@ pub fn words_drawn(says: Option<&str>, badge: Option<Badge>, badged: bool) -> Op
     says.filter(|_| !(badged && badge.is_some_and(Badge::says_it)))
 }
 
+/// The window at the foot of the chain of lenses `w` is in: `w` itself,
+/// when it is no lens. Closing it closes every lens on it.
+pub fn first_base(node: &Node, w: WindowId) -> WindowId {
+    let l = &node.state.layout;
+    let mut at = w;
+    for _ in 0..=l.lenses.len() {
+        match l.base_of(at) {
+            Some(b) => at = b,
+            None => break,
+        }
+    }
+    at
+}
+
 /// The spring that brings a body back past an end: critically damped, so
 /// that it goes out and back once and never rings; at this rate a bounce
 /// is back in about half a second.
@@ -6612,6 +6626,10 @@ impl Acme {
             }
         }
         let ctx = match self.window_at_pointer(window) {
+            // ⌘W on a lens: the window it is on goes, and the lens with
+            // it -- the key closes what is there, all of it; Del in the
+            // lens's own tag takes the lens away and leaves the window
+            Some(w) if text == "Del" => ExecCtx::Window(first_base(&self.node, w)),
             Some(w) => ExecCtx::Window(w),
             None if text == "New" || text.starts_with("New ") || ["Back", "Fwd", "Win", "Newterm"].contains(&text) => ExecCtx::Top,
             None => return,
