@@ -1,0 +1,57 @@
+classDiagram
+    class State {
+        buffers: BTreeMap~BufferId, Buffer~
+        windows: BTreeMap~WindowId, Window~
+        layout: Layout
+        terms: BTreeMap~TermId, Term~
+        meta: Meta
+        applied: BTreeMap~Shard, Seq~
+    }
+    class Window {
+        tag: BufferId
+        body: Body
+        execs: BTreeMap~Seq, ExecRecord~
+        owner, live, diagnostic
+        status: Option~WindowStatus~
+        path, label, via, base
+        reload, scroll
+    }
+    class WindowStatus {
+        state, kind, progress, msg
+        by: AttachmentId
+        since: u64
+    }
+    class Layout {
+        top, r
+        cols: Vec~Column~
+        snarf
+        nav_back, nav_forward
+        full, stash, covers
+    }
+    class Column {
+        id, tag, r
+        wins: Vec~Slot~
+        full: Option~Full~
+        restore, stashed, after
+    }
+    class Term {
+        grid, links, cursor
+        top, total, marks
+        working, progress, alt
+        status: Vec~Record~
+    }
+    class Meta {
+        id, label
+        shards, attachments, leases
+        rules: BTreeMap~RuleId, Rule~
+        settings
+        notifications: Vec~Notification~
+        procs: Vec~Proc~
+        host, cwd
+    }
+    State --> Window
+    Window --> WindowStatus
+    State --> Layout
+    State --> Term
+    State --> Meta
+    Layout --> Column

@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant H as "Handler (click, key, Look)"
+    participant S as "Acme::sync"
+    participant R as "render (main.rs)"
+    participant W as "warp.rs"
+    H->>S: node sets warp, then after() calls sync()
+    S->>S: take_warp: uncover the target, save or restore the mouse, set pending and warp_wait
+    R->>R: resolve_warp returns early while warp_wait is set
+    R->>R: frame laid out, then schedule_warp clears warp_wait and requests a frame
+    R->>R: next frame: resolve_warp computes the target from layouts and glide
+    R->>W: move_to(window, point)
+    W->>W: CGWarpMouseCursorPosition, re-associate, show the pointer
+    R->>R: pointer = Some(at), last_mouse = at, update_hint(at)

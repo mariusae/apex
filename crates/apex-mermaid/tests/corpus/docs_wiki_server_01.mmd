@@ -1,0 +1,23 @@
+flowchart TD
+    Host["Host (apexd session or in-process client)"]
+    Server["Server"]
+    View["view: Node (leader's or follower replica)"]
+    Log["Log"]
+    Chan["ServerEvent channel"]
+    Shell["shell threads (rc -c)"]
+    Watch["watch::Watches (notify)"]
+    Ticker["rescan ticker (2 s)"]
+    Terms["TermHost terminals"]
+    Leader["leader: proposal::apply"]
+    Host -->|"poll_execs(log, view)"| Server
+    Host -->|"pump(log, view, ev)"| Server
+    Host -->|"status_flags(log, view)"| Server
+    Server -->|reads| View
+    Server -->|"term shards, metalog procs, notifications"| Log
+    Server -->|spawns| Shell
+    Shell -->|"ProcStarted, Shell"| Chan
+    Watch -->|"File(path)"| Chan
+    Ticker -->|Rescan| Chan
+    Terms -->|"Term(id, ev)"| Chan
+    Chan --> Host
+    Server -->|"Vec of Proposal"| Leader

@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant UI as "Acme (window)"
+    participant P as "Pool (global)"
+    participant BG as "background executor"
+    UI->>UI: "park() current link, log, node"
+    UI->>P: "Pool::park(old tab, Parked)"
+    UI->>P: "Pool::take(new tab)"
+    alt parked
+        P-->>UI: "Parked"
+        UI->>UI: "adopt_parked (instant)"
+    else not parked
+        UI->>UI: "wait(sentence) blank page"
+        UI->>P: "Pool::start(id)"
+        P->>BG: "connect_blocking / connect_existing_targeted"
+        BG-->>P: "landed(result)"
+        P->>UI: "adopt(link) if window still waiting on tab, else park"
+    end

@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant L as "Leader Node"
+    participant Log as "Buffer log"
+    participant S as "State (any replica)"
+    L->>Log: "Edit {v=7, q0, nd, text, g1}"
+    Log->>S: apply
+    S->>S: "splice, push Rec to group g1, clear redo, v=8"
+    L->>Log: "Select {view, p, p}"
+    Note over L: "end_typing (command or click)"
+    L->>Log: "Undo {v=8}"
+    Log->>S: apply
+    S->>S: "pop g1, replay Recs reversed, push to redo, v=9"
+    S-->>L: "Applied::UndoRange(q0, q1)"
+    L->>Log: "Select {view, q0, q1}"

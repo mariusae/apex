@@ -1,0 +1,9 @@
+flowchart LR
+    N["Node (leader)"] -->|"Log::append"| M["mirror Log"]
+    M -->|"hook: CreateShard"| O["Outbound"]
+    L["Link::flush"] -->|"Append per shard"| O
+    O -->|frames| D["apexd: Log::append_entry"]
+    D -->|"Ack"| RT["reader thread"]
+    D -->|"Entries to others"| X["other connections"]
+    RT -->|"mpsc"| H["Link::handle"]
+    H -->|"append_entry, catch_up"| M

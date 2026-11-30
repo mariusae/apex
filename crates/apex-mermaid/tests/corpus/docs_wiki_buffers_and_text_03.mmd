@@ -1,0 +1,11 @@
+flowchart TD
+    K["Keystroke, Paste, Edit program, proposal"] --> N["Node as leader picks q0, nd, text and a GroupId"]
+    N --> E["BufferOp::Edit with current version"]
+    E --> A["State::apply checks seq and version"]
+    A --> B["Buffer::edit"]
+    B --> SP["splice: Text::replace"]
+    B --> AV["adjust_views: acme rules on every View"]
+    B --> UR["push Rec into undo group, clear redo"]
+    B --> V["version += 1"]
+    N --> SEL["BufferOp::Select to place the caret"]
+    SEL --> A

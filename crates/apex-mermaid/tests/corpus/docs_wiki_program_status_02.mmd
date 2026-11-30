@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant Prog as Program
+    participant Loop as term_loop
+    participant Srv as Server (daemon)
+    participant Shard as term and window shards
+    participant UI as UI / tools
+    Prog->>Loop: ESC ] 7501 ; state=working:progress=40 ESC \
+    Loop->>Srv: TermEvent::Status(Set)
+    Srv->>Srv: Records::apply, status_marks
+    Srv->>Shard: TermOp::Status, TermOp::Progress
+    Srv->>Shard: SetStatus (Working, 40, by SERVER)
+    Shard-->>UI: replayed entries
+    Prog->>Loop: state=blocked:kind=auth
+    Srv->>Shard: TermOp::Status, SetStatus (Blocked)
+    Srv->>Srv: status_flags sees an asking status
+    Srv->>Shard: notify window, Notice
+    Prog->>Loop: process exits
+    Srv->>Srv: settle() drops working and blocked
+    Srv->>Shard: TermOp::Status, SetStatus (Done stays), TermOp::Exit

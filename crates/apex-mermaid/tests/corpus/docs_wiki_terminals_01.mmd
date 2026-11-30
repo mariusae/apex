@@ -1,0 +1,12 @@
+flowchart LR
+    subgraph Host["apexd host"]
+        Shell["shell / program"] <-->|"pty master"| Loop["EventLoop (pty thread)"]
+        Loop -->|"scan: labels cut out"| VT["Terminal (libghostty-vt via shim.c)"]
+        VT -->|"events: WritePty, Title, Clipboard, Bell, Progress"| Loop
+        Loop -->|"Report to TermEvent"| Srv["Server::pump"]
+        Srv -->|"changed_ops"| Shard["term shard (TermOps)"]
+        Srv -->|"SetPath, SetLabel, Snarf, SetStatus"| Props["Proposals"]
+    end
+    Shard -->|"Entries over the attach protocol"| Client["apex-ui Node state.terms"]
+    Client --> Paint["TermElement paints the grid"]
+    Client -->|"TermKey, TermResize, TermScroll, ..."| Srv

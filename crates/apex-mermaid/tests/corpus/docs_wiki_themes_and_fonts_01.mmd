@@ -1,0 +1,10 @@
+flowchart TD
+    Menu["View menu: Theme, Light/Dark/System, Font, Bigger/Smaller"] --> Atoms["atomics in theme.rs and fonts.rs"]
+    Appearance["observe_window_appearance"] --> Atoms
+    Atoms --> Files["state files: palette, theme, fonts, fontsize, contrast ..."]
+    Atoms --> Apply["shell::apply_theme"]
+    Apply --> Redraw["refresh_windows: text_element, term_element, chrome"]
+    Apply --> Config["ClientConfig with theme::term_colors"]
+    Apply --> Pages["webs.restyle: theme_css and fonts::page_css"]
+    Config --> Daemon["daemon: server.term_colors, TermHost::set_colors"]
+    Redraw --> Contrast["contrast::correct per terminal cell"]

@@ -1,0 +1,12 @@
+flowchart TD
+    A["correct(fg, bg, theme)"] --> C{"cached?"}
+    C -->|yes| R["cached ink"]
+    C -->|no| L{"legible: WCAG 4.5 for normal and deuteranope?"}
+    L -->|yes| F["fg unchanged"]
+    L -->|no| H["Oklch of fg; hue pulled halfway to the nearest theme hue within 0.7 rad"]
+    H --> E["end = black or white, whichever reads better on bg"]
+    E --> X{"does the end read?"}
+    X -->|no| M["ink at the end: as far as the hue goes"]
+    X -->|yes| B["bisect lightness to the edge of reading"]
+    B --> MI["mirror past the edge by half the original shortfall"]
+    MI --> O["pack in 8 bits, check again, else the edge"]

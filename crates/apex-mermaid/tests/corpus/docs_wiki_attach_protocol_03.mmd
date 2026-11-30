@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant T as "Tool (Remote)"
+    participant D as "apexd"
+    participant U as "UI (leader)"
+    T->>D: Propose { id: 7, proposal }
+    D->>D: pending[42] = Tool { conn, id: 7 }
+    alt a UI leads
+        D->>U: Propose { id: 42, proposal }
+        U->>U: proposal::apply, flush
+        U->>D: Append { ... }
+        U->>D: Applied { id: 42, result }
+        D->>T: Entries { ... }
+        D->>T: Applied { id: 7, result }
+    else headless
+        D->>D: proposal::apply on its replica, after()
+        D->>T: Entries { ... }
+        D->>T: Applied { id: 7, result }
+    end

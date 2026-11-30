@@ -1,0 +1,13 @@
+flowchart TD
+    Q["setting(a, key)"] --> O{"a has key?"}
+    O -- yes --> V1["a's value"]
+    O -- no --> S{"SERVER has key?"}
+    S -- yes --> V2["session's value"]
+    S -- no --> N["None: reader's default"]
+    PV["Preview converter(ext)"] --> P1{"session has Preview.ext?"}
+    P1 -- yes --> E{"empty?"}
+    P1 -- no --> P2{"any attachment has it?"}
+    P2 -- yes --> E
+    P2 -- no --> D["DEFAULTS: md, markdown -> apex md; html, htm, svg -> cat"]
+    E -- yes --> OFF["no converter"]
+    E -- no --> CMD["that command"]

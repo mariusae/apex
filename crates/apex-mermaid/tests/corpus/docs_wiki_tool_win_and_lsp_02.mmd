@@ -1,0 +1,9 @@
+flowchart LR
+    D["apexd / leader"] -- "Entries, ToolPlumb" --> T["Tool (main_loop)"]
+    T -- "Propose: Goto, ReplaceRange, Errors, SetContent, SetStatus, Nav" --> D
+    T -- "RuleAdd / RuleRm" --> D
+    T -- "didOpen, didChange, didClose, requests" --> S1["Server (lang, root) A"]
+    T --> S2["Server (lang, root) B"]
+    S1 -- "reader thread: Event::Lsp / LspGone" --> T
+    S2 --> T
+    T -- "diagnostics and messages" --> W["root/ window labelled with server name"]

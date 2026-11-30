@@ -1,0 +1,14 @@
+flowchart LR
+    srv["Server (in apexd)<br/>exec, Get/Put, watcher, plumber"]
+    tool["tool or apex CLI<br/>Remote / apex-tool"]
+    d["Daemon::propose"]
+    ui["UI leader<br/>Link::handle"]
+    head["daemon's own Node<br/>(no UI attached)"]
+    apply["proposal::apply<br/>→ Node methods → entries"]
+    srv -->|"Vec of Proposal, id 0"| d
+    tool -->|"ClientMsg::Propose{id}"| d
+    d -->|"ServerMsg::Propose"| ui
+    d -->|"applied in place"| head
+    ui --> apply
+    head --> apply
+    apply -->|"Append entries + Applied{id}"| d

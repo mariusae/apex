@@ -1,0 +1,11 @@
+flowchart LR
+    A["Agent (claude, codex, muse)"] -->|"event JSON on stdin"| H["apex tool agent hook AGENT"]
+    H -->|"append one line"| L["~/.apex/agent/SESSION.jsonl"]
+    A -->|"writes its own record"| T["agent transcript (projects/, rollout, session.jsonl)"]
+    L -->|"watched dir + 5s pass"| P["Pane (win.rs)"]
+    T -->|"watched dir"| P
+    P -->|"Decision event"| L
+    L -->|"await_decision"| H
+    P -->|"apex tool API"| D["apexd session"]
+    P -->|"apex term send / Newterm"| A
+    S["ls / wait / events (cmd.rs)"] -->|"read"| L

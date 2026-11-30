@@ -1,0 +1,20 @@
+flowchart TD
+    A["PlumbReq (B3, apex plumb, a verb)"] --> B["plumb_start: acme expand, bindings"]
+    B --> C{"next rule in priority order"}
+    C -->|"verb, window, text, isfile/isdir fail"| C
+    C -->|"Edit: path exists"| G["Done: Proposal::Goto"]
+    C -->|"Edit: no such file"| C
+    C -->|"Run"| R["spawn shell, output to +Errors"]
+    C -->|"Client"| K["Ask leader: ClientDo"]
+    C -->|"Tool"| T["AskTool: daemon asks the tool"]
+    K -->|"refused"| C
+    T -->|"declined or failed"| C
+    K -->|"taken"| D["Done"]
+    T -->|"taken"| D
+    C -->|"no rules left"| F{"what was asked"}
+    F -->|"alt word pending"| C
+    F -->|"edit_only (B)"| H["Goto path, or +Errors: no such file"]
+    F -->|"plumb, expansion named a file"| G
+    F -->|"plumb, otherwise"| L["Refused: Proposal::Look"]
+    F -->|"built-in verb, no tool failed"| P["perform apex's own meaning"]
+    F -->|"other verb"| E["Refused: +Errors, exec Failed"]

@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant Ag as Agent
+    participant Hk as hook
+    participant Log as SESSION.jsonl
+    participant Pn as Pane
+    Ag->>Hk: PermissionRequest JSON
+    Hk->>Log: append PermissionRequest (call id)
+    Hk->>Hk: pane_present? then poll from offset
+    Log-->>Pn: watch fires, look()
+    Pn->>Pn: state Asking, status Blocked on window, offer Allow Deny Ask
+    Note over Pn: user B2s Allow
+    Pn->>Log: append Decision kind=allow
+    Log-->>Hk: await_decision finds it
+    Hk->>Ag: hookSpecificOutput behavior allow

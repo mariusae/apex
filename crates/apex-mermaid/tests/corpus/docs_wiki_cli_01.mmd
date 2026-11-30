@@ -1,0 +1,15 @@
+flowchart TD
+    A["argv0: apex, apex-editor or xdg-open"] --> B["rewrite args: editor / plumb"]
+    B --> C["parse(GLOBAL): -socket -session -ensure-server"]
+    C --> D["Ctx: socket and session resolved"]
+    D --> E["SESSION.N arguments switch the session"]
+    E --> F{"-ensure-server?"}
+    F -- yes --> G["ensure_server: spawn daemon if socket silent"]
+    F -- no --> H["find Cmd in COMMANDS"]
+    G --> H
+    H --> I["parse(cmd.flags, rest)"]
+    I --> J["cmd.run(ctx, parsed)"]
+    J --> K{"Err?"}
+    K -- "usage" --> L["print usage, exit 2"]
+    K -- "other" --> M["apex NAME: error, exit 1"]
+    K -- "Ok" --> N["exit 0"]

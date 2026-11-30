@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant S as "apex exec main.go Put"
+    participant D as "apexd"
+    participant L as "leader (UI or daemon)"
+    S->>D: Hello (kind Tool, name apex-cli)
+    D-->>S: Build, Welcome with snapshot
+    Note over S: State::from_snapshot, find_window in replica
+    S->>D: Propose id=1 Exec Window(w) "Put"
+    D->>L: Propose (routed to the shard's leader)
+    L->>L: proposal::apply, new entries
+    L-->>D: Append entries, Applied id=1
+    D-->>S: Entries, Applied id=1
+    Note over S: Remote::propose returns, exit 0

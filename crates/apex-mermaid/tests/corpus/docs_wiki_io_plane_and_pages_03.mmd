@@ -1,0 +1,22 @@
+sequenceDiagram
+    participant V as WKWebView
+    participant P as proxy_one (client)
+    participant L as IoPlane / link
+    participant D as apexd (io_connect)
+    participant O as origin server
+    V->>P: CONNECT example.com:443
+    P->>L: Io Request CONNECT example.com:443
+    L->>D: ClientMsg::Io
+    D->>O: TCP connect (thread)
+    D-->>L: Response 200
+    L-->>P: frame via sink
+    P-->>V: 200 Connection Established
+    V->>P: TLS bytes
+    P->>D: Io Body frames
+    D->>O: write to socket
+    O-->>D: bytes (reader thread)
+    D-->>P: Io Body frames
+    P-->>V: bytes
+    O-->>D: close
+    D-->>P: Io End
+    P-->>V: shutdown

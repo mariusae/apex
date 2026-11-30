@@ -3679,6 +3679,10 @@ impl Acme {
             _ => None,
         };
         let Some(doc) = doc else { return look_range(t, i) };
+        // (nothing of a diagram's line is drawn as text: nothing to take)
+        if doc.doc.diagram_at(i).is_some() {
+            return (i, i);
+        }
         if let Some(dest) = doc.doc.link_at(i) {
             return dest;
         }
@@ -3688,6 +3692,10 @@ impl Acme {
     /// A click's word `r` in a document, kept to what is drawn together
     /// about `i`.
     fn drawn_part(doc: &crate::doc::Doc, i: usize, r: (usize, usize)) -> (usize, usize) {
+        // a diagram: nothing, its fence's words being no text there
+        if doc.diagram_at(i).is_some() {
+            return (i, i);
+        }
         match doc.drawn_about(i) {
             Some((a, z)) => (r.0.clamp(a, z), r.1.clamp(a, z)),
             None => r,

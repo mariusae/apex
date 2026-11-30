@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant T as Tool
+    participant D as Daemon (view as SERVER)
+    participant U as UI
+    T->>D: Hello kind=Tool
+    D-->>T: Welcome snapshot
+    T->>D: Propose id=7
+    Note over D: no leader, so proposal::apply on view and log
+    D-->>T: Entries (forwarded by after)
+    D-->>T: Applied id=7
+    U->>D: Hello kind=Ui
+    Note over D: reclaim and grant each unpinned shard, leader = UI
+    D-->>U: Welcome snapshot
+    T->>D: Propose id=8
+    D->>U: Propose pid
+    U->>D: Append entries
+    U->>D: Applied pid
+    D-->>T: Entries, then Applied id=8
+    U--xD: connection closes
+    Note over D: gone: leases reclaimed to SERVER, daemon leads again

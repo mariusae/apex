@@ -1,0 +1,9 @@
+flowchart TD
+    A["Node::append(shard, op)"] --> B{"epochs has shard?"}
+    B -- no --> E["CoreError::NotLeader"]
+    B -- yes --> C["log.append(shard, attachment, epoch, op)"]
+    C --> D["state.apply(shard, entry)"]
+    F["Node::catch_up(log)"] --> G["Meta shard first"]
+    G --> H["every other shard: log.since(shard, state.applied(shard))"]
+    H --> I["state.apply each entry"]
+    I --> J["refresh_leases: epochs = log.held_by(attachment)"]

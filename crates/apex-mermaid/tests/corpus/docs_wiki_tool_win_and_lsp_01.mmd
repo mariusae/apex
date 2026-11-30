@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant U as "UI (leader)"
+    participant W as "win (before/step)"
+    participant S as "shell on pty"
+    U->>W: "Entries: Edit insert 'ls\n' after p"
+    W->>W: "typed: addtype, breaks += 1"
+    W->>S: "write 'ls\n' (echo remembered)"
+    S-->>W: "Output: 'ls\r\n' + listing"
+    W->>W: "scan labels, echocancel, dropcrnl"
+    W->>U: "Propose Insert at p, follow"
+    U-->>W: "Entries: Edit insert at p (matches ours)"
+    W->>W: "p += n"

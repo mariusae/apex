@@ -1,0 +1,30 @@
+flowchart LR
+    subgraph app["Apex.app (per machine)"]
+        ui["apex-ui (gpui)"]
+        node["Node replica, leader of buffers, windows, layout"]
+        ui --- node
+    end
+    subgraph d["daemon (per host)"]
+        sess["Session: Log + follower Node"]
+        srv["Server: commands, Get/Put, watcher, plumber"]
+        term["ptys + libghostty-vt, leads term shards"]
+        plane["I/O plane"]
+        sess --- srv
+        sess --- term
+    end
+    subgraph tools["tools on the host"]
+        cli["apex CLI and scripts"]
+        sdk["apex-tool SDK users"]
+        bridge["apex tool bridge (JSON)"]
+        go["Go SDK"]
+        go --> bridge
+        bridge --> sdk
+    end
+    host[("files, processes, network")]
+    node <-->|"Append, Entries, Propose, Applied"| sess
+    ui <-->|"Io frames"| plane
+    cli <-->|"Propose, Plumb, Term*"| sess
+    sdk <-->|"Hello, Entries, Propose, PlumbAck"| sess
+    srv <--> host
+    term <--> host
+    plane <--> host

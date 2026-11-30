@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant T as tool
+    participant D as apexd
+    participant L as UI leader
+    T->>D: Propose{id 7, Insert{buffer, version, at, text}}
+    D->>D: pending[pid] = Tool{conn, 7}
+    D->>L: Propose{pid, Insert}
+    L->>L: proposal::apply → BufferOp::Edit entries
+    L->>D: Append{buffer shard, entries}
+    L->>D: Applied{pid, Ok(None)}
+    D->>T: Entries{buffer shard}
+    D->>T: Applied{7, Ok(None)}

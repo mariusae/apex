@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant X as "Exec (x loop)"
+    participant L as Elog
+    participant R as "Edit::run"
+    X->>L: "replace(1,2,N)"
+    Note over L: pending Replace q0=1 nd=1
+    X->>L: "replace(3,5,N)"
+    Note over L: gap 1 lt MINSTRING, merge: q0=1 nd=4 text=NbN
+    X->>R: commands done, dot = last range (3,5)
+    R->>L: finish()
+    L-->>R: changes reversed, warnings
+    R->>R: "adjust_dot((3,5), changes)"
+    Note over R: dot becomes (1,4), the merged span

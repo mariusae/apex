@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Live: "key in tag, caret inside live Look/arg (anchor = body selection)"
+    Idle --> Live: "cmd-F (find_start)"
+    Live --> Live: "arg changed: look again from anchor"
+    Live --> Live: "cmd-G / cmd-shift-G: next or previous, anchor moves"
+    Live --> Idle: "caret leaves the argument"
+    Live --> Idle: "Escape (look_done): caret at end of match, pointer warped there"
+    Live --> Idle: "any click, or a key in the body"

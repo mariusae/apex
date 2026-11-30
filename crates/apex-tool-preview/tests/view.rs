@@ -245,9 +245,11 @@ fn is_a_page(name: &str, text: &str) {
     assert!(!c.node.state.buffer(buf).unwrap().dirty());
 }
 
+/// (A kind of diagram no document draws: one that it does -- a flowchart,
+/// once `apex_mermaid` reads them -- leaves the file a document.)
 #[test]
-fn markdown_with_a_mermaid_diagram_is_a_page() {
-    is_a_page("diagram.md", "# D\n\n```mermaid\ngraph TD\n  A-->B\n```\n");
+fn markdown_with_a_mermaid_diagram_a_document_cannot_draw_is_a_page() {
+    is_a_page("diagram.md", "# D\n\n```mermaid\ngantt\n  title A plan\n  section One\n  a :a1, 2024-01-01, 30d\n```\n");
 }
 
 #[test]

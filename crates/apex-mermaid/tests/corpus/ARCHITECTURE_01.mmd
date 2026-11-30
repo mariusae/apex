@@ -1,0 +1,45 @@
+flowchart LR
+    subgraph app["apex app (one per machine)"]
+        direction TB
+        ui["gpui UI<br/>input, drawing, overlays"]
+        lead["Node replica<br/>leader: buffers, windows, layout"]
+        pages["web views (WKWebView)<br/>Web and Html pages"]
+        local["Backend::Local<br/>in-process server (-local)"]
+        ui --- lead
+        ui --- pages
+    end
+
+    subgraph daemon["apexd (one per host)"]
+        direction TB
+        sess["session<br/>log + server Node replica"]
+        srv["Server<br/>commands, Get/Put, plumber,<br/>file watch + rescan, ⌘O finder"]
+        term["ptys + VT<br/>leads terminal shards"]
+        plane["I/O plane<br/>apexfile://, http proxy, CONNECT"]
+        sess --- srv
+        sess --- term
+    end
+
+    subgraph tools["tools (processes on the host)"]
+        direction TB
+        sdk["apex-tool SDK users<br/>agent, exp/acp, apex diff"]
+        raw["Remote/Proposal users<br/>lsp, preview, win"]
+        bridge["apex tool bridge<br/>JSON over stdio"]
+        go["Go SDK and<br/>JSON tools"]
+        cli["apex CLI and scripts"]
+        go --> bridge
+    end
+
+    host[("host<br/>files, processes,<br/>network")]
+    servers["language servers,<br/>converters, agents"]
+
+    lead <-->|"Append / Entries, leases<br/>Propose ↔ Applied (as leader)<br/>Plumb, OpenFile, Term*, Find*, Cd"| sess
+    pages <-->|"Io frames<br/>(apexfile://, proxied http)"| plane
+    sdk <-->|"Hello(Tool), Entries<br/>Propose ↔ Applied, RuleAdd<br/>Plumb → PlumbAck"| sess
+    raw <-->|"same, without the SDK"| sess
+    bridge <-->|"SDK"| sess
+    cli <-->|"one-shot attach<br/>Propose, Plumb, Term*, Io"| sess
+    srv <--> host
+    term <--> host
+    plane <--> host
+    raw <-->|"LSP JSON-RPC,<br/>converter pipes"| servers
+    sdk <-->|"agent hooks, ACP"| servers

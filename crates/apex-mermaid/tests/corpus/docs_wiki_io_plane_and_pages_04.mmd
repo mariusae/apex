@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant Pg as Page script
+    participant C as Leading UI (Acme)
+    participant D as apexd
+    participant T as Owning tool
+    Pg->>C: ipc "nav:URL" (owned page)
+    C->>D: Ask Navigate window url
+    D->>T: Ask (2 s deadline)
+    T->>D: Answer Navigate Redirect or Allow or Handled
+    D->>C: Answered
+    C->>D: Propose Navigate (URL page)
+    D-->>C: Entries WindowOp Path
+    Pg->>C: ipc "msg:JSON" (apex.send)
+    C->>D: WindowEvent Message
+    D->>T: WindowEvent
+    T->>D: PostToPage JSON
+    D->>C: PostToPage (to leader)
+    C->>Pg: apex.onmessage(JSON)

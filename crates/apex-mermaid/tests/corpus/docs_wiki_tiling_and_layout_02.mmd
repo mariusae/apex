@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant In as "Client input or proposal"
+    participant N as "Node (layout leader)"
+    participant T as "tiling.rs"
+    participant L as "Log (layout shard)"
+    participant F as "Follower replica"
+    In->>N: grow_window / drag_window / resize_layout ...
+    N->>N: clone state.layout
+    N->>T: colgrow / coldragwin / rowresize (l, Info)
+    T-->>N: mutated Layout, Warp
+    N->>L: append LayoutOp::Arrange
+    L-->>N: apply (replaces cols, stash, covers, full)
+    N->>N: self.warp = Some(...)
+    L-->>F: Entries
+    F->>F: apply Arrange, no recomputation

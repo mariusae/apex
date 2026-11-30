@@ -59,6 +59,9 @@ pub enum Block {
     Heading(u8),
     /// A line of code block `Doc::codes[i]`.
     Code(u32),
+    /// Diagram `Doc::diagrams[i]`, all of it: the line of its opening
+    /// fence, as high as the diagram is. Its other lines are not drawn.
+    Diagram(u32),
     /// A row of table `Doc::tables[table]`: each cell's runes.
     Row { table: u32, head: bool, cells: Vec<(usize, usize)> },
     /// A thematic break.
@@ -161,6 +164,19 @@ pub struct Code {
     pub cols: usize,
 }
 
+/// A fenced block of `mermaid` that reads as a diagram, drawn as one. (One
+/// that does not read is the code block it is written as: its source.)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagram {
+    /// The line of its opening fence: the one line it is drawn on.
+    pub line: usize,
+    /// Its lines, its fences among them.
+    pub lines: (usize, usize),
+    /// As read, once, with the document (none only where a test says
+    /// what reads: `Doc::parse_by`).
+    pub read: Option<apex_mermaid::Diagram>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
     /// Its lines, without its fences.
@@ -180,13 +196,15 @@ pub struct Link {
     pub dest: (usize, usize),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Doc {
     pub lines: Vec<Line>,
     pub folds: Vec<Fold>,
     pub headings: Vec<Heading>,
     pub tables: Vec<Table>,
     pub codes: Vec<Code>,
+    /// In the order they are in the text.
+    pub diagrams: Vec<Diagram>,
     /// Each prompt's lines, without its fences.
     pub prompts: Vec<(usize, usize)>,
     pub lists: Vec<List>,
@@ -253,6 +271,9 @@ struct Build<'a> {
     touched: Vec<bool>,
     /// The line ends in a soft break: the next is the same line, flowed.
     soft: Vec<bool>,
+    /// Does a `mermaid` block's source read as a diagram: asked once of
+    /// each, in order.
+    reads: &'a dyn Fn(&str) -> bool,
     doc: Doc,
 }
 
@@ -392,6 +413,9 @@ impl Build<'_> {
         // the code block being read: which, its first and last lines,
         // and its fence
         let mut code: Option<(u32, usize, usize, Option<(char, usize)>)> = None;
+        // its source, when it is a fenced block of `mermaid`: as the
+        // markdown has it, a list's indent and a quote's `>` taken off
+        let mut diagram: Option<String> = None;
         let mut heading: Option<(usize, usize, u8)> = None;
         // the cell being read: its line, the spans the line had before
         // it, and where it starts
@@ -399,6 +423,9 @@ impl Build<'_> {
         for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
             let r = r.start + base..r.end + base;
             let style = |code: bool| Style { strong: strong > 0, emph: emph > 0, strike: strike > 0, code, link: links.first().copied() };
+            if let (Event::Text(t), Some(d)) = (&ev, diagram.as_mut()) {
+                d.push_str(t);
+            }
             match ev {
                 Event::Start(tag) => match tag {
                     Tag::Heading { level, .. } => {
@@ -427,7 +454,12 @@ impl Build<'_> {
                             l.block = Block::Code(i);
                         }
                         let fence = match kind {
-                            CodeBlockKind::Fenced(_) => {
+                            CodeBlockKind::Fenced(info) => {
+                                // (what the user wrote is shown as written:
+                                // a prompt's is code)
+                                if info.split_whitespace().next() == Some("mermaid") && !matches!(self.doc.lines[a].container, Container::Prompt(_)) {
+                                    diagram = Some(String::new());
+                                }
                                 self.doc.lines[a].block = Block::Hidden;
                                 let c = src[r.start..].chars().next().unwrap_or('`');
                                 Some((c, src[r.start..].chars().take_while(|x| *x == c).count()))
@@ -506,6 +538,20 @@ impl Build<'_> {
                                     self.doc.lines[z].block = Block::Hidden;
                                     lines.1 = z;
                                 }
+                            }
+                            // a diagram, if it reads as one: its opening fence's line
+                            // is the diagram, and nothing else of it is drawn.
+                            // (No block is in a code block: it is the last.)
+                            let last = i as usize + 1 == self.doc.codes.len();
+                            if diagram.take().filter(|_| last).is_some_and(|d| (self.reads)(&d.replace('\r', ""))) {
+                                self.doc.codes.pop();
+                                for l in &mut self.doc.lines[a..=z] {
+                                    l.block = Block::Hidden;
+                                    l.spans.clear();
+                                }
+                                self.doc.lines[a].block = Block::Diagram(self.doc.diagrams.len() as u32);
+                                self.doc.diagrams.push(Diagram { line: a, lines: (a, z + 1), read: None });
+                                continue;
                             }
                             let cols = (lines.0..lines.1).map(|n| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>()).max().unwrap_or(0);
                             self.doc.codes[i as usize] = Code { lines: (lines.0, lines.1.max(lines.0)), cols };
@@ -598,11 +644,24 @@ impl Build<'_> {
 }
 
 impl Doc {
-    /// The document `src` is.
+    /// The document `src` is, its diagrams read (`apex_mermaid::parse`).
     pub fn parse(src: &str) -> Doc {
+        let read = RefCell::new(Vec::new());
+        let mut doc = Doc::parse_by(src, &|d| apex_mermaid::parse(d).map(|d| read.borrow_mut().push(d)).is_ok());
+        // (those that read, in the order they were asked: the diagrams')
+        for (d, r) in doc.diagrams.iter_mut().zip(read.into_inner()) {
+            d.read = Some(r);
+        }
+        doc
+    }
+
+    /// The document `src` is, `reads` saying of a `mermaid` block's source
+    /// whether it reads as a diagram -- which is then a diagram, and
+    /// otherwise the code block it is written as.
+    pub fn parse_by(src: &str, reads: &dyn Fn(&str) -> bool) -> Doc {
         let raw = split(src);
         let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, spans: Vec::new(), owner: n, last: n }).collect();
-        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], raw, doc: Doc { lines, ..Doc::default() } };
+        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], raw, reads, doc: Doc { lines, ..Doc::default() } };
         // the containers' fences, and the pieces between them
         let mut pieces: Vec<(usize, usize)> = Vec::new();
         let mut from = 0;
@@ -786,6 +845,15 @@ impl Doc {
         }
     }
 
+    /// The diagram `off` is on: one of `diagrams`. Nothing of its line is
+    /// text, and a click there takes none.
+    pub fn diagram_at(&self, off: usize) -> Option<usize> {
+        match self.lines.get(self.line_at(off))?.block {
+            Block::Diagram(i) => Some(i as usize),
+            _ => None,
+        }
+    }
+
     /// The fold `off` is in the body of.
     pub fn fold_of(&self, off: usize) -> Option<usize> {
         self.lines.get(self.line_at(off))?.fold.map(|f| f as usize)
@@ -933,6 +1001,29 @@ pub fn column_starts(widths: &[f32], gap: f32) -> Vec<f32> {
         .collect()
 }
 
+/// How a diagram `wide` by `high` is drawn in `room`: at what scale, and
+/// how high it then is. As it is where it fits; made smaller to fit
+/// where it does not, but never under half its size -- what is still too
+/// wide then is cut at the edge, as a table is.
+pub fn figure_fit(wide: f32, high: f32, room: f32) -> (f32, f32) {
+    let scale = if wide <= room.max(0.) || wide <= 0. { 1. } else { (room.max(0.) / wide).max(FIGURE_LEAST) };
+    (scale, (high * scale).max(0.))
+}
+
+/// The least a diagram is scaled to.
+pub const FIGURE_LEAST: f32 = 0.5;
+
+/// How many rows a diagram `high` is scrolled across as: bands of it no
+/// higher than `FIGURE_ROW`, so that one taller than its window is
+/// stepped through, not over -- but no more than `most` (each starts at a
+/// rune of its own of the diagram's line), and one at least.
+pub fn figure_rows(high: f32, most: usize) -> usize {
+    ((high / FIGURE_ROW).ceil() as usize).clamp(1, most.max(1))
+}
+
+/// The most a row of a diagram is high, where it has the runes for it.
+pub const FIGURE_ROW: f32 = 120.;
+
 /// A fold opened if it was closed, closed if open. Which fold is its
 /// place among its document's folds: a document grows at its end, and a
 /// fold's summary changes as its steps come, so neither its line (which
@@ -953,11 +1044,24 @@ pub fn toggle<W: Copy + Eq + std::hash::Hash>(open: &mut std::collections::HashS
 pub struct Cached {
     pub doc: Doc,
     memo: RefCell<HashMap<(u8, u32, u64), Rc<Vec<f32>>>>,
+    /// Its diagrams laid out, each for the faces it was measured in: the
+    /// same in every theme, and gone with this version of the text.
+    scenes: RefCell<HashMap<(u32, u64), Rc<apex_mermaid::Scene>>>,
 }
 
 impl Cached {
     pub fn new(doc: Doc) -> Cached {
-        Cached { doc, memo: RefCell::new(HashMap::new()) }
+        Cached { doc, memo: RefCell::new(HashMap::new()), scenes: RefCell::new(HashMap::new()) }
+    }
+
+    /// Diagram `key.0` laid out for the faces `key.1`, laid out once.
+    pub fn scene(&self, key: (u32, u64), lay: impl FnOnce() -> apex_mermaid::Scene) -> Rc<apex_mermaid::Scene> {
+        if let Some(s) = self.scenes.borrow().get(&key) {
+            return s.clone();
+        }
+        let s = Rc::new(lay());
+        self.scenes.borrow_mut().insert(key, s.clone());
+        s
     }
 
     /// What `measure` found for `key`, measured once. (Not held while it
@@ -1596,5 +1700,214 @@ mod tests {
             assert_eq!(*m, vec![1.]);
         }
         assert_eq!(n, 1);
+    }
+
+    /// `src` read with every `mermaid` block reading as a diagram, or
+    /// none: whatever `apex_mermaid` reads.
+    fn read(src: &str, reads: bool) -> Doc {
+        Doc::parse_by(src, &|_| reads)
+    }
+
+    /// What was asked of `src`'s `mermaid` blocks: each one's source.
+    fn asked(src: &str) -> Vec<String> {
+        let seen = RefCell::new(Vec::new());
+        Doc::parse_by(src, &|d| {
+            seen.borrow_mut().push(d.to_string());
+            true
+        });
+        seen.into_inner()
+    }
+
+    #[test]
+    fn a_mermaid_block_that_reads_is_one_line_the_diagram_and_the_rest_of_it_is_not_drawn() {
+        let src = "before\n\n```mermaid\ngraph TD\n  A-->B\n```\nafter";
+        let d = read(src, true);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.diagrams, vec![Diagram { line: 2, lines: (2, 6), read: None }]);
+        assert!(d.codes.is_empty(), "no code block is left of it");
+        // nothing of it is text, and none of its lines is flowed
+        assert!(d.lines[2..6].iter().all(|l| l.spans.is_empty()));
+        assert_eq!(owners(&d), (0..7).collect::<Vec<_>>());
+        assert_eq!(drawn(src, &d, 6), "after");
+        // which diagram a rune is on: its fence's line's, and no other's
+        let at = |n: usize| d.lines[n].start;
+        assert_eq!((d.diagram_at(at(2)), d.diagram_at(at(2) + 5), d.diagram_at(d.lines[2].end)), (Some(0), Some(0), Some(0)));
+        assert_eq!((d.diagram_at(0), d.diagram_at(at(3)), d.diagram_at(at(5)), d.diagram_at(at(6))), (None, None, None, None));
+        assert_eq!(d.drawn_about(at(2)), None);
+    }
+
+    #[test]
+    fn a_mermaid_block_that_does_not_read_is_the_code_block_it_is_written_as() {
+        let src = "before\n\n```mermaid\ngraph TD\n  A-->B\n```\nafter";
+        let d = read(src, false);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8 }]);
+        assert!(d.diagrams.is_empty());
+        assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("graph TD".into(), "  A-->B".into()));
+        assert_eq!(d.diagram_at(d.lines[2].start), None);
+        // as any other language's is
+        let other = src.replace("mermaid", "haskell");
+        assert_eq!(blocks(&read(&other, true)), blocks(&d));
+    }
+
+    #[test]
+    fn what_is_asked_of_a_mermaid_block_is_its_source_without_its_fences() {
+        assert_eq!(asked("```mermaid\ngraph TD\n  A-->B\n```\n"), vec!["graph TD\n  A-->B\n"]);
+        assert_eq!(asked("~~~~mermaid title=x\nsequenceDiagram\n~~~~"), vec!["sequenceDiagram\n"]);
+        // a list's indent and a quote's marks are not its source
+        assert_eq!(asked("- item\n\n  ```mermaid\n  graph TD\n    A-->B\n  ```\n"), vec!["graph TD\n  A-->B\n"]);
+        assert_eq!(asked("> ```mermaid\n> graph TD\n> ```\n"), vec!["graph TD\n"]);
+        assert_eq!(asked("```mermaid\n```\n"), vec![""], "an empty one is asked too");
+    }
+
+    #[test]
+    fn only_a_fenced_block_whose_first_word_is_mermaid_is_asked() {
+        for src in ["```text mermaid\ngraph TD\n```", "```rust\nlet mermaid = 1;\n```", "```\nmermaid\n```", "    ```mermaid\n    graph TD\n", "a `mermaid` diagram\n\nmermaid\n", "```mermaidjs\ngraph TD\n```"] {
+            assert!(asked(src).is_empty(), "{src}");
+            let d = read(src, true);
+            assert!(d.diagrams.is_empty() && !d.lines.iter().any(|l| matches!(l.block, Block::Diagram(_))), "{src}");
+            assert_eq!(d, read(src, false), "{src}");
+        }
+        assert_eq!(read("```text mermaid\ngraph TD\n```", true).codes.len(), 1);
+    }
+
+    #[test]
+    fn an_unterminated_mermaid_block_is_a_diagram_to_the_end() {
+        let src = "text\n```mermaid\ngraph TD\n  A-->B";
+        let d = read(src, true);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Diagram(0), Block::Hidden, Block::Hidden]);
+        assert_eq!(d.diagrams[0].lines, (1, 4));
+        assert_eq!(asked(src), vec!["graph TD\n  A-->B"]);
+        // and, not reading, code to the end
+        let d = read(src, false);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Hidden, Block::Code(0), Block::Code(0)]);
+        assert_eq!(d.codes[0].lines, (2, 4));
+    }
+
+    #[test]
+    fn a_diagram_in_a_list_item_or_a_quote_is_as_deep_as_a_code_block_there() {
+        let list = "- item\n\n  ```mermaid\n  graph TD\n  ```\n- next";
+        let quote = "> said\n>\n> ```mermaid\n> graph TD\n> ```\n> more";
+        for src in [list, quote] {
+            let (d, code) = (read(src, true), read(src, false));
+            assert_eq!(blocks(&d)[2..5], [Block::Diagram(0), Block::Hidden, Block::Hidden], "{src}");
+            assert_eq!(blocks(&code)[2..5], [Block::Hidden, Block::Code(0), Block::Hidden], "{src}");
+            // set in as the code block is, which is how far its line is
+            let depth = |d: &Doc| d.lines.iter().map(|l| (l.quote, l.list)).collect::<Vec<_>>();
+            assert_eq!(depth(&d), depth(&code), "{src}");
+            assert_eq!(d.diagrams[0].lines, (2, 5), "{src}");
+        }
+        assert_eq!((read(list, true).lines[2].list, read(quote, true).lines[2].quote), (1, 1));
+        assert_eq!(drawn(list, &read(list, true), 5), "next");
+        assert_eq!(drawn(quote, &read(quote, true), 5), "more");
+        // an item that starts with one: the marker's line is the diagram's
+        let d = read("1. ```mermaid\n   graph TD\n   ```\n2. two", true);
+        assert_eq!(blocks(&d), vec![Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.lines[0].list, 1);
+    }
+
+    #[test]
+    fn a_diagram_in_an_aside_or_a_fold_is_in_it_and_a_prompts_is_code() {
+        let d = read(":::aside\n```mermaid\ngraph TD\n```\n:::\nafter", true);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!((d.lines[1].container, d.lines[5].container), (Container::Aside, Container::None));
+        // a fold's: one of its body's lines, not drawn while it is closed
+        let d = read(":::fold Drew it\n```mermaid\ngraph TD\n```\n:::", true);
+        assert_eq!(blocks(&d), vec![Block::Summary(0), Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden]);
+        assert_eq!((d.lines[1].fold, d.folds[0].body), (Some(0), (1, 4)));
+        // a container's fence in a diagram is the diagram's source
+        let src = ":::aside\n```mermaid\ngraph TD\n:::\n```\n:::";
+        assert_eq!(asked(src), vec!["graph TD\n:::\n"]);
+        assert_eq!(read(src, true).diagrams[0].lines, (1, 5));
+        // what the user wrote is shown as written
+        let src = ":::prompt\n```mermaid\ngraph TD\n```\n:::";
+        assert!(asked(src).is_empty());
+        assert_eq!(blocks(&read(src, true)), vec![Block::Hidden, Block::Hidden, Block::Code(0), Block::Hidden, Block::Hidden]);
+    }
+
+    #[test]
+    fn two_diagrams_and_the_code_between_them_are_each_numbered_among_their_own() {
+        let src = "```mermaid\ngraph TD\n```\n\n```rust\nx\n```\n\n```mermaid\npie\n```\n\n~~~mermaid\ngraph LR\n~~~";
+        // (the flowcharts read, the pie does not)
+        let d = Doc::parse_by(src, &|d| d.starts_with("graph"));
+        use Block::{Blank, Hidden};
+        assert_eq!(blocks(&d), vec![Block::Diagram(0), Hidden, Hidden, Blank, Hidden, Block::Code(0), Hidden, Blank, Hidden, Block::Code(1), Hidden, Blank, Block::Diagram(1), Hidden, Hidden]);
+        assert_eq!(d.diagrams.iter().map(|g| (g.line, g.lines)).collect::<Vec<_>>(), vec![(0, (0, 3)), (12, (12, 15))]);
+        assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1 }, Code { lines: (9, 10), cols: 3 }]);
+        assert_eq!((d.diagram_at(d.lines[12].start), d.diagram_at(d.lines[9].start)), (Some(1), None));
+        assert_eq!(asked(src), vec!["graph TD\n", "pie\n", "graph LR\n"]);
+    }
+
+    #[test]
+    fn a_diagram_whose_lines_end_in_crlf_is_read_without_them() {
+        let src = "a\r\n\r\n```mermaid\r\ngraph TD\r\n  A-->B\r\n```\r\nb";
+        assert_eq!(asked(src), vec!["graph TD\n  A-->B\n"]);
+        let d = read(src, true);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.diagrams[0].lines, (2, 6));
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 6)), ("a".into(), "b".into()));
+        let d = read(src, false);
+        assert_eq!((blocks(&d)[2..6].to_vec(), drawn(src, &d, 3)), (vec![Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden], "graph TD".into()));
+    }
+
+    #[test]
+    fn a_document_keeps_each_diagram_it_draws_as_it_was_read() {
+        // (whatever `apex_mermaid` reads today: a diagram is kept if and
+        // only if it does, and what does not read is code)
+        let (flow, gantt) = ("graph TD\n  A-->B\n", "gantt\n  title A plan\n");
+        let src = format!("```mermaid\n{flow}```\n\n```mermaid\n{gantt}```\n");
+        let d = Doc::parse(&src);
+        let reads: Vec<bool> = [flow, gantt].iter().map(|s| apex_mermaid::parse(s).is_ok()).collect();
+        assert_eq!(d.diagrams.len(), reads.iter().filter(|r| **r).count());
+        assert_eq!(d.codes.len(), reads.iter().filter(|r| !**r).count());
+        assert!(d.diagrams.iter().all(|g| g.read.is_some()));
+        assert_eq!(d, {
+            let mut by = Doc::parse_by(&src, &|s| apex_mermaid::parse(s).is_ok());
+            by.diagrams.iter_mut().for_each(|g| g.read = apex_mermaid::parse(if g.line == 0 { flow } else { gantt }).ok());
+            by
+        });
+        // with none in it, nothing is asked and nothing kept
+        assert!(Doc::parse("# t\n\n```rust\nfn a() {}\n```\n").diagrams.is_empty());
+    }
+
+    #[test]
+    fn a_diagram_is_drawn_as_it_is_where_it_fits_and_smaller_where_it_does_not_but_never_under_half() {
+        assert_eq!(figure_fit(300., 200., 600.), (1., 200.), "it fits: not made larger");
+        assert_eq!(figure_fit(600., 200., 600.), (1., 200.));
+        assert_eq!(figure_fit(800., 200., 600.), (0.75, 150.), "to the room's width");
+        assert_eq!(figure_fit(1200., 200., 600.), (0.5, 100.));
+        assert_eq!(figure_fit(4000., 200., 600.), (0.5, 100.), "half, and cut at the edge");
+        // no room, nothing to draw: no nonsense
+        assert_eq!(figure_fit(400., 200., 0.), (0.5, 100.));
+        assert_eq!(figure_fit(400., 200., -8.), (0.5, 100.));
+        assert_eq!(figure_fit(0., 0., 600.), (1., 0.));
+    }
+
+    #[test]
+    fn a_tall_diagram_is_scrolled_across_in_rows_as_many_as_its_line_has_runes_for() {
+        assert_eq!(figure_rows(0., 10), 1);
+        assert_eq!(figure_rows(90., 10), 1);
+        assert_eq!(figure_rows(FIGURE_ROW, 10), 1);
+        assert_eq!(figure_rows(FIGURE_ROW + 1., 10), 2);
+        assert_eq!(figure_rows(700., 10), 6);
+        assert_eq!(figure_rows(5000., 10), 10, "no more than it has runes: each row taller");
+        assert_eq!(figure_rows(5000., 0), 1);
+    }
+
+    #[test]
+    fn a_diagram_is_laid_out_once_for_its_faces() {
+        let c = Cached::new(Doc::parse("a"));
+        let mut n = 0;
+        let mut lay = |key| {
+            c.scene(key, || {
+                n += 1;
+                apex_mermaid::Scene { width: 10. * n as f32, height: 5., items: Vec::new() }
+            })
+            .width
+        };
+        assert_eq!((lay((0, 1)), lay((0, 1)), lay((0, 1))), (10., 10., 10.));
+        // another diagram, and the same in other faces, are laid out anew
+        assert_eq!((lay((1, 1)), lay((0, 2)), lay((1, 1)), lay((0, 1))), (20., 30., 20., 10.));
+        assert_eq!(n, 3);
     }
 }

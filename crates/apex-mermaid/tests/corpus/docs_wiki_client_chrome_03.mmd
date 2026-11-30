@@ -1,0 +1,10 @@
+flowchart TD
+    T["100 ms tick (app.rs)"] --> SP["spinners: web_focus_tick, any_working, waiting"]
+    T --> SW["switcher_commit if ctrl released unseen"]
+    T --> ST["strip_tick (native pointer)"]
+    T --> TB["tabs_tick: tab names, notified, words, statuses, badge changed?"]
+    T --> LK["link_tick: wake probe, retries, flashes"]
+    T --> TO["toasts present: redraw to expire"]
+    T --> AT["attention::tick: queue, Dock badge, bounce"]
+    PW["parked link wake"] --> TE["Pool::tend"]
+    TE --> TB

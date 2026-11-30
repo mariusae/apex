@@ -1,0 +1,15 @@
+flowchart LR
+    subgraph daemon["apexd: one Session"]
+        log[("Log (authority)<br/>leases, fencing")]
+        view["view: Node(SERVER)<br/>follower of all,<br/>leader when no UI"]
+        srvnode["Server.node: Node(SERVER)<br/>leads term shards"]
+    end
+    ui["UI: Node(a) over mirror Log<br/>leads buffer, window, layout"]
+    tool["tool / CLI: Node(t) over mirror Log<br/>follows everything"]
+    ui -->|"Append (fenced)"| log
+    srvnode -->|"append term, meta"| log
+    log -->|"Entries, metalog first"| ui
+    log -->|"Entries"| tool
+    tool -->|"Propose"| log
+    log -->|"Propose (routed)"| ui
+    log --> view

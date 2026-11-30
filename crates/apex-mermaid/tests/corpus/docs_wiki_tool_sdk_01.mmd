@@ -1,0 +1,12 @@
+flowchart LR
+    subgraph toolproc["tool process"]
+        T["Tool (apex-tool)"]
+        R["Remote: Log + Node replica + Link"]
+        T --> R
+    end
+    D["apexd session"]
+    L["leader (UI or daemon)"]
+    R -- "Propose, RuleAdd, Answer, Notify, Io" --> D
+    D -- "Entries, Applied, Ask(Plumb or Navigate), WindowEvent, Io" --> R
+    D -- "Propose" --> L
+    L -- "Append + Applied" --> D

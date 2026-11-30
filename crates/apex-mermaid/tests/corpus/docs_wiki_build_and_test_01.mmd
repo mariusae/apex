@@ -1,0 +1,15 @@
+flowchart TD
+    A["build.rs main"] --> B{"APEX_GHOSTTY_LIB set?"}
+    B -- yes --> L["use that prefix as is"]
+    B -- no --> C["build_lib"]
+    C --> D{"cache/out/ZIGTARGET has libghostty-vt.a?"}
+    D -- yes --> L2["reuse cached prefix"]
+    D -- no --> E{"APEX_GHOSTTY_SRC set?"}
+    E -- yes --> F["use that checkout"]
+    E -- no --> G["shallow git fetch of the pinned commit into cache/src"]
+    F --> H["zig build -Demit-lib-vt=true -Doptimize=ReleaseFast --prefix cache/out/ZIGTARGET"]
+    G --> H
+    H --> L2
+    L --> S["cc: compile src/shim.c against include/"]
+    L2 --> S
+    S --> K["copy libghostty-vt.a into OUT_DIR/lib and link it statically"]

@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant T as Tool
+    participant D as apexd
+    participant L as leader
+    T->>D: Propose{id, ReplaceRange{buffer, version, q0, q1, text}}
+    D->>L: Propose{id', ...}
+    L->>L: proposal::apply checks version
+    alt version matches
+        L->>D: Append(entries), Applied{id', Ok}
+        D->>T: Entries, Applied{id, Ok}
+    else changed meanwhile
+        L->>D: Applied{id', Err}
+        D->>T: Applied{id, Err "buffer ... changed meanwhile"}
+    end

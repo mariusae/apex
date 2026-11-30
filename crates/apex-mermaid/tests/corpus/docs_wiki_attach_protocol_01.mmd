@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant C as "Client (Link)"
+    participant R as "reader thread"
+    participant D as "apexd"
+    C->>D: connect (socket or bridge)
+    D-->>R: Build { protocol, id }
+    C->>D: [NewSession { name }]
+    C->>D: Hello { session, name, kind, attach }
+    R-->>C: Build (check_build)
+    D->>D: log.attach, then for a UI reclaim and grant leases
+    D-->>R: Welcome { attachment, snapshot }
+    R-->>C: Welcome
+    C->>C: State::from_snapshot, Log::mirror, Node::catch_up
+    D-->>R: Entries { Meta, ... } (leases moved)
+    Note over C,D: steady state: Append/Ack, Entries, Propose/Applied, ...

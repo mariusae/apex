@@ -1,0 +1,19 @@
+flowchart TD
+    E["pending exec (ctx, seq, text)"] --> P{"starts with | < > ?"}
+    P -->|yes| Pipe["spawn_shell with ShellMode Replace or Errors"]
+    P -->|no| C{"claimed by a rule here and not plain?"}
+    C -->|yes| V["verb_request: push to plumb_starts"]
+    C -->|no| B{"plain and a leader built-in?"}
+    B -->|yes| BI["Proposal::Builtin"]
+    B -->|no| M{"first word"}
+    M -->|"Put / Putall / Get"| F["file proposals"]
+    M -->|"New name"| N["OpenWindow or NewWindow"]
+    M -->|"Newterm"| T["new_term: TermWindow"]
+    M -->|"Win"| W["spawn apex tool win as Win"]
+    M -->|"Kill names"| K["kill each"]
+    M -->|"Send"| S["type snarf into terminal"]
+    M -->|other| O{"rule offers verb?"}
+    O -->|yes| V
+    O -->|no| TT{"terminal window?"}
+    TT -->|yes| TY["type the line to the shell"]
+    TT -->|no| SH["spawn_shell, output to +Errors"]

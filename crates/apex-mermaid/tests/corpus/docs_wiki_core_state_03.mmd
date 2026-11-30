@@ -1,0 +1,16 @@
+flowchart TD
+    E["apply(shard, entry)"] --> F{"op.fits(shard)?"}
+    F -- no --> WS["Err WrongShard"]
+    F -- yes --> Q{"seq == applied + 1?"}
+    Q -- no --> SQ["Err Sequence"]
+    Q -- yes --> D{"op family"}
+    D --> B["apply_buffer: version check for Edit, Undo, Redo"]
+    D --> W["apply_window: exec records keyed by seq"]
+    D --> LY["apply_layout: Arrange checks each window placed once"]
+    D --> T["apply_term"]
+    D --> M["apply_meta: may remove shard state"]
+    B --> OK["applied[shard] = seq"]
+    W --> OK
+    LY --> OK
+    T --> OK
+    M --> OK

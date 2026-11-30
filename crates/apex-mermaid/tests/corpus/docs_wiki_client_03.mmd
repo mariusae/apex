@@ -1,0 +1,7 @@
+flowchart LR
+    RL["request_layout: fill the box the tiling gave"]
+    PP["prepaint: Acme::source(view) then shape lines"]
+    P["paint: selections, sweeps, glyphs, caret, handle, pill, scroller"]
+    TL["TextLayout stored in Acme.layouts"]
+    HT["Acme::locate: hit-test next input"]
+    RL --> PP --> P --> TL --> HT

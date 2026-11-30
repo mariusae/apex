@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> Starting
+    Starting --> Idle: SessionStart
+    Idle --> Working: UserPromptSubmit / PreToolUse
+    Working --> Asking: PermissionRequest / permission_prompt
+    Asking --> Working: Decision allow|deny / PostToolUse
+    Working --> Idle: Stop / Interrupt / idle_prompt
+    Working --> Failed: StopFailure
+    Failed --> Working: UserPromptSubmit
+    Idle --> Ended: SessionEnd
+    Working --> Ended: SessionEnd or pid gone

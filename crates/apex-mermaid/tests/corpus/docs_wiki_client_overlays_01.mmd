@@ -1,0 +1,23 @@
+flowchart TD
+    LE["field::LineEdit"] --> FV["field::field_view"]
+    FV --> F["Finder"]
+    FV --> Q["QuickOpen"]
+    FV --> C["Commands"]
+    FV --> T["TagEdit"]
+    FV --> CW["CwdPicker"]
+    LE --> P["tagedit::Picker (typed into the tag)"]
+    PAL["shell::palette_place / palette_panel / palette_field / palette_row"] --> F
+    PAL --> Q
+    PAL --> C
+    CH["shell::chosen"] --> PAL
+    CH --> P
+    CH --> CW
+    CH --> CO["Completion"]
+    FZ["apex_core::fuzzy"] --> F
+    FZ --> P
+    FZ --> CW
+    FZ --> HOST["find::Job on the host"]
+    HOST --> Q
+    CAND["Server::candidates"] --> P
+    CAND --> CW
+    CAND --> CO

@@ -1,0 +1,9 @@
+flowchart LR
+    L["accept thread"] -->|"Event::Accept"| Q[("Event channel")]
+    R["reader thread per connection"] -->|"Event::Msg / Gone"| Q
+    S["server-event thread per session"] -->|"Event::Server"| Q
+    T["timer threads"] -->|"PlumbTimeout / AskTimeout / StartTimeout"| Q
+    IO["I/O stream threads"] -->|"Event::Io"| Q
+    Q --> M["main loop: Daemon (owns sessions, conns)"]
+    M -->|"ServerMsg via Sender"| W["writer thread per connection"]
+    W --> SOCK["Unix socket"]

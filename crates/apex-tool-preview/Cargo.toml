@@ -9,4 +9,5 @@ description = "apex tool preview: a file shown as a page, live from its buffer t
 apex-tool = { path = "../apex-tool" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 apex-core = { path = "../apex-core" }
+apex-mermaid = { path = "../apex-mermaid" }
 apex-server = { path = "../apex-server" }

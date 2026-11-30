@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant UI
+    participant D as "apexd"
+    participant S as "Server walk"
+    participant T as "tool (e.g. preview)"
+    UI->>D: Plumb or verb exec
+    D->>S: plumb_start
+    S-->>D: AskTool{tool, rule}
+    alt tool attached
+        D->>T: Ask{id, Request::Plumb}
+    else not attached, rule has start
+        D->>D: hold(), start_tool(cmd), START_WAIT timer
+        T->>D: Hello (name = tool)
+        D->>T: Ask{id, Request::Plumb} (held requests, in order)
+    end
+    T->>D: Answer{id, Plumb{ok}}
+    D->>S: plumb_next(Ok or Err)
+    S-->>D: Done or next step
+    D->>UI: Plumbed{ok, why}

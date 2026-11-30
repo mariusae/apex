@@ -1,0 +1,25 @@
+flowchart LR
+    subgraph Client["UI client (apex-ui)"]
+        View["WKWebView per page"]
+        Proxy["localhost CONNECT proxy (plane.rs)"]
+        Fetcher["apexfile and apextool handlers"]
+        Plane["IoPlane (ids, sinks)"]
+        View -->|"http(s) traffic"| Proxy
+        View -->|"custom schemes"| Fetcher
+        Proxy --> Plane
+        Fetcher --> Plane
+    end
+    subgraph Daemon["apexd"]
+        Io["Daemon::io / io_request"]
+        Files["file GET, Watch, PUT"]
+        Tunnel["CONNECT tunnel thread"]
+        Fetch["http(s) fetch thread (ureq)"]
+        Relay["tool relay"]
+        Io --> Files
+        Io --> Tunnel
+        Io --> Fetch
+        Io --> Relay
+    end
+    Tool["Tool attachment (apex-tool)"]
+    Plane <-->|"ClientMsg::Io / ServerMsg::Io"| Io
+    Relay <-->|"streams from 0x80000000"| Tool

@@ -1,0 +1,14 @@
+flowchart TD
+    X["Node::exec(ctx, text)"] --> G{"text is Get, unclaimed, window non-empty and not a dir?"}
+    G -- "winclean says no" --> W["warn in +Errors, return Done(0)"]
+    G -- otherwise --> R["resolve_in(ctx, text)"]
+    R --> C{"a rule claims the verb?"}
+    C -- yes --> S["Handler::Server"]
+    C -- no --> N["Node::resolve: built-in list"]
+    N --> A["append_exec: WindowOp::Exec or LayoutOp::Exec with ExecAt"]
+    S --> A
+    A --> H{"handler == Leader?"}
+    H -- no --> D["Executed::Deferred(seq), status Pending"]
+    H -- yes --> B["builtin(ctx, text)"]
+    B -- ok --> OK["Status Done (unless the window is gone); Done or Quit"]
+    B -- "Missing or Edit error" --> F["Status Failed(reason); Executed::Failed"]

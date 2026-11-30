@@ -1,0 +1,21 @@
+flowchart LR
+    subgraph builds["cargo"]
+        U["apex-client: apex-ui"]
+        C["apex-cli: apex"]
+        LC["apex-cli for x86_64-unknown-linux-musl"]
+        RH["rc from mariusae/rustrc into target/rc-host"]
+        RL["rc for linux-musl into target/rc-linux-amd64"]
+    end
+    subgraph app["target/Apex.app/Contents"]
+        M1["MacOS/apex-ui"]
+        M2["MacOS/apex, plus apex-editor and xdg-open symlinks"]
+        M3["MacOS/rc"]
+        R1["Resources/remote/linux-amd64/apex"]
+        R2["Resources/remote/linux-amd64/rc"]
+        P["Info.plist, PkgInfo, icon"]
+    end
+    U --> M1
+    C --> M2
+    RH --> M3
+    LC --> R1
+    RL --> R2

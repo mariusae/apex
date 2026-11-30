@@ -1,0 +1,14 @@
+flowchart TD
+    EV["gpui event (main.rs listeners)"] --> LB["logical_button: alt=B2, cmd=B3, shift=B4"]
+    LB -->|B4| MENU["menu_open (menu.rs), or minimize_box on a layout box"]
+    LB --> CH{"B1 or terminal drag held?"}
+    CH -->|"B2 or B3"| CHORD["chord: cut / paste (terminal: copy / paste clipboard)"]
+    CH -->|no| LOC["locate(pos): Target and Region"]
+    LOC --> BOX["layout box or column/window edge: box_drag"]
+    LOC --> ATOM["tag head atom: press_atom; session pill: press_proc"]
+    LOC --> SB["scrollbar: start_scrolling"]
+    LOC --> TXT["text: Drag in mouse.b1 / b2 / b3"]
+    LOC --> TERM["terminal: term_sel / term_sweep"]
+    TXT -->|"mouse_up B2"| EXEC["execute: node.exec"]
+    TXT -->|"mouse_up B3"| LOOK["look_at: Plumb to the server"]
+    MENU -->|"button up"| EXEC

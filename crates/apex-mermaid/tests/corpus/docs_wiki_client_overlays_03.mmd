@@ -1,0 +1,8 @@
+flowchart LR
+    A["press on tag atom"] --> B{"atom / button / clicks"}
+    B -->|"B1 or B2 on Verb"| V["run on release (release_atom)"]
+    B -->|"B1 x2 on Dir, Name, Untitled; B1 on Untitled"| E["tag_edit_start(Path)"]
+    B -->|"B1 x2 on Label"| EL["tag_edit_start(Label)"]
+    B -->|"B1 on Dir or Name"| P["open_path_picker"]
+    B -->|"B3 on Dir(k) or Name"| L["look(path up to there)"]
+    P -->|"second click within DOUBLE (500 ms)"| E

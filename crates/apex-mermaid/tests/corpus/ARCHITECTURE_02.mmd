@@ -1,0 +1,35 @@
+sequenceDiagram
+    autonumber
+    participant UI as UI (leader)
+    participant D as apexd (session)
+    participant T as tool
+    participant H as host
+
+    Note over UI,D: typing: the leader sequences, the daemon fans out
+    UI->>UI: key → Node::insert (applied locally)
+    UI->>D: Append{shard, entries}
+    D->>D: apply to the server replica, keep in the log
+    D->>T: Entries{shard, entries}
+
+    Note over UI,T: a tool writes: a proposal, routed to the leader
+    T->>D: Propose{id, ReplaceRange{buffer, version, q0, q1, text}}
+    D->>UI: Propose{id, …}
+    UI->>UI: proposal::apply → entries
+    UI->>D: Append{…} and Applied{id, result}
+    D->>T: Entries{…} and Applied{id, result}
+
+    Note over UI,T: B3 on a word a tool's rule claims
+    UI->>D: Plumb{ctx, text, at, sel}
+    D->>D: walk the rule table
+    D->>T: Plumb{id, verb, text, …}
+    T->>D: PlumbAck{id, ok}
+    alt no rule took it
+        D->>UI: Propose{Look{ctx, text}} (or Goto, OpenWindow)
+    end
+
+    Note over UI,H: the host changes things
+    H-->>D: pty output
+    D->>D: VT → TermOp rows (the daemon leads terminals)
+    D->>UI: Entries{term shard}
+    H-->>D: file changed (watch event or 2 s rescan)
+    D->>UI: Propose{SetContent or Stale}

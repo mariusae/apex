@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Down: "install (from open-sessions) or Pool::open"
+    Down --> Coming: "Pool::start"
+    Coming --> Up: "landed Ok (adopted or parked)"
+    Coming --> Down: "landed Err"
+    Coming --> [*]: "landed Err 'no session' and no window waiting"
+    Up --> Down: "link ended / evicted past CAP"
+    Up --> [*]: "Pool::let_go"
+    Down --> [*]: "Pool::let_go"

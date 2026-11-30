@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant U as "User input"
+    participant A as "Acme"
+    participant N as "Node (leader)"
+    participant L as "Log / Link mirror"
+    participant D as "apexd"
+    U->>A: key_down / mouse_up
+    A->>N: insert / exec / select
+    N->>L: append entries (seq assigned locally)
+    A->>A: after() then sync()
+    A->>L: link.flush(log)
+    L->>D: ClientMsg::Append
+    D-->>L: Entries (terms, metalog), proposals
+    L-->>A: Wake (reader thread)
+    A->>L: poll_remote: link.poll(node, log)
+    A->>N: catch_up, take_shows / take_gotos
+    A->>A: cx.notify() then render

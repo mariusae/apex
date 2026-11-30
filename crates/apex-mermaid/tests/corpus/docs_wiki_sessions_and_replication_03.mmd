@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant U1 as UI 1 (attachment 3)
+    participant D as apexd Log
+    participant U2 as UI 2
+    U2->>D: Hello(kind Ui)
+    D->>D: Attach a4
+    D->>D: LeaseReclaim(buffer/b.., epoch 2) for each lease a3 holds
+    D->>D: LeaseGrant(to a4, epoch 3)
+    D->>U2: Welcome(a4, snapshot)
+    D->>U1: Entries(meta: Reclaim, Grant)
+    U1->>D: Append(epoch 1 entries)
+    D-->>U1: Error: fenced
+    Note over U1: fenced() is true, so it follows

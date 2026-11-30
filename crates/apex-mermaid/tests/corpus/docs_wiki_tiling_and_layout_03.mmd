@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> Open
+    Open --> Strip: "shift-B1 (rowminimize), B2 on another, drag past MINCOL/2"
+    Strip --> Open: "B1 on strip (rowbringback), uncover"
+    Open --> FullRow: "B3 (rowfull)"
+    FullRow --> Open: "B1/B3 on its box, any row change (reveal)"
+    Open --> Hidden: "another column B3"
+    Hidden --> Open: "reveal"

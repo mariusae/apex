@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> Asked: rule matches, Ask sent to tool
+    Asked --> Taken: answer(p, true)
+    Asked --> NextRule: answer(p, false)
+    Asked --> Failed: deadline passes or tool absent
+    NextRule --> Builtin: no rule left, word is apex's
+    Failed --> NoFallThrough: no rule left, word is apex's
+    Taken --> [*]
+    Builtin --> [*]: apex performs the word
+    NoFallThrough --> [*]: the word fails

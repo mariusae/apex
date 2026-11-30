@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant C as "apex new-session / daemon start"
+    participant D as "Daemon"
+    participant S as "Server (per session)"
+    participant P as "rc: profile"
+    participant U as "UI (apex-ui)"
+    participant A as "rc: attach"
+    C->>D: NewSession name, dir
+    D->>S: Server::new, env = apexsession, apexsessionlabel, APEX_SOCKET, EDITOR, BROWSER
+    D->>S: install_default_rules, init_session, Cwd
+    D->>S: run_profile(host_profile)
+    S->>P: rc -c "fn sigexit {apex env -import}; . ~/.apex/profile"
+    P->>D: apex open / apex set / apex plumb rule add ...
+    P-->>D: on exit: EnvImport vars
+    D->>S: import_env(vars)
+    U->>D: Hello kind=Ui, attach=Script(client, text of ~/.apex/attach)
+    D->>U: Welcome
+    D->>S: run_attach(attachment, script)
+    S->>A: rc -c text, with apexattachment, apexclient
+    A->>D: apex set KEY VALUE (owner = this attachment)

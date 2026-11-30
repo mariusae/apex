@@ -1,0 +1,15 @@
+flowchart LR
+  subgraph GoProcess["Go tool process"]
+    Prog["tool code"] --> GT["apex.Tool"]
+    GT --> Call["call: id, pending map"]
+    Rd["read goroutine"] --> Pend["pending replies"]
+    Rd --> Q["event queue"]
+    Q --> Serve["Serve: handlers"]
+  end
+  Call -- "JSON lines on stdin" --> Br["apex tool bridge NAME"]
+  Br -- "JSON lines on stdout" --> Rd
+  subgraph BridgeProcess["bridge process"]
+    Br --> AT["apex_tool::Tool"]
+    AT --> Rem["Remote (replica + Link)"]
+  end
+  Rem -- "postcard frames" --> D["apexd session"]

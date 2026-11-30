@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant L as Leader
+    participant H as Host
+    participant S as Server
+    participant T as shell thread
+    participant C as rc child
+    L->>H: exec entry (Handler::Server, Pending)
+    H->>S: poll_execs(log, view)
+    S->>T: spawn_shell_as
+    T->>C: rc -c cmd (own process group)
+    T-->>S: ProcStarted (via channel)
+    S->>H: Ok(None), nothing yet
+    C-->>T: exit status, stdout, stderr
+    T-->>H: ServerEvent::Shell
+    H->>S: pump(log, view, ev)
+    S->>S: ProcExit into procs, flush to metalog
+    S-->>H: Errors / ReplaceRange, then Status Done
+    H->>L: proposals applied

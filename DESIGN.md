@@ -2873,9 +2873,56 @@ CommonMark, with GitHub's tables, strikethrough and task lists.
   head heavier, a rule under it. Cells do not wrap; a table wider than
   the window is cut at its edge. The delimiter row is not drawn.
 - **A blank line** is half a line's space.
-- **Raw HTML** is drawn as the text it is. **An image** is its
-  description, a link to it. Diagrams and mathematics are not drawn:
-  a document that needs them is a page (`Preview`), as before.
+- **A diagram** (a fenced block called `mermaid`) is drawn as a
+  figure where it stands, by `apex-mermaid`: flowcharts, sequence,
+  state and class diagrams. Wider than its room it is drawn smaller,
+  to half its size at the least. One that does not read, or is of a
+  kind not drawn, is the code it is.
+- **Mathematics** is not drawn: a document with display mathematics
+  is a page (`Preview`), as before.
+
+### Figures and a little HTML
+
+*To be built, after diagrams.* Two things markdown files have that a
+document does not yet draw, and how far each goes. The line is drawn
+well short of a browser: a document is text, set by apex.
+
+**An image**, written as markdown has it or as an `<img>`:
+
+- **Only a file on the session's host is drawn**, by its path from
+  the document's directory, read as any file of the host is. An image
+  at a web address is not fetched: it is its description and a link,
+  which B3 opens. A conversation's text is an agent's, and an address
+  in it that is fetched says something to whoever serves it; and a
+  document that goes to the network by being looked at is a page.
+- **By itself on a line it is a figure**: at its own size, smaller
+  where its room is narrower, never larger; an `<img>`'s `width` its
+  size at most. Among words it is its description, a link: there is no
+  setting words round a picture.
+- Until it is read, and when it cannot be, it is its description.
+
+**HTML, where it is one of these and nothing more:**
+
+| Written | Drawn as |
+|---|---|
+| `<img src alt width height>` | an image, as above |
+| `<p align="center">`, `<div align="center">` | what is in it, centred |
+| `<br>` | a line's end |
+| `<details>`, `<summary>` | a fold, its summary the summary's |
+| `<kbd>` | a key: the fixed face on a wash, as code |
+| `<sub>`, `<sup>` | smaller |
+| `<b>`, `<strong>`, `<i>`, `<em>`, `<code>`, `<a href>` | what markdown's own are |
+| `<!-- … -->` | nothing |
+
+- An attribute not in the table is not read; it changes nothing.
+- **A tag not in the table is not drawn, and nothing is guessed.** A
+  block of HTML with one in it is drawn as the text it is; and a
+  markdown file with such a block is a page (`Preview`), as any HTML
+  block makes it now. No styles, no scripts, no tables of HTML, no
+  frames: those are a page's.
+- Whether a block is of the table is one function, asked by the
+  drawing and by Preview's choice between a document and a page, so
+  that the two never disagree.
 
 ### Containers
 

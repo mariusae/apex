@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant T as tool or CLI
+    participant D as apexd
+    participant L as leader Node (UI)
+    participant C as client drawing
+    T->>D: Propose Goto(loc)
+    D->>L: Propose Goto(loc)
+    L->>L: append Visit, land or push gotos
+    L->>D: Append entries, Applied
+    C->>L: take_gotos, take_shows, warp.take()
+    C->>C: open file, scroll, move pointer

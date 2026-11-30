@@ -1,0 +1,32 @@
+classDiagram
+    class Window {
+        body: Body
+        path: String
+        via: Via
+        base: String
+        reload: u64
+        scroll: Option~Scroll~
+        owner: Option~AttachmentId~
+    }
+    class Body {
+        Text(BufferId)
+        Term(TermId)
+        Page(Source)
+    }
+    class Source {
+        Buffer(BufferId)
+        Url
+    }
+    class Via {
+        Host
+        Client
+        Tool(String)
+    }
+    class Scroll {
+        Line(u32)
+        Fraction(f32)
+    }
+    Window --> Body
+    Body --> Source
+    Window --> Via
+    Window --> Scroll

@@ -1,0 +1,36 @@
+classDiagram
+    class Buffer {
+        BufferId id
+        String name
+        WinKind kind
+        bool scratch
+        Text text
+        Version version
+        Version clean_version
+        Option~String~ disk_hash
+        bool stale
+        BTreeMap~ViewId,View~ views
+        Vec~Group~ undo
+        Vec~Group~ redo
+        dirty() bool
+        edit(q0, nd, text, group)
+        undo() Option~range~
+        redo() Option~range~
+    }
+    class View {
+        usize q0
+        usize q1
+        usize origin
+    }
+    class Group {
+        GroupId id
+        Vec~Rec~ recs
+    }
+    class Rec {
+        usize q0
+        String deleted
+        String inserted
+    }
+    Buffer "1" --> "*" View : views
+    Buffer "1" --> "*" Group : undo and redo
+    Group "1" --> "*" Rec

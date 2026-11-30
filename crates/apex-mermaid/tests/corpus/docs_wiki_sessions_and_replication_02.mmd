@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> Server: ShardNew (epoch 0)
+    Server --> Holder: LeaseGrant (epoch+1)
+    [*] --> Holder: create_shard by a client (ShardNew + LeaseGrant, epoch 1)
+    Holder --> Pending: LeaseRequest
+    Pending --> Released: LeaseRelease at seq
+    Holder --> Released: LeaseRelease at seq
+    Released --> Holder: LeaseGrant to new holder (epoch+1)
+    Holder --> Server: LeaseReclaim (epoch+1)
+    Pending --> Server: LeaseReclaim (epoch+1)

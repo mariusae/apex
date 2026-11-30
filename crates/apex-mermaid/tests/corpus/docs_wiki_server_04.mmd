@@ -1,0 +1,12 @@
+flowchart TD
+    Ev["File(path) or Rescan"] --> Own{"hash equals watches.written for path?"}
+    Own -->|yes| Nothing["nothing: our own Put"]
+    Own -->|no| Same{"hash equals disk_hash, or clean buffer already has it?"}
+    Same -->|yes| Nothing2["nothing new"]
+    Same -->|no| Dirty{"buffer dirty?"}
+    Dirty -->|"yes, not yet stale"| Stale["Proposal::Stale"]
+    Dirty -->|"yes, already stale"| Nothing3["nothing"]
+    Dirty -->|no| Set["SetContent with version = buffer.version"]
+    Set --> Lead{"leader: version still current, or buffer clean?"}
+    Lead -->|yes| Reload["set_content, then Clean"]
+    Lead -->|"no, dirty"| LStale["BufferOp::Stale"]

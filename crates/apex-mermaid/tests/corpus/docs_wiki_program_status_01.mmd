@@ -1,0 +1,13 @@
+flowchart LR
+    P["Program in pty"] -->|"OSC 7501 body"| S["term_loop scan"]
+    S -->|"Label::Status"| R["TermHost report closure"]
+    R -->|"status::parse"| E["TermEvent::Status"]
+    E --> H["Server: h.status.apply"]
+    H --> M["status_marks"]
+    M -->|"TermOp::Status, TermOp::Progress"| T["term shard"]
+    M -->|"Proposal::SetStatus"| W["window shard: WindowOp::ProgramStatus"]
+    W --> F["Server::status_flags"]
+    F -->|"notify, Proposal::Notice"| N["notification"]
+    W --> UI["Client: pill, sidebar, handle"]
+    T --> TL["Tool::term_status"]
+    X["Tool::set_status, apex win status"] -->|"Proposal::SetStatus"| W

@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant P as Program
+    participant L as EventLoop (pty thread)
+    participant T as Terminal (mutex)
+    participant S as Server::pump
+    L->>L: messages() drains Input, Resize, Shutdown
+    L->>P: flush pending input (as much as the pty takes)
+    L->>L: poll(pty POLLIN or POLLOUT, waker, 1s)
+    P-->>L: bytes
+    L->>L: scan() cuts out OSC ;label, 7, 7501, 133 and notes RIS
+    L->>T: write(bytes), events()
+    T-->>L: WritePty answers, Title, Clipboard, Bell, Progress
+    L->>P: answers written back
+    L-->>S: Report as TermEvent (Name, Cwd, Mark, Status, Reset, Title, ..., Wakeup)
+    S->>T: changed_ops() snapshot and diff
+    S->>S: append TermOps to the term shard

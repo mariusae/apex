@@ -1,0 +1,11 @@
+flowchart TD
+    A["deploy(host)"] --> B["remote_target: uname -sm"]
+    B --> C{"for apex, rc"}
+    C --> D["bundled(target, name)"]
+    D -->|"none, apex"| E["error: no apex for target"]
+    D -->|"none, rc"| C
+    D -->|found| F["sha256 local vs remote"]
+    F -->|equal| C
+    F -->|differ| G["cat > F.new; chmod; mv F.new F"]
+    G --> C
+    C -->|done| H["(REMOTE_BIN, installed)"]

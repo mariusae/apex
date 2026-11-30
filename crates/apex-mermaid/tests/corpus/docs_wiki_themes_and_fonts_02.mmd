@@ -1,0 +1,11 @@
+flowchart TD
+    A["cell ink fg on paper bg"] --> B{"legible for both viewers?"}
+    B -- yes --> Z["return fg unchanged"]
+    B -- no --> C["Oklab LCh of fg"]
+    C --> D["harmonise hue toward nearest theme ANSI hue"]
+    D --> E["direction: toward black or white, whichever paper prefers"]
+    E --> F{"reads at the extreme?"}
+    F -- no --> Y["return the extreme"]
+    F -- yes --> G["bisect lightness to the edge of reading"]
+    G --> H["mirror: edge + 0.5 x (edge - L)"]
+    H --> I["fit to sRGB gamut, pack to 8 bits"]

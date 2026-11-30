@@ -915,6 +915,22 @@ impl LineInfo {
     fn gone(start: usize, end: usize, has_newline: bool, y: Pixels) -> LineInfo {
         LineInfo { start, end, has_newline, disp: SharedString::default(), map: vec![start], layout: WrappedLine::default(), y, subs: vec![(0, 0)], colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(0.), indent: px(0.), above: px(0.), below: px(0.), gone: true, deco: None }
     }
+    /// A document's diagram, which has no glyphs: its rows are bands of
+    /// it (`doc::figure_rows`), each starting at a rune of its line.
+    fn is_figure(&self) -> bool {
+        self.deco.as_ref().is_some_and(|d| d.figure.is_some())
+    }
+    /// A diagram's line (`DocSet::figure`), `high` in all and set in by
+    /// `indent`: nothing shaped, a row a band of it, the k-th the k-th
+    /// rune of the line -- whatever asks which row a rune is on, or where
+    /// a row starts, is answered as of any line.
+    fn figure(start: usize, end: usize, has_newline: bool, indent: Pixels, high: f32, deco: Deco) -> LineInfo {
+        let rows = crate::doc::figure_rows(high, end.saturating_sub(start));
+        let map = (0..rows).chain([rows - 1]).map(|k| start + k).collect();
+        let subs = (0..rows).map(|k| (k, k + 1)).collect();
+        let air = px(CODE_PAD_V);
+        LineInfo { start, end, has_newline, disp: " ".repeat(rows).into(), map, layout: WrappedLine::default(), y: px(0.), subs, colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(high / rows as f32), indent, above: air, below: air, gone: false, deco: Some(Box::new(deco)) }
+    }
     /// Where each of the rows it wraps to starts, as rune offsets.
     pub fn row_starts(&self) -> Vec<usize> {
         self.subs.iter().map(|&(ds, _)| self.to_src(ds)).collect()
@@ -994,6 +1010,12 @@ impl TextLayout {
                     // the room over and under a document's line is its
                     rel.y = rel.y.max(px(0.)).min((line.lh * line.subs.len() as f32 - px(0.5)).max(px(0.)));
                 }
+                // a diagram: the band of it under the point, which is
+                // in view (nothing of it is text to be nearer to)
+                if line.is_figure() {
+                    let row = if line.lh > px(0.) { (rel.y / line.lh) as usize } else { 0 };
+                    return line.to_src(line.subs[row.min(line.subs.len() - 1)].0);
+                }
                 let d = match line.layout.closest_index_for_position(rel, line.lh) {
                     Ok(i) | Err(i) => i,
                 };
@@ -1026,7 +1048,8 @@ impl TextLayout {
         };
         let lh = line.lh;
         let d = line.to_disp(off);
-        let p = line.layout.position_for_index(d, lh)?;
+        // (a diagram has no glyphs to be at: its band's left)
+        let p = if line.is_figure() { point(px(0.), lh * line.row_of(off) as f32) } else { line.layout.position_for_index(d, lh)? };
         if line.y + p.y + lh <= px(0.) {
             return None;
         }
@@ -2051,6 +2074,17 @@ pub struct Deco {
     rule: Option<(Pixels, Pixels, bool)>,
     /// A list's entry: its row, wholly selected, is washed across.
     entry: bool,
+    /// A diagram, drawn in the line's place: the line has no glyphs.
+    figure: Option<Figure>,
+}
+
+/// A document's diagram as its line draws it: laid out (kept with the
+/// document, `doc::Cached::scene`), at the scale it fits its room at,
+/// in the faces it was measured in.
+struct Figure {
+    scene: std::rc::Rc<apex_mermaid::Scene>,
+    scale: f32,
+    faces: apex_mermaid::draw::Faces,
 }
 
 struct Wash {
@@ -2095,7 +2129,53 @@ const PROMPT_MOST: f32 = 0.82;
 /// The wash code is on, and a prompt: a page's `--apex-code-bg`
 /// (`web::theme_rules`), so a document's is a preview's.
 fn doc_wash() -> Hsla {
-    rgb(if crate::theme::is_dark() { 0x2A2A2C } else { 0xF0F0EE })
+    rgb(doc_wash_hue())
+}
+
+fn doc_wash_hue() -> u32 {
+    if crate::theme::is_dark() { 0x2A2A2C } else { 0xF0F0EE }
+}
+
+/// What a diagram's colours are in this theme (`apex_mermaid::Role`),
+/// each one the document has already: its inks, its code's wash for a
+/// node and that half way back to the paper for what groups nodes, the
+/// stale gold most of the way to the paper for a note (a sticky note's
+/// yellow, on light paper and on dark), the accent. Lines in the
+/// secondary ink: the border's is too faint to follow across the paper.
+fn figure_hue(role: apex_mermaid::Role, th: &crate::theme::Theme, wash: u32) -> u32 {
+    use apex_mermaid::Role;
+    // Pele's roles, in this theme's colours: its lines are the ink's own
+    // and its borders a grey between the secondary ink and the paper; a
+    // node is on the wash code is on, a group and a note on one a step
+    // nearer the ink -- a group's half let through to the paper, as
+    // Pele's is drawn half clear
+    let alt = mix(wash, th.text, FIGURE_ALT);
+    match role {
+        Role::Ink | Role::Line => th.text,
+        Role::Dim => th.text_dim,
+        Role::Border => mix(th.text_dim, th.body_bg, FIGURE_BORDER),
+        Role::Node => wash,
+        Role::Group => mix(alt, th.body_bg, 0.5),
+        Role::Note => alt,
+        Role::Accent => th.accent,
+        Role::Critical => th.ansi[1],
+        Role::Paper => th.body_bg,
+    }
+}
+
+/// How far a diagram's second wash (a group's, a note's) is from the
+/// first toward the ink, and how far its borders are from the secondary
+/// ink toward the paper: as Pele's surface-alt is from its surface, and
+/// its border from its muted.
+const FIGURE_ALT: f32 = 0.07;
+const FIGURE_BORDER: f32 = 0.3;
+
+/// A document's diagram painted, its top left at `at`: on the paper,
+/// with nothing behind it, as a figure is.
+fn paint_figure(window: &mut Window, f: &Figure, at: Point<Pixels>, cx: &mut App) {
+    let th = crate::theme::theme();
+    let wash = doc_wash_hue();
+    apex_mermaid::draw::paint(&f.scene, at, f.scale, &|role| rgb(figure_hue(role, &th, wash)), &f.faces, window, cx);
 }
 
 /// The face a document's running text is set in: the font set's prose
@@ -2297,7 +2377,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }) };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2336,6 +2416,11 @@ impl<'a> DocSet<'a> {
             x += px(FOLD_IN);
         }
         let mut right = left + avail;
+        // a diagram: set in as a code block there is, in the room from
+        // there to the right
+        if let Block::Diagram(i) = dl.block {
+            return self.figure(window, dl, i, x, right - x, deco);
+        }
         match dl.block {
             // code on a wash as wide as its block's widest line, or the
             // room (in a prompt, which is a wash, none)
@@ -2450,6 +2535,28 @@ impl<'a> DocSet<'a> {
         }
         subs.push((at, text.len()));
         LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
+    }
+
+    /// A diagram's line: diagram `i` laid out -- once for these faces,
+    /// kept with the document, and so never as a frame is drawn -- at the
+    /// scale it fits `room` at (`doc::figure_fit`), from `x`, with the air
+    /// over and under it a code block has. It has no glyphs; its rows are
+    /// bands of its height (`doc::figure_rows`), the k-th starting at the
+    /// k-th rune of its line, so that a diagram taller than the window is
+    /// scrolled through row by row as a long paragraph is.
+    fn figure(&self, window: &Window, dl: &crate::doc::Line, i: u32, x: Pixels, room: Pixels, mut deco: Deco) -> LineInfo {
+        let faces = apex_mermaid::draw::Faces { text: self.sans.font.clone(), mono: self.mono.font.clone() };
+        let read = self.cached.doc.diagrams.get(i as usize).and_then(|g| g.read.as_ref());
+        let scene = self.cached.scene((i, self.faces), || match read {
+            Some(g) => apex_mermaid::layout(g, &apex_mermaid::draw::measure(window, &faces), &apex_mermaid::Options { font_size: f32::from(self.prose.size) }),
+            None => apex_mermaid::Scene::default(),
+        });
+        let (scale, high) = crate::doc::figure_fit(scene.width, scene.height, f32::from(room));
+        // (a list's marker is its item's first line's, which a code
+        // block's fence is not drawn to have)
+        deco.mark = None;
+        deco.figure = Some(Figure { scene, scale, faces });
+        LineInfo::figure(dl.start, dl.end, dl.end < self.text_len, x, high, deco)
     }
 
     /// `top_for`, of a document: the row to have at the top so that the
@@ -3289,6 +3396,12 @@ impl Element for TextElement {
                             let r = Bounds::from_corners(point(origin.x - px(4.), origin.y + line.y), point(right - px(4.), origin.y + line.y + line.lh));
                             window.paint_quad(fill(r, pal.sel).corner_radii(px(ENTRY_RADIUS)));
                         }
+                        // a diagram is all its line has: no glyphs, and so
+                        // no selection, sweep or caret drawn over it
+                        if let Some(f) = &d.figure {
+                            paint_figure(window, f, point(origin.x + line.indent, origin.y + line.y), cx);
+                            continue;
+                        }
                     }
                     let (lh, lift) = (line.lh, line.deco.as_ref().map_or(lift, |d| d.lift));
                     let origin = point(origin.x + line.indent, origin.y);
@@ -3710,6 +3823,98 @@ mod doc_tests {
         assert_eq!(l.offset_at(point(px(5.), px(75.))), 32);
         assert_eq!(l.row_from(22, -1), 10);
         assert_eq!(l.row_from(22, 1), 32);
+    }
+
+    /// A diagram's line, `high` in all, with nothing laid out in it.
+    fn figure(start: usize, end: usize, high: f32) -> LineInfo {
+        let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
+        let fig = Figure { scene: Default::default(), scale: 1., faces };
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig) })
+    }
+
+    #[test]
+    fn a_diagram_is_a_line_with_no_glyphs_whose_rows_are_bands_of_it() {
+        // "```mermaid" at 100: 300 high, three bands of 100
+        let l = figure(100, 110, 300.);
+        assert!(l.is_figure() && !l.gone);
+        assert_eq!((l.lh, l.subs.len(), l.height()), (px(100.), 3, px(300. + CODE_PAD_V)));
+        assert_eq!(l.row_starts(), vec![100, 101, 102]);
+        assert_eq!(DocSet::rows_of(&l), vec![(100, 100. + CODE_PAD_V), (101, 100.), (102, 100. + CODE_PAD_V)]);
+        // every rune of its line is on a row: the rest of them the last
+        assert_eq!((l.row_of(100), l.row_of(101), l.row_of(102), l.row_of(103), l.row_of(110)), (0, 1, 2, 2, 2));
+        assert_eq!(l.to_src(l.disp.len()), 102);
+        // a small one is one row; one taller than its line has runes for
+        // has rows as many as that, each taller
+        assert_eq!(DocSet::rows_of(&figure(0, 10, 80.)), vec![(0, 80. + CODE_PAD_V * 2.)]);
+        let tall = figure(0, 10, 6000.);
+        assert_eq!((tall.subs.len(), tall.lh), (10, px(600.)));
+        // and one nothing was laid out for: a line of no height but its air
+        let none = figure(0, 10, 0.);
+        assert_eq!((none.subs.len(), none.lh, none.height()), (1, px(0.), px(CODE_PAD_V)));
+    }
+
+    #[test]
+    fn a_click_on_a_diagram_is_at_the_band_under_it_and_a_rune_of_it_is_drawn_at_its_band() {
+        // a line, a diagram 300 high (its other lines not drawn), a line
+        let (a, mut fig, mut b) = (line(0, 1, 20., 0., 0.), figure(11, 21, 300.), line(40, 1, 20., 0., 0.));
+        fig.y = px(20. + CODE_PAD_V);
+        b.y = fig.y + fig.height();
+        let (body, fence) = (LineInfo::gone(22, 35, true, b.y), LineInfo::gone(36, 39, true, b.y));
+        let below = b.y;
+        let l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(400.), px(400.))), text_origin: point(px(0.), px(0.)), line_height: px(20.), lines: vec![a, fig, body, fence, b], rows: vec![0, 11, 12, 13, 40], rows_end: true, text_len: 51, total_lines: 5, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20., 104., 100., 104., 20.], top_row: 0, foot: px(0.), span: None };
+        // wherever across it, and in the air over it: its band's rune
+        assert_eq!(l.offset_at(point(px(5.), px(22.))), 11);
+        assert_eq!(l.offset_at(point(px(300.), px(60.))), 11);
+        assert_eq!(l.offset_at(point(px(30.), px(130.))), 12);
+        assert_eq!(l.offset_at(point(px(30.), px(300.))), 13);
+        assert_eq!(l.offset_at(point(px(30.), below - px(1.))), 13, "the air under it");
+        assert_eq!(l.offset_at(point(px(30.), below + px(5.))), 40);
+        // where a band's rune is: its left, its top
+        assert_eq!(l.point_of(11), Some(point(px(24.), px(24.))));
+        assert_eq!(l.point_of(12), Some(point(px(24.), px(124.))));
+        assert_eq!(l.point_of(18), Some(point(px(24.), px(224.))), "a rune past its rows: the last");
+        // a rune of its source, which is not drawn: where the next line is
+        assert_eq!(l.point_of(30), Some(point(px(0.), below)));
+        // a scroll steps through it band by band
+        assert_eq!((l.row_from(0, 1), l.row_from(11, 1), l.row_from(13, 1), l.row_from(40, -1), l.row_from(12, -1)), (11, 12, 40, 13, 11));
+        // and a page of it is the bands that fit
+        let mut l = l;
+        (l.top_row, l.bounds.size.height) = (1, px(250.));
+        assert_eq!(l.lines_that_fit(), 2);
+    }
+
+    #[test]
+    fn a_diagrams_colours_are_the_documents_own_and_its_lines_are_seen_on_the_paper() {
+        use apex_mermaid::Role;
+        // the contrast of two colours, as WCAG reckons it
+        let lum = |c: u32| {
+            let ch = |s: u32| {
+                let v = ((c >> s) & 0xff) as f32 / 255.;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+        };
+        let ratio = |a: u32, b: u32| {
+            let (a, b) = (lum(a), lum(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let th = crate::theme::theme();
+        let wash = doc_wash_hue();
+        let hue = |r| figure_hue(r, &th, wash);
+        assert_eq!((hue(Role::Ink), hue(Role::Dim), hue(Role::Accent), hue(Role::Paper), hue(Role::Node)), (th.text, th.text_dim, th.accent, th.body_bg, wash));
+        assert!(ratio(hue(Role::Line), th.body_bg) >= 3., "a line is seen on the paper");
+        // every fill is read on: the ink on a node, a group and a note
+        for fill in [Role::Node, Role::Group, Role::Note] {
+            assert!(ratio(hue(Role::Ink), hue(fill)) >= 4.5, "{fill:?}");
+        }
+        // lines are the ink's own, as Pele's are, and a border is seen on
+        // the paper but is quieter than a line
+        assert_eq!(hue(Role::Line), th.text);
+        assert!(ratio(hue(Role::Border), th.body_bg) >= 2.5 && ratio(hue(Role::Border), th.body_bg) < ratio(hue(Role::Line), th.body_bg), "a border is seen, and is not a line");
+        // a note's wash is a step from a node's toward the ink, a group's
+        // that let half through to the paper: each its own
+        assert!(hue(Role::Note) != hue(Role::Node) && hue(Role::Note) != hue(Role::Paper));
+        assert!(hue(Role::Group) != hue(Role::Note) && hue(Role::Group) != hue(Role::Paper));
     }
 
     #[test]

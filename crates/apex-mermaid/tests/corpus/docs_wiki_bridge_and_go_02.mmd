@@ -1,0 +1,16 @@
+sequenceDiagram
+  participant U as "User (B2 on Shout)"
+  participant D as "apexd"
+  participant B as "bridge"
+  participant G as "Go Serve"
+  U->>D: exec "Shout loud" in window w
+  D->>B: tool plumb (rule matched)
+  B->>G: {"event":"plumb","plumb":7,"verb":"Shout",...}
+  G->>G: handler(Plumb) returns taken
+  G->>B: {"id":12,"cmd":"write",...}
+  B->>D: ReplaceRange proposal
+  D-->>B: Applied
+  B-->>G: {"id":12,"ok":true}
+  G->>B: {"id":13,"cmd":"ack","plumb":7,"ok":true}
+  B->>D: PlumbAck
+  B-->>G: {"id":13,"ok":true}

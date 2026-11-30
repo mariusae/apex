@@ -1,0 +1,17 @@
+flowchart TD
+    P["program (str)"] --> PA["Parser::parsecmd"]
+    PA --> C["Cmd tree"]
+    C --> EX["Exec::cmdexec"]
+    EX --> AD["cmdaddress / lineaddr / charaddr"]
+    AD --> RX["Regex::execute / bexecute"]
+    EX --> RX
+    EX --> EL["Elog: insert / delete / replace"]
+    EX --> OUT["output (p, =)"]
+    EX --> INT["intents (u w r e f b B D < | >)"]
+    EL --> FIN["Elog::finish (merge, reverse)"]
+    FIN --> CH["changes"]
+    CH --> DOT["adjust_dot"]
+    CH --> O["Outcome"]
+    DOT --> O
+    OUT --> O
+    INT --> O

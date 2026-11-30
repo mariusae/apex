@@ -1,0 +1,10 @@
+flowchart LR
+  U["B2 Preview / Web / Newweb"] --> D["apexd plumb walk"]
+  D -->|"tool attached"| T["tool connection"]
+  D -->|"not attached, rule has start"| S["Server::start_tool"]
+  S --> P["apex tool preview / apex tool web"]
+  P -->|"attaches, held plumbs replayed"| T
+  P -->|"Proposals"| L["leader of the shards"]
+  CLI["apex diff / bridge diff"] --> TD["apex_tool::Tool::diff"]
+  TD --> AD["apex_diff::render"]
+  TD -->|"new_page / replace"| L

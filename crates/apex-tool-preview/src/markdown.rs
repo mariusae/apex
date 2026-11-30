@@ -30,12 +30,20 @@ pub fn front_matter_len(text: &str) -> usize {
 }
 
 /// Does `text` want a page: something in it a document does not draw
-/// (DESIGN.md "Documents") and the page does -- a mermaid fence (the one
-/// diagram the page's script draws), a block of raw HTML, display
-/// mathematics. Read as the page reads it, not looked for: a `<br>` in a
-/// line, the word mermaid, `$$` in code are none of them.
+/// (DESIGN.md "Documents") and the page does -- a mermaid fence the
+/// document cannot draw itself (`apex_mermaid::supported`: a kind it does
+/// not read, or one that does not read; the page's script draws them
+/// all), a block of raw HTML, display mathematics. Read as the page reads
+/// it, not looked for: a `<br>` in a line, the word mermaid, `$$` in code
+/// are none of them.
 pub fn needs_page(text: &str) -> bool {
-    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+    needs_page_by(text, &apex_mermaid::supported)
+}
+
+/// `needs_page`, `drawn` saying of a mermaid fence's source whether a
+/// document draws it: one that it does not is what wants the page.
+fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_FOOTNOTES);
@@ -44,8 +52,24 @@ pub fn needs_page(text: &str) -> bool {
     opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
     // only to find `$$`: the page's own reading has no mathematics
     opts.insert(Options::ENABLE_MATH);
+    // the mermaid fence being read: its source so far, as the markdown
+    // has it (a list's indent, a quote's `>` taken off)
+    let mut diagram: Option<String> = None;
     Parser::new_ext(&text[front_matter_len(text)..], opts).any(|ev| match ev {
-        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info.split_whitespace().next() == Some("mermaid"),
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+            if info.split_whitespace().next() == Some("mermaid") {
+                diagram = Some(String::new());
+            }
+            false
+        }
+        Event::Text(t) => {
+            if let Some(d) = diagram.as_mut() {
+                d.push_str(&t);
+            }
+            false
+        }
+        // (asked as the document asks: `apex-client`'s `doc`)
+        Event::End(TagEnd::CodeBlock) => diagram.take().is_some_and(|d| !drawn(&d.replace('\r', ""))),
         Event::Start(Tag::HtmlBlock) | Event::DisplayMath(_) => true,
         _ => false,
     })
@@ -148,7 +172,7 @@ const MD_PAGE: &str = "";
 
 #[cfg(test)]
 mod front_matter_tests {
-    use super::{front_matter_len, markdown_page, needs_page};
+    use super::{front_matter_len, markdown_page, needs_page, needs_page_by};
 
     #[test]
     fn a_mermaid_fence_is_a_diagram_to_draw_and_other_fences_stay_code() {
@@ -180,15 +204,53 @@ mod front_matter_tests {
     }
 
     #[test]
-    fn a_mermaid_fence_wants_a_page_and_the_word_in_prose_or_another_fence_does_not() {
-        assert!(needs_page("# t\n\n```mermaid\ngraph TD\n  A-->B\n```\n"));
-        assert!(needs_page("~~~mermaid title=x\nsequenceDiagram\n~~~\n"));
-        assert!(needs_page("- item\n\n  ```mermaid\n  graph TD\n  ```\n"), "in a list");
-        assert!(!needs_page("a mermaid diagram would go here, were there one\n"));
+    fn a_mermaid_fence_a_document_cannot_draw_wants_a_page_and_the_word_in_prose_or_another_fence_does_not() {
+        // (whatever is read of mermaid, here none of it is drawn)
+        let needs = |text: &str| needs_page_by(text, &|_| false);
+        assert!(needs("# t\n\n```mermaid\ngraph TD\n  A-->B\n```\n"));
+        assert!(needs("~~~mermaid title=x\nsequenceDiagram\n~~~\n"));
+        assert!(needs("- item\n\n  ```mermaid\n  graph TD\n  ```\n"), "in a list");
+        assert!(needs("```mermaid\ngraph TD\n"), "not closed: a diagram to the end");
+        assert!(!needs("a mermaid diagram would go here, were there one\n"));
+        assert!(!needs("```rust\nlet mermaid = 1;\n```\n"));
+        assert!(!needs("```text mermaid\ngraph TD\n```\n"), "not its language");
+        assert!(!needs("    ```mermaid\n    indented: code, no fence\n"));
+        assert!(!needs("`mermaid` in a line\n"));
+    }
+
+    #[test]
+    fn a_mermaid_fence_a_document_draws_wants_no_page_and_one_it_does_not_among_them_does() {
+        // drawn: what says so, by the diagram's first word
+        let flow = |src: &str| src.trim_start().starts_with("graph");
+        let needs = |text: &str| needs_page_by(text, &flow);
+        assert!(!needs("# t\n\n```mermaid\ngraph TD\n  A-->B\n```\n"));
+        assert!(!needs("# t\n\n```mermaid\ngraph TD\n```\n\ntext\n\n~~~mermaid\ngraph LR\n~~~\n"), "both drawn");
+        assert!(needs("```mermaid\ngantt\n  title x\n```\n"));
+        assert!(needs("```mermaid\ngraph TD\n```\n\n```mermaid\npie\n```\n"), "one drawn and one not: the page draws both");
+        assert!(needs("```mermaid\npie\n```\n\n```mermaid\ngraph TD\n```\n"));
+        // what else wants a page still does, its diagrams drawn or not
+        assert!(needs("```mermaid\ngraph TD\n```\n\n<div>x</div>\n"));
+        assert!(needs("```mermaid\ngraph TD\n```\n\n$$\nx\n$$\n"));
+    }
+
+    #[test]
+    fn what_is_asked_of_a_mermaid_fence_is_its_source_without_its_fences_or_its_indent() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let keep = |src: &str| {
+            seen.borrow_mut().push(src.to_string());
+            true
+        };
+        assert!(!needs_page_by("- item\n\n  ```mermaid\n  graph TD\n    A-->B\n  ```\n\n> ~~~mermaid\n> pie\n> ~~~\n\n```rust\nfn a() {}\n```\n", &keep));
+        assert_eq!(*seen.borrow(), vec!["graph TD\n  A-->B\n".to_string(), "pie\n".to_string()]);
+    }
+
+    #[test]
+    fn kinds_of_diagram_nothing_here_reads_want_a_page() {
+        // (through what is really asked: a gantt chart and a pie are no
+        // kind `apex_mermaid` reads)
+        assert!(needs_page("```mermaid\ngantt\n  title A plan\n  section One\n  a :a1, 2024-01-01, 30d\n```\n"));
+        assert!(needs_page("# t\n\n```mermaid\npie title Pets\n  \"Dogs\" : 386\n```\n"));
         assert!(!needs_page("```rust\nlet mermaid = 1;\n```\n"));
-        assert!(!needs_page("```text mermaid\ngraph TD\n```\n"), "not its language");
-        assert!(!needs_page("    ```mermaid\n    indented: code, no fence\n"));
-        assert!(!needs_page("`mermaid` in a line\n"));
     }
 
     #[test]

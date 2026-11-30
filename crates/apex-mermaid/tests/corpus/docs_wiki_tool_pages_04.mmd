@@ -1,0 +1,30 @@
+classDiagram
+  class File {
+    old: Option~String~
+    new: Option~String~
+    notes: Vec~String~
+    hunks: Vec~Hunk~
+    name()
+    counts()
+  }
+  class Hunk {
+    old_start: usize
+    new_start: usize
+    section: String
+    lines: Vec~Line~
+  }
+  class Line {
+    Same
+    Del
+    Add
+    NoNewline
+  }
+  class Row {
+    left: Option
+    right: Option
+    kind: Kind
+    at: usize
+  }
+  File --> Hunk
+  Hunk --> Line
+  Hunk ..> Row : "rows()"

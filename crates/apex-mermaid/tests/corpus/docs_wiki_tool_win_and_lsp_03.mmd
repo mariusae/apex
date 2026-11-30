@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant C as "Client (cmd-B3)"
+    participant L as "Leader"
+    participant T as "apex tool lsp"
+    participant S as "language server"
+    C->>L: "Plumb verb Def, at span"
+    L->>T: "ToolPlumb (rule names lsp)"
+    T->>S: "textDocument/definition at UTF-16 position"
+    S-->>T: "Location uri + range"
+    T->>L: "Propose Goto (Chars or LineCol)"
+    T->>L: "Answer Plumb ok=true"

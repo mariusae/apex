@@ -1,0 +1,22 @@
+flowchart TD
+    main["main.rs: parse args, start daemon, open_window"]
+    acme["Acme entity (app.rs)"]
+    node["Node replica (apex-core)"]
+    log["Log (mirror, or the real one)"]
+    backend{"Backend"}
+    remote["Backend::Remote(Link)"]
+    local["Backend::Local(Server)"]
+    daemon["apexd over Unix socket or provider bridge"]
+    render["impl Render for Acme (main.rs)"]
+    te["TextElement / TermElement / web views"]
+    main --> acme
+    acme --> node
+    acme --> log
+    acme --> backend
+    backend --> remote
+    backend --> local
+    remote --> daemon
+    render --> acme
+    render --> te
+    te -->|"Acme::source(view)"| acme
+    te -->|"layouts.insert"| acme

@@ -1,0 +1,49 @@
+classDiagram
+    class Layout {
+        r: Rect
+        cols: Vec~Column~
+        full: Option~ColumnId~
+        stash: Vec~Stashed~
+        covers: Vec~Cover~
+    }
+    class Column {
+        id: ColumnId
+        tag: BufferId
+        r: Rect
+        wins: Vec~Slot~
+        full: Option~Full~
+        restore: i32
+        stashed: bool
+        after: Option~ColumnId~
+    }
+    class Slot {
+        window: WindowId
+        r: Rect
+        body: Rect
+        taglines, nlines, frmax, maxlines
+        extra: i32
+        share: i32
+        premax: i32
+    }
+    class Full {
+        window: WindowId
+        share: i32
+        r: Rect
+        extra: i32
+        col: Rect
+    }
+    class Stashed {
+        slot: Slot
+        col: ColumnId
+        above: Option~WindowId~
+    }
+    class Cover {
+        top: WindowId
+        under: WindowId
+    }
+    Layout --> Column
+    Layout --> Stashed
+    Layout --> Cover
+    Column --> Slot
+    Column --> Full
+    Stashed --> Slot

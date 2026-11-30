@@ -1,0 +1,11 @@
+flowchart LR
+    L["Leader: Node::append"] --> LA["Log::append (fenced, assigns seq)"]
+    LA --> A1["State::apply"]
+    LA --> S["shard log entries"]
+    S --> F["Follower: Node::catch_up"]
+    F --> A2["State::apply"]
+    SN["Snapshot (postcard)"] --> R["State::from_snapshot"]
+    R --> F
+    A1 --> H1["State::hash"]
+    A2 --> H2["State::hash"]
+    H1 -. "must be equal" .- H2

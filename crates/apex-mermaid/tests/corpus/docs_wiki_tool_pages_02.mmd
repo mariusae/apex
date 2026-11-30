@@ -1,0 +1,8 @@
+stateDiagram-v2
+  [*] --> NotRunning
+  NotRunning --> Starting: "verb used, rule has start"
+  Starting --> Running: "tool attaches, held plumbs replayed"
+  Starting --> NotRunning: "START_WAIT passes, plumb walks on"
+  Running --> Idle: "no previews or pages"
+  Idle --> Running: "verb used"
+  Idle --> NotRunning: "IDLE (60 s) passes, tool exits"

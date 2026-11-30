@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant UI as "UI (leader)"
+    participant D as "daemon"
+    participant T as "tool"
+    UI->>UI: key, Node applies the edit locally
+    UI->>D: Append entries
+    D->>T: Entries
+    T->>D: Propose ReplaceRange
+    D->>UI: Propose
+    UI->>UI: proposal apply, new entries
+    UI->>D: Append and Applied
+    D->>T: Entries and Applied
+    UI->>D: Plumb (B3)
+    D->>T: Plumb (a rule names the tool)
+    T->>D: PlumbAck

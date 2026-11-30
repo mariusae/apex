@@ -1,0 +1,12 @@
+sequenceDiagram
+  participant Src as "source buffer (log)"
+  participant P as "preview-file tool"
+  participant C as "converter (sh -c)"
+  participant L as "leader"
+  Src->>P: "Entries for source shard"
+  Note over P: "dirty = true, wait SETTLE"
+  P->>C: "buffer text on stdin"
+  C-->>P: "HTML on stdout"
+  P->>L: "ReplaceRange(page_buf, version, q0..q1, middle)"
+  L-->>P: "Applied"
+  P->>L: "PageScroll(Line(n)) when caret line changes"
