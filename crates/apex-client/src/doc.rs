@@ -28,6 +28,9 @@ pub struct Style {
     pub emph: bool,
     pub strike: bool,
     pub code: bool,
+    /// Drawn as a space, whatever it is: the `<` of a `<br>` with words
+    /// after it on its line.
+    pub space: bool,
     /// In a link: which of `Doc::links`.
     pub link: Option<u32>,
 }
@@ -59,9 +62,11 @@ pub enum Block {
     Heading(u8),
     /// A line of code block `Doc::codes[i]`.
     Code(u32),
-    /// Diagram `Doc::diagrams[i]`, all of it: the line of its opening
-    /// fence, as high as the diagram is. Its other lines are not drawn.
-    Diagram(u32),
+    /// Figure `Doc::figures[i]`: a diagram, all of it on the line of its
+    /// opening fence (its other lines are not drawn); or an image alone
+    /// on its line, which until it is read is drawn as the text the line
+    /// has, its description.
+    Figure(u32),
     /// A row of table `Doc::tables[table]`: each cell's runes.
     Row { table: u32, head: bool, cells: Vec<(usize, usize)> },
     /// A thematic break.
@@ -103,6 +108,8 @@ pub struct Line {
     pub container: Container,
     /// In the body of this fold: not drawn while it is closed.
     pub fold: Option<u32>,
+    /// In a paragraph or a division that says `align="center"`.
+    pub center: bool,
     pub spans: Vec<Span>,
     /// The logical line it is of: source lines a paragraph is broken
     /// over, each newline between them a soft break, are one line of the
@@ -164,17 +171,29 @@ pub struct Code {
     pub cols: usize,
 }
 
-/// A fenced block of `mermaid` that reads as a diagram, drawn as one. (One
-/// that does not read is the code block it is written as: its source.)
+/// What is drawn in a line's place and is not text, on the one line it
+/// is written on (a diagram's: its opening fence's).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Diagram {
-    /// The line of its opening fence: the one line it is drawn on.
+pub struct Figure {
     pub line: usize,
-    /// Its lines, its fences among them.
+    /// Its lines: a diagram's block, its fences among them; an image's
+    /// one.
     pub lines: (usize, usize),
-    /// As read, once, with the document (none only where a test says
-    /// what reads: `Doc::parse_by`).
-    pub read: Option<apex_mermaid::Diagram>,
+    pub what: What,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// A fenced block of `mermaid` that reads as a diagram (one that
+    /// does not is the code block it is written as: its source). As
+    /// read, once, with the document; none only where a test says what
+    /// reads (`Doc::parse_by`).
+    Diagram(Option<apex_mermaid::Diagram>),
+    /// An image alone on its line, written as markdown has it or as an
+    /// `<img>`: a file of the session's host, `path` as written (never
+    /// an address: `apex_html::host_path`), no larger than an `<img>`'s
+    /// `width` and `height` say.
+    Image { path: String, width: Option<u32>, height: Option<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,8 +222,8 @@ pub struct Doc {
     pub headings: Vec<Heading>,
     pub tables: Vec<Table>,
     pub codes: Vec<Code>,
-    /// In the order they are in the text.
-    pub diagrams: Vec<Diagram>,
+    /// Its diagrams and the images that are figures.
+    pub figures: Vec<Figure>,
     /// Each prompt's lines, without its fences.
     pub prompts: Vec<(usize, usize)>,
     pub lists: Vec<List>,
@@ -263,6 +282,67 @@ fn closes(line: &str, (c, n): (char, usize)) -> bool {
     t.chars().all(|x| x == c) && t.chars().count() >= n
 }
 
+/// A part of a block of HTML as the markdown gives it (`at`, `len`
+/// bytes of the block), and where that is in the source.
+struct Seg {
+    at: usize,
+    src: usize,
+    len: usize,
+}
+
+/// An image met in a paragraph or a block of HTML: the line it is on,
+/// where it is from as written, and the size its `<img>` says.
+struct Img {
+    line: usize,
+    path: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// What the HTML read so far has open, a piece of markdown through.
+#[derive(Default)]
+struct Html {
+    /// In `<b>`, `<i>`, `<code>` or `<kbd>`, this deep; and the `<a>`s.
+    /// A line's or a block's: gone at its end (`inline`).
+    strong: u32,
+    emph: u32,
+    code: u32,
+    links: Vec<u32>,
+    /// The `<p>`s and `<div>`s open, each centred or not; and the
+    /// outermost centred one: the line it was said on, and how deep.
+    /// These, and a fold, run over the blank lines markdown cuts HTML at.
+    blocks: Vec<bool>,
+    center: Option<(usize, usize)>,
+    /// The `<details>` open: each the fold it is, or none where it could
+    /// not be one. And the fold whose `<summary>` is being read.
+    details: Vec<Option<u32>>,
+    summary: Option<u32>,
+    /// In a markdown image, this deep; and, of the paragraph or block
+    /// being read, its images and the lines with words on them.
+    images: u32,
+    imgs: Vec<Img>,
+    texty: Vec<usize>,
+    /// And the lines its tags are on.
+    tagged: Vec<usize>,
+}
+
+impl Html {
+    /// A paragraph or a block starts, or its figures are found: no image
+    /// of it is known yet.
+    fn alone(&mut self) {
+        self.imgs.clear();
+        self.texty.clear();
+        self.tagged.clear();
+    }
+
+    /// A paragraph or a block ends: so does what its tags said of its
+    /// words.
+    fn inline(&mut self) {
+        (self.strong, self.emph, self.code, self.summary) = (0, 0, 0, None);
+        self.links.clear();
+    }
+}
+
 struct Build<'a> {
     src: &'a str,
     ascii: bool,
@@ -271,6 +351,8 @@ struct Build<'a> {
     touched: Vec<bool>,
     /// The line ends in a soft break: the next is the same line, flowed.
     soft: Vec<bool>,
+    /// The line ends in a `<br>`: the next is a line of its own.
+    hard: Vec<bool>,
     /// Does a `mermaid` block's source read as a diagram: asked once of
     /// each, in order.
     reads: &'a dyn Fn(&str) -> bool,
@@ -416,13 +498,18 @@ impl Build<'_> {
         // its source, when it is a fenced block of `mermaid`: as the
         // markdown has it, a list's indent and a quote's `>` taken off
         let mut diagram: Option<String> = None;
+        // the block of HTML being read: all of it as the markdown has
+        // it, where each part of that is in the source, its lines, and
+        // whether it is the source's own text (it always is)
+        let mut block: Option<(String, Vec<Seg>, (usize, usize), bool)> = None;
+        let mut h = Html::default();
         let mut heading: Option<(usize, usize, u8)> = None;
         // the cell being read: its line, the spans the line had before
         // it, and where it starts
         let mut cell: Option<(usize, usize, usize)> = None;
         for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
             let r = r.start + base..r.end + base;
-            let style = |code: bool| Style { strong: strong > 0, emph: emph > 0, strike: strike > 0, code, link: links.first().copied() };
+            let style = |code: bool| Style { strong: strong + h.strong > 0, emph: emph + h.emph > 0, strike: strike > 0, code: code || h.code > 0, space: false, link: links.first().or(h.links.first()).copied() };
             if let (Event::Text(t), Some(d)) = (&ev, diagram.as_mut()) {
                 d.push_str(t);
             }
@@ -500,7 +587,12 @@ impl Build<'_> {
                     Tag::Emphasis => emph += 1,
                     Tag::Strong => strong += 1,
                     Tag::Strikethrough => strike += 1,
-                    Tag::Link { link_type, .. } | Tag::Image { link_type, .. } => {
+                    Tag::Link { link_type, ref dest_url, .. } | Tag::Image { link_type, ref dest_url, .. } => {
+                        // an image: alone on its line it is a figure
+                        if matches!(tag, Tag::Image { .. }) {
+                            h.images += 1;
+                            h.imgs.push(Img { line: self.line_of(r.start), path: dest_url.to_string(), width: None, height: None });
+                        }
                         let whole = (self.rune_at(r.start), self.rune_at(r.end));
                         let dest = match link_type {
                             LinkType::Inline => self.dest(&r),
@@ -511,7 +603,16 @@ impl Build<'_> {
                         // (no label yet: an empty one, at its start)
                         self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest: dest.unwrap_or((0, 0)) });
                     }
-                    Tag::Paragraph | Tag::HtmlBlock | Tag::FootnoteDefinition(_) | Tag::MetadataBlock(_) => self.touch(&r),
+                    Tag::Paragraph => {
+                        self.touch(&r);
+                        h.alone();
+                    }
+                    Tag::HtmlBlock => {
+                        self.touch(&r);
+                        h.alone();
+                        block = Some((String::new(), Vec::new(), self.lines_of(&r), true));
+                    }
+                    Tag::FootnoteDefinition(_) | Tag::MetadataBlock(_) => self.touch(&r),
                     _ => {}
                 },
                 Event::End(tag) => match tag {
@@ -549,8 +650,8 @@ impl Build<'_> {
                                     l.block = Block::Hidden;
                                     l.spans.clear();
                                 }
-                                self.doc.lines[a].block = Block::Diagram(self.doc.diagrams.len() as u32);
-                                self.doc.diagrams.push(Diagram { line: a, lines: (a, z + 1), read: None });
+                                self.doc.lines[a].block = Block::Figure(self.doc.figures.len() as u32);
+                                self.doc.figures.push(Figure { line: a, lines: (a, z + 1), what: What::Diagram(None) });
                                 continue;
                             }
                             let cols = (lines.0..lines.1).map(|n| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>()).max().unwrap_or(0);
@@ -579,31 +680,78 @@ impl Build<'_> {
                     TagEnd::Emphasis => emph = emph.saturating_sub(1),
                     TagEnd::Strong => strong = strong.saturating_sub(1),
                     TagEnd::Strikethrough => strike = strike.saturating_sub(1),
+                    TagEnd::Paragraph => {
+                        self.figures(&mut h);
+                        h.inline();
+                    }
+                    // a block of HTML: what it says, where it is of the
+                    // table (`apex_html`), and the text it is where not
+                    TagEnd::HtmlBlock => {
+                        if let Some((text, segs, (a, z), own)) = block.take() {
+                            match apex_html::pieces(&text).filter(|_| own) {
+                                Some(pieces) => {
+                                    self.html(&pieces, &segs, &mut h);
+                                    self.figures(&mut h);
+                                    // a line of it with nothing but tags
+                                    for l in &mut self.doc.lines[a..=z] {
+                                        if l.block == Block::Paragraph && l.spans.is_empty() {
+                                            l.block = Block::Hidden;
+                                        }
+                                    }
+                                }
+                                None => {
+                                    for s in &segs {
+                                        self.content(&(s.src..s.src + s.len), Style::default());
+                                    }
+                                }
+                            }
+                        }
+                        h.inline();
+                    }
                     TagEnd::Link | TagEnd::Image => {
+                        if matches!(tag, TagEnd::Image) {
+                            h.images = h.images.saturating_sub(1);
+                        }
                         if let Some(i) = links.pop() {
-                            let l = &mut self.doc.links[i as usize];
-                            if l.label.0 > l.label.1 {
-                                l.label = (l.whole.0, l.whole.0);
-                            }
-                            if l.dest == (0, 0) {
-                                l.dest = l.label;
-                            }
+                            self.close_link(i);
                         }
                     }
                     _ => {}
                 },
+                // a block of HTML: kept, to be read whole when it ends (a
+                // tag may run over its lines)
+                Event::Html(ref t) | Event::InlineHtml(ref t) | Event::Text(ref t) if block.is_some() => {
+                    if let Some((text, segs, _, own)) = block.as_mut() {
+                        *own &= src.get(r.clone()) == Some(&**t);
+                        segs.push(Seg { at: text.len(), src: r.start, len: t.len() });
+                        text.push_str(t);
+                    }
+                }
+                // HTML in a line: a tag of the table is what it says, and
+                // any other the text it is
+                Event::InlineHtml(ref t) if src.get(r.clone()) == Some(&**t) && apex_html::drawn(t) => {
+                    let pieces = apex_html::pieces(t).unwrap_or_default();
+                    self.html(&pieces, &[Seg { at: 0, src: r.start, len: t.len() }], &mut h);
+                }
                 Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
                     let st = if code.is_some() { Style::default() } else { style(false) };
                     self.content(&r, st);
                     self.label(&links, &r);
+                    self.label(&h.links, &r);
+                    // (an image's description is the image, not words by it)
+                    if h.images == 0 && !src[r.clone()].trim().is_empty() {
+                        h.texty.push(self.line_of(r.start));
+                    }
                 }
                 Event::Code(_) => {
+                    h.texty.push(self.line_of(r.start));
                     // its backticks are markup
                     let s = &src[r.clone()];
                     let n = s.len() - s.trim_start_matches('`').len();
                     let inner = if 2 * n < s.len() { r.start + n..r.end - n } else { r.clone() };
                     self.content(&inner, style(true));
                     self.label(&links, &inner);
+                    self.label(&h.links, &inner);
                 }
                 Event::TaskListMarker(done) => {
                     let n = self.line_of(r.start);
@@ -616,9 +764,10 @@ impl Build<'_> {
                 }
                 // a newline in a paragraph is a space: its line runs on
                 // into the next (a heading is not flowed)
+                // (but after a `<br>`, which ends its line)
                 Event::SoftBreak => {
-                    if heading.is_none() {
-                        let n = self.line_of(r.start);
+                    let n = self.line_of(r.start);
+                    if heading.is_none() && !self.hard[n] {
                         self.soft[n] = true;
                     }
                 }
@@ -627,6 +776,224 @@ impl Build<'_> {
                 Event::HardBreak => {}
             }
         }
+        // what was opened and never closed runs to the end
+        let end = self.raw[b - 1].b1;
+        while !h.details.is_empty() || !h.blocks.is_empty() {
+            self.html(&[apex_html::Piece::Close { tag: if h.details.is_empty() { apex_html::Tag::P } else { apex_html::Tag::Details }, at: 0..0 }], &[Seg { at: 0, src: end, len: 0 }], &mut h);
+        }
+    }
+
+    /// Pieces of HTML of the table (`apex_html::pieces`), `segs` saying
+    /// where they are in the source: their text drawn, in the styles the
+    /// tags round it say; the tags themselves markup, and what each
+    /// says done -- a link, an image, a line's end, what is centred, a
+    /// fold.
+    fn html(&mut self, pieces: &[apex_html::Piece], segs: &[Seg], h: &mut Html) {
+        use apex_html::{Piece, Tag};
+        // a range of what was read, as the source's: a part a line
+        let parts = |at: &Range<usize>| -> Vec<Range<usize>> { segs.iter().filter(|s| s.at < at.end && at.start < s.at + s.len).map(|s| s.src + at.start.max(s.at) - s.at..s.src + at.end.min(s.at + s.len) - s.at).collect() };
+        let one = |at: &Range<usize>| -> Range<usize> {
+            let p = parts(at);
+            match (p.first(), p.last()) {
+                (Some(a), Some(z)) => a.start..z.end,
+                _ => segs.last().map_or(0..0, |s| s.src + s.len..s.src + s.len),
+            }
+        };
+        let src = self.src;
+        for p in pieces {
+            let at = one(&p.at());
+            let n = self.line_of(at.start);
+            if !matches!(p, Piece::Text { .. }) && !at.is_empty() {
+                let (a, z) = self.lines_of(&at);
+                h.tagged.extend(a..=z);
+            }
+            match p {
+                Piece::Comment { .. } => {}
+                // its words, a line's without the room round them
+                Piece::Text { at } => {
+                    for r in parts(at) {
+                        let (a, z) = self.lines_of(&r);
+                        for k in a..=z {
+                            let (s, e) = (r.start.max(self.raw[k].b0), r.end.min(self.drawn_end(k)));
+                            if s >= e {
+                                continue;
+                            }
+                            // (the room before a line's first words and
+                            // after its last is how it was written, not it)
+                            let t = &src[s..e];
+                            let s = if self.doc.lines[k].spans.is_empty() { s + t.len() - t.trim_start().len() } else { s };
+                            let e = if src[e..self.drawn_end(k)].trim().is_empty() { s + src[s..e].trim_end().len() } else { e };
+                            let r = s..e;
+                            if r.is_empty() || (src[r.clone()].trim().is_empty() && self.doc.lines[k].spans.is_empty()) {
+                                continue;
+                            }
+                            let link = h.links.first().copied();
+                            self.content(&r, Style { strong: h.strong > 0, emph: h.emph > 0, code: h.code > 0, link, ..Style::default() });
+                            self.label(&h.links, &r);
+                            if !src[r.clone()].trim().is_empty() {
+                                h.texty.push(k);
+                            }
+                            if let Some(f) = h.summary {
+                                let (a, z) = (self.rune(k, r.start), self.rune(k, r.end));
+                                let fold = &mut self.doc.folds[f as usize];
+                                if fold.line == k {
+                                    fold.summary = if fold.summary.0 < fold.summary.1 { (fold.summary.0.min(a), fold.summary.1.max(z)) } else { (a, z) };
+                                }
+                            }
+                        }
+                    }
+                }
+                Piece::Open { tag, attrs, .. } => match tag {
+                    Tag::B | Tag::Strong => h.strong += 1,
+                    Tag::I | Tag::Em => h.emph += 1,
+                    Tag::Code | Tag::Kbd => h.code += 1,
+                    // (smaller: a line is shaped at one size, and these
+                    // are the text's)
+                    Tag::Sub | Tag::Sup => {}
+                    Tag::A => {
+                        let whole = (self.rune_at(at.start), self.rune_at(at.end));
+                        let dest = attrs.href.as_ref().map(one).map_or((0, 0), |d| (self.rune_at(d.start), self.rune_at(d.end)));
+                        h.links.push(self.doc.links.len() as u32);
+                        self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest });
+                    }
+                    // an image: its description, a link to it (its source
+                    // where it has none) -- and alone on its line, a figure
+                    Tag::Img => {
+                        let Some(from) = attrs.src.as_ref().map(one).filter(|r| !r.is_empty()) else { continue };
+                        let said = attrs.alt.as_ref().map(one).filter(|r| !src[r.clone()].trim().is_empty()).unwrap_or(from.clone());
+                        let runes = |b: &mut Self, r: &Range<usize>| (b.rune_at(r.start), b.rune_at(r.end));
+                        let (whole, label, dest) = (runes(self, &at), runes(self, &said), runes(self, &from));
+                        let i = self.doc.links.len() as u32;
+                        self.doc.links.push(Link { whole, label, dest });
+                        self.content(&said, Style { link: Some(i), ..Style::default() });
+                        // (in a link, it is that link's label too)
+                        self.label(&h.links, &said);
+                        h.imgs.push(Img { line: self.line_of(said.start), path: src[from].to_string(), width: attrs.width, height: attrs.height });
+                    }
+                    // a line's end: the line's own, or -- words after it
+                    // on its line, which is one line whatever is in it --
+                    // a space
+                    Tag::Br => {
+                        if src[at.end..self.drawn_end(n).max(at.end)].trim().is_empty() {
+                            self.hard[n] = true;
+                        } else {
+                            self.content(&(at.start..at.start + 1), Style { space: true, ..Style::default() });
+                        }
+                    }
+                    Tag::P | Tag::Div => {
+                        h.blocks.push(attrs.center);
+                        if attrs.center && h.center.is_none() {
+                            h.center = Some((n, h.blocks.len()));
+                        }
+                    }
+                    // a fold, where one may be: not in a fold, nor in a
+                    // prompt (containers do not nest)
+                    Tag::Details => {
+                        let l = &self.doc.lines[n];
+                        let may = l.fold.is_none() && !matches!(l.container, Container::Prompt(_) | Container::List(_)) && l.block == Block::Paragraph && h.details.iter().all(Option::is_none);
+                        h.details.push(may.then(|| {
+                            let f = self.doc.folds.len() as u32;
+                            self.doc.folds.push(Fold { line: n, summary: (self.doc.lines[n].end, self.doc.lines[n].end), body: (n + 1, self.raw.len()) });
+                            self.doc.lines[n].block = Block::Summary(f);
+                            f
+                        }));
+                    }
+                    // its summary: the line it is on is the fold's, when
+                    // nothing of the fold has come before it
+                    Tag::Summary => {
+                        let Some(&Some(f)) = h.details.last() else { continue };
+                        let fold = &mut self.doc.folds[f as usize];
+                        let first = fold.summary.0 >= fold.summary.1 && (fold.line..n).all(|k| self.doc.lines[k].spans.is_empty());
+                        if first && self.doc.lines[n].block == Block::Paragraph && self.doc.lines[n].spans.is_empty() {
+                            self.doc.lines[fold.line].block = Block::Hidden;
+                            (fold.line, fold.body.0) = (n, n + 1);
+                            fold.summary = (self.doc.lines[n].end, self.doc.lines[n].end);
+                            self.doc.lines[n].block = Block::Summary(f);
+                        }
+                        if fold.line == n {
+                            h.summary = Some(f);
+                        }
+                    }
+                },
+                Piece::Close { tag, .. } => match tag {
+                    Tag::B | Tag::Strong => h.strong = h.strong.saturating_sub(1),
+                    Tag::I | Tag::Em => h.emph = h.emph.saturating_sub(1),
+                    Tag::Code | Tag::Kbd => h.code = h.code.saturating_sub(1),
+                    // (all of it is the link, to its end)
+                    Tag::A => {
+                        if let Some(i) = h.links.pop() {
+                            if !at.is_empty() {
+                                self.doc.links[i as usize].whole.1 = self.rune_at(at.end);
+                            }
+                            self.close_link(i);
+                        }
+                    }
+                    // what was centred: every line from where it was said
+                    Tag::P | Tag::Div => {
+                        h.blocks.pop();
+                        if let Some((from, _)) = h.center.filter(|c| h.blocks.len() < c.1) {
+                            let to = n.min(self.raw.len() - 1);
+                            for l in &mut self.doc.lines[from.min(to)..=to] {
+                                l.center = true;
+                            }
+                            h.center = None;
+                        }
+                    }
+                    // the fold's end: its lines are those up to here
+                    Tag::Details => {
+                        if let Some(Some(f)) = h.details.pop() {
+                            let fold = &mut self.doc.folds[f as usize];
+                            fold.body.1 = if at.is_empty() { self.raw.len().min(n + 1) } else { n }.max(fold.body.0);
+                            let (a, z) = fold.body;
+                            for l in &mut self.doc.lines[a..z] {
+                                if l.fold.is_none() {
+                                    l.fold = Some(f);
+                                }
+                            }
+                        }
+                    }
+                    Tag::Summary => h.summary = None,
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// A link's end: with no label, an empty one at its start; with no
+    /// destination, its label.
+    fn close_link(&mut self, i: u32) {
+        let l = &mut self.doc.links[i as usize];
+        if l.label.0 > l.label.1 {
+            l.label = (l.whole.0, l.whole.0);
+        }
+        if l.dest == (0, 0) {
+            l.dest = l.label;
+        }
+    }
+
+    /// The images of what was just read (a paragraph, a block of HTML)
+    /// that are figures: each alone on its line, with no words by it and
+    /// no other image, and a file of the host (`apex_html::host_path`:
+    /// one anywhere else is never read, and stays its description).
+    fn figures(&mut self, h: &mut Html) {
+        for (k, i) in h.imgs.iter().enumerate() {
+            let alone = !h.texty.contains(&i.line) && !h.imgs.iter().enumerate().any(|(j, o)| j != k && o.line == i.line);
+            let l = &self.doc.lines[i.line];
+            if !alone || l.block != Block::Paragraph || matches!(l.container, Container::Prompt(_) | Container::List(_)) {
+                continue;
+            }
+            let Some(path) = apex_html::host_path(&i.path) else { continue };
+            self.doc.lines[i.line].block = Block::Figure(self.doc.figures.len() as u32);
+            self.doc.figures.push(Figure { line: i.line, lines: (i.line, i.line + 1), what: What::Image { path: path.to_string(), width: i.width, height: i.height } });
+        }
+        // a line with nothing on it but tags is not drawn
+        for &n in &h.tagged {
+            let l = &mut self.doc.lines[n];
+            if l.block == Block::Paragraph && l.spans.is_empty() {
+                l.block = Block::Hidden;
+            }
+        }
+        h.alone();
     }
 
     /// Bytes `r`, drawn, are in the links being read: their labels reach
@@ -649,8 +1016,12 @@ impl Doc {
         let read = RefCell::new(Vec::new());
         let mut doc = Doc::parse_by(src, &|d| apex_mermaid::parse(d).map(|d| read.borrow_mut().push(d)).is_ok());
         // (those that read, in the order they were asked: the diagrams')
-        for (d, r) in doc.diagrams.iter_mut().zip(read.into_inner()) {
-            d.read = Some(r);
+        let diagrams = doc.figures.iter_mut().filter_map(|f| match &mut f.what {
+            What::Diagram(d) => Some(d),
+            What::Image { .. } => None,
+        });
+        for (d, r) in diagrams.zip(read.into_inner()) {
+            *d = Some(r);
         }
         doc
     }
@@ -660,8 +1031,8 @@ impl Doc {
     /// otherwise the code block it is written as.
     pub fn parse_by(src: &str, reads: &dyn Fn(&str) -> bool) -> Doc {
         let raw = split(src);
-        let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, spans: Vec::new(), owner: n, last: n }).collect();
-        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], raw, reads, doc: Doc { lines, ..Doc::default() } };
+        let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, center: false, spans: Vec::new(), owner: n, last: n }).collect();
+        let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], hard: vec![false; raw.len()], raw, reads, doc: Doc { lines, ..Doc::default() } };
         // the containers' fences, and the pieces between them
         let mut pieces: Vec<(usize, usize)> = Vec::new();
         let mut from = 0;
@@ -845,13 +1216,23 @@ impl Doc {
         }
     }
 
-    /// The diagram `off` is on: one of `diagrams`. Nothing of its line is
-    /// text, and a click there takes none.
-    pub fn diagram_at(&self, off: usize) -> Option<usize> {
+    /// The figure `off` is on: one of `figures`. A diagram's line has no
+    /// text, and a click there takes none; an image's has its
+    /// description, which is drawn only until the image is.
+    pub fn figure_at(&self, off: usize) -> Option<usize> {
         match self.lines.get(self.line_at(off))?.block {
-            Block::Diagram(i) => Some(i as usize),
+            Block::Figure(i) => Some(i as usize),
             _ => None,
         }
+    }
+
+    /// Where the image `off` is on is from: its source's runes, what B3
+    /// on it takes -- wherever on its line, the image being all of it.
+    pub fn image_at(&self, off: usize) -> Option<(usize, usize)> {
+        let f = self.figures.get(self.figure_at(off)?)?;
+        let l = self.lines.get(f.line).filter(|_| matches!(f.what, What::Image { .. }))?;
+        let link = l.spans.iter().find_map(|s| s.style.link)?;
+        self.links.get(link as usize).map(|l| l.dest)
     }
 
     /// The fold `off` is in the body of.
@@ -887,7 +1268,7 @@ impl Display {
                 k += 1;
             }
             let Some(s) = spans.get(k).filter(|s| s.start <= r && r >= within.0) else { continue };
-            self.put(if c == '\t' { ' ' } else { c }, r, s.style);
+            self.put(if c == '\t' || s.style.space { ' ' } else { c }, r, s.style);
             if c == '\t' {
                 self.tabs.push(self.text.len() - 1);
             }
@@ -961,7 +1342,7 @@ pub fn display(src: &str, doc: &Doc, n: usize) -> Display {
                     si += 1;
                 }
                 let Some(s) = line.spans.get(si).filter(|s| s.start <= r) else { continue };
-                d.put(if c == '\t' { ' ' } else { c }, r, s.style);
+                d.put(if c == '\t' || s.style.space { ' ' } else { c }, r, s.style);
                 if c == '\t' {
                     d.tabs.push(d.text.len() - 1);
                 }
@@ -1001,14 +1382,31 @@ pub fn column_starts(widths: &[f32], gap: f32) -> Vec<f32> {
         .collect()
 }
 
-/// How a diagram `wide` by `high` is drawn in `room`: at what scale, and
-/// how high it then is. As it is where it fits; made smaller to fit
-/// where it does not, but never under half its size -- what is still too
-/// wide then is cut at the edge, as a table is.
-pub fn figure_fit(wide: f32, high: f32, room: f32) -> (f32, f32) {
-    let scale = if wide <= room.max(0.) || wide <= 0. { 1. } else { (room.max(0.) / wide).max(FIGURE_LEAST) };
+/// How a figure `wide` by `high` is drawn in `room`: at what scale, and
+/// how high it then is. As it is where it fits, never larger; made
+/// smaller to fit where it does not, but never under `least` of its size
+/// (a diagram's half: what is still too wide then is cut at the edge, as
+/// a table is).
+pub fn figure_fit(wide: f32, high: f32, room: f32, least: f32) -> (f32, f32) {
+    let scale = if wide <= room.max(0.) || wide <= 0. { 1. } else { (room.max(0.) / wide).max(least) };
     (scale, (high * scale).max(0.))
 }
+
+/// How large an image `natural` in size is before its room is asked: its
+/// own size, and no more than its `<img>`'s `width` and `height` say --
+/// made smaller to them, never larger, and never out of its shape.
+pub fn image_size(natural: (f32, f32), width: Option<u32>, height: Option<u32>) -> (f32, f32) {
+    let (w, h) = natural;
+    if w <= 0. || h <= 0. {
+        return (0., 0.);
+    }
+    let k = [width.map(|x| x as f32 / w), height.map(|x| x as f32 / h)].into_iter().flatten().fold(1f32, f32::min);
+    (w * k, h * k)
+}
+
+/// The least an image is scaled to: as small as its room, whatever that
+/// is (a picture cut at the edge shows nobody what it is of).
+pub const IMAGE_LEAST: f32 = 0.01;
 
 /// The least a diagram is scaled to.
 pub const FIGURE_LEAST: f32 = 0.5;
@@ -1435,11 +1833,21 @@ mod tests {
     }
 
     #[test]
-    fn raw_html_is_drawn_as_the_text_it_is() {
-        let src = "<div>\nhello\n</div>\n\na <b>c</b>";
+    fn html_that_is_not_of_the_table_is_drawn_as_the_text_it_is() {
+        let src = "<section>\nhello\n</section>\n\na <span>c</span>";
         let d = Doc::parse(src);
-        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 1), drawn(src, &d, 2)), ("<div>".into(), "hello".into(), "</div>".into()));
-        assert_eq!(drawn(src, &d, 4).replace('|', ""), "a <b>c</b>");
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 1), drawn(src, &d, 2)), ("<section>".into(), "hello".into(), "</section>".into()));
+        assert_eq!(drawn(src, &d, 4).replace('|', ""), "a <span>c</span>");
+        // one tag not of the table, and the whole block is its text:
+        // nothing of it is guessed
+        let src = "<div align=\"center\">\n<img src=\"a.png\" alt=\"A\">\n<table><tr><td>x</td></tr></table>\n</div>";
+        let d = Doc::parse(src);
+        assert_eq!((0..4).map(|n| drawn(src, &d, n)).collect::<Vec<_>>(), src.lines().collect::<Vec<_>>());
+        assert!(d.figures.is_empty() && d.links.is_empty() && d.lines.iter().all(|l| !l.center && l.block == Block::Paragraph));
+        // and a tag that never ends
+        let src = "<p align=\"center\"\nhello";
+        let d = Doc::parse(src);
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 1)), ("<p align=\"center\"".into(), "hello".into()));
     }
 
     #[test]
@@ -1722,8 +2130,8 @@ mod tests {
     fn a_mermaid_block_that_reads_is_one_line_the_diagram_and_the_rest_of_it_is_not_drawn() {
         let src = "before\n\n```mermaid\ngraph TD\n  A-->B\n```\nafter";
         let d = read(src, true);
-        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
-        assert_eq!(d.diagrams, vec![Diagram { line: 2, lines: (2, 6), read: None }]);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Figure(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.figures, vec![Figure { line: 2, lines: (2, 6), what: What::Diagram(None) }]);
         assert!(d.codes.is_empty(), "no code block is left of it");
         // nothing of it is text, and none of its lines is flowed
         assert!(d.lines[2..6].iter().all(|l| l.spans.is_empty()));
@@ -1731,8 +2139,8 @@ mod tests {
         assert_eq!(drawn(src, &d, 6), "after");
         // which diagram a rune is on: its fence's line's, and no other's
         let at = |n: usize| d.lines[n].start;
-        assert_eq!((d.diagram_at(at(2)), d.diagram_at(at(2) + 5), d.diagram_at(d.lines[2].end)), (Some(0), Some(0), Some(0)));
-        assert_eq!((d.diagram_at(0), d.diagram_at(at(3)), d.diagram_at(at(5)), d.diagram_at(at(6))), (None, None, None, None));
+        assert_eq!((d.figure_at(at(2)), d.figure_at(at(2) + 5), d.figure_at(d.lines[2].end)), (Some(0), Some(0), Some(0)));
+        assert_eq!((d.figure_at(0), d.figure_at(at(3)), d.figure_at(at(5)), d.figure_at(at(6))), (None, None, None, None));
         assert_eq!(d.drawn_about(at(2)), None);
     }
 
@@ -1742,9 +2150,9 @@ mod tests {
         let d = read(src, false);
         assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph]);
         assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8 }]);
-        assert!(d.diagrams.is_empty());
+        assert!(d.figures.is_empty());
         assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("graph TD".into(), "  A-->B".into()));
-        assert_eq!(d.diagram_at(d.lines[2].start), None);
+        assert_eq!(d.figure_at(d.lines[2].start), None);
         // as any other language's is
         let other = src.replace("mermaid", "haskell");
         assert_eq!(blocks(&read(&other, true)), blocks(&d));
@@ -1765,7 +2173,7 @@ mod tests {
         for src in ["```text mermaid\ngraph TD\n```", "```rust\nlet mermaid = 1;\n```", "```\nmermaid\n```", "    ```mermaid\n    graph TD\n", "a `mermaid` diagram\n\nmermaid\n", "```mermaidjs\ngraph TD\n```"] {
             assert!(asked(src).is_empty(), "{src}");
             let d = read(src, true);
-            assert!(d.diagrams.is_empty() && !d.lines.iter().any(|l| matches!(l.block, Block::Diagram(_))), "{src}");
+            assert!(d.figures.is_empty() && !d.lines.iter().any(|l| matches!(l.block, Block::Figure(_))), "{src}");
             assert_eq!(d, read(src, false), "{src}");
         }
         assert_eq!(read("```text mermaid\ngraph TD\n```", true).codes.len(), 1);
@@ -1775,8 +2183,8 @@ mod tests {
     fn an_unterminated_mermaid_block_is_a_diagram_to_the_end() {
         let src = "text\n```mermaid\ngraph TD\n  A-->B";
         let d = read(src, true);
-        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Diagram(0), Block::Hidden, Block::Hidden]);
-        assert_eq!(d.diagrams[0].lines, (1, 4));
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Figure(0), Block::Hidden, Block::Hidden]);
+        assert_eq!(d.figures[0].lines, (1, 4));
         assert_eq!(asked(src), vec!["graph TD\n  A-->B"]);
         // and, not reading, code to the end
         let d = read(src, false);
@@ -1790,35 +2198,35 @@ mod tests {
         let quote = "> said\n>\n> ```mermaid\n> graph TD\n> ```\n> more";
         for src in [list, quote] {
             let (d, code) = (read(src, true), read(src, false));
-            assert_eq!(blocks(&d)[2..5], [Block::Diagram(0), Block::Hidden, Block::Hidden], "{src}");
+            assert_eq!(blocks(&d)[2..5], [Block::Figure(0), Block::Hidden, Block::Hidden], "{src}");
             assert_eq!(blocks(&code)[2..5], [Block::Hidden, Block::Code(0), Block::Hidden], "{src}");
             // set in as the code block is, which is how far its line is
             let depth = |d: &Doc| d.lines.iter().map(|l| (l.quote, l.list)).collect::<Vec<_>>();
             assert_eq!(depth(&d), depth(&code), "{src}");
-            assert_eq!(d.diagrams[0].lines, (2, 5), "{src}");
+            assert_eq!(d.figures[0].lines, (2, 5), "{src}");
         }
         assert_eq!((read(list, true).lines[2].list, read(quote, true).lines[2].quote), (1, 1));
         assert_eq!(drawn(list, &read(list, true), 5), "next");
         assert_eq!(drawn(quote, &read(quote, true), 5), "more");
         // an item that starts with one: the marker's line is the diagram's
         let d = read("1. ```mermaid\n   graph TD\n   ```\n2. two", true);
-        assert_eq!(blocks(&d), vec![Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(blocks(&d), vec![Block::Figure(0), Block::Hidden, Block::Hidden, Block::Paragraph]);
         assert_eq!(d.lines[0].list, 1);
     }
 
     #[test]
     fn a_diagram_in_an_aside_or_a_fold_is_in_it_and_a_prompts_is_code() {
         let d = read(":::aside\n```mermaid\ngraph TD\n```\n:::\nafter", true);
-        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Figure(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
         assert_eq!((d.lines[1].container, d.lines[5].container), (Container::Aside, Container::None));
         // a fold's: one of its body's lines, not drawn while it is closed
         let d = read(":::fold Drew it\n```mermaid\ngraph TD\n```\n:::", true);
-        assert_eq!(blocks(&d), vec![Block::Summary(0), Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden]);
+        assert_eq!(blocks(&d), vec![Block::Summary(0), Block::Figure(0), Block::Hidden, Block::Hidden, Block::Hidden]);
         assert_eq!((d.lines[1].fold, d.folds[0].body), (Some(0), (1, 4)));
         // a container's fence in a diagram is the diagram's source
         let src = ":::aside\n```mermaid\ngraph TD\n:::\n```\n:::";
         assert_eq!(asked(src), vec!["graph TD\n:::\n"]);
-        assert_eq!(read(src, true).diagrams[0].lines, (1, 5));
+        assert_eq!(read(src, true).figures[0].lines, (1, 5));
         // what the user wrote is shown as written
         let src = ":::prompt\n```mermaid\ngraph TD\n```\n:::";
         assert!(asked(src).is_empty());
@@ -1831,10 +2239,10 @@ mod tests {
         // (the flowcharts read, the pie does not)
         let d = Doc::parse_by(src, &|d| d.starts_with("graph"));
         use Block::{Blank, Hidden};
-        assert_eq!(blocks(&d), vec![Block::Diagram(0), Hidden, Hidden, Blank, Hidden, Block::Code(0), Hidden, Blank, Hidden, Block::Code(1), Hidden, Blank, Block::Diagram(1), Hidden, Hidden]);
-        assert_eq!(d.diagrams.iter().map(|g| (g.line, g.lines)).collect::<Vec<_>>(), vec![(0, (0, 3)), (12, (12, 15))]);
+        assert_eq!(blocks(&d), vec![Block::Figure(0), Hidden, Hidden, Blank, Hidden, Block::Code(0), Hidden, Blank, Hidden, Block::Code(1), Hidden, Blank, Block::Figure(1), Hidden, Hidden]);
+        assert_eq!(d.figures.iter().map(|g| (g.line, g.lines)).collect::<Vec<_>>(), vec![(0, (0, 3)), (12, (12, 15))]);
         assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1 }, Code { lines: (9, 10), cols: 3 }]);
-        assert_eq!((d.diagram_at(d.lines[12].start), d.diagram_at(d.lines[9].start)), (Some(1), None));
+        assert_eq!((d.figure_at(d.lines[12].start), d.figure_at(d.lines[9].start)), (Some(1), None));
         assert_eq!(asked(src), vec!["graph TD\n", "pie\n", "graph LR\n"]);
     }
 
@@ -1843,8 +2251,8 @@ mod tests {
         let src = "a\r\n\r\n```mermaid\r\ngraph TD\r\n  A-->B\r\n```\r\nb";
         assert_eq!(asked(src), vec!["graph TD\n  A-->B\n"]);
         let d = read(src, true);
-        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Diagram(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
-        assert_eq!(d.diagrams[0].lines, (2, 6));
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Figure(0), Block::Hidden, Block::Hidden, Block::Hidden, Block::Paragraph]);
+        assert_eq!(d.figures[0].lines, (2, 6));
         assert_eq!((drawn(src, &d, 0), drawn(src, &d, 6)), ("a".into(), "b".into()));
         let d = read(src, false);
         assert_eq!((blocks(&d)[2..6].to_vec(), drawn(src, &d, 3)), (vec![Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden], "graph TD".into()));
@@ -1858,29 +2266,29 @@ mod tests {
         let src = format!("```mermaid\n{flow}```\n\n```mermaid\n{gantt}```\n");
         let d = Doc::parse(&src);
         let reads: Vec<bool> = [flow, gantt].iter().map(|s| apex_mermaid::parse(s).is_ok()).collect();
-        assert_eq!(d.diagrams.len(), reads.iter().filter(|r| **r).count());
+        assert_eq!(d.figures.len(), reads.iter().filter(|r| **r).count());
         assert_eq!(d.codes.len(), reads.iter().filter(|r| !**r).count());
-        assert!(d.diagrams.iter().all(|g| g.read.is_some()));
+        assert!(d.figures.iter().all(|g| matches!(g.what, What::Diagram(Some(_)))));
         assert_eq!(d, {
             let mut by = Doc::parse_by(&src, &|s| apex_mermaid::parse(s).is_ok());
-            by.diagrams.iter_mut().for_each(|g| g.read = apex_mermaid::parse(if g.line == 0 { flow } else { gantt }).ok());
+            by.figures.iter_mut().for_each(|g| g.what = What::Diagram(apex_mermaid::parse(if g.line == 0 { flow } else { gantt }).ok()));
             by
         });
         // with none in it, nothing is asked and nothing kept
-        assert!(Doc::parse("# t\n\n```rust\nfn a() {}\n```\n").diagrams.is_empty());
+        assert!(Doc::parse("# t\n\n```rust\nfn a() {}\n```\n").figures.is_empty());
     }
 
     #[test]
     fn a_diagram_is_drawn_as_it_is_where_it_fits_and_smaller_where_it_does_not_but_never_under_half() {
-        assert_eq!(figure_fit(300., 200., 600.), (1., 200.), "it fits: not made larger");
-        assert_eq!(figure_fit(600., 200., 600.), (1., 200.));
-        assert_eq!(figure_fit(800., 200., 600.), (0.75, 150.), "to the room's width");
-        assert_eq!(figure_fit(1200., 200., 600.), (0.5, 100.));
-        assert_eq!(figure_fit(4000., 200., 600.), (0.5, 100.), "half, and cut at the edge");
+        assert_eq!(figure_fit(300., 200., 600., FIGURE_LEAST), (1., 200.), "it fits: not made larger");
+        assert_eq!(figure_fit(600., 200., 600., FIGURE_LEAST), (1., 200.));
+        assert_eq!(figure_fit(800., 200., 600., FIGURE_LEAST), (0.75, 150.), "to the room's width");
+        assert_eq!(figure_fit(1200., 200., 600., FIGURE_LEAST), (0.5, 100.));
+        assert_eq!(figure_fit(4000., 200., 600., FIGURE_LEAST), (0.5, 100.), "half, and cut at the edge");
         // no room, nothing to draw: no nonsense
-        assert_eq!(figure_fit(400., 200., 0.), (0.5, 100.));
-        assert_eq!(figure_fit(400., 200., -8.), (0.5, 100.));
-        assert_eq!(figure_fit(0., 0., 600.), (1., 0.));
+        assert_eq!(figure_fit(400., 200., 0., FIGURE_LEAST), (0.5, 100.));
+        assert_eq!(figure_fit(400., 200., -8., FIGURE_LEAST), (0.5, 100.));
+        assert_eq!(figure_fit(0., 0., 600., FIGURE_LEAST), (1., 0.));
     }
 
     #[test]
@@ -1909,5 +2317,242 @@ mod tests {
         // another diagram, and the same in other faces, are laid out anew
         assert_eq!((lay((1, 1)), lay((0, 2)), lay((1, 1)), lay((0, 1))), (20., 30., 20., 10.));
         assert_eq!(n, 3);
+    }
+
+    fn centred(d: &Doc) -> Vec<bool> {
+        d.lines.iter().map(|l| l.center).collect()
+    }
+
+    #[test]
+    fn a_centred_paragraph_is_what_is_in_it_centred_and_its_tags_are_not_drawn() {
+        let src = "<p align=\"center\">\n  <b>Apex</b><br>\n  an editor\n</p>\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Paragraph, Block::Paragraph, Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert_eq!((drawn(src, &d, 1), drawn(src, &d, 2)), ("Apex".into(), "an editor".into()), "without the room round them");
+        assert!(d.lines[1].spans[0].style.strong && !d.lines[2].spans[0].style.strong);
+        assert_eq!(centred(&d), vec![true, true, true, true, false, false]);
+        // its lines are each a line: none flowed into another
+        assert_eq!(owners(&d), (0..6).collect::<Vec<_>>());
+        // one that is not centred is its words all the same
+        let d = Doc::parse("<div>\nhello\n</div>");
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Paragraph, Block::Hidden]);
+        assert_eq!(centred(&d), vec![false; 3]);
+        assert_eq!(centred(&Doc::parse("<p align=\"right\">\nx\n</p>")), vec![false; 3]);
+    }
+
+    #[test]
+    fn what_is_centred_is_centred_across_the_blank_lines_markdown_cuts_html_at() {
+        let src = "<div align=\"center\">\n\n# Title\n\nsome *text*\n\n</div>\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Blank, Block::Heading(1), Block::Blank, Block::Paragraph, Block::Blank, Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert_eq!(centred(&d), vec![true, true, true, true, true, true, true, false, false]);
+        assert_eq!(drawn(src, &d, 4), "some |text");
+        // a paragraph in a centred division ends with itself
+        let d = Doc::parse("<div align=\"center\">\n<p>\none\n</p>\ntwo\n</div>\nthree");
+        assert_eq!(centred(&d)[..6], [true; 6]);
+        // never closed: to the end
+        let d = Doc::parse("text\n\n<p align=\"center\">\n\nmore\n\nand more");
+        assert_eq!(centred(&d), vec![false, false, true, true, true, true, true]);
+    }
+
+    #[test]
+    fn a_br_ends_its_line_and_among_words_is_a_space_that_is_its_own_rune() {
+        let src = "one<br>two\nthree<br>\nfour<br/>\nfive";
+        let d = Doc::parse(src);
+        // the first two source lines are one line; a `<br>` at a line's
+        // end ends it
+        assert_eq!(owners(&d), vec![0, 0, 2, 3]);
+        let row = shaped(src, &d, 0);
+        assert_eq!(row.text, "one two three");
+        // the space is the `<` of its `<br>`, and the rest of that is markup
+        assert_eq!((row.map[3], runes(src, row.map[3], row.map[3] + 4)), (3, "<br>".into()));
+        assert_eq!(runes(src, row.map[4], row.map[4] + 3), "two");
+        assert_eq!((shaped(src, &d, 2).text, shaped(src, &d, 3).text), ("four".into(), "five".into()));
+        // in a table's cell, where there is one line
+        let src = "| a |\n|---|\n| 1<br>2 |";
+        assert_eq!(shaped(src, &Doc::parse(src), 2).text, "1 2");
+    }
+
+    #[test]
+    fn details_are_a_fold_whose_summary_is_the_summarys() {
+        let src = "<details>\n<summary>More <b>here</b></summary>\n\nbody *text*\n\n</details>\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Summary(0), Block::Blank, Block::Paragraph, Block::Blank, Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert_eq!(drawn(src, &d, 1), "More |here");
+        let f = &d.folds[0];
+        assert_eq!((f.line, f.body, runes(src, f.summary.0, f.summary.1)), (1, (2, 5), "More <b>here".into()));
+        assert_eq!(d.lines.iter().map(|l| l.fold).collect::<Vec<_>>(), vec![None, None, Some(0), Some(0), Some(0), None, None, None]);
+        assert_eq!((d.summary_at(d.lines[1].start + 12), d.fold_of(d.lines[3].start), d.fold_of(d.lines[7].start)), (Some(0), Some(0), None));
+        assert_eq!(drawn(src, &d, 3), "body |text", "its body is markdown, between blank lines");
+        // on one line; with no summary, a fold with nothing said of it
+        let d = Doc::parse("<details><summary>Steps</summary>\n\nbody\n\n</details>");
+        assert_eq!(blocks(&d), vec![Block::Summary(0), Block::Blank, Block::Paragraph, Block::Blank, Block::Hidden]);
+        assert_eq!(d.folds[0].body, (1, 4));
+        let d = Doc::parse("<details>\n\nbody\n\n</details>");
+        assert_eq!((blocks(&d)[0].clone(), d.folds[0].summary.0 >= d.folds[0].summary.1, d.folds[0].body), (Block::Summary(0), true, (1, 4)));
+        // all of it one block, with no blank line in it
+        let src = "<details>\n<summary>S</summary>\nplain <i>text</i>\n</details>\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d)[..4], [Block::Hidden, Block::Summary(0), Block::Paragraph, Block::Hidden]);
+        assert_eq!((d.folds[0].body, d.lines[2].fold, drawn(src, &d, 2)), ((2, 3), Some(0), "plain |text".into()));
+    }
+
+    #[test]
+    fn details_never_closed_run_to_the_end_and_none_is_a_fold_in_a_fold() {
+        let d = Doc::parse("<details><summary>S</summary>\n\none\n\ntwo");
+        assert_eq!((d.folds.len(), d.folds[0].body), (1, (1, 5)));
+        assert!(d.lines[1..].iter().all(|l| l.fold == Some(0)));
+        // in a fold's body: its summary is a line of that fold
+        let src = ":::fold Steps\n<details><summary>inner</summary>\n\nbody\n\n</details>\n:::";
+        let d = Doc::parse(src);
+        assert_eq!(d.folds.len(), 1);
+        assert_eq!((d.lines[1].block.clone(), d.lines[1].fold, drawn(src, &d, 1)), (Block::Paragraph, Some(0), "inner".into()));
+        // and in details: the outer is the fold
+        let src = "<details><summary>outer</summary>\n\n<details><summary>inner</summary>\n\nbody\n\n</details>\n\nrest\n\n</details>\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!((d.folds.len(), d.folds[0].body), (1, (1, 10)));
+        assert_eq!((drawn(src, &d, 2), d.lines[8].fold, d.lines[12].fold), ("inner".into(), Some(0), None));
+    }
+
+    #[test]
+    fn the_tables_tags_in_a_line_are_what_they_say_and_any_other_is_its_text() {
+        let src = "press <kbd>cmd</kbd>, H<sub>2</sub>O, <b>b</b> <i>i</i> <em>e</em> <strong>s</strong> <code>c</code> <a href=\"x.md\">go <b>now</b></a> <span>no</span>";
+        let d = Doc::parse(src);
+        let st = Style::default();
+        let got: Vec<(String, Style)> = d.lines[0].spans.iter().map(|s| (runes(src, s.start, s.end), s.style)).collect();
+        let has = |t: &str, style: Style| assert!(got.contains(&(t.to_string(), style)), "{t}: {got:?}");
+        has("cmd", Style { code: true, ..st });
+        has("2", st);
+        has("b", Style { strong: true, ..st });
+        has("i", Style { emph: true, ..st });
+        has("e", Style { emph: true, ..st });
+        has("s", Style { strong: true, ..st });
+        has("c", Style { code: true, ..st });
+        has("go ", Style { link: Some(0), ..st });
+        has("now", Style { link: Some(0), strong: true, ..st });
+        assert_eq!(shaped(src, &d, 0).text, "press cmd, H2O, b i e s c go now <span>no</span>");
+        // the link: where it goes, and its words
+        let l = &d.links[0];
+        assert_eq!((runes(src, l.dest.0, l.dest.1), runes(src, l.label.0, l.label.1)), ("x.md".into(), "go <b>now".into()));
+        let at = src.find("go ").unwrap();
+        assert_eq!(d.link_at(at).map(|(a, z)| runes(src, a, z)), Some("x.md".into()));
+        // every rune drawn is the source's own
+        let row = shaped(src, &d, 0);
+        for (i, c) in row.text.char_indices() {
+            assert_eq!(runes(src, row.map[i], row.map[i] + 1), c.to_string());
+        }
+        // what a tag says of its words ends with its paragraph
+        let d = Doc::parse("<b>never closed\n\nnext");
+        assert!(d.lines[0].spans[0].style.strong && !d.lines[2].spans[0].style.strong);
+    }
+
+    #[test]
+    fn a_comment_is_nothing() {
+        let src = "text <!-- a note --> more\n\n<!-- a block\nof comment, with <table> in it -->\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(shaped(src, &d, 0).text, "text  more");
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert!(d.lines[2].spans.is_empty() && d.lines[3].spans.is_empty());
+    }
+
+    fn image(d: &Doc, i: usize) -> (usize, String, Option<u32>, Option<u32>) {
+        match &d.figures[i] {
+            Figure { line, what: What::Image { path, width, height }, .. } => (*line, path.clone(), *width, *height),
+            f => panic!("{f:?}"),
+        }
+    }
+
+    #[test]
+    fn an_image_alone_on_its_line_is_a_figure_and_among_words_its_description() {
+        let src = "![A cat](img/cat.png \"title\")\n\nsee ![inline](a.png) here\n\ntext\n![b](b.png)\nmore";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Figure(0), Block::Blank, Block::Paragraph, Block::Blank, Block::Paragraph, Block::Figure(1), Block::Paragraph]);
+        assert_eq!((image(&d, 0), image(&d, 1)), ((0, "img/cat.png".into(), None, None), (5, "b.png".into(), None, None)));
+        assert_eq!(d.figures[0].lines, (0, 1));
+        // its description is still its line's text: what is drawn until
+        // it is read, a link to it
+        assert_eq!((drawn(src, &d, 0), d.lines[0].spans[0].style.link), ("A cat".into(), Some(0)));
+        assert_eq!(drawn(src, &d, 2), "see |inline| here");
+        // a line of words is not flowed across it
+        assert_eq!(owners(&d), (0..7).collect::<Vec<_>>());
+        // B3 anywhere on its line takes where it is from
+        let from = |off: usize| d.image_at(off).map(|(a, z)| runes(src, a, z));
+        assert_eq!((from(0), from(4), from(d.lines[5].start)), (Some("img/cat.png".into()), Some("img/cat.png".into()), Some("b.png".into())));
+        assert_eq!((d.image_at(d.lines[2].start), d.figure_at(d.lines[2].start)), (None, None));
+        // in a link, alone: a figure all the same
+        let d = Doc::parse("[![logo](logo.png)](https://x.org)");
+        assert_eq!((blocks(&d), image(&d, 0).1), (vec![Block::Figure(0)], "logo.png".into()));
+        // two on a line, or one with words: descriptions
+        for src in ["![a](a.png) ![b](b.png)", "![a](a.png) and words", "- ![a](a.png)", "# ![a](a.png)"] {
+            assert!(Doc::parse(src).figures.is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn an_image_that_is_not_a_file_of_the_host_is_never_a_figure() {
+        for at in ["http://x.org/a.png", "https://x.org/a.png", "data:image/png;base64,iVBORw0KGgo=", "//cdn.x.org/a.png", "file:///etc/passwd", "ftp://x/a.png"] {
+            for src in [format!("![far]({at})"), format!("<img src=\"{at}\" alt=\"far\">"), format!("<p align=\"center\"><img src=\"{at}\" alt=\"far\" width=\"20\"></p>")] {
+                let d = Doc::parse(&src);
+                assert!(d.figures.is_empty(), "{src}");
+                // its description, a link to where it is
+                assert_eq!(drawn(&src, &d, 0), "far", "{src}");
+                assert_eq!(d.link_at(d.lines[0].spans[0].start).map(|(a, z)| runes(&src, a, z)).as_deref(), Some(at), "{src}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_img_is_an_image_with_the_size_it_says_centred_where_its_paragraph_is() {
+        let src = "<p align=\"center\"><img src=\"docs/space-bunny.png\" alt=\"The Apex space bunny\" width=\"200\"></p>\n\n# Apex";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Figure(0), Block::Blank, Block::Heading(1)]);
+        assert_eq!(image(&d, 0), (0, "docs/space-bunny.png".into(), Some(200), None));
+        assert_eq!(centred(&d), vec![true, false, false]);
+        assert_eq!(drawn(src, &d, 0), "The Apex space bunny");
+        assert_eq!(d.image_at(0).map(|(a, z)| runes(src, a, z)), Some("docs/space-bunny.png".into()));
+        // over lines, one of two, and one with nothing said of it
+        let src = "<div align=\"center\">\n  <img src=\"a.png\" height=\"40\">\n  <img src=\"https://x.org/b.png\" alt=\"b\">\n</div>";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Figure(0), Block::Paragraph, Block::Hidden]);
+        assert_eq!(image(&d, 0), (1, "a.png".into(), None, Some(40)));
+        assert_eq!((drawn(src, &d, 1), drawn(src, &d, 2)), ("a.png".into(), "b".into()), "with no description, where it is from");
+        // a tag over lines: on the line its description is on
+        let src = "<img\n  alt=\"A\"\n  src=\"a.png\"\n  width=\"40\">\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Figure(0), Block::Hidden, Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert_eq!(image(&d, 0), (1, "a.png".into(), Some(40), None));
+        // in a link, in a line of its own; and two on a line, which are
+        // their descriptions
+        let d = Doc::parse("<a href=\"https://x.org\"><img src=\"a.png\" alt=\"A\"></a>");
+        assert_eq!((blocks(&d), image(&d, 0).1), (vec![Block::Figure(0)], "a.png".into()));
+        let src = "<p align=\"center\"><img src=\"a.png\" alt=\"A\"> <img src=\"b.png\" alt=\"B\"></p>";
+        let d = Doc::parse(src);
+        assert_eq!((d.figures.len(), drawn(src, &d, 0), d.lines[0].center), (0, "A| |B".into(), true));
+    }
+
+    #[test]
+    fn the_readme_starts_with_its_picture_and_has_its_screenshot() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+        let d = Doc::parse(&src);
+        assert_eq!(image(&d, 0), (0, "docs/space-bunny.png".into(), Some(200), None));
+        assert!(d.lines[0].center);
+        assert!(d.figures.iter().any(|f| matches!(&f.what, What::Image { path, .. } if path == "docs/screenshot.png")));
+        // nothing of it is HTML shown as text
+        assert!(!(0..d.lines.len()).any(|n| drawn(&src, &d, n).contains("<p") || drawn(&src, &d, n).contains("<img")));
+    }
+
+    #[test]
+    fn an_image_is_its_own_size_or_what_its_img_says_at_most_and_as_small_as_its_room() {
+        assert_eq!(image_size((400., 300.), None, None), (400., 300.));
+        assert_eq!(image_size((400., 300.), Some(200), None), (200., 150.));
+        assert_eq!(image_size((400., 300.), None, Some(30)), (40., 30.));
+        assert_eq!(image_size((400., 300.), Some(200), Some(30)), (40., 30.), "the smaller, in its shape");
+        assert_eq!(image_size((400., 300.), Some(800), Some(900)), (400., 300.), "never larger");
+        assert_eq!(image_size((0., 300.), Some(10), None), (0., 0.));
+        // in its room: all of it, however narrow that is
+        assert_eq!(figure_fit(200., 150., 600., IMAGE_LEAST), (1., 150.), "never larger");
+        assert_eq!(figure_fit(1200., 900., 600., IMAGE_LEAST), (0.5, 450.));
+        assert_eq!(figure_fit(3000., 1500., 300., IMAGE_LEAST), (0.1, 150.), "under a diagram's half");
+        assert_eq!(figure_fit(3000., 1500., 300., FIGURE_LEAST), (0.5, 750.));
     }
 }

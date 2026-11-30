@@ -19,7 +19,8 @@
 //! was showing. A markdown file's is no page: the lens is a second
 //! window on the file's own buffer, drawn as a document (DESIGN.md
 //! "Documents"), with no converter run and nothing to keep up. Markdown
-//! a document cannot draw (a mermaid fence, a block of HTML, display
+//! a document cannot draw (a mermaid fence it does not read, a block of
+//! HTML with more in it than the little a document draws, display
 //! mathematics) or that a setting gives a converter of its own is a
 //! page, as any other file's is.
 //!

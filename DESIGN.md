@@ -2883,9 +2883,10 @@ CommonMark, with GitHub's tables, strikethrough and task lists.
 
 ### Figures and a little HTML
 
-*To be built, after diagrams.* Two things markdown files have that a
-document does not yet draw, and how far each goes. The line is drawn
-well short of a browser: a document is text, set by apex.
+*Built, and not yet seen running: checked by its tests, never by
+eye.* Two things markdown files have besides markdown, and how far a
+document goes with each. The line is drawn well short of a browser: a
+document is text, set by apex.
 
 **An image**, written as markdown has it or as an `<img>`:
 
@@ -2992,6 +2993,11 @@ status says it here too, and there is one account of it.
   that draws every text, each line with a height and an indent of its
   own. Selection, sweeps, the caret, Look's marks and the hints under
   ⌘ and ⌥ are the ones every text has.
+- `apex-mermaid`: diagrams read, laid out and drawn.
+- `apex-html`: which HTML is of the table, and which image is a file
+  of the host; nothing else, and no dependencies.
+- `apex-client/src/pictures.rs`: images read from the host, decoded
+  and kept.
 - The agent tool's conversation is a document
   (`apex-tool-agent/src/page.rs`); `View` on a markdown file is one
   (`apex-tool-preview`).
@@ -3023,6 +3029,62 @@ status says it here too, and there is one account of it.
 - **A content line that would be a fence** is kept from it by a
   zero-width space before its colons, which is not drawn; a backslash
   that escapes markup is not drawn either.
+
+- **Diagrams are `apex-mermaid`'s**: a crate that reads, lays out
+  and draws four kinds -- flowcharts, sequence, state and class
+  diagrams -- in Pele's look, with no browser and no script. Read once
+  with the model, laid out once for the faces (kept with the model),
+  painted from that. In a file's preview a `mermaid` block it cannot
+  read makes the file a page, whose script draws every kind; in a
+  conversation it is the code it is.
+- **A figure is one line of the document**, a diagram or an image:
+  the line it is written on (a diagram's opening fence), with no
+  glyphs, as high as the figure. It is scrolled across in bands of at
+  most 120 points, each a rune of that line, so that one taller than
+  the window is stepped through. Nothing is selected on it; B3 on an
+  image takes where it is from, and on a diagram nothing.
+- **What HTML is of the table is `apex-html`'s to say** (`pieces`),
+  asked by the model and by Preview. It tells tags from text and
+  builds no tree: an element need not close where it opened, since
+  markdown cuts HTML into blocks at every blank line. A tag that does
+  not end, a declaration, any tag not in the table: the block is its
+  text.
+- **HTML in a line follows the same table**, and never makes a page:
+  a tag there that is not in the table is shown as the text it is, as
+  it always was. A comment no longer makes a page.
+- **An image is a figure when it is alone on its source line** --
+  alone in its paragraph or not, in a link or not -- and is a path
+  (`apex_html::host_path`: no scheme, no host). It is read over the
+  session's I/O plane as a web view's `apexfile:` is (from this
+  machine's disk, the session being here), from the document's
+  directory -- its file's, or the one a conversation is called by --
+  on a thread of its own, and until it lands the line is its
+  description. PNG, JPEG and a GIF's first frame are decoded, told by
+  how the file starts; SVG is not (its renderer reads the files it
+  names), nor anything else.
+- **Images are kept by path, a session's own** (`pictures.rs`): a
+  file of 32 MB at most, 16384 pixels a side at most, kept at 4096 a
+  side at most, 192 MB of them decoded at once, the least lately drawn
+  let go first. The plane says nothing of when a file was written, so
+  one being drawn is read again every thirty seconds and replaced if
+  it changed.
+- **An image is its pixels in points**, no more than its `<img>`'s
+  `width` and `height` say, in its shape; and as small as its room,
+  where a diagram stops at half.
+- **Centred is by the line**: its widest row in the middle of its
+  room. A centred line that wraps is centred as one piece, not row by
+  row. What is centred stays so across the blank lines between
+  `<p align="center">` and its `</p>`.
+- **A block of HTML's lines are each a line**: they are not joined
+  as a paragraph's are. A `<br>` at a line's end ends it; with words
+  after it on its line it is a space, which is its `<` (a line is one
+  line whatever is in it).
+- **`<details>` is a fold** as `:::fold` is, in the same ink and
+  under the same chevron, numbered after the document's `:::` folds;
+  in a fold, or in another `<details>`, it is no fold and its summary
+  is a line.
+- **`<sub>` and `<sup>` are the text's size**: a line is shaped at
+  one size. `<kbd>` is inline code.
 
 - **A turn in the outline sends its prompt again** on B2. What was
   asked is read out of the document -- the prompt the entry is in, its

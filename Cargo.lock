@@ -253,6 +253,7 @@ version = "0.1.0"
 dependencies = [
  "apex-core",
  "apex-edit",
+ "apex-html",
  "apex-mermaid",
  "apex-server",
  "block2 0.6.2",
@@ -261,6 +262,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "image",
  "objc",
  "pathfinder_simd",
  "pulldown-cmark",
@@ -297,6 +299,10 @@ dependencies = [
  "proptest",
  "thiserror 2.0.20",
 ]
+
+[[package]]
+name = "apex-html"
+version = "0.1.0"
 
 [[package]]
 name = "apex-mermaid"
@@ -376,6 +382,7 @@ name = "apex-tool-preview"
 version = "0.1.0"
 dependencies = [
  "apex-core",
+ "apex-html",
  "apex-mermaid",
  "apex-server",
  "apex-tool",

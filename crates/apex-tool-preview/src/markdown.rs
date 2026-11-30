@@ -33,9 +33,13 @@ pub fn front_matter_len(text: &str) -> usize {
 /// (DESIGN.md "Documents") and the page does -- a mermaid fence the
 /// document cannot draw itself (`apex_mermaid::supported`: a kind it does
 /// not read, or one that does not read; the page's script draws them
-/// all), a block of raw HTML, display mathematics. Read as the page reads
-/// it, not looked for: a `<br>` in a line, the word mermaid, `$$` in code
-/// are none of them.
+/// all), a block of HTML with anything in it but the little a document
+/// draws (`apex_html::drawn`: an image, a centred paragraph, a fold, a
+/// comment are a document's; a table, a script, a style, a frame, any
+/// other tag are a page's), display mathematics. Read as the page reads
+/// it, not looked for: the word mermaid, `$$` in code are none of them.
+/// HTML in a line never wants a page: a tag there that a document does
+/// not draw is shown as the text it is, as it always was.
 pub fn needs_page(text: &str) -> bool {
     needs_page_by(text, &apex_mermaid::supported)
 }
@@ -55,6 +59,8 @@ fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
     // the mermaid fence being read: its source so far, as the markdown
     // has it (a list's indent, a quote's `>` taken off)
     let mut diagram: Option<String> = None;
+    // the block of HTML being read: all of it, as the markdown has it
+    let mut html: Option<String> = None;
     Parser::new_ext(&text[front_matter_len(text)..], opts).any(|ev| match ev {
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
             if info.split_whitespace().next() == Some("mermaid") {
@@ -66,11 +72,27 @@ fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
             if let Some(d) = diagram.as_mut() {
                 d.push_str(&t);
             }
+            if let Some(h) = html.as_mut() {
+                h.push_str(&t);
+            }
             false
         }
         // (asked as the document asks: `apex-client`'s `doc`)
         Event::End(TagEnd::CodeBlock) => diagram.take().is_some_and(|d| !drawn(&d.replace('\r', ""))),
-        Event::Start(Tag::HtmlBlock) | Event::DisplayMath(_) => true,
+        // (asked of the block whole, as the document asks: a tag may
+        // run over its lines)
+        Event::Start(Tag::HtmlBlock) => {
+            html = Some(String::new());
+            false
+        }
+        Event::Html(t) | Event::InlineHtml(t) => {
+            if let Some(h) = html.as_mut() {
+                h.push_str(&t);
+            }
+            false
+        }
+        Event::End(TagEnd::HtmlBlock) => html.take().is_some_and(|h| !apex_html::drawn(&h)),
+        Event::DisplayMath(_) => true,
         _ => false,
     })
 }
@@ -229,7 +251,7 @@ mod front_matter_tests {
         assert!(needs("```mermaid\ngraph TD\n```\n\n```mermaid\npie\n```\n"), "one drawn and one not: the page draws both");
         assert!(needs("```mermaid\npie\n```\n\n```mermaid\ngraph TD\n```\n"));
         // what else wants a page still does, its diagrams drawn or not
-        assert!(needs("```mermaid\ngraph TD\n```\n\n<div>x</div>\n"));
+        assert!(needs("```mermaid\ngraph TD\n```\n\n<table><tr><td>x</td></tr></table>\n"));
         assert!(needs("```mermaid\ngraph TD\n```\n\n$$\nx\n$$\n"));
     }
 
@@ -254,14 +276,46 @@ mod front_matter_tests {
     }
 
     #[test]
-    fn a_block_of_html_wants_a_page_and_html_in_a_line_does_not() {
-        assert!(needs_page("para\n\n<div align=\"center\">\n<img src=\"x.png\">\n</div>\n\nmore\n"));
-        assert!(needs_page("<details><summary>s</summary>\n\nbody\n\n</details>\n"));
-        assert!(needs_page("<!-- a comment of its own -->\n\ntext\n"), "a comment is a block too, and a document would draw it");
+    fn a_block_of_html_a_document_does_not_draw_wants_a_page_and_html_in_a_line_does_not() {
+        assert!(needs_page("para\n\n<table>\n<tr><td>a</td></tr>\n</table>\n\nmore\n"), "a table of HTML is a page's");
+        assert!(needs_page("<script>alert(1)</script>\n"));
+        assert!(needs_page("<style>\np { color: red }\n</style>\n\ntext\n"));
+        assert!(needs_page("<iframe src=\"https://x.org\"></iframe>\n"));
+        assert!(needs_page("<div align=\"center\">\n<img src=\"x.png\">\n<span>and a span</span>\n</div>\n"), "one tag not of the table, in a block that else is");
+        assert!(needs_page("<details><summary>s</summary>\n\nbody\n\n</details>\n\n<section>\nx\n</section>\n"));
+        assert!(needs_page("<p align=\"center\"\n\ntext\n"), "a tag that never ends");
+        assert!(needs_page("- item\n\n  <table><tr><td>x</td></tr></table>\n"), "in a list");
+        // in a line: shown as the text it is, where it is not drawn
         assert!(!needs_page("one<br>two, press <kbd>cmd</kbd> and <span>so on</span>\n"));
         assert!(!needs_page("- [x] done <sub>small</sub>\n\n| a | b |\n|---|---|\n| 1<br>2 | 3 |\n"));
-        assert!(!needs_page("```html\n<div>shown as code</div>\n```\n"));
+        assert!(!needs_page("```html\n<table>shown as code</table>\n```\n"));
         assert!(!needs_page("write `<div>` for a block, and a < b > c\n"));
+    }
+
+    #[test]
+    fn a_block_of_the_little_html_a_document_draws_wants_no_page() {
+        assert!(!needs_page("<p align=\"center\"><img src=\"docs/space-bunny.png\" alt=\"The Apex space bunny\" width=\"200\"></p>\n\n# Apex\n"));
+        assert!(!needs_page("para\n\n<div align=\"center\">\n<img src=\"x.png\">\n</div>\n\nmore\n"));
+        assert!(!needs_page("<img\n  src=\"a.png\"\n  width=\"40\">\n"), "a tag over several lines");
+        assert!(!needs_page("<details><summary>s</summary>\n\nbody with *markdown*\n\n</details>\n"));
+        assert!(!needs_page("<details>\n<summary>More</summary>\ntext, <b>bold</b>, <a href=\"x.md\">a link</a><br>\n<kbd>cmd</kbd> H<sub>2</sub>O x<sup>2</sup> <i>i</i> <em>e</em> <strong>s</strong> <code>c</code>\n</details>\n"));
+        assert!(!needs_page("> <p align=\"center\">\n> quoted\n> </p>\n"));
+        assert!(!needs_page("<p class=\"lead\" style=\"color: red\" onclick=\"x()\">attributes not of the table are not read</p>\n"));
+    }
+
+    #[test]
+    fn a_comment_wants_no_page() {
+        assert!(!needs_page("<!-- a comment of its own -->\n\ntext\n"));
+        assert!(!needs_page("# t\n\n<!--\nover\nlines, with <table> in it\n-->\n\ntext\n"));
+        assert!(!needs_page("text <!-- in a line --> more\n"));
+        assert!(needs_page("<!-- never closed\n\ntext\n"), "all that follows is in it: a page's to say");
+    }
+
+    #[test]
+    fn the_readme_is_a_document() {
+        let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+        assert!(readme.contains("<p align=\"center\"><img"), "(it still starts with its picture)");
+        assert!(!needs_page(&readme));
     }
 
     #[test]
@@ -278,6 +332,6 @@ mod front_matter_tests {
         assert!(!needs_page(""));
         assert!(!needs_page("# Title\n\ntext *em* **strong** [link](x.md)\n\n1. one\n2. two\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![img](a.png)\n"));
         assert!(!needs_page("---\ntitle: <b>x</b>\nmath: $$\n---\n# Title\n"));
-        assert!(needs_page("---\ntitle: x\n---\n\n<div>y</div>\n"));
+        assert!(needs_page("---\ntitle: x\n---\n\n<table><tr><td>y</td></tr></table>\n"));
     }
 }

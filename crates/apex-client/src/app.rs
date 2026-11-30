@@ -524,6 +524,8 @@ pub struct Acme {
     /// it if it comes up there with nothing swept.
     pub doc_cache: std::collections::HashMap<WindowId, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
     pub doc_open: HashSet<(WindowId, usize)>,
+    /// The images its documents draw, as read from the host (`pictures`).
+    pub pictures: crate::pictures::Pictures,
     fold_press: Option<(WindowId, usize, (usize, usize))>,
     /// Each stashed window's card: out of the bunch (working or notified)
     /// or not, and since when -- what its sliding runs from (`sync_pulls`).
@@ -2118,6 +2120,7 @@ impl Acme {
             look_cache: Default::default(),
             doc_cache: Default::default(),
             doc_open: Default::default(),
+            pictures: Default::default(),
             fold_press: None,
             pulled: Default::default(),
             web_cuts: Default::default(),
@@ -3449,7 +3452,8 @@ impl Acme {
                 // (as this frame's render reckoned it: the layouts of the
                 // last frame are gone by now, and said nothing here)
                 let under = self.strip_room.get(&w).copied().unwrap_or(0.);
-                crate::text_element::DocSrc { doc, open, foot, under }
+                let pictures = self.pictures_of(w, &doc.doc);
+                crate::text_element::DocSrc { doc, open, foot, under, pictures }
             }),
             _ => None,
         };
@@ -3669,6 +3673,42 @@ impl Acme {
         }
     }
 
+    /// A document's images as read so far, one of its figures each
+    /// (`DocSrc::pictures`); those not yet asked for are asked for now,
+    /// of the session's host, from the document's directory -- its
+    /// file's, or the one a conversation is called by. Nothing where it
+    /// has no image that is a figure, which is most.
+    fn pictures_of(&mut self, w: WindowId, doc: &crate::doc::Doc) -> Vec<Option<crate::pictures::Picture>> {
+        use crate::doc::What;
+        if !doc.figures.iter().any(|f| matches!(f.what, What::Image { .. })) {
+            return Vec::new();
+        }
+        let dir = apex_core::node::base_of(&self.node.window_path(w));
+        let Acme { pictures, backend, wake, .. } = self;
+        doc.figures
+            .iter()
+            .map(|f| match &f.what {
+                What::Image { path, .. } => pictures.get(&dir, path, |path, mark, landed| {
+                    // read and decoded on a thread of its own; the UI is
+                    // woken to draw it
+                    let plane = match backend {
+                        Backend::Remote(link) => Some(link.io_plane()),
+                        Backend::Local(_) => None,
+                    };
+                    let wake = wake.clone();
+                    std::thread::spawn(move || {
+                        let read = crate::pictures::read(plane.as_ref(), &path, mark);
+                        landed.lock().unwrap().push((path, read));
+                        if let Some(wake) = wake {
+                            wake();
+                        }
+                    });
+                }),
+                What::Diagram(_) => None,
+            })
+            .collect()
+    }
+
     /// What B3 at `i` in `view` takes with nothing swept (`look_range`);
     /// in a document, on a link, where the link goes -- its destination
     /// in the source, not its label -- and elsewhere no more than is
@@ -3679,9 +3719,10 @@ impl Acme {
             _ => None,
         };
         let Some(doc) = doc else { return look_range(t, i) };
-        // (nothing of a diagram's line is drawn as text: nothing to take)
-        if doc.doc.diagram_at(i).is_some() {
-            return (i, i);
+        // an image that is all of its line: where it is from, wherever
+        // on it; a diagram's line has no text, and nothing to take
+        if doc.doc.figure_at(i).is_some() {
+            return doc.doc.image_at(i).unwrap_or((i, i));
         }
         if let Some(dest) = doc.doc.link_at(i) {
             return dest;
@@ -3692,8 +3733,8 @@ impl Acme {
     /// A click's word `r` in a document, kept to what is drawn together
     /// about `i`.
     fn drawn_part(doc: &crate::doc::Doc, i: usize, r: (usize, usize)) -> (usize, usize) {
-        // a diagram: nothing, its fence's words being no text there
-        if doc.diagram_at(i).is_some() {
+        // a figure: nothing, its line's words being no text there
+        if doc.figure_at(i).is_some() {
             return (i, i);
         }
         match doc.drawn_about(i) {

@@ -1112,10 +1112,10 @@ fn view_makes_a_preview_the_files_lens_and_view_again_gives_the_file_back() {
     let dir = std::env::temp_dir().join(format!("apex-cli-view-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("long.md");
-    // (a block of HTML in it: what a document cannot draw, so its View
+    // (a table of HTML in it: what a document does not draw, so its View
     // is a page still -- plain markdown's is the file itself, drawn as a
     // document, which apex-tool-preview's own tests are for)
-    let text: String = std::iter::once("<div>a page's</div>\n\n".to_string()).chain((1..=60).map(|i| format!("para {i}\n\n"))).collect();
+    let text: String = std::iter::once("<table><tr><td>a page's</td></tr></table>\n\n".to_string()).chain((1..=60).map(|i| format!("para {i}\n\n"))).collect();
     std::fs::write(&file, &text).unwrap();
     let path = file.display().to_string();
     ok(&sock, &["open", &path]);

@@ -1,0 +1,8 @@
+[package]
+name = "apex-html"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The little HTML a document draws: whether a piece of it is of the table (DESIGN.md \"Figures and a little HTML\"), asked by the drawing and by Preview alike"
+
+[dependencies]

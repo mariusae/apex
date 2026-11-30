@@ -254,7 +254,7 @@ fn markdown_with_a_mermaid_diagram_a_document_cannot_draw_is_a_page() {
 
 #[test]
 fn markdown_with_a_block_of_html_is_a_page() {
-    is_a_page("html.md", "# H\n\n<div align=\"center\">\n<img src=\"x.png\">\n</div>\n\ntext\n");
+    is_a_page("html.md", "# H\n\n<table>\n<tr><td>a</td><td>b</td></tr>\n</table>\n\ntext\n");
 }
 
 #[test]

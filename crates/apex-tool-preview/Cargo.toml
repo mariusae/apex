@@ -10,4 +10,5 @@ apex-tool = { path = "../apex-tool" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 apex-core = { path = "../apex-core" }
 apex-mermaid = { path = "../apex-mermaid" }
+apex-html = { path = "../apex-html" }
 apex-server = { path = "../apex-server" }

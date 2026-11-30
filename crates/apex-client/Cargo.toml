@@ -14,6 +14,7 @@ apex-core = { path = "../apex-core" }
 apex-server = { path = "../apex-server" }
 apex-edit = { path = "../apex-edit" }
 apex-mermaid = { path = "../apex-mermaid", features = ["gpui"] }
+apex-html = { path = "../apex-html" }
 # gpui straight from Zed's tree: the published crate lags far behind
 gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["runtime_shaders", "font-kit"] }
@@ -27,6 +28,9 @@ flate2 = "1"
 raw-window-handle = "0.6"
 # documents: markdown read into the lines a body is drawn as (doc.rs)
 pulldown-cmark = { version = "0.13", default-features = false }
+# a document's images, decoded off the UI's thread (pictures.rs): the
+# crate gpui draws them with
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 # Avoid pathfinder_simd's broken nightly-only aarch64 SIMD backend.

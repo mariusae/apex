@@ -38,6 +38,7 @@ mod transfers;
 mod glide;
 mod look;
 mod outline;
+mod pictures;
 mod fullscreen;
 mod miniature;
 mod restart;

@@ -2029,6 +2029,10 @@ pub struct DocSrc {
     pub foot: Option<Foot>,
     /// The room an input strip floating over its foot takes of it.
     pub under: f32,
+    /// Its figures that are images, each as read so far: one of the
+    /// document's `figures` each, none for what is no image or is not
+    /// read (yet, or ever: it is drawn as its description).
+    pub pictures: Vec<Option<crate::pictures::Picture>>,
 }
 
 /// A document's status at its foot (`Node::place_status`): turning while
@@ -2074,17 +2078,17 @@ pub struct Deco {
     rule: Option<(Pixels, Pixels, bool)>,
     /// A list's entry: its row, wholly selected, is washed across.
     entry: bool,
-    /// A diagram, drawn in the line's place: the line has no glyphs.
+    /// A figure, drawn in the line's place: the line has no glyphs.
     figure: Option<Figure>,
 }
 
-/// A document's diagram as its line draws it: laid out (kept with the
-/// document, `doc::Cached::scene`), at the scale it fits its room at,
-/// in the faces it was measured in.
-struct Figure {
-    scene: std::rc::Rc<apex_mermaid::Scene>,
-    scale: f32,
-    faces: apex_mermaid::draw::Faces,
+/// A document's figure as its line draws it. A diagram: laid out (kept
+/// with the document, `doc::Cached::scene`), at the scale it fits its
+/// room at, in the faces it was measured in. An image: as read
+/// (`pictures`), this wide and high.
+enum Figure {
+    Scene { scene: std::rc::Rc<apex_mermaid::Scene>, scale: f32, faces: apex_mermaid::draw::Faces },
+    Picture { image: Arc<gpui::RenderImage>, wide: f32, high: f32 },
 }
 
 struct Wash {
@@ -2173,9 +2177,17 @@ const FIGURE_BORDER: f32 = 0.3;
 /// A document's diagram painted, its top left at `at`: on the paper,
 /// with nothing behind it, as a figure is.
 fn paint_figure(window: &mut Window, f: &Figure, at: Point<Pixels>, cx: &mut App) {
-    let th = crate::theme::theme();
-    let wash = doc_wash_hue();
-    apex_mermaid::draw::paint(&f.scene, at, f.scale, &|role| rgb(figure_hue(role, &th, wash)), &f.faces, window, cx);
+    match f {
+        Figure::Scene { scene, scale, faces } => {
+            let th = crate::theme::theme();
+            let wash = doc_wash_hue();
+            apex_mermaid::draw::paint(scene, at, *scale, &|role| rgb(figure_hue(role, &th, wash)), faces, window, cx);
+        }
+        Figure::Picture { image, wide, high } => {
+            let b = Bounds::new(at, size(px(*wide), px(*high)));
+            let _ = window.paint_image(b, b, gpui::Corners::default(), image.clone(), 0, false);
+        }
+    }
 }
 
 /// The face a document's running text is set in: the font set's prose
@@ -2195,6 +2207,7 @@ struct DocSet<'a> {
     text_len: usize,
     cached: &'a crate::doc::Cached,
     open: &'a [usize],
+    pictures: &'a [Option<crate::pictures::Picture>],
     /// The body's own face: a line the document has not (never, the two
     /// being of one version) is drawn as text.
     plain: &'a FontSpec,
@@ -2222,7 +2235,7 @@ impl<'a> DocSet<'a> {
         let faces = h.finish();
         f32::from(room).to_bits().hash(&mut h);
         let cell = tab_width(window, &mono) / mono.tabstop.max(1) as f32;
-        DocSet { text, text_len: text.len(), cached: &d.doc, open: &d.open, plain, prose, sans, mono, cell, room, faces, key: h.finish() }
+        DocSet { text, text_len: text.len(), cached: &d.doc, open: &d.open, pictures: &d.pictures, plain, prose, sans, mono, cell, room, faces, key: h.finish() }
     }
 
     /// Is the line not drawn: a fence, or in a fold that is closed.
@@ -2416,10 +2429,20 @@ impl<'a> DocSet<'a> {
             x += px(FOLD_IN);
         }
         let mut right = left + avail;
-        // a diagram: set in as a code block there is, in the room from
-        // there to the right
-        if let Block::Diagram(i) = dl.block {
-            return self.figure(window, dl, i, x, right - x, deco);
+        // a figure: set in as a code block there is, in the room from
+        // there to the right, in its middle where that is said. (An
+        // image not read is no figure yet: the line's text, its
+        // description, is drawn as a line is.)
+        if let Block::Figure(i) = dl.block {
+            let room = f32::from(right - x);
+            if let Some((figure, wide, high)) = self.figure(window, i, room) {
+                // (a list's marker is its item's first line's, which a
+                // code block's fence is not drawn to have)
+                deco.mark = None;
+                deco.figure = Some(figure);
+                let at = if dl.center { x + px(((room - wide) / 2.).max(0.)) } else { x };
+                return LineInfo::figure(dl.start, dl.end, dl.end < self.text_len, at, high, deco);
+            }
         }
         match dl.block {
             // code on a wash as wide as its block's widest line, or the
@@ -2534,29 +2557,47 @@ impl<'a> DocSet<'a> {
             at = ix;
         }
         subs.push((at, text.len()));
+        // centred: its widest row in the middle of its room -- a line
+        // that wraps is centred as one piece, not row by row
+        if dl.center {
+            let lay = &shaped.unwrapped_layout;
+            let widest = subs.iter().map(|&(ds, de)| lay.x_for_index(de) - lay.x_for_index(ds)).fold(px(0.), |a, b| a.max(b));
+            x += ((right - x - widest) / 2.).max(px(0.));
+        }
         LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
     }
 
-    /// A diagram's line: diagram `i` laid out -- once for these faces,
-    /// kept with the document, and so never as a frame is drawn -- at the
-    /// scale it fits `room` at (`doc::figure_fit`), from `x`, with the air
-    /// over and under it a code block has. It has no glyphs; its rows are
-    /// bands of its height (`doc::figure_rows`), the k-th starting at the
-    /// k-th rune of its line, so that a diagram taller than the window is
-    /// scrolled through row by row as a long paragraph is.
-    fn figure(&self, window: &Window, dl: &crate::doc::Line, i: u32, x: Pixels, room: Pixels, mut deco: Deco) -> LineInfo {
-        let faces = apex_mermaid::draw::Faces { text: self.sans.font.clone(), mono: self.mono.font.clone() };
-        let read = self.cached.doc.diagrams.get(i as usize).and_then(|g| g.read.as_ref());
-        let scene = self.cached.scene((i, self.faces), || match read {
-            Some(g) => apex_mermaid::layout(g, &apex_mermaid::draw::measure(window, &faces), &apex_mermaid::Options { font_size: f32::from(self.prose.size) }),
-            None => apex_mermaid::Scene::default(),
-        });
-        let (scale, high) = crate::doc::figure_fit(scene.width, scene.height, f32::from(room));
-        // (a list's marker is its item's first line's, which a code
-        // block's fence is not drawn to have)
-        deco.mark = None;
-        deco.figure = Some(Figure { scene, scale, faces });
-        LineInfo::figure(dl.start, dl.end, dl.end < self.text_len, x, high, deco)
+    /// Figure `i` as it is drawn in `room`, and how wide and high that
+    /// is; none for an image not read. A diagram is laid out -- once for
+    /// these faces, kept with the document, and so never as a frame is
+    /// drawn -- and scaled to the room but not under half
+    /// (`doc::figure_fit`); an image is its own size, or what its `<img>`
+    /// says at most, and as small as the room. A figure's line
+    /// (`LineInfo::figure`) has no glyphs; its rows are bands of its
+    /// height (`doc::figure_rows`), the k-th starting at the k-th rune of
+    /// its line, so that one taller than the window is scrolled through
+    /// row by row as a long paragraph is.
+    fn figure(&self, window: &Window, i: u32, room: f32) -> Option<(Figure, f32, f32)> {
+        use crate::doc::What;
+        match &self.cached.doc.figures.get(i as usize)?.what {
+            What::Diagram(read) => {
+                let faces = apex_mermaid::draw::Faces { text: self.sans.font.clone(), mono: self.mono.font.clone() };
+                let scene = self.cached.scene((i, self.faces), || match read {
+                    Some(g) => apex_mermaid::layout(g, &apex_mermaid::draw::measure(window, &faces), &apex_mermaid::Options { font_size: f32::from(self.prose.size) }),
+                    None => apex_mermaid::Scene::default(),
+                });
+                let (scale, high) = crate::doc::figure_fit(scene.width, scene.height, room, crate::doc::FIGURE_LEAST);
+                let wide = scene.width * scale;
+                Some((Figure::Scene { scene, scale, faces }, wide, high))
+            }
+            What::Image { width, height, .. } => {
+                let p = self.pictures.get(i as usize)?.as_ref()?;
+                let (wide, high) = crate::doc::image_size((p.wide, p.high), *width, *height);
+                let (scale, high) = crate::doc::figure_fit(wide, high, room, crate::doc::IMAGE_LEAST);
+                let wide = wide * scale;
+                Some((Figure::Picture { image: p.image.clone(), wide, high }, wide, high))
+            }
+        }
     }
 
     /// `top_for`, of a document: the row to have at the top so that the
@@ -3732,9 +3773,14 @@ impl Element for TextElement {
                 span: pp.span,
             };
             let view = self.view;
-            self.acme.update(cx, |acme, _| {
+            let dropped = self.acme.update(cx, |acme, _| {
                 acme.layouts.insert(view, layout);
+                acme.pictures.take_dropped()
             });
+            // images no longer kept: their textures go too
+            for image in dropped {
+                cx.drop_image(image, Some(window));
+            }
         });
     }
 }
@@ -3828,7 +3874,7 @@ mod doc_tests {
     /// A diagram's line, `high` in all, with nothing laid out in it.
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
-        let fig = Figure { scene: Default::default(), scale: 1., faces };
+        let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
         LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig) })
     }
 
