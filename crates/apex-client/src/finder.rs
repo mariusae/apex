@@ -249,7 +249,9 @@ impl Finder {
 /// character must appear in order; a character scores 1.0 when it starts
 /// the file name, 0.9 right after `/`, 0.8 at a word start (after `-`,
 /// `_`, `.`, a digit, or a case change), 1.0 when it continues the
-/// previous match, 0.55 otherwise; a case mismatch costs half. The best
+/// previous match, 0.55 otherwise; a capital typed that falls on a small
+/// letter costs half, and a small one typed is either. A name alone that
+/// holds the query is a whole step over a path that does. The best
 /// alignment is taken, and the score is the mean per query character,
 /// nudged up for matches inside the file name.
 pub fn score(query: &str, path: &str) -> Option<f64> {

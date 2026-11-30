@@ -2,10 +2,17 @@
 //! character must appear in order; a character scores 1.0 where it starts
 //! the file name, 0.9 right after `/`, 1.0 where it continues the match
 //! before it, 0.8 at a word start (after `-`, `_`, `.`, a space, a digit,
-//! or a case change), 0.55 otherwise; a case mismatch costs half, and a
-//! match in the file name earns 0.15 more. The best alignment is taken,
-//! and the score is the mean per query character, a little less for long
-//! paths.
+//! or a case change), 0.55 otherwise, and a match in the file name earns
+//! 0.15 more. Case is the query's to ask for: a small letter typed is
+//! either, and a capital typed that falls on a small one costs half. The
+//! best alignment is taken, and the score is the mean per query character,
+//! a little less for long paths.
+//!
+//! A file is looked for by its name first, as Manifold's finder has it: a
+//! query with no `/` in it that is in the name alone is a whole step
+//! (`NAME`) over any that needs the directories, and the more of the name
+//! it is, the better (`WHOLE`: `architecture` is ARCHITECTURE.md before it
+//! is architecture-notes-old.md).
 //!
 //! Fast enough for a million paths a keystroke: a query is prepared once
 //! (`Query`), a path is first checked to hold the query's characters in
@@ -20,6 +27,8 @@ pub struct Query {
     /// The query in lower case, as bytes, when it is ASCII: the quick
     /// check on an ASCII path.
     ascii: Option<Vec<u8>>,
+    /// It names a directory too (a `/` in it): matched over the path.
+    slash: bool,
 }
 
 impl Query {
@@ -27,7 +36,7 @@ impl Query {
         let chars: Vec<char> = q.chars().collect();
         let lower = chars.iter().map(|c| lower(*c)).collect();
         let ascii = q.is_ascii().then(|| q.bytes().map(|b| b.to_ascii_lowercase()).collect());
-        Query { chars, lower, ascii }
+        Query { slash: q.contains('/'), chars, lower, ascii }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -73,6 +82,12 @@ pub struct Scorer {
 }
 
 const NONE: f64 = f64::NEG_INFINITY;
+/// What a query in a file's name alone has over one that needs its
+/// directories: more than any alignment's mean can make up.
+const NAME: f64 = 1.0;
+/// What a query that is the whole of a name has over one that is none of
+/// it, in proportion.
+const WHOLE: f64 = 0.2;
 
 impl Scorer {
     /// `query`'s score against `path`, or None when it does not match.
@@ -83,12 +98,29 @@ impl Scorer {
         }
         self.p.clear();
         self.p.extend(path.chars());
-        let p = &self.p;
-        let n = p.len();
+        let n = self.p.len();
         if m > n {
             return None;
         }
         let name_at = path.rfind('/').map(|i| path[..i].chars().count() + 1).unwrap_or(0);
+        // in the name alone, where it can be; else anywhere in the path
+        let named = if !query.slash && m <= n - name_at { self.align(query, name_at, name_at) } else { None };
+        let mean = match named {
+            Some(total) => total / m as f64 + NAME + WHOLE * m as f64 / (n - name_at) as f64,
+            None => {
+                self.align(query, name_at, 0)? / m as f64
+            }
+        };
+        // a little less for long paths
+        Some(mean - (n as f64) * 0.0005)
+    }
+
+    /// The best alignment of `query` in the path's characters from `from`
+    /// on (`self.p`; its name beginning at `name_at`): the sum of its
+    /// characters' scores.
+    fn align(&mut self, query: &Query, name_at: usize, from: usize) -> Option<f64> {
+        let p = &self.p;
+        let (m, n) = (query.chars.len(), p.len());
         let s = |j: usize, qc: char, cons: bool| -> f64 {
             let pc = p[j];
             let after = if j > 0 { Some(p[j - 1]) } else { None };
@@ -103,7 +135,8 @@ impl Scorer {
             } else {
                 0.55
             };
-            if pc != qc && pc.is_lowercase() != qc.is_lowercase() {
+            // (a capital typed is asked for; a small letter is either)
+            if pc != qc && qc.is_uppercase() {
                 v *= 0.5;
             }
             if j >= name_at {
@@ -120,7 +153,7 @@ impl Scorer {
         for i in 0..m {
             let (qc, ql) = (query.chars[i], query.lower[i]);
             for j in 0..n {
-                self.cur[j] = if lower(p[j]) != ql {
+                self.cur[j] = if j < from || lower(p[j]) != ql {
                     NONE
                 } else if i == 0 {
                     s(j, qc, false)
@@ -143,11 +176,7 @@ impl Scorer {
             std::mem::swap(&mut self.prev, &mut self.cur);
         }
         let total = self.prev.iter().copied().fold(NONE, f64::max);
-        if total == NONE {
-            return None;
-        }
-        // per query character, and a little less for long paths
-        Some(total / m as f64 - (n as f64) * 0.0005)
+        (total > NONE).then_some(total)
     }
 }
 
@@ -170,6 +199,7 @@ mod tests {
             return None;
         }
         let name_at = path.rfind('/').map(|i| path[..i].chars().count() + 1).unwrap_or(0);
+        let (m, n) = (q.len() as f64, p.len());
         type Memo = BTreeMap<(usize, usize, bool), Option<f64>>;
         fn best(q: &[char], p: &[char], qi: usize, pi: usize, prev: bool, name_at: usize, memo: &mut Memo) -> Option<f64> {
             if qi == q.len() {
@@ -195,7 +225,7 @@ mod tests {
                 } else {
                     0.55
                 };
-                if pc != qc && !(pc.is_lowercase() == qc.is_lowercase()) {
+                if pc != qc && qc.is_uppercase() {
                     s *= 0.5;
                 }
                 if j >= name_at {
@@ -210,9 +240,13 @@ mod tests {
             memo.insert((qi, pi, prev), out);
             out
         }
-        let mut memo = Memo::new();
-        let total = best(&q, &p, 0, 0, false, name_at, &mut memo)?;
-        Some(total / q.len() as f64 - (p.len() as f64) * 0.0005)
+        // in the name alone first, then anywhere
+        let named = if !query.contains('/') && q.len() <= n - name_at { best(&q, &p, 0, name_at, false, name_at, &mut Memo::new()) } else { None };
+        let mean = match named {
+            Some(total) => total / m + NAME + WHOLE * m / (n - name_at) as f64,
+            None => best(&q, &p, 0, 0, false, name_at, &mut Memo::new())? / m,
+        };
+        Some(mean - (n as f64) * 0.0005)
     }
 
     #[test]
@@ -230,6 +264,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `paths` as `query` ranks them, best first.
+    fn ranked(query: &str, paths: &[&'static str]) -> Vec<&'static str> {
+        let mut v: Vec<(f64, &str)> = paths.iter().filter_map(|p| score(query, p).map(|s| (s, *p))).collect();
+        v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        v.into_iter().map(|(_, p)| p).collect()
+    }
+
+    #[test]
+    fn a_file_is_found_by_its_name_whatever_its_case() {
+        // small letters typed are either case: a name in capitals is not
+        // behind letters scattered through a path
+        let paths = ["crates/apex-tool-preview/src/markdown_architecture_helpers.rs", "docs/wiki/architecture-of-the-client.md", "ARCHITECTURE.md", "crates/apex-server/src/remote/chunked_text_cursor_reader.rs", "docs/architecture/overview.md"];
+        let got = ranked("architecture", &paths);
+        assert_eq!(got[0], "ARCHITECTURE.md", "{got:?}");
+        // the name before a directory of the name
+        assert!(got.iter().position(|p| *p == "docs/wiki/architecture-of-the-client.md") < got.iter().position(|p| *p == "docs/architecture/overview.md"), "{got:?}");
+        // a capital typed asks for one
+        assert_eq!(ranked("Make", &["tools/make.sh", "tools/Makefile"])[0], "tools/Makefile");
+        assert_eq!(ranked("readme", &["src/read_me_later.rs", "README.md", "docs/readme-notes.md"])[0], "README.md");
+        // a query naming a directory is matched over the path
+        assert_eq!(ranked("core/fuzzy", &["crates/apex-core/src/fuzzy.rs", "crates/apex-client/src/finder.rs"])[0], "crates/apex-core/src/fuzzy.rs");
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! - The walk is breadth first (what is near the root comes first), does
 //!   not go into directories whose names begin with a dot (`.git`, `.hg`,
 //!   `.sl`), `node_modules`, `__pycache__` or `buck-out`, nor follow a
-//!   link to a directory; it stops at `CAP` entries, and says so. What it
+//!   link to a directory, nor into a directory the root's repository
+//!   ignores (git's word: `target`, a build's output -- listed, its
+//!   insides not); it stops at `CAP` entries, and says so. What it
 //!   finds goes into the index in chunks, which a reader takes a snapshot
 //!   of without holding up the walk.
 //! - A query (a generation, the text, how many to send) is matched over
@@ -123,6 +125,47 @@ impl Job {
     }
 }
 
+/// How long the walk waits for git to say what is ignored.
+const GIT_WAIT: Duration = Duration::from_millis(400);
+
+/// The directories under `root` its repository ignores (`target`, a
+/// build's output), by their paths from it, as git says them: what is
+/// built is not what is looked for, and is most of what there is. None
+/// where there is no repository or no git, or git has not said in
+/// `GIT_WAIT` -- the walk does not wait on it longer.
+fn ignored_dirs(root: &std::path::Path) -> std::collections::HashSet<String> {
+    use std::process::{Command, Stdio};
+    let mut out = std::collections::HashSet::new();
+    let child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return out };
+    let Some(mut pipe) = child.stdout.take() else { return out };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut pipe, &mut bytes);
+        let _ = tx.send(bytes);
+    });
+    let said = rx.recv_timeout(GIT_WAIT);
+    let _ = child.kill();
+    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+    if let (Ok(bytes), true) = (said, ok) {
+        for p in bytes.split(|b| *b == 0) {
+            // (a directory is said with its slash; a file is left listed)
+            if let Some(dir) = std::str::from_utf8(p).ok().and_then(|p| p.strip_suffix('/')) {
+                out.insert(dir.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Breadth first from `root`, into the index, until done, capped or
 /// cancelled.
 fn walk(s: &Shared, root: PathBuf) {
@@ -139,6 +182,7 @@ fn walk(s: &Shared, root: PathBuf) {
         ix.count.fetch_add(n, Ordering::Relaxed);
         s.wake.notify_all();
     };
+    let ignored = ignored_dirs(&root);
     let mut first = true;
     'walk: while let Some(rel) = queue.pop_front() {
         let dir = if rel.is_empty() { root.clone() } else { root.join(&rel) };
@@ -174,7 +218,8 @@ fn walk(s: &Shared, root: PathBuf) {
                     continue;
                 }
                 let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-                if is_dir {
+                // (what the repository ignores is listed, and not gone into)
+                if is_dir && !ignored.contains(path.as_str()) {
                     queue.push_back(path.clone());
                 }
                 batch.push(Entry { path: path.into_boxed_str(), dir: is_dir });
@@ -380,6 +425,31 @@ mod tests {
         assert!(paths.contains(&"src/find/walk.rs"));
         assert_eq!((matched, indexed), (paths.len() as u64, paths.len() as u64));
         assert!(items.iter().any(|(p, dir)| p == "src/find" && *dir));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_a_repository_ignores_is_listed_and_not_gone_into() {
+        let d = tree();
+        // (the tree's .git is a stand-in, a name to leave out: a real one)
+        let _ = std::fs::remove_dir_all(d.join(".git"));
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&d).args(args).output().map(|o| o.status.success()).unwrap_or(false);
+        if !git(&["init", "-q"]) {
+            return; // (no git here: nothing to ask)
+        }
+        std::fs::create_dir_all(d.join("target/debug")).unwrap();
+        std::fs::write(d.join("target/debug/built.o"), "").unwrap();
+        std::fs::write(d.join(".gitignore"), "target/\n").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let job = Job::start(9, d.clone(), move |m| {
+            let _ = tx.send(m);
+        });
+        job.query(1, "", 1000);
+        let (items, _, _) = settled(&rx, 1);
+        let names: Vec<&str> = items.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(names.contains(&"target"), "{names:?}");
+        assert!(!names.iter().any(|p| p.starts_with("target/")), "{names:?}");
+        assert!(names.contains(&"src/main.rs"), "{names:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
