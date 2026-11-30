@@ -418,13 +418,29 @@ impl Acme {
                     .into_any_element()
             }
         };
-        // what the page calls itself, after its address and quieter than
-        // it: as much of it as there is room for, and none where there is
+        // what the page calls itself, after its address, as a window's
+        // label is after its path: as much of it as there is room for, and none where there is
         // not -- or, its history down, what is typed to narrow it
         let after: Option<AnyElement> = match (editing, picking) {
             (Some(_), _) => None,
             (None, Some(p)) => Some(div().flex_none().min_w(px(40.)).pl(px(6.)).text_color(rgb(t.text)).child(crate::field::field_view(&p.filter, crate::tagedit::caret_on(p.caret_since), "", true)).into_any_element()),
-            (None, None) => self.webs.title(w).map(|title| div().flex_shrink(1.).min_w_0().pl(px(8.)).truncate().text_color(rgb(t.quiet(t.tag_bg, 0.35))).child(title.to_string()).into_any_element()),
+            // (on a chip, as a window's label is in its tag: the same
+            // tint, ink, height and room, after the same gap)
+            (None, None) => self.webs.title(w).filter(|title| !title.trim().is_empty()).map(|title| {
+                let (tall, space) = crate::text_element::label_chip(cx.text_system(), &face, 2.);
+                let chip = div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .h(tall.min(px(h - 3.)))
+                    .px(space)
+                    .rounded(tall / 2.)
+                    .bg(rgb(t.chip(t.tag_bg, crate::text_element::LABEL_CHIP)))
+                    .text_color(rgb(t.chip_ink()))
+                    .flex()
+                    .items_center()
+                    .child(div().min_w_0().truncate().child(title.trim().to_string()));
+                div().flex().flex_shrink(1.).min_w_0().pl(space * 1.2).child(chip).into_any_element()
+            }),
         };
         let pill = div()
             .id(("web-url", w.0))

@@ -758,9 +758,20 @@ fn ink_lift(window: &Window, fs: &FontSpec) -> Pixels {
 /// `ink_lift`, and how tall the ink is, from the tallest ascender to the
 /// deepest descender: what a caret spans (a little more), not the line.
 fn ink(window: &Window, fs: &FontSpec) -> (Pixels, Pixels) {
+    ink_in(window.text_system(), fs, window.scale_factor())
+}
+
+/// How tall a label's chip is in a tag set in `fs`, and how wide the
+/// space either side of its words: for what draws a chip as a tag does
+/// and is not one (a web window's title).
+pub fn label_chip(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, Pixels) {
+    let space = ts.advance(ts.resolve_font(&fs.font), fs.size, ' ').map(|a| a.width).unwrap_or(fs.size * 0.3);
+    (ink_in(ts, fs, scale).1 + px(4.), space)
+}
+
+fn ink_in(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, Pixels) {
     let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
     let (lift, tall) = LIFT.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
-        let ts = window.text_system();
         let id = ts.resolve_font(&fs.font);
         let (asc, desc) = (f32::from(ts.ascent(id, fs.size)), f32::from(ts.descent(id, fs.size)).abs());
         // typographic bounds are y-up from the baseline
@@ -772,7 +783,6 @@ fn ink(window: &Window, fs: &FontSpec) -> (Pixels, Pixels) {
         LIFT.with(|m| m.borrow_mut().insert(key, (lift, tall)));
         (lift, tall)
     });
-    let scale = window.scale_factor();
     let snap = |v: f32| px((v * scale).round() / scale);
     (snap(lift), snap(tall))
 }
