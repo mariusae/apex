@@ -227,7 +227,7 @@ impl Acme {
 }
 
 /// A chevron pointing down, 8 across.
-fn chevron_glyph(ink: gpui::Hsla) -> impl IntoElement {
+pub(crate) fn chevron_glyph(ink: gpui::Hsla) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |b, _, window, _| {

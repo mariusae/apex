@@ -78,11 +78,12 @@ pub const ABOUT: &[(&str, &str, &[&str])] = &[
     ("Send", "Send what is in the input strip", &["submit"]),
     ("Exit", "Close apex's window; the session stays", &["quit"]),
     ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
+    ("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"]),
 ];
 
 /// The commands that are this client's own to run, beside the session's
 /// (`plumb::BUILTINS`).
-pub const OWN: &[&str] = &["Addr"];
+pub const OWN: &[&str] = &["Addr", "Reopen"];
 
 /// What a command says it does and its other names, if it is apex's own
 /// (by its first word: `Edit ,d` is `Edit`).

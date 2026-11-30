@@ -667,21 +667,29 @@ pub struct Acme {
     /// there have been, which tells one's timer from the next's.
     pub switcher: Option<crate::switcher::Switcher>,
     pub switcher_serial: u64,
-    /// The sidebar's preview's sketch as last made: whose, and of what
-    /// state of its session.
-    pub preview_sketch: std::cell::RefCell<Option<(crate::pool::TabId, std::collections::BTreeMap<apex_core::Shard, apex_core::Seq>, std::rc::Rc<crate::sketch::Sketch>)>>,
+    /// The card of the session whose tile the pointer is on, as last
+    /// made: its sketch is kept while its session has not changed.
+    pub preview_card: std::cell::RefCell<Option<crate::switcher::Card>>,
+    /// The card of the window whose row the pointer rests on, as last
+    /// made: whose, and of what state of the session (`window_preview`).
+    pub row_card: std::cell::RefCell<Option<(WindowId, u64, std::rc::Rc<crate::sketch::Sketch>)>>,
     /// A session sliding in (ctrl-tab), and the overview up (⌘⇧\).
     pub switch_slide: Option<crate::switcher::SwitchSlide>,
     pub overview: Option<crate::switcher::Overview>,
-    /// The sidebar's session row under the pointer: its × shows, and a
-    /// preview of the session beside it.
-    pub sidebar_hover: Option<crate::pool::TabId>,
-    /// The sidebar's host row under the pointer (its place in the list).
-    pub host_hover: Option<usize>,
-    /// The sidebar's window row under the pointer, in the shown session.
+    /// The sidebar's tile under the pointer (its place among them): its
+    /// session's card stands beside it.
+    pub tile_hover: Option<usize>,
+    /// The tile B3 was pressed on, its menu up beside it: its place, and
+    /// the tile as it was then.
+    pub tile_menu: Option<(usize, crate::sidebar::Tile)>,
+    /// The sidebar's window row under the pointer, and since when: its ×
+    /// shows, and its card once the pointer has rested.
     pub win_hover: Option<WindowId>,
-    /// Where each session's row was drawn in the sidebar.
-    pub sidebar_rows: std::rc::Rc<std::cell::RefCell<HashMap<crate::pool::TabId, gpui::Bounds<Pixels>>>>,
+    pub win_hover_since: std::time::Instant,
+    /// Where each tile was drawn in the sidebar (by its place among
+    /// them), and each window's row.
+    pub sidebar_rows: std::rc::Rc<std::cell::RefCell<HashMap<usize, gpui::Bounds<Pixels>>>>,
+    pub win_rows: std::rc::Rc<std::cell::RefCell<HashMap<WindowId, gpui::Bounds<Pixels>>>>,
     /// Errors just written, shown as toasts by their columns.
     pub toasts: Vec<crate::toasts::Toast>,
     /// Where the toasts were drawn last: a click anywhere else puts
@@ -837,8 +845,17 @@ pub struct Acme {
     /// the version they were parsed at: a page not shown has no outline
     /// from the page itself.
     pub page_outlines: std::collections::HashMap<BufferId, (u64, std::rc::Rc<Vec<(u8, String)>>)>,
-    /// The windows as of the last frame, to notice closings.
-    pub last_windows: std::collections::BTreeMap<WindowId, String>,
+    /// The windows as of the last look, each as it would be remembered
+    /// were it closed (`finder::closed_of`), to notice closings; and what
+    /// told that state of the session from the next.
+    pub last_windows: std::collections::BTreeMap<WindowId, crate::finder::Closed>,
+    pub last_stamp: u64,
+    /// The replica those were seen in, by its attachment: one made anew
+    /// starts with no windows, and none of them was closed.
+    pub last_attachment: Option<AttachmentId>,
+    /// The session's windows by when the keys were last in them, the
+    /// latest first: the order the sidebar's menu lists them in.
+    pub win_recent: Vec<WindowId>,
     /// The session those windows were in: after a switch they are the
     /// other session's, not closed ones of this.
     pub last_windows_of: Option<SessionUrl>,
@@ -2257,7 +2274,8 @@ impl Acme {
             web_cuts: Default::default(),
             switcher: None,
             switcher_serial: 0,
-            preview_sketch: Default::default(),
+            preview_card: Default::default(),
+            row_card: Default::default(),
             switch_slide: None,
             overview: None,
             url_edit: None,
@@ -2290,10 +2308,12 @@ impl Acme {
             toasts_at: Default::default(),
             diag_seen: Default::default(),
             diag_primed: false,
-            sidebar_hover: None,
-            host_hover: None,
+            tile_hover: None,
+            tile_menu: None,
             win_hover: None,
+            win_hover_since: std::time::Instant::now(),
             sidebar_rows: Default::default(),
+            win_rows: Default::default(),
             url_asked: std::collections::HashSet::new(),
             tag_need: HashMap::new(),
             tag_scroll: HashMap::new(),
@@ -2340,6 +2360,9 @@ impl Acme {
             finder: None,
             page_outlines: std::collections::HashMap::new(),
             last_windows: std::collections::BTreeMap::new(),
+            last_stamp: 0,
+            last_attachment: None,
+            win_recent: Vec::new(),
             last_windows_of: None,
             menu: None,
             menu_last: None,
@@ -2741,18 +2764,6 @@ impl Acme {
         if any {
             self.after();
         }
-    }
-
-    /// Is window `w`'s status said on screen -- the tag of its place (the
-    /// top of its chain of lenses) in sight: laid out in a column that is
-    /// neither a strip nor hidden behind one given the row, and not hidden
-    /// behind a window grown to its column?
-    pub(crate) fn tag_in_sight(&self, w: WindowId) -> bool {
-        let l = &self.node.state.layout;
-        let top = l.top_of(w);
-        let Some((ci, _)) = l.place_of(top) else { return false };
-        let col = &l.cols[ci];
-        !apex_core::tiling::is_strip(col.r) && !col.hides(top) && l.full_index().is_none_or(|fi| fi == ci)
     }
 
     /// Is this window in front?
@@ -5459,7 +5470,7 @@ impl Acme {
         // and a walk's cards, held up by a modifier: the key coming up
         // ends it (a walk not yet shown takes nothing from a page: let
         // go quickly, it is over before anything was seen)
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tile_menu.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5804,6 +5815,8 @@ impl Acme {
         self.url_edit = None;
         self.session_edit = None;
         self.session_menu = false;
+        self.tile_menu = None;
+        self.win_hover = None;
         self.menu = None;
         self.hint = None;
         self.hint_says = None;
@@ -6407,6 +6420,11 @@ impl Acme {
         if self.session_edit.is_some() {
             let ks = &e.keystroke;
             self.session_edit_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
+            return;
+        }
+        if self.tile_menu.is_some() && e.keystroke.key == "escape" {
+            self.tile_menu = None;
+            cx.notify();
             return;
         }
         if self.session_menu && e.keystroke.key == "escape" {
@@ -7184,6 +7202,12 @@ impl Acme {
                 Some(a) => cx.write_to_clipboard(ClipboardItem::new_string(a)),
                 None => self.notice("Addr: no window here to name\n"),
             }
+            return;
+        }
+        // Reopen: the window closed last in this session, opened again
+        // (⌘⇧T; `finder::Closed`)
+        if word == "Reopen" {
+            self.reopen_last(cx);
             return;
         }
         // Send in a terminal, as win's: the selection (swept with B1),

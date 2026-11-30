@@ -146,23 +146,91 @@ windows put away out of the tiling, which is the core's
   Its bare parts move the window and a double click there zooms
   it; the tiling's line for the top tag lies above acme's area (the
   row's rectangle starts a line up), the tag drawn in the bar instead.
-- **Sidebar** (`sidebar.rs`; hidden until View ▸ Show Sidebar), as Manifold's: the
-  sessions as vertical tabs in a card inset from the window's edges,
-  running up round the window's buttons and its own toggle, one with
-  them as Reflect's is (the title bar -- the session's name, the top
-  row, the stash -- is the rest's, right of it) -- every known host's, under the host's name
-  (this Mac first) when there is more than one: those open in the app
-  as their tabs, the others fainter, a click opening one. Each host is
-  asked for its sessions in the background as the sidebar shows and
-  each minute it stays (what it had last shown until it answers, and
-  kept, marked unreachable, if it does not). The shown session lists its windows,
-  column by column, each with its dot; a click reveals one and lands on
-  it, as taking a notification does. New Session opens the picker.
+- **Sidebar** (`sidebar.rs`; hidden until View ▸ Show Sidebar), a
+  browser's as Dia has it, in Manifold's card: inset from the window's
+  edges, running up round the window's buttons and its own toggle, one
+  with them as Reflect's is (the title bar -- the session's name, the
+  top row, the stash -- is the rest's, right of it). Three things in
+  it, and almost no chrome.
+  *The sessions, a grid of tiles at its top*: a tile a session, 36
+  square, five across, its initial on its disc as its row had it; the
+  one shown raised (the lifted fill, a faint shadow), the others flat
+  on a faint fill. Every known host's are there -- this Mac's first,
+  then each other host's together, a host's run of tiles underlined in
+  its colour as Manifold underlines another machine's spaces (one line
+  across the run, 2 thick and 4.5 under the tiles, a run broken by a
+  row's end underlined on each row; the colours Manifold's three, a
+  host's its own from its name; no line under this Mac's, and no room
+  left for lines when no host is remote); no host has a row of its own.
+  Those open in the app are their tabs, the others fainter (a ring for
+  a disc), a click opening one. Each host is asked for its sessions in
+  the background as the sidebar shows and each minute it stays (what
+  it had last shown until it answers, and kept, its line dashed and
+  its card saying unreachable, if it does not). A tile's corner says
+  how its session's work stands, by shape and not colour alone: a dot
+  while a window there works, its status's icon (the hand, the
+  question, the lock, the triangle, the tick) when one waits for the
+  user, pjw's face for a tool's notification with no status. The
+  pointer on a tile brings its card up beside the sidebar -- the
+  session sketched, its name, its host, what waits there; B3 on one
+  has what its row's B3 and × had (Rename…, Close Tab; for one not
+  open, Open, and its host forgotten when none of the host's is open).
+  The last tile, dashed, with a plus, opens the picker.
+  *The shown session's windows, one flat list*: a row a window, 30
+  high -- one glyph in a 16-point box and its name at 13, nothing else.
+  All of them: those in the tiling in its order, column by column, a
+  little more room (8) where a column ends and no heading; then,
+  fainter under a hairline, those out of it -- hidden behind a window
+  grown to its column or the row, and stashed, the latest put away
+  first. A window under a lens is its lens's row. The glyph is the
+  window's kind (the sketches' icons), unless the window has something
+  to say, when it is its handle's mark as its tag has it: the ring of
+  one working, the filled dot of one modified, its status's icon in
+  the gold of one that waits or failed -- the still forms the sketches
+  draw, so the sidebar asks for no frames. A file's name is its path
+  from the session's directory, cut in its middle when it is long
+  (`crates/⋯/sidebar.rs`: its first folder kept as an address keeps
+  its host, `webbar::fit`), a page's what the page calls itself, a
+  terminal's its label and its directory's last part. Only a window
+  that waits for the user says more, on a second line; anything else
+  is on the card the pointer brings up once it has rested on the row
+  (`card::summary`, drawn as a sketch's tile: name, place, lines,
+  note). The window with the keys has the one raised pill; no other
+  row has a ground but the pointer's faint one. A click reveals a
+  window and lands on it, as taking a notification does (a stashed one
+  comes back); the pointer on a row has a × that closes it. The last
+  row is New, a plus in the dim ink: what New does in the last
+  column's tag. What runs for the session follows, under a hairline.
+  *The foot*: a quiet row with a chevron at its right, which opens the
+  windows' menu over it (also ⌘⇧A; below).
   Shown or not by the title bar's button (⌃⌘S, View ▸ Show/Hide
   Sidebar), it stands beside the content; hidden, the content has the
   whole window. Nothing brings it out by itself (the pointer at the
   window's edge once did, over the content, on Liquid Glass): the button
   is always there. There is no tab strip.
+- **The windows' menu and what was closed** (`finder.rs`): the
+  sidebar's foot's chevron, or ⌘⇧A, opens the finder as a browser's
+  tab search, a popover over the foot: a search field, then *Open
+  windows* (this session's, the latest used first, five and Show all),
+  *Recently closed* (five and Show more), and rows leading on -- All
+  sessions' windows (⌘⇧O), Files (⌘O), Waiting (⌘⇧J) with how many
+  wait. Typed in, it finds among the open and the closed. A window
+  closed -- Del, ⌘W, a tool's delete: noticed as the layout loses it --
+  is remembered per session on this machine (`recent-files`, the last
+  fifty, each once by what would be opened): a file with the line it
+  showed, a directory, a page with its address and name, a terminal
+  with its directory, its label, its last command and how its program
+  said it is brought back (below), win's transcript with its
+  directory. Not a scratch window, +Errors or a lens (a lens closing
+  is no window closed; a chain closed is its base's closing). Opened
+  again (a row of the menu, or ⌘⇧T, File ▸ Reopen Closed Window, the
+  command `Reopen`, for the last): the file at that line, the
+  directory, the page; a terminal whose program said how it resumes
+  is a new terminal there running that, as a restored one does (its
+  row says "resumes"); any other terminal a new shell where it was
+  ("new shell" -- its last command is never run again); a transcript,
+  Win there. What is open again is closed no longer. ⌘P finds the
+  closed too, by name.
 - **Palettes.** The picker (⌘T) and the finder are Manifold's command
   palette: a card 560 wide centred across the window, its top 30% of
   the way down, rounded 12 with a hairline and a soft shadow, over a
@@ -218,7 +286,8 @@ windows put away out of the tiling, which is the core's
   it is open, where its card moving would take the preview away. A click on a card, or B1 on the
   handle in the preview, brings the window back where it was -- under the window it was under, at the share of its
   column it had, or at the foot of the active column if its own is
-  gone. The sidebar lists them under Stashed, and a click there does
+  gone. The sidebar lists them last, fainter, with the windows hidden
+  behind a grown one, and a click there does
   the same. That is the only way back but one: whatever goes to a
   stashed window (a Look, the plumber, the finder, a notification)
   brings it back too. The finder and `apex win list` list stashed
@@ -290,9 +359,9 @@ windows put away out of the tiling, which is the core's
   the address the page follows -- only not drawn. `Web` with nothing
   given or selected makes a blank page, its address field ready to type
   in (the core allows a web window with no address for it).
-- **Letting a session go.** The pointer on a session's row in the
-  sidebar shows an × (in place of the pjw a notified one wears), as the
-  tabs had: the tab goes, the session stays on its host.
+- **Letting a session go.** B3 on a session's tile in the sidebar has
+  Close Tab (as its row had an ×, and the tabs before it): the tab
+  goes, the session stays on its host.
 - **Column edges.** The line between two columns takes the ↔ pointer, and
   a drag of it moves only the line (`tiling::rowmovecol`, what the
   column box's resize does): the columns either side wider and narrower,
@@ -324,7 +393,13 @@ windows put away out of the tiling, which is the core's
   written the session down (at its first prompt; till then the agent
   started afresh, its options as they were) -- a prompt, a resume or a worktree it was started
   with left off, print mode and `codex exec` not reported -- and clear
-  when the user ends the session, not when its terminal goes.
+  when the user ends the session, not when its terminal goes. The record
+  is said in the terminal's own state as well (`TermOp::Resume`, as it
+  changes), so a client knows it of a terminal it closes: its recently
+  closed offers that terminal again, and the daemon makes it
+  (`ClientMsg::TermAgain`, `Server::term_again`) exactly as it makes a
+  restored one -- a shell where it was, the ticket typed at its first
+  prompt -- if `Resume.programs` still names the program.
 - **Restarting the server** (`restart.rs`), as Manifold offers: an
   attach that finds this machine's server of another version (which
   this Apex cannot talk to) offers, once a launch, to restart it, and
@@ -393,8 +468,9 @@ windows put away out of the tiling, which is the core's
   seconds unless the pointer is on it, and at once on a click anywhere
   off the toasts (in a page too). An errors window brought back is
   written to as before.
-- **Session previews**: the pointer on a session in the sidebar (not the
-  one shown) brings a sketch of its screen up beside the row
+- **Session previews**: the pointer on a session's tile in the sidebar (not the
+  one shown's) brings a sketch of its screen up beside the sidebar, over
+  its name, its host and what waits there
   (`sketch.rs`): not its text drawn small, which is too fine to read and
   says less for it, but its windows where the tiling has them, as
   Manifold's space switcher draws a space -- each a tile with its
@@ -511,7 +587,7 @@ windows put away out of the tiling, which is the core's
   the top row's text, a pill each name: its name, how many when there
   are several (`Win 5`), and a × on a single one. The × ends it; B1 on
   it goes to its output, B3 to the window it was run from. The sidebar
-  lists them too, under the session's windows.
+  lists them too, under the session's windows, a row each with its ×.
 - **The title bar fits its room** (`titlefit.rs`). The directory and the
   processes each have a few ways to show, and the bar takes the richest
   that leaves the top row its room -- all its text while the caret is
@@ -822,10 +898,11 @@ windows put away out of the tiling, which is the core's
   dead agent in an old shell. A daemon no connection started keeps its
   own agent (a Mac's); `apex env` says where the link points.
 - **A status is said once** (as Manifold has it): in words only in its
-  window's tag (the pill), or, the tag out of sight (stashed, in a
-  strip, hidden behind a maximized window), in the sidebar's row for it;
+  window's tag (the pill), and, one that waits for the user, on the
+  second line of the sidebar's row for it (any other on the row's
+  card);
   that it wants the user only by its handle's halo; per scope one mark
-  more (the session's square, each session's row, the Dock). No toast
+  more (the session's square, each session's tile, the Dock). No toast
   and no line in +Errors for an agent asking or failing, nothing moved
   in the layout, no badge on the sidebar's button while the sidebar is
   open. Anything done in the window -- a click, a key, the wheel --

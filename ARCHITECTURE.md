@@ -458,8 +458,11 @@ time (`toasts.rs:54-87`). The core already reports appended ranges
 (`take_outputs`). Drive the toasts from those, and move the stash policy
 to one place.
 
-**Session history kept per machine.** Recently closed files are kept on
-the machine (`finder.rs:139-168`), so a remote session's history depends
+**Session history kept per machine.** Recently closed windows (files,
+and since the sidebar's menu directories, pages, terminals and
+transcripts: `finder::Closed`) are kept on
+the machine (`finder.rs`, "the windows closed, per session, on this
+machine"), so a remote session's history depends
 on which machine you attach from. Put them in the session.
 
 ---

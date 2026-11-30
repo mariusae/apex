@@ -148,7 +148,7 @@ type Stamp = std::collections::BTreeMap<apex_core::Shard, apex_core::Seq>;
 /// when its session has changed since (`switcher_refresh`): not each
 /// frame.
 #[derive(Clone)]
-struct Card {
+pub(crate) struct Card {
     id: TabId,
     name: String,
     /// Its host, when it is not this Mac.
@@ -942,46 +942,79 @@ impl Acme {
 }
 
 impl Acme {
-    /// The pointer on a session's row in the sidebar (not the one shown):
-    /// its screen sketched beside the row (`sketch`) -- its windows where
-    /// they are, what each is, its name and what it says for itself --
-    /// rather than drawn small, which says less for being finer.
+    /// The pointer on a session's tile in the sidebar: its card beside
+    /// the tile -- for a session attached here and not the one shown,
+    /// the walk's card (`card_face`): its screen sketched (`sketch`) --
+    /// its windows where they are, what each is, its name and what it
+    /// says for itself -- rather than drawn small, which says less for
+    /// being finer, over its name, its host and what waits there; for
+    /// any other, its name and its host, and what its tab is doing. A
+    /// host that did not answer is said to be unreachable.
     pub fn session_preview(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // only while the sidebar is shown
-        if !self.sidebar_shown() {
+        // only while the sidebar is shown, and not under a tile's menu
+        if !self.sidebar_shown() || self.tile_menu.is_some() {
             return None;
         }
-        let id = self.sidebar_hover.filter(|id| *id != self.tab)?;
-        let row = self.sidebar_rows.borrow().get(&id).copied()?;
+        let i = self.tile_hover?;
+        let at = self.sidebar_rows.borrow().get(&i).copied()?;
+        let tile = self.sidebar_tiles(cx).into_iter().nth(i)?;
         let t = crate::theme::theme();
-        let parked = Pool::parked_nodes(cx);
-        let node = parked.iter().find(|(p, _, _)| *p == id).map(|(_, _, n)| *n)?;
         // made again when the session has changed, not each frame
-        let stamp = node.state.applied.clone();
-        let kept = self.preview_sketch.borrow().as_ref().filter(|(of, at, _)| *of == id && *at == stamp).map(|(_, _, s)| s.clone());
-        let sketch = kept.unwrap_or_else(|| {
-            let s = std::rc::Rc::new(crate::sketch::sketch(node));
-            *self.preview_sketch.borrow_mut() = Some((id, stamp, s.clone()));
-            s
-        });
+        let card = match tile.who {
+            crate::sidebar::Who::Tab(id) if id != self.tab => {
+                let was = self.preview_card.borrow().as_ref().filter(|c| c.id == id).cloned();
+                let card = self.switcher_card(id, was.as_ref(), cx);
+                *self.preview_card.borrow_mut() = card.clone();
+                card.filter(|c| c.sketch.is_some())
+            }
+            _ => None,
+        };
         let w = 320f32;
-        // beside the row
-        let (x, y) = (f32::from(row.right()) + 10., f32::from(row.top()) - 8.);
-        let y = y.max(8.);
+        let unreachable = tile.down.then(|| div().px(px(8.)).pb(px(6.)).text_size(px(11.)).text_color(rgb(t.panel_dim)).child("unreachable: as its host last said"));
+        let face = match &card {
+            Some(c) => {
+                let h = c.sketch.as_ref().map_or(w / CARD_ASPECT, |k| k.height(w)).min(w);
+                self.card_face(c, w, h, false, crate::card::GLANCE).p(px(6.))
+            }
+            // no replica here (the one shown, one not open, one still
+            // coming): its name, where it is, and what its tab is doing
+            None => {
+                let word = match &tile.who {
+                    crate::sidebar::Who::Tab(id) => Pool::tab(cx, *id).and_then(|tab| self.tab_word(&tab, cx)),
+                    crate::sidebar::Who::Known(_) => Some("not open here".to_string()),
+                };
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .font_family(crate::fonts::ui())
+                    .child(div().flex_none().text_size(px(12.5)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(t.panel_text)).child(tile.name.clone()))
+                    .children(tile.host.as_ref().map(|h| div().flex_none().text_size(px(11.)).text_color(rgb(t.panel_dim)).child(h.arg.clone())))
+                    .children(word.map(|w| div().flex_none().text_size(px(11.)).italic().text_color(rgb(t.panel_dim)).child(w)))
+            }
+        };
+        // beside the sidebar, level with the tile: the tiles and the rows
+        // under them stay in sight
+        let (x, y) = (crate::shell::SIDEBAR_W + 4., (f32::from(at.top()) - 8.).max(8.));
         let shadow = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.25), offset: gpui::point(px(0.), px(6.)), blur_radius: px(18.), spread_radius: px(0.), inset: false };
         Some(
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
-                .w(px(w))
                 .rounded(px(10.))
                 .overflow_hidden()
-                .bg(rgb(t.strip))
+                .bg(rgb(t.panel_bg))
                 .border(px(0.5))
                 .border_color(rgb(t.panel_border))
                 .shadow(vec![shadow])
-                .child(sketch.element(w, t))
+                .flex()
+                .flex_col()
+                .child(face)
+                .children(unreachable)
                 .child(self.overlay_mark())
                 .into_any_element(),
         )

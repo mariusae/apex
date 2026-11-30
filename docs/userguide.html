@@ -125,8 +125,14 @@ exactly the same way.</p>
 
 <figure><a href="guide-screen.png"><img src="guide-screen.png" alt="Apex with two columns. The title bar holds the session's name, its directory, pills for the running lsp, agent and preview tools, and the top row's commands. Each column has a tag of commands; the left window shows DESIGN.md, the right a Preview of it." width="1111" height="739"></a><figcaption>The title bar: the session, its directory, the running tools, and the top row. Below, two columns, each with its tag; on the left a file, on the right its Preview.</figcaption></figure>
 
-<p>The sidebar (⌃⌘S, or the button by the window's traffic lights) lists
-your sessions, grouped by host, and the windows of the one showing.</p>
+<p>The sidebar (⌃⌘S, or the button by the window's traffic lights) has
+your sessions as a grid of small tiles at its top, grouped by host
+(another host's are underlined in its colour), and under them every
+window of the one showing, a row each: click one to go to it. A tile's
+corner shows a dot while its session is working and an icon when
+something there waits for you. The chevron at its foot (⌘⇧A) opens a
+menu of the windows, open and recently closed; ⌘⇧T opens the last closed
+window again.</p>
 
 <h2 id="mouse">The mouse</h2>
 
@@ -309,7 +315,9 @@ colour and blinks; other carets are plain.</p>
 <tr><td>⌘S ⌘R ⌘W</td><td>Put, Get, Del</td></tr>
 <tr><td>⌘N</td><td>a new window</td></tr>
 <tr><td>⌘O</td><td>open a file or folder in the session's directory</td></tr>
-<tr><td>⌘P</td><td>go to an open window or recently closed file</td></tr>
+<tr><td>⌘P</td><td>go to an open window or one recently closed</td></tr>
+<tr><td>⌘⇧A</td><td>the sidebar's menu: this session's windows, open and recently closed</td></tr>
+<tr><td>⌘⇧T</td><td>open the last closed window again (a terminal: a new shell there, an agent resumed)</td></tr>
 <tr><td>⌘⇧O</td><td>the same, across all sessions</td></tr>
 <tr><td>⌘⇧P</td><td>run a command</td></tr>
 <tr><td>⌘F ⌘G ⌘⇧G</td><td>look, look again forwards, backwards</td></tr>
@@ -420,13 +428,13 @@ file:</p>
 
 <p>A session is a whole workspace: its columns, windows, terminals, and
 the programs running in them. It lives in the daemon, not in the app. The
-app shows one session at a time, and keeps others open as tabs, listed
-in the sidebar. They stay attached in the background, so switching is
+app shows one session at a time, and keeps others open as tabs, each a
+tile in the sidebar. They stay attached in the background, so switching is
 instant. ⌘T opens the session picker, which lists the sessions on every
 host you know, lets you make new ones, and adds hosts.</p>
 
 <p>Click the session's name in the title bar to rename it. Closing a tab
-(⌘⇧W, or × in the sidebar) leaves the session running on its host;
+(⌘⇧W, or Close Tab on B3 on its tile in the sidebar) leaves the session running on its host;
 <code>End</code>, or <code>apex end-session</code>, ends it.</p>
 
 <p>Sessions outlive the daemon. It writes each one down as it changes, in

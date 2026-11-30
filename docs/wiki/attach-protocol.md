@@ -23,7 +23,7 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 57) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 74) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals
@@ -143,6 +143,7 @@ In the other direction, `Clipboard { text }` passes OSC 52 (and a tool's `Snarf`
 | Message | Meaning |
 |---|---|
 | `OpenFile`, `EditOver` | Open a file relative to a window's directory, in a column or covering a window. |
+| `TermAgain`, `WinAgain` | Make a closed terminal again in its directory (a shell, with its program resumed when `resume` is given, as a restored terminal's is), or run `Win` in a directory. Sent by the client's recently closed list. |
 | `Env`, `EnvImport` → `Env { vars }` | Set or import session environment variables; the answer is the whole environment. |
 | `Set { key, value, attachment }` | A session setting, or an attachment's setting. |
 | `Notify`, `Unnotify` | Raise or lower a window's notification. |

@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 73;
+pub const PROTOCOL: u32 = 74;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -113,6 +113,13 @@ pub enum ClientMsg {
     TermFind { term: TermId, text: String, from: (u16, u64), reverse: bool },
     /// Open a file (relative to the window's directory) in a column.
     OpenFile { col: ColumnId, ctx: ExecCtx, name: String },
+    /// A terminal in `dir` again, for one the client closed (its
+    /// recently closed): the user's shell there, and `resume` -- what the
+    /// closed one's program said it is brought back by (OSC 7577) --
+    /// started in it as a restored terminal's is. Never what it ran.
+    TermAgain { col: ColumnId, dir: String, resume: Option<apex_core::dump::DumpResume> },
+    /// `Win` in `dir` again, for a transcript the client closed there.
+    WinAgain { dir: String },
     /// Open a file (relative to the window's directory) as a lens on
     /// window `base` (`apex editor` run in it): a window of its own, on
     /// the file's buffer if it is open already, in `base`'s place until it

@@ -8,8 +8,9 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 
 | Overlay | Opened by | State field / type | Items come from | Matcher | A pick does |
 |---|---|---|---|---|---|
-| Finder | ⌘P (`Goto`) | `finder: Option<Finder>` | open windows in layout order, plus files closed lately | `apex_core::fuzzy` (via `finder::score`) | `Proposal::Goto` by window id or path, switching tab first if needed |
+| Finder | ⌘P (`Goto`) | `finder: Option<Finder>` | open windows in layout order, plus windows closed lately | `apex_core::fuzzy` (via `finder::score`) | `Proposal::Goto` by window id or path, switching tab first if needed |
 | Finder, all tabs | ⌘⇧O (`GotoAll`) | same, `all: true` | every tab's replica (the current one and parked ones) | same | as above |
+| Windows' menu | ⌘⇧A (`Windows`), the sidebar foot's chevron | same, `menu: Some(Menu)` | this session's open windows, latest used first, and its recently closed windows | same | goes to an open window; opens a closed one again (`Acme::reopen`); or leads on to ⌘⇧O, ⌘O or ⌘⇧J |
 | Quick open | ⌘O (`OpenPath`) | `quick: Option<QuickOpen>` | host-side `find::Job` walk of the session's cwd | `apex_core::fuzzy`, run on the host | `Acme::goto` on the file, or the folder with its slash |
 | Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | window verbs, tag words, rule verbs, recent execs, `plumb::BUILTINS` | `commands::score` | `Acme::execute` as B2 in the target window |
 | ^F completion | ^F or Insert in text | `completion: Option<Completion>` | `Server::candidates` for the fragment | prefix (`starts_with`) | replaces the name, adding `/` after a folder or a space after a file |
@@ -108,7 +109,7 @@ Sources: [app.rs:4961-5115](crates/apex-client/src/app.rs#L4961-L5115), [app.rs:
 
 - The open windows come in layout order. Within each column, `tiling::stash_order` puts stashed windows where they stood, and stashed windows whose column is gone ("orphans") follow. Each window is followed by the windows it covers (`layout.stack(w)`), so picking a covered window brings it up.
 - Each window gets a `label`: its own label, or `"Errors"` for an Errors window, or `"Preview"` for a page fed from a buffer. Windows with neither a name nor a label are skipped.
-- Next come the session's recently closed files that are not open now.
+- Next come the session's recently closed windows (`Closed`, below). A closed file, directory or page that is open now is left out.
 
 With `all` set, `finder_entries` does the same for every tab in `Pool::tabs`. It uses this window's `node` for the current tab and the parked `Node` replica for each other tab. Every entry gets `tab: Some((TabId, label))`, and `tab_label` appends ` @ host` for remote sessions ([finder.rs:206-232](crates/apex-client/src/finder.rs#L206-L232)).
 
@@ -127,13 +128,37 @@ With `all` set, `finder_entries` does the same for every tab in `Pool::tabs`. It
 
 `Acme::pick` goes to an open window **by its id**, not its path, because a file and its preview share a path. It builds a `Loc` and hands it to `go_in_tab` with the entry's tab ([finder.rs:299-307](crates/apex-client/src/finder.rs#L299-L307)). If the entry is in another tab, `go_in_tab` calls `switch_to` first. If that tab is still attaching (not connected, or its session id is empty), the `Loc` is kept in `pending_goto` and used once the tab arrives. Otherwise it applies `Proposal::Goto { loc }` through `apex_server::proposal::apply`, which records the origin on the back stack, as a jump should ([finder.rs:311-329](crates/apex-client/src/finder.rs#L311-L329); see [Proposals](proposals.md)).
 
-### Recently closed files
+### Recently closed windows
 
-`track_closed` runs on every `sync` ([app.rs:1918](crates/apex-client/src/app.rs#L1918)). It compares the file windows (not scratch ones) with those seen last time. When an absolute, non-directory file window has disappeared, it calls `note_closed`. It resets its baseline whenever the window's session URL changes, so switching tabs does not count as closing ([finder.rs:334-355](crates/apex-client/src/finder.rs#L334-L355)). `note_closed` keeps the 50 most recent paths per session, newest first and without duplicates, in `~/Library/Application Support/apex/recent-files`, one `url<TAB>path` per line. That makes the list per machine, not per replica ([finder.rs:137-168](crates/apex-client/src/finder.rs#L137-L168)).
+`track_closed` runs on every `sync`, so it does as little as it can: it sums the replica's applied sequence numbers into a stamp and returns when the stamp has not changed (only refreshing page titles, which the client alone knows). When the session has changed, it maps every window through `closed_of(node, w, title)` and compares the result with the last look. It resets its baseline whenever the window's session URL changes, so switching tabs does not count as closing.
 
-The panel marks each row: ▶ for an open terminal, ● for another open window, ○ for a closed file. It shows the label as a chip, the folder in the dim ink, "closed" for closed files, and a tab badge reading "· here" for the current tab. The list scrolls within about ten rows' height, and at most 24 rows are built ([finder.rs:357-439](crates/apex-client/src/finder.rs#L357-L439)).
+`closed_of` says what would be remembered if the window closed now:
 
-Sources: [finder.rs:1-439](crates/apex-client/src/finder.rs#L1-L439), [fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14), [app.rs:1918](crates/apex-client/src/app.rs#L1918)
+| Window | `Closed` | `Closed::reopen()` |
+|---|---|---|
+| A named file (not scratch) | `File { path, line }`, the line at the top of its view | `Reopen::File { path, line }` |
+| A directory | `Dir { path }` | `Reopen::Dir` |
+| A page at an address | `Web { url, title }` | `Reopen::Web { url }` |
+| A terminal whose program said how to resume it (OSC 7577) | `Term { dir, label, last, resume: Some(..) }` | `Reopen::Resume { dir, cmd }` |
+| Any other terminal | `Term { dir, label, last, resume: None }` | `Reopen::Shell { dir }`; the last command is never run again |
+| A `win` transcript | `Win { dir }` | `Reopen::Win { dir }` |
+| A scratch window, +Errors, a tool's page, any lens | nothing | |
+
+A lens closing is not a window closing. When ⌘W closes a whole chain, the base at its foot is what gets recorded.
+
+A window that has gone is passed to `note_closed`, which keeps the 50 most recent per session, newest first, in `~/Library/Application Support/apex/recent-files`. Entries are de-duplicated by `Closed::key()`, which is what would be reopened (a file's line is ignored). Each line is `url<TAB>kind<TAB>fields…` with tabs and newlines escaped; a line whose second field is a path is read as a file from the older format. The list is per machine, not per replica. When a file, directory, page or resumed program appears that matches an entry, `forget_closed` drops the entry.
+
+`Acme::reopen(closed)` opens one again in the active column (or the last). Files, directories and pages go through `Proposal::Goto`, with `Pos::Line` for a file. Terminals send `ClientMsg::TermAgain { col, dir, resume }` and transcripts `ClientMsg::WinAgain { dir }`; in process, the client calls `Server::term_again` and `Server::win_again` directly. `term_again` makes a shell in the directory and, when `resume` is given and the session's `Resume.programs` still names the program, starts it exactly as a restored terminal does: `apex resume TICKET` typed at the first prompt (MODERN.md, "Programs resumed through a server restart"). The terminal's resume record reaches the client through `TermOp::Resume`, which the daemon appends to the term shard whenever the record changes. ⌘⇧T (`ReopenClosed`), File ▸ Reopen Closed Window and the command `Reopen` call `reopen_last`.
+
+### The windows' menu
+
+`open_windows_menu` builds a `Finder` with `menu: Some(Menu)` and no sections. `Acme::win_recent` records the window with the keys each frame, and `by_recency` sorts the open entries by it. With nothing typed, `Finder::parts` lays out the rows: a `Pick::Head` for each part that has entries, up to `FEW` (five) entries, a `Pick::More` row ("Show all", "Show more") that `show_all` expands in place, and then three `Pick::Lead` rows: all sessions' windows (⌘⇧O), files (⌘O) and waiting (⌘⇧J, with its count). The cursor skips headings. With a query, the menu ranks the open and closed entries as ⌘P does.
+
+The panel is a popover (`shell::popover`, 360 px wide) anchored above the sidebar's foot, with a full-window catcher behind it so a press anywhere else closes it. Each row shows the kind's icon, the name and, for a closed entry, where it was at the right; a closed terminal also says "resumes" or "new shell".
+
+In the ⌘P palette each row is marked: ▶ for an open terminal, ● for another open window, ○ for a closed one. It shows the label as a chip, the folder in the dim ink, "closed" for closed entries, and a tab badge for the current tab. Across tabs (⌘⇧O) another tab's closed entries are limited to files and directories, which a `Loc` can name.
+
+Sources: [finder.rs](crates/apex-client/src/finder.rs), [fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14), [sidebar.rs](crates/apex-client/src/sidebar.rs), [lib.rs](crates/apex-server/src/lib.rs), [proto.rs](crates/apex-server/src/proto.rs)
 
 ## ⌘O: quick open, backed by the host's find job
 

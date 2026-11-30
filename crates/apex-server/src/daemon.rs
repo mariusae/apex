@@ -1032,6 +1032,13 @@ impl Daemon {
                     Err(e) => Proposal::Errors { dir: Some(dir.to_string_lossy().to_string()), text: format!("{e}\n") },
                 });
             }
+            ClientMsg::TermAgain { col, dir, resume } => {
+                props.push(match s.server.term_again(&mut s.log, &s.view, col, &dir, resume.as_ref()) {
+                    Ok(p) => p,
+                    Err(e) => Proposal::Errors { dir: Some(dir), text: format!("Newterm: {e}\n") },
+                });
+            }
+            ClientMsg::WinAgain { dir } => s.server.win_again(&s.view, &dir),
             ClientMsg::EditLens { base, name: file } => {
                 let ctx = ExecCtx::Window(base);
                 let dir = s.server.dir_of(&s.view, ctx);

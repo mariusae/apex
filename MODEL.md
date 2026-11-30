@@ -196,6 +196,18 @@ empties in time. Then:
 - "open what I just closed" is the shelf;
 - undo for the layout is the same idea, one step on.
 
+*As built, a part of it:* there is now a list of what was lately
+closed (the sidebar's menu, ⌘⇧A; ⌘⇧T opens the last again;
+`finder::Closed`, MODERN.md). It remembers where a window was, not what
+was in it: a file comes back at the line it showed, from the disk; a
+directory and a page as they are now; a terminal as a new shell where
+it was -- its program resumed when the program said how (an agent's
+conversation), its last command never run again -- and a transcript as
+a new Win there. What was typed and not saved is not kept, a terminal's
+output is not, and nothing is put back where it stood. So Del still
+warns of a modified file, and the argument above stands: the shelf
+that would let the warning go has yet to hold the window itself.
+
 ### `+Recovered`
 
 The same principle, for what was typed while the link was down. It is

@@ -579,6 +579,38 @@ impl Server {
         Some(id)
     }
 
+    /// A terminal in `dir` again, for one closed (a client's recently
+    /// closed): the user's shell there (home, if the directory is gone),
+    /// with nothing above it; and `resume`, the program the closed one
+    /// said it is brought back by (OSC 7577), started in it as a restored
+    /// terminal's is -- at its shell's first prompt (`resume_start`) --
+    /// when the session's `Resume.programs` still names it. Never the
+    /// command the closed one ran.
+    pub fn term_again(&mut self, log: &mut Log, view: &Node, col: ColumnId, dir: &str, resume: Option<&apex_core::dump::DumpResume>) -> Result<Proposal, String> {
+        let shell = view.state.meta.setting(SERVER, "Newterm.shell").map(String::from);
+        let programs = view.state.meta.setting(SERVER, "Resume.programs").map(|s| s.to_string()).unwrap_or_else(|| resume::DEFAULT_PROGRAMS.to_string());
+        let resume = resume.filter(|r| r.argv.first().is_some_and(|a| resume::allowed(&programs, a)));
+        let id = TermId(self.next_term);
+        self.next_term += 1;
+        self.node.create_shard(log, Shard::Term(id)).map_err(|e| e.to_string())?;
+        self.node.append(log, Shard::Term(id), Op::Term(TermOp::Create { cols: 80, rows: 24 })).map_err(|e| e.to_string())?;
+        let dir = Some(PathBuf::from(term::expand_tilde(dir.trim_end_matches('/')))).filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| self.cwd.clone());
+        self.pending_terms.insert(id, PendingTerm { dir: dir.clone(), cmd: None, shell, cols: 80, rows: 24, scrollback: scrollback_setting(view), prelude: Vec::new(), resume: resume.cloned() });
+        let (dir, label) = term::place(None, None, &dir, &term::sysname());
+        Ok(Proposal::TermWindow { col, dir, label: Some(label), term: id })
+    }
+
+    /// `Win` run in `dir` (home, if it is gone), for a transcript closed
+    /// there: the tool, as the command starts it, with the user's shell.
+    pub fn win_again(&mut self, view: &Node, dir: &str) {
+        let dir = Some(PathBuf::from(term::expand_tilde(dir.trim_end_matches('/')))).filter(|d| d.is_dir()).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| self.cwd.clone());
+        let apex = self_exe().map(|e| e.display().to_string()).unwrap_or_else(|| "apex".into());
+        let command = format!("{} tool win ", shell_quote(&apex));
+        let env = self.command_env(view, ExecCtx::Top);
+        let errdir = Some(dir.to_string_lossy().to_string());
+        self.spawn_shell_as("Win".into(), ExecCtx::Top, None, command, dir, None, ShellMode::Errors { dir: errdir }, env);
+    }
+
     /// The session written down (`apex_core::dump`): its windows, its
     /// identity and label, its directory and settings.
     pub fn dump(&self, view: &Node) -> apex_core::dump::Dump {
@@ -599,7 +631,7 @@ impl Server {
     /// The program in terminal `t` to start again when the session is,
     /// for a dump: its record's command and directory (program resume).
     pub fn term_resume(&self, t: TermId) -> Option<apex_core::dump::DumpResume> {
-        self.terms.get(&t)?.resume.as_ref().map(|r| apex_core::dump::DumpResume { argv: r.argv.clone(), cwd: r.cwd.clone() })
+        self.terms.get(&t)?.resume_said()
     }
 
     /// What terminal `t` has shown, as text, for a dump: its last
@@ -639,6 +671,11 @@ impl Server {
                     self.procs.push(MetaOp::ProcStart { pid: host.pid, name: host.name.clone(), cmd: host.cmd.clone(), dir: host.dir.display().to_string(), origin: ExecCtx::Window(w), kind: ProcKind::Term, out: ProcOut::None, started: host.started });
                     if (p.cols, p.rows) != (80, 24) {
                         let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resize { cols: p.cols, rows: p.rows }));
+                    }
+                    // what it is to resume is its record from the start,
+                    // and said as any record is (`TermOp::Resume`)
+                    if host.resume.is_some() {
+                        let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: host.resume_said() }));
                     }
                     self.terms.insert(id, host);
                     self.windowed.insert(id);
@@ -898,6 +935,7 @@ impl Server {
                         let programs = view.state.meta.setting(SERVER, "Resume.programs").map(|s| s.to_string()).unwrap_or_else(|| resume::DEFAULT_PROGRAMS.to_string());
                         if resume_report(h, &body, &programs) {
                             self.resume_gen += 1;
+                            let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: h.resume_said() }));
                         }
                     }
                     // a restored shell has had its moment: what it is to
@@ -983,6 +1021,7 @@ impl Server {
                                 if h.resume.as_ref().is_some_and(|r| r.gone()) {
                                     h.resume = None;
                                     self.resume_gen += 1;
+                                    let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: None }));
                                 }
                                 if h.marks.last().is_none_or(|m| m.prompt != line) {
                                     h.marks.push(apex_core::PromptMark { prompt: line, output: None, end: None, exit: None, cmd: None, started: None, ended: None });
@@ -3150,6 +3189,39 @@ mod exe_tests {
     fn a_replaced_binary_is_still_itself() {
         assert_eq!(super::undeleted(std::path::Path::new("/home/me/.apex/bin/apex (deleted)")), std::path::PathBuf::from("/home/me/.apex/bin/apex"));
         assert_eq!(super::undeleted(std::path::Path::new("/usr/local/bin/apex")), std::path::PathBuf::from("/usr/local/bin/apex"));
+    }
+}
+
+#[cfg(test)]
+mod again_tests {
+    use super::*;
+
+    /// (Nothing is pumped: no shell starts, and nothing is typed in one.)
+    #[test]
+    fn a_closed_terminal_is_made_again_where_it_was_with_what_it_resumes_and_never_what_it_ran() {
+        let mut log = Log::new();
+        let (a, _) = log.attach(AttachmentKind::Ui, "test");
+        let mut node = Node::new(a);
+        node.catch_up(&log).unwrap();
+        let col = node.init_session(&mut log).unwrap();
+        let (mut server, _rx) = Server::new(&log);
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let there = format!("{}/", dir.display());
+        let claude = apex_core::dump::DumpResume { argv: vec!["claude".into(), "--resume".into(), "s1".into()], cwd: Some(dir.display().to_string()) };
+        // one that resumes: a shell there, the program to start in it
+        let p = server.term_again(&mut log, &node, col, &there, Some(&claude)).unwrap();
+        let Proposal::TermWindow { dir: at, term, .. } = &p else { panic!("{p:?}") };
+        assert_eq!(*at, there);
+        let pending = &server.pending_terms[term];
+        assert_eq!((pending.cmd.as_deref(), pending.resume.as_ref(), pending.prelude.is_empty()), (None, Some(&claude), true));
+        // a program the session does not resume is not started: a shell
+        let vim = apex_core::dump::DumpResume { argv: vec!["nvim".into(), "notes".into()], cwd: None };
+        let Proposal::TermWindow { term, .. } = server.term_again(&mut log, &node, col, &there, Some(&vim)).unwrap() else { panic!() };
+        assert_eq!(server.pending_terms[&term].resume, None);
+        // none: a shell; a directory that is gone: home
+        let Proposal::TermWindow { term, dir: at, .. } = server.term_again(&mut log, &node, col, "/no/such/place/", None).unwrap() else { panic!() };
+        assert_eq!((server.pending_terms[&term].resume.as_ref(), server.pending_terms[&term].cmd.as_deref()), (None, None));
+        assert_eq!(at.trim_end_matches('/'), std::env::var("HOME").unwrap().trim_end_matches('/'));
     }
 }
 

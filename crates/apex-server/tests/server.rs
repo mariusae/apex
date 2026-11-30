@@ -1715,6 +1715,9 @@ fn a_program_says_how_to_resume_it_and_the_session_keeps_it() {
     type_in(&mut server, &mut log, &report("Y2xhdWRl,LS1yZXN1bWU=,czE=", "$OSC7577_TOKEN"));
     assert!(pump_for(&mut log, &mut node, &mut server, &mut rx, &|s| s.term_resume(t).is_some()), "the report taken");
     assert_eq!(server.term_resume(t), Some(want.clone()));
+    // and the terminal's state says it, for a client to offer the
+    // terminal again once it is closed
+    assert_eq!(node.state.terms.get(&t).and_then(|t| t.resume.clone()), Some(want.clone()));
     let d = server.dump(&node);
     assert!(d.windows.iter().any(|w| matches!(&w.body, apex_core::dump::DumpBody::Term { resume: Some(r), .. } if *r == want)), "kept with the terminal in the dump");
     // signed with another token: nothing changes
@@ -1726,6 +1729,7 @@ fn a_program_says_how_to_resume_it_and_the_session_keeps_it() {
     // genuine, but of a program not on the session's list: the record goes
     type_in(&mut server, &mut log, &report("bnZpbQ==", "$OSC7577_TOKEN"));
     assert!(pump_for(&mut log, &mut node, &mut server, &mut rx, &|s| s.term_resume(t).is_none()), "a program not to be resumed clears it");
+    assert_eq!(node.state.terms.get(&t).and_then(|t| t.resume.clone()), None);
 }
 
 /// Type `text` at the start of window `w` and B2 `cmd` in it, the

@@ -301,7 +301,7 @@ fn line_of(text: &Text, n: usize) -> String {
 
 /// The site an address is at: its host. None for a file's, or what is
 /// no address.
-fn site(url: &str) -> Option<String> {
+pub(crate) fn site(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if matches!(scheme, "file" | "apexfile") {
         return None;
@@ -477,7 +477,7 @@ mod tests {
         let t = TermId(node.state.terms.len() as u64 + 1);
         node.create_shard(log, Shard::Term(t)).unwrap();
         let blank = Cell { ch: ' ', fg: 0, bg: 0, flags: 0, link: 0 };
-        node.state.terms.insert(t, Term { cols: 20, rows: 4, grid: vec![vec![blank; 20]; 4], links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 4, working: false, progress: None, marks, alt: false, status: Vec::new() });
+        node.state.terms.insert(t, Term { cols: 20, rows: 4, grid: vec![vec![blank; 20]; 4], links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 4, working: false, progress: None, marks, alt: false, status: Vec::new(), resume: None });
         node.open_term_window(log, col, "/tmp/proj/", Some("zsh".into()), t).unwrap()
     }
 

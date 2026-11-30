@@ -370,6 +370,11 @@ pub enum TermOp {
     /// What the programs in it say they are doing (OSC 7501, the Program
     /// Status Protocol): every record, as they now stand.
     Status { records: Vec<crate::status::Record> },
+    /// How the program in it says it is brought back (OSC 7577, program
+    /// resume): its command and directory, as the daemon holds them for
+    /// the terminal now; none when it holds none. A client reads it to
+    /// offer a closed terminal again (its recently closed).
+    Resume { resume: Option<crate::dump::DumpResume> },
 }
 
 /// A command as the shell marked it (OSC 133): the history line its

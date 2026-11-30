@@ -1,6 +1,7 @@
-//! A session sketched, for the sidebar's preview of another session (the
-//! pointer on its row) and for ctrl-tab's cards (`switcher`), the one
-//! drawing for both: not its text drawn small -- a screenshot in all
+//! A session sketched, for the sidebar's card of another session (the
+//! pointer on its tile) and for ctrl-tab's cards (`switcher`), the one
+//! drawing for both -- and a single window so, for the card of a row the
+//! pointer rests on (`sidebar`): not its text drawn small -- a screenshot in all
 //! but name, too fine to read -- but what is on its screen, as Manifold's
 //! space switcher draws a space: its windows where the tiling has them,
 //! at their sizes, each a tile with its handle's dot, what kind of window
@@ -143,16 +144,6 @@ impl Sketch {
     /// How tall the sketch's picture is, drawn `w` wide.
     pub fn height(&self, w: f32) -> f32 {
         w / self.aspect.max(0.1)
-    }
-
-    /// The sketch drawn `w` wide (its height its area's for that width),
-    /// in `t`'s colours, and under it the stash's count.
-    pub fn element(&self, w: f32, t: &Theme) -> AnyElement {
-        let mut card = div().flex().flex_col().child(self.picture(w, t, crate::card::GLANCE));
-        if self.stashed > 0 {
-            card = card.child(div().px(px(8.)).py(px(4.)).text_size(px(11.)).text_color(rgb(t.text_dim)).child(self.stashed_words()));
-        }
-        card.into_any_element()
     }
 
     /// "2 stashed", when any are.

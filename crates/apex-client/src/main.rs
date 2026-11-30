@@ -204,6 +204,8 @@ impl Render for Acme {
             .on_action(cx.listener(|this, _: &shell::Goto, _, cx| this.open_finder(false, cx)))
             .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
             .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(true, cx)))
+            .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
+            .on_action(cx.listener(|this, _: &shell::ReopenClosed, _, cx| this.reopen_last(cx)))
             .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
             .on_action(cx.listener(|this, _: &shell::Find, window, cx| this.find_start(window, cx)))
             .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
@@ -341,6 +343,7 @@ impl Render for Acme {
                 Some(p) => root.child(gpui::deferred(p).with_priority(3)),
                 None => root,
             };
+            let root = root.children(self.tile_menu_panel(cx));
             // ctrl-tab's cards, control held
             let root = match self.switcher_overlay(window, cx) {
                 Some(c) => root.child(gpui::deferred(c).with_priority(3)),
@@ -853,11 +856,17 @@ impl Render for Acme {
             Some(o) => root.child(gpui::deferred(o).with_priority(3)),
             None => root,
         };
-        // a session under the pointer in the sidebar: its window, live
+        // a session's tile under the pointer in the sidebar: its card;
+        // a window's row the pointer rests on: its card; and a tile's menu
         let root = match self.session_preview(cx) {
             Some(p) => root.child(gpui::deferred(p).with_priority(3)),
             None => root,
         };
+        let root = match self.window_preview() {
+            Some(p) => root.child(gpui::deferred(p).with_priority(3)),
+            None => root,
+        };
+        let root = root.children(self.tile_menu_panel(cx));
         // ctrl-tab's cards, control held
         let root = match self.switcher_overlay(window, cx) {
             Some(c) => root.child(gpui::deferred(c).with_priority(3)),

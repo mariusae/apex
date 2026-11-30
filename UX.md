@@ -213,7 +213,9 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - **The standing banner covers tags and cannot be put away.** Small.
 - **A press acts at once and cannot be taken back**: a process's ×, a
   host's ×, B2 on a command's dot (runs it again), a sidebar window's
-  ×. Arm, then confirm. Small each.
+  ×. Arm, then confirm. Small each. (A window closed so is now in the
+  sidebar's menu's Recently closed, and ⌘⇧T brings the last back: what
+  it showed, not what was typed and not saved.)
 - **The B4 menu opens with the last choice under the pointer**, so a
   bare click repeats it, whatever it was.
 
@@ -240,14 +242,17 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   composition, no emoji picker, no dictation. Large.
 - **No accessibility.** No VoiceOver roles or labels; Reduce Motion,
   Increase Contrast and the system's text size are not asked;
-  handles, the stash and the sidebar have no keys. Large.
+  handles, the stash and the sidebar have no keys (but its menu's:
+  ⌘⇧A). Large.
 - **apex moves the pointer in seven cases** (a new window, a grow or
   move, a close, a Look, a scrollbar click, the B4 menu, each frame
   of a glide) and there is no setting against it. Focus follows the
   pointer, so each moves the keys too. A setting, at least. Small.
 - **Interface text does not scale** (⌘+ is the texts' only), and is
   eleven sizes from 11 to 16 px with no scale behind them. Medium.
-- **No undo for the layout**: a close, a move, a column deleted.
+- **No undo for the layout**: a move, a column deleted. (A close has
+  one: ⌘⇧T, the window closed last opened again where the last column
+  is, not where it stood.)
 - **Hit targets** are under 24 pt but for the sidebar's button: the
   handle 12×23, verb icons about 13×17, Del first and hard against
   Snarf. Several appear only under the pointer.

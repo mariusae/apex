@@ -257,8 +257,9 @@ handle): as the notification comes, a ring ripples out of the handle,
 the disc it leaves behind a pale halo of the accent round it, there
 until the notification goes. Dirty, live or working still shows in the
 handle itself, and a halo is a shape apart from any of their colours.
-Every handle shows it: a tag's, a minimized column's, a stash card's,
-a sidebar row's.
+Every handle shows it: a tag's, a minimized column's, a stash card's.
+(The sidebar's row for a window draws none: its glyph is the icon of
+the status that waits, and its session's tile carries the mark.)
 
 A notification moves nothing. (It once did: `Node::notice`, proposed
 as the daemon recorded one, undid a maximize that hid the window so its
@@ -266,7 +267,8 @@ haloed handle would show. A status that rearranged the columns under
 the user was the louder thing, and so it went.) A window hidden behind
 one grown to its column or the row is not on screen, and so its status
 is said where windows not in sight are: the sidebar's row for it (the
-only place a status is said in words but its tag), the session's square
+only place a status is said in words but its tag: on a second line,
+for one that waits for the user), the session's square
 and ⌘G, which takes the user there.
 A stashed window stays stashed: its card, if under the top one, is drawn
 out of the bunch far enough to show its handle and the start of its
@@ -543,6 +545,9 @@ client → server
   TermText{term, p0, p1}                  snarf a terminal range (answer: a Snarf proposal)
   TermRead{term, from, to}                a terminal's lines, scrollback included → TermLines
   OpenFile{col, ctx, name}                the server reads the file and proposes OpenWindow
+  TermAgain{col, dir, resume?}            a closed terminal again: a shell in dir, its program resumed
+                                          as a restored one's is (the client's recently closed)
+  WinAgain{dir}                           Win in dir, for a transcript closed there
   Plumb{ctx, text, dir?, edit_only, dry, at?, sel?, alt?, reverse, verb?}
                                           B3 / apex plumb / B; at: the pointer, sel: what was taken,
                                           reverse: shift-B3; verb: a rule's verb at the pointer
@@ -1442,12 +1447,17 @@ this one (detach, attach).
   the pointer, on purpose: the keys are not the functionality.
 - *As built:* ⌘P (File ▸ Go to…) is Zed's file finder in acme's colours
   (`client/finder.rs`): every open window of the session (files,
-  directories, terminals, win, +Errors, marked ● or ▶) and the files
+  directories, terminals, win, +Errors, marked ● or ▶) and the windows
   closed lately (○, "closed": the last fifty per session, each once,
-  kept in `recent-files` on this machine, noticed as windows go), ranked
+  kept in `recent-files` on this machine, noticed as windows go -- a
+  file with the line it showed, a directory, a page, a terminal with
+  how its program is resumed, win's transcript: `finder::Closed`, and
+  `Reopen` for what opening each again does; never a scratch window,
+  +Errors or a lens), ranked
   as Zed ranks: nothing typed, the open windows alone, in layout order
-  (the closed files are there to be found by name, not scrolled
-  through); a query, a fuzzy score in the spirit of Zed's
+  (the closed are there to be found by name, not scrolled
+  through -- the sidebar's menu, ⌘⇧A, lists them, and ⌘⇧T opens the
+  last again); a query, a fuzzy score in the spirit of Zed's
   matcher (file name best, then after `/` and at word starts, runs of
   consecutive matches, a penalty for the wrong case and for long paths),
   open before closed at equal scores. Enter or a click shows the window
@@ -2647,7 +2657,8 @@ from or where its output went.
   The × ends it (`Kill` by its pid); B1 on it goes to its output (the
   errors window, made if its output has not come yet, or the window
   whose selection it replaces); B3 to the window it was run from. The
-  sidebar lists them under the session's windows, the same three ways.
+  sidebar lists them under the session's windows, a row each, the same
+  three ways.
   The pointer on a pill brings a card under it: the whole command line,
   the pid, the directory, when it started (the clock's time, and how
   long ago) and where it was run from.

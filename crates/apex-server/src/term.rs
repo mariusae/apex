@@ -777,6 +777,11 @@ mod key_tests {
 }
 
 impl TermHost {
+    /// Its program's resume record as it is said outside the daemon: the
+    /// command and the directory, and not whose it is.
+    pub fn resume_said(&self) -> Option<apex_core::dump::DumpResume> {
+        self.resume.as_ref().map(|r| apex_core::dump::DumpResume { argv: r.argv.clone(), cwd: r.cwd.clone() })
+    }
 
     /// The viewport's changes since the last publish as term-shard ops:
     /// the top when it moved, the links when they differ, runs of rows

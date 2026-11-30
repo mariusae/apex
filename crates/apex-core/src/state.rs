@@ -435,6 +435,10 @@ pub struct Term {
     /// What its programs say they are doing (OSC 7501, `TermOp::Status`).
     #[serde(default)]
     pub status: Vec<crate::status::Record>,
+    /// How its program is brought back, when it has said (OSC 7577,
+    /// `TermOp::Resume`).
+    #[serde(default)]
+    pub resume: Option<crate::dump::DumpResume>,
 }
 
 // ---- meta -------------------------------------------------------------------
@@ -839,6 +843,7 @@ impl State {
                         marks: Vec::new(),
                         alt: false,
                         status: Vec::new(),
+                        resume: None,
                     },
                 );
             }
@@ -879,6 +884,7 @@ impl State {
                     TermOp::Marks { marks } => t.marks = marks.clone(),
                     TermOp::Status { records } => t.status = records.clone(),
                     TermOp::Screen { alt } => t.alt = *alt,
+                    TermOp::Resume { resume } => t.resume = resume.clone(),
                     TermOp::Create { .. } => unreachable!(),
                 }
             }

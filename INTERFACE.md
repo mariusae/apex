@@ -508,10 +508,11 @@ is what B2 runs. On a lens it reads as what removing it returns to
 
 ### As built
 
-- **The chain is named** in the sidebar's row, where the directory
-  would be: "over terminal", "over notes.md over terminal"
-  (`sidebar::over`). Not on the handle's hover: handles have no hover
-  text to put it in.
+- **The chain is named** on the card of the sidebar's row (the pointer
+  resting on it), where the directory would be: "over terminal",
+  "over notes.md over terminal" (`sidebar::over`; the row itself is
+  the lens's name and nothing else). Not on the handle's hover:
+  handles have no hover text to put it in.
 - **Looking under** is ⌃⌥ held, `Acme::peeked`: the window directly
   under the lens, drawn in its place with a dashed ring. Nothing is
   taken while it shows -- no key and no click at all, since on a
