@@ -1972,6 +1972,71 @@ impl Webs {
         (false, false)
     }
 
+    /// WebKit's Web Inspector on window `w`'s page, in a window of its
+    /// own. Nothing of it is on until it is asked for: the page's view is
+    /// made as any app's is, and Inspect turns WebKit's developer extras
+    /// on for that view (the page's menu has Inspect Element from then
+    /// on, and Safari's Develop menu can see it) and shows the
+    /// inspector. Both are WebKit's own but not in its headers
+    /// (`_setDeveloperExtrasEnabled:` on the preferences, the view's
+    /// `_inspector`) -- what `wry`'s `devtools` feature does for every
+    /// view from the start -- so each is asked for before it is used, and
+    /// a WebKit without them says so. Detached: docked, the inspector
+    /// would take its room out of the view where apex has put it.
+    #[cfg(target_os = "macos")]
+    pub fn inspect(&self, w: WindowId) -> Result<(), String> {
+        use objc::runtime::{Object, YES};
+        use objc::{msg_send, sel, sel_impl};
+        use wry::WebViewExtMacOS;
+        const NONE: &str = "this WebKit has no inspector to open";
+        let h = self.hosts.get(&w).ok_or("no page here to inspect")?;
+        let wk = h.view.webview();
+        let view = &*wk as *const _ as *mut Object;
+        // SAFETY: the WKWebView is alive while its host is; WebKit's own
+        // objects on the main thread, each nil-checked and each selector
+        // that is not in the headers asked for before it is sent.
+        unsafe {
+            let config: *mut Object = msg_send![view, configuration];
+            let prefs: *mut Object = if config.is_null() { config } else { msg_send![config, preferences] };
+            if prefs.is_null() {
+                return Err(NONE.into());
+            }
+            let can: bool = msg_send![prefs, respondsToSelector: sel!(_setDeveloperExtrasEnabled:)];
+            if !can {
+                return Err(NONE.into());
+            }
+            let _: () = msg_send![prefs, _setDeveloperExtrasEnabled: YES];
+            // (macOS 13.3: Safari's Develop menu may attach too)
+            let can: bool = msg_send![view, respondsToSelector: sel!(setInspectable:)];
+            if can {
+                let _: () = msg_send![view, setInspectable: YES];
+            }
+            let can: bool = msg_send![view, respondsToSelector: sel!(_inspector)];
+            if !can {
+                return Err(NONE.into());
+            }
+            let inspector: *mut Object = msg_send![view, _inspector];
+            if inspector.is_null() {
+                return Err(NONE.into());
+            }
+            let can: bool = msg_send![inspector, respondsToSelector: sel!(show)];
+            if !can {
+                return Err(NONE.into());
+            }
+            let _: () = msg_send![inspector, show];
+            let can: bool = msg_send![inspector, respondsToSelector: sel!(detach)];
+            if can {
+                let _: () = msg_send![inspector, detach];
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn inspect(&self, _w: WindowId) -> Result<(), String> {
+        Err("no inspector here".into())
+    }
+
     /// Why window `w`'s page did not come, while that is what it shows.
     pub fn failure(&self, w: WindowId) -> Option<&Failure> {
         self.hosts.get(&w).and_then(|h| h.failed.as_ref())

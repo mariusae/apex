@@ -82,15 +82,17 @@ pub const ABOUT: &[(&str, &str, &[&str])] = &[
     ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
     ("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"]),
     ("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"]),
+    ("Inspect", "Open the Web Inspector on this page", &["devtools", "developer tools", "web inspector", "console", "debug"]),
     ("Seen", "Mark all seen: what is done or failed, in every session", &["mark all seen", "mark all read", "read", "dismiss"]),
 ];
 
 /// The commands that are this client's own to run, beside the session's
 /// (`plumb::BUILTINS`).
-pub const OWN: &[&str] = &["Addr", "Reopen", "Seen", "Open"];
+pub const OWN: &[&str] = &["Addr", "Reopen", "Seen", "Open", "Inspect"];
 
-/// Those of them that are a page's (a web window's): offered only there.
-pub const PAGE: &[&str] = &["Open"];
+/// Those of them that are a page's: offered only there -- Open on a page
+/// at an address, Inspect on any page.
+pub const PAGE: &[&str] = &["Open", "Inspect"];
 
 /// What a command says it does and its other names, if it is apex's own
 /// (by its first word: `Edit ,d` is `Edit`).
@@ -286,8 +288,8 @@ impl Acme {
         for (_, t) in recent.into_iter().take(40) {
             add(&mut items, &t, Origin::Recent);
         }
-        let page = w.is_some_and(|w| self.node.is_url_page(w));
-        for b in apex_core::plumb::BUILTINS.iter().chain(OWN).filter(|b| page || !PAGE.contains(b)) {
+        let (at_address, page) = w.map_or((false, false), |w| (self.node.is_url_page(w), self.node.is_url_page(w) || self.node.is_buffer_page(w)));
+        for b in apex_core::plumb::BUILTINS.iter().chain(OWN).filter(|b| !PAGE.contains(b) || at_address || (page && **b == "Inspect")) {
             add(&mut items, b, Origin::Apex);
         }
         self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, chosen: false, caret_since: Instant::now() });

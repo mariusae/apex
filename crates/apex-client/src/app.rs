@@ -7706,6 +7706,15 @@ impl Acme {
                 return;
             }
         }
+        // Inspect in a page: WebKit's inspector on it (`Webs::inspect`)
+        if let ExecCtx::Window(w) = ctx {
+            if word == "Inspect" && (self.node.is_url_page(w) || self.node.is_buffer_page(w)) {
+                if let Err(e) = self.webs.inspect(w) {
+                    self.notice(&format!("Inspect: {e}\n"));
+                }
+                return;
+            }
+        }
         // a page's own history and reload: Back, Fwd, Get in a web window
         if let ExecCtx::Window(w) = ctx {
             // a page nobody owns keeps its history in the view; one a tool
