@@ -1135,6 +1135,29 @@ mod tests {
     use apex_server::providers::SessionUrl;
 
     #[test]
+    fn a_host_that_does_not_answer_is_asked_less_and_less_often() {
+        use std::time::Duration;
+        assert_eq!(ask_after(0), Duration::from_secs(60));
+        assert_eq!(ask_after(1), Duration::from_secs(120));
+        assert_eq!(ask_after(3), Duration::from_secs(480));
+        assert_eq!(ask_after(4), ask_after(40));
+        // one never asked, or that answered, is asked; one that has just
+        // failed is not
+        let h = Host { provider: "ssh".into(), arg: "asked-test-host".into() };
+        assert!(asking(&h));
+        asked(&h, true);
+        assert!(asking(&h));
+        asked(&h, false);
+        assert!(!asking(&h));
+        asked(&h, true);
+        assert!(asking(&h));
+        // and a row's card says why a tab is down, not that it is not attached
+        assert_eq!(why_down(&crate::pool::State::Down("box: closed before welcome: Permission denied (publickey).".into())).as_deref(), Some("box: closed before welcome: Permission denied (publickey)."));
+        assert_eq!(why_down(&crate::pool::State::Down("not attached".into())), None);
+        assert_eq!(why_down(&crate::pool::State::Up), None);
+    }
+
+    #[test]
     fn a_status_says_how_long_it_has_stood_and_is_cut_short_when_long() {
         let t = 1_000_000;
         assert_eq!([0, 59, 60, 3599, 3600, 86399, 86400 * 3].map(|s| age(t - s, t)), ["now", "now", "1m", "59m", "1h", "23h", "3d"]);
@@ -1395,7 +1418,90 @@ mod tests {
     }
 }
 
+/// How long a host is left alone after `fails` askings in a row went
+/// unanswered: the minute between askings, doubled each time, up to a
+/// quarter of an hour or so. A host that is off is not connected to
+/// every minute for as long as the sidebar shows.
+fn ask_after(fails: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(60 << fails.min(4))
+}
+
+/// Each host's askings that failed, in a row, and when the last was.
+static ASKED: std::sync::Mutex<Vec<(Host, u32, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `h` is to be asked for its sessions now (`ask_after`), the
+/// sidebar asking every minute.
+fn asking(h: &Host) -> bool {
+    let asked = ASKED.lock().unwrap();
+    // (a little under, so that a tick landing just short does not wait
+    // a whole minute more)
+    asked.iter().find(|(x, _, _)| x == h).is_none_or(|(_, fails, at)| *fails == 0 || at.elapsed() + std::time::Duration::from_secs(5) >= ask_after(*fails))
+}
+
+/// A host answered, or did not.
+fn asked(h: &Host, ok: bool) {
+    let mut asked = ASKED.lock().unwrap();
+    let now = std::time::Instant::now();
+    match asked.iter_mut().find(|(x, _, _)| x == h) {
+        Some(e) => *e = (h.clone(), if ok { 0 } else { e.1 + 1 }, now),
+        None => asked.push((h.clone(), u32::from(!ok), now)),
+    }
+}
+
+/// What the card beside a row says of a tab with no link under it: the
+/// reason in full, which the row has only a word for. Nothing for one
+/// that is up, coming, or simply not attached yet.
+pub(crate) fn why_down(state: &crate::pool::State) -> Option<String> {
+    match state {
+        crate::pool::State::Down(why) if why != "not attached" => Some(why.clone()),
+        _ => None,
+    }
+}
+
 impl Acme {
+    /// What stands beside a session's row under the pointer: its card
+    /// (`session_preview`) while the app holds its replica, else why it
+    /// holds none (`session_why`).
+    pub fn session_hover(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        match self.session_preview(cx) {
+            Some(card) => Some(card),
+            None => self.session_why(cx),
+        }
+    }
+
+    /// The pointer on the row of a session whose link is down (not the
+    /// one shown, whose page says it): beside the row, the session, and
+    /// why it is offline in full -- what ssh said, where it said
+    /// anything -- which the row's one word cannot hold.
+    fn session_why(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.sidebar_shown() {
+            return None;
+        }
+        let id = self.sidebar_hover.filter(|id| *id != self.tab)?;
+        let at = self.sidebar_rows.borrow().get(&id).copied()?;
+        let tab = Pool::tab(cx, id)?;
+        let why = why_down(&tab.state)?;
+        let t = theme::theme();
+        let (x, y) = (crate::shell::SIDEBAR_W + 4., (f32::from(at.top()) - 8.).max(8.));
+        Some(
+            crate::shell::popover()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(320.))
+                .p(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(12.5))
+                .child(self.overlay_mark())
+                .child(div().font_weight(crate::fonts::weight(FontWeight::SEMIBOLD)).child(tab.url.describe()))
+                .child(div().child(format!("Offline: {why}")))
+                .children(Pool::retry_said(cx, id).map(|when| div().text_color(rgb(t.panel_dim)).child(format!("attaching again {when}"))))
+                .into_any_element(),
+        )
+    }
+
     /// Host `h` forgotten (the × on its row): out of the known hosts and
     /// the recent sessions, and off the sidebar.
     fn forget_host(&mut self, h: &Host) {
@@ -1423,6 +1529,11 @@ impl Acme {
         }
         self.sidebar_hosts.sort_by_key(|(h, _)| hosts.iter().position(|x| x == h).unwrap_or(usize::MAX));
         for h in hosts {
+            // one that has not been answering is asked less and less
+            // often: each asking is a connection made to it and waited on
+            if !h.is_local() && !asking(&h) {
+                continue;
+            }
             let (host, socket) = (h.clone(), self.socket.clone());
             let asking = cx.background_executor().spawn(async move {
                 if host.is_local() {
@@ -1437,6 +1548,7 @@ impl Acme {
                 let _ = cx.update(|cx| {
                     let _ = this.update(cx, |acme, cx| {
                         let before = acme.sidebar_hosts.iter().find(|(x, _)| *x == h).map(|(_, l)| l.sessions().to_vec()).unwrap_or_default();
+                        asked(&h, r.is_ok());
                         let loaded = match r {
                             Ok(names) => {
                                 crate::shell::note_sessions(&h, &names);

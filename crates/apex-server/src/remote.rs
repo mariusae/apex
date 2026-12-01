@@ -134,6 +134,9 @@ pub struct Link {
     /// Closes the transport on drop, so the reader thread ends and the
     /// server sees the attachment go.
     closer: Option<Box<dyn FnOnce() + Send>>,
+    /// What the bridge under the link says on its stderr (`bridge`): none
+    /// for a socket, or a bridge whose stderr is the caller's own.
+    said: Option<Said>,
 }
 
 impl Drop for Link {
@@ -149,6 +152,110 @@ impl Link {
         if let Some(c) = self.closer.take() {
             c();
         }
+    }
+
+    /// The last of what the bridge under the link said for itself (ssh's
+    /// "Connection to box closed by remote host."): why a link that ended
+    /// did, as far as anything says. None when it said nothing.
+    pub fn last_words(&self) -> Option<String> {
+        self.said.as_ref()?.last()
+    }
+}
+
+/// How an attach is made, whatever carries it (`Link::attach_over`,
+/// `Link::attach_via`).
+pub struct Attach<'a> {
+    /// The session: its id, a unique prefix of it, or its label.
+    pub session: &'a str,
+    /// When the daemon has no such session: one of this label is made
+    /// and attached to instead. None: the session must be there.
+    pub create: Option<&'a str>,
+    /// What the attachment is called (who leads, in another's banner).
+    pub name: &'a str,
+    pub kind: AttachmentKind,
+    pub wake: Option<Wake>,
+}
+
+/// How long a daemon has to say its first word (`Build`) on a new
+/// connection, and then to send the session (`Welcome`, which carries
+/// the whole snapshot and can be long in coming over a slow link).
+pub const FIRST_WORD: std::time::Duration = std::time::Duration::from_secs(20);
+pub const WELCOME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What a bridge wrote on its stderr: the last few kilobytes of it, read
+/// by a thread as it comes. ssh says there why it could not connect, or
+/// why it stopped, and nothing else does.
+#[derive(Clone, Default)]
+pub struct Said(Arc<(Mutex<(String, bool)>, std::sync::Condvar)>);
+
+impl Said {
+    /// As much as is kept: a refusal is a line or two, and a banner
+    /// before it (a changed host key's) not much more.
+    const KEPT: usize = 4096;
+
+    fn read_from(&self, mut from: impl Read + Send + 'static) {
+        let said = self.clone();
+        thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            loop {
+                match from.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => said.push(&String::from_utf8_lossy(&buf[..n])),
+                }
+            }
+            let (m, done) = &*said.0;
+            m.lock().unwrap().1 = true;
+            done.notify_all();
+        });
+    }
+
+    fn push(&self, text: &str) {
+        let mut g = self.0 .0.lock().unwrap();
+        g.0.push_str(text);
+        if g.0.len() > Self::KEPT {
+            let mut cut = g.0.len() - Self::KEPT;
+            while !g.0.is_char_boundary(cut) {
+                cut += 1;
+            }
+            g.0.drain(..cut);
+        }
+    }
+
+    /// Wait, up to `limit`, for the bridge to have said all it will (its
+    /// stderr closed): it is ended first, and its last line may still be
+    /// on its way.
+    pub fn settle(&self, limit: std::time::Duration) {
+        let (m, done) = &*self.0;
+        let _ = done.wait_timeout_while(m.lock().unwrap(), limit, |g| !g.1);
+    }
+
+    /// The last of it, in a line (`last_words`).
+    pub fn last(&self) -> Option<String> {
+        last_words(&self.0 .0.lock().unwrap().0)
+    }
+}
+
+/// The last two lines of what a bridge said that say anything, as one:
+/// ssh's reason is its last line ("Permission denied (publickey).", "Host
+/// key verification failed."), and the one before often says of what. A
+/// line of rule (the `@@@@` round a warning) says nothing.
+pub fn last_words(said: &str) -> Option<String> {
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| l.chars().any(|c| c.is_alphanumeric())).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let words: String = lines[lines.len().saturating_sub(2)..].join("; ");
+    Some(if words.chars().count() > 300 { format!("{}…", words.chars().take(300).collect::<String>()) } else { words })
+}
+
+/// An attach's failure with what the bridge said for itself after it:
+/// "closed before welcome: ssh: connect to host box port 22: Connection
+/// refused". The kind is kept (a daemon of another protocol is still
+/// `Unsupported`).
+fn with_words(e: io::Error, said: Option<String>) -> io::Error {
+    match said {
+        Some(words) if !e.to_string().contains(&words) => io::Error::new(e.kind(), format!("{e}: {words}")),
+        _ => e,
     }
 }
 
@@ -178,6 +285,50 @@ impl Link {
             kind,
             wake,
         )
+    }
+
+    /// Attach over any pair of byte streams, as `how` says. `closer` ends
+    /// the transport: it is the link's from here, and is called when the
+    /// attach fails too -- a bridge that never produced a link is not
+    /// left running.
+    pub fn attach_over(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>, closer: Option<Box<dyn FnOnce() + Send>>, how: Attach) -> io::Result<(Link, Log, Node)> {
+        let script = if how.kind == AttachmentKind::Ui { local_attach() } else { None };
+        Self::over_streams_inner(reader, writer, closer, how.session, how.name, how.kind, how.wake, how.create.map(str::to_string), script)
+    }
+
+    /// Attach to the daemon on the socket at `path`, as `how` says.
+    pub fn attach_socket(path: &Path, how: Attach) -> io::Result<(Link, Log, Node)> {
+        let stream = UnixStream::connect(path)?;
+        let w = stream.try_clone()?;
+        let closer = stream.try_clone()?;
+        Self::attach_over(
+            Box::new(stream),
+            Box::new(w),
+            Some(Box::new(move || {
+                let _ = closer.shutdown(std::net::Shutdown::Both);
+            })),
+            how,
+        )
+    }
+
+    /// Attach through a bridge command's stdin and stdout (`bridge`),
+    /// its stderr kept: an attach that fails says what the bridge said
+    /// (ssh's own reason), and a link that ends later has it in
+    /// `last_words`.
+    pub fn attach_via(cmd: &str, how: Attach) -> io::Result<(Link, Log, Node)> {
+        let (stdin, stdout, closer, said) = bridge(cmd)?;
+        match Self::attach_over(Box::new(stdout), Box::new(stdin), Some(closer), how) {
+            Ok((mut link, log, node)) => {
+                link.said = Some(said);
+                Ok((link, log, node))
+            }
+            Err(e) => {
+                // the bridge was ended with the attach: its last line
+                // may be a moment behind
+                said.settle(std::time::Duration::from_millis(500));
+                Err(with_words(e, said.last()))
+            }
+        }
     }
 
     /// `over_streams`, making the session first if the daemon has none
@@ -226,6 +377,8 @@ impl Link {
         create: Option<String>,
         attach: Option<Script>,
     ) -> io::Result<(Link, Log, Node)> {
+        // ended with the attach when the attach fails, however it does
+        let mut closer = Closer(closer);
         let out = Outbound(Arc::new(Mutex::new(BufWriter::new(writer))));
         let (tx, rx) = channel::<ServerMsg>();
         let sinks = crate::plane::IoSinks::new();
@@ -242,20 +395,24 @@ impl Link {
             }
         }
         out.send(&ClientMsg::Hello { session: session.to_string(), name: name.to_string(), kind, attach: attach.clone() })?;
-        // a daemon that never answers must not hold a client forever
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let mut build = None;
+        // a daemon that never answers must not hold a client forever, nor
+        // for long: its first word is waited for a little (whatever
+        // carries the link has its own patience before that: ssh's
+        // ConnectTimeout), and once it has spoken, the session for longer
+        let mut deadline = std::time::Instant::now() + FIRST_WORD;
+        let mut build: Option<(u32, String)> = None;
         let (attachment, snapshot) = loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             let m = match rx.recv_timeout(left) {
                 Ok(m) => m,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(io::Error::new(io::ErrorKind::TimedOut, "no welcome from the daemon within a minute")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(io::Error::new(io::ErrorKind::TimedOut, no_welcome(build.is_some()))),
                 Err(_) => return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "closed before welcome")),
             };
             match m {
                 ServerMsg::Build { protocol, id } => {
                     check_build(protocol, &id)?;
                     build = Some((protocol, id));
+                    deadline = std::time::Instant::now() + WELCOME;
                 }
                 ServerMsg::Welcome { attachment, snapshot } => break (attachment, snapshot),
                 ServerMsg::Error { text } if text.starts_with("no session") && create.is_some() => {
@@ -276,7 +433,7 @@ impl Link {
         for shard in log.shards() {
             sent.insert(shard, log.last_seq(shard));
         }
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer }, log, node))
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {
@@ -558,22 +715,63 @@ pub fn daemon_build(path: &Path) -> io::Result<(u32, String)> {
     }
 }
 
+/// A transport's closer, called when it is dropped: an attach that
+/// fails on any of its ways out ends what it was made over.
+struct Closer(Option<Box<dyn FnOnce() + Send>>);
+
+impl Drop for Closer {
+    fn drop(&mut self) {
+        if let Some(c) = self.0.take() {
+            c();
+        }
+    }
+}
+
+/// What a client says of a daemon that did not send the session in
+/// time: whether it had said anything at all is the difference between
+/// a link that goes nowhere and a daemon that is slow.
+fn no_welcome(spoke: bool) -> String {
+    if spoke {
+        format!("the daemon answered but did not send the session within {} s", WELCOME.as_secs())
+    } else {
+        format!("no answer from the daemon within {} s", FIRST_WORD.as_secs())
+    }
+}
+
 /// The bridge command (`ssh host apex attach --stdio`, a provider's
 /// equivalent) as a child with piped stdin and stdout, in a process group
 /// of its own, and the closer that ends that whole group: the shell, the
 /// provider, whatever it ran. A bridge left behind keeps its far end
-/// open, and some providers only tear down cleanly when it goes.
+/// open, and some providers only tear down cleanly when it goes. Its
+/// stderr is the caller's own (a command's, on the terminal).
 pub fn bridge_child(cmd: &str) -> io::Result<(std::process::ChildStdin, std::process::ChildStdout, Box<dyn FnOnce() + Send>)> {
+    let (stdin, stdout, closer, _) = bridge_with(cmd, false)?;
+    Ok((stdin, stdout, closer))
+}
+
+/// `bridge_child`, its stderr kept (`Said`) rather than passed on: for a
+/// client with no terminal to show it on, which says it where the link's
+/// failure is said.
+pub fn bridge(cmd: &str) -> io::Result<(std::process::ChildStdin, std::process::ChildStdout, Box<dyn FnOnce() + Send>, Said)> {
+    bridge_with(cmd, true)
+}
+
+fn bridge_with(cmd: &str, keep: bool) -> io::Result<(std::process::ChildStdin, std::process::ChildStdout, Box<dyn FnOnce() + Send>, Said)> {
     use std::os::unix::process::CommandExt;
     let mut child = std::process::Command::new("sh")
         .arg("-c")
         .arg(cmd)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
+        .stderr(if keep { std::process::Stdio::piped() } else { std::process::Stdio::inherit() })
         .process_group(0)
         .spawn()?;
     let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
+    let said = Said::default();
+    if let Some(err) = child.stderr.take() {
+        said.read_from(err);
+    }
     let pid = child.id() as libc::pid_t;
     let closer = Box::new(move || {
         // SAFETY: a signal to the group we made for this child.
@@ -583,7 +781,7 @@ pub fn bridge_child(cmd: &str) -> io::Result<(std::process::ChildStdin, std::pro
         let _ = child.kill();
         let _ = child.wait();
     });
-    Ok((stdin, stdout, closer))
+    Ok((stdin, stdout, closer, said))
 }
 
 /// A plumb a rule handed to this tool; answer with `Remote::plumb_ack`.
@@ -1161,6 +1359,46 @@ mod tests {
         let e = stop_any(&path).unwrap_err();
         assert!(e.to_string().contains("not an apex server"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_a_bridge_said_is_its_last_lines_that_say_anything() {
+        assert_eq!(last_words(""), None);
+        assert_eq!(last_words("\n  \n"), None);
+        assert_eq!(last_words("me@box: Permission denied (publickey).\n").as_deref(), Some("me@box: Permission denied (publickey)."));
+        // a changed host key: the banner is long, and its end is the reason
+        let changed = "@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\nOffending ED25519 key in /Users/me/.ssh/known_hosts:12\nHost key verification failed.\n";
+        assert_eq!(last_words(changed).as_deref(), Some("Offending ED25519 key in /Users/me/.ssh/known_hosts:12; Host key verification failed."));
+        assert!(last_words(&"x".repeat(1000)).unwrap().chars().count() <= 301);
+    }
+
+    #[test]
+    fn an_attach_that_fails_says_what_the_bridge_said_and_ends_it() {
+        // a bridge that refuses as ssh does: a line on stderr, no frames
+        let cmd = "echo 'ssh: connect to host box port 22: Connection refused' >&2; exit 255";
+        let e = match Link::attach_via(cmd, Attach { session: "default", create: None, name: "t", kind: AttachmentKind::Tool, wake: None }) {
+            Err(e) => e,
+            Ok(_) => panic!("attached to nothing"),
+        };
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionAborted);
+        assert_eq!(e.to_string(), "closed before welcome: ssh: connect to host box port 22: Connection refused");
+        // and one that hangs, saying nothing, is ended with the attach
+        // that gave up on it (the closer is called on every way out):
+        // its stdout closes, where it would have stayed open for the
+        // half minute it sleeps
+        let (stdin, mut stdout, closer, _) = bridge("sleep 30").unwrap();
+        let began = std::time::Instant::now();
+        drop(Closer(Some(closer)));
+        let mut rest = Vec::new();
+        let _ = stdout.read_to_end(&mut rest);
+        drop(stdin);
+        assert!(began.elapsed() < std::time::Duration::from_secs(10), "the bridge was not ended");
+    }
+
+    #[test]
+    fn a_daemon_that_is_slow_and_one_that_is_silent_are_told_apart() {
+        assert!(no_welcome(false).starts_with("no answer from the daemon within 20 s"));
+        assert!(no_welcome(true).contains("answered but did not send the session"));
     }
 
     #[test]

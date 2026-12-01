@@ -1647,7 +1647,7 @@ impl Acme {
     /// What this client does for the rules, and the rules it brings: it
     /// can `open` things the way the platform does, and URLs go there.
     /// The rules are its own, gone when it detaches.
-    fn arm(link: &mut Link) {
+    pub(crate) fn arm(link: &mut Link) {
         link.send(&ClientMsg::ClientConfig { term: crate::theme::term_colors() });
         let urls = PlumbRule { start: None,
             verb: "plumb".into(),
@@ -1884,86 +1884,22 @@ impl Acme {
         ext.and_then(|e| meta.setting(me, &format!("Preview.{e}")).map(String::from)).or_else(|| meta.setting(me, "Preview").map(String::from))
     }
 
-    /// A link to the session at `url`, made if it does not exist: the
-    /// local socket, or a destination through its provider (our apex
-    /// installed there first).
-    /// `connect`, with the wake behind a target that can move: to this
-    /// window now, to the pool when the session is parked.
+    /// A link to the session at `url`, made if it does not exist, its
+    /// wake behind a target that can move: to this window now, to the
+    /// pool when the session is parked. The pool makes every link
+    /// (`pool::connect`).
     fn connect_targeted(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
-        let target = WakeTarget::new(wake);
-        let (link, log, node) = Self::connect(url, target.forwarding())?;
-        Ok((link, log, node, target))
+        crate::pool::connect(url, wake, false)
     }
 
-    fn connect(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node)> {
-        let (mut link, log, node) = Self::connect_link(url, wake)?;
-        Self::arm(&mut link);
-        Ok((link, log, node))
-    }
-
-    fn connect_link(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node)> {
-        match url.dest() {
-            None => {
-                let socket = apex_server::daemon::default_socket();
-                crate::shell::ensure_daemon(&socket)?;
-                let stream = std::os::unix::net::UnixStream::connect(&socket)?;
-                let w = stream.try_clone()?;
-                let closer = stream.try_clone()?;
-                Link::over_streams_creating(
-                    Box::new(stream),
-                    Box::new(w),
-                    Some(Box::new(move || {
-                        let _ = closer.shutdown(std::net::Shutdown::Both);
-                    })),
-                    url.session_ref(),
-                    &url.session,
-                    "apex",
-                    AttachmentKind::Ui,
-                    Some(wake),
-                )
-            }
-            Some(dest) => {
-                apex_server::providers::deploy(&dest)?;
-                let cmd = apex_server::providers::attach_command(&dest, url.session_ref())?;
-                Self::connect_via_link(&cmd, url.session_ref(), &url.session, wake)
-            }
-        }
-    }
-
-    /// Attach to a session that must already be there (a tab of last
-    /// time): nothing is made when it is gone.
-    pub(crate) fn connect_existing_targeted(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
-        let target = WakeTarget::new(wake);
-        let wake = target.forwarding();
-        let (mut link, log, node) = match url.dest() {
-            None => {
-                let socket = apex_server::daemon::default_socket();
-                crate::shell::ensure_daemon(&socket)?;
-                Link::connect(&socket, url.session_ref(), &ui_name(), AttachmentKind::Ui, Some(wake))?
-            }
-            Some(dest) => {
-                apex_server::providers::deploy(&dest)?;
-                let cmd = apex_server::providers::attach_command(&dest, url.session_ref())?;
-                let (stdin, stdout, closer) = apex_server::remote::bridge_child(&cmd)?;
-                Link::over_streams(Box::new(stdout), Box::new(stdin), Some(closer), url.session_ref(), &ui_name(), AttachmentKind::Ui, Some(wake))?
-            }
-        };
-        Self::arm(&mut link);
-        Ok((link, log, node, target))
-    }
-
-    /// Attach through a command's stdin and stdout. Every link this
-    /// client makes is armed with its rules here or in `connect`: a
-    /// session shown later from the pool has them too.
+    /// Attach through a command's stdin and stdout (`--via`), armed with
+    /// the client's rules as every link is; what the command says on its
+    /// stderr is kept, for the failure to say.
     pub fn connect_via(cmd: &str, session: &str, label: &str, wake: Wake) -> std::io::Result<(Link, Log, Node)> {
-        let (mut link, log, node) = Self::connect_via_link(cmd, session, label, wake)?;
+        let how = apex_server::remote::Attach { session, create: Some(label), name: "apex", kind: AttachmentKind::Ui, wake: Some(wake) };
+        let (mut link, log, node) = Link::attach_via(cmd, how)?;
         Self::arm(&mut link);
         Ok((link, log, node))
-    }
-
-    fn connect_via_link(cmd: &str, session: &str, label: &str, wake: Wake) -> std::io::Result<(Link, Log, Node)> {
-        let (stdin, stdout, closer) = apex_server::remote::bridge_child(cmd)?;
-        Link::over_streams_creating(Box::new(stdout), Box::new(stdin), Some(closer), session, label, "apex", AttachmentKind::Ui, Some(wake))
     }
 
     /// Attach through an arbitrary command (`--via`).
@@ -2037,13 +1973,6 @@ impl Acme {
         crate::shell::note_recent(url);
         self.open_initial(col, files);
         Ok(())
-    }
-
-    /// `connect`, for a thread: a remote attach can take a while (the
-    /// binary uploaded when it changed, a daemon started there) and must
-    /// not hold the UI meanwhile.
-    pub fn connect_blocking(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
-        Self::connect_targeted(url, wake)
     }
 
     /// Attach to this window's session again: a fresh link and snapshot,

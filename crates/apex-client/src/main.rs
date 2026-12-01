@@ -342,7 +342,7 @@ impl Render for Acme {
                 Some(o) => root.child(gpui::deferred(o).with_priority(3)),
                 None => root,
             };
-            let root = match self.session_preview(cx) {
+            let root = match self.session_hover(cx) {
                 Some(p) => root.child(gpui::deferred(p).with_priority(3)),
                 None => root,
             };
@@ -871,7 +871,7 @@ impl Render for Acme {
         };
         // a session's row under the pointer in the sidebar: its card;
         // a window's row the pointer rests on: its card
-        let root = match self.session_preview(cx) {
+        let root = match self.session_hover(cx) {
             Some(p) => root.child(gpui::deferred(p).with_priority(3)),
             None => root,
         };

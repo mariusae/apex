@@ -101,7 +101,13 @@ impl Acme {
             return Standing::Leading;
         }
         if !self.connected {
-            return if self.link_closed { Standing::Offline { why: None } } else { Standing::Stalled };
+            // a link that closed: with what its bridge said as it went
+            // (ssh's own reason), when it said anything
+            let words = match &self.backend {
+                Backend::Remote(link) => link.last_words(),
+                _ => None,
+            };
+            return if self.link_closed { Standing::Offline { why: words.map(|w| format!("the link closed: {w}")) } } else { Standing::Stalled };
         }
         if self.fenced() {
             return Standing::Watching { leader: self.leader() };
@@ -379,8 +385,11 @@ impl Acme {
                     }
                     (s, vec![("Reconnect", Action::Reconnect)])
                 }
-                Standing::Offline { .. } => {
-                    let mut s = "Offline: the link to the daemon closed.".to_string();
+                Standing::Offline { why } => {
+                    let mut s = match why {
+                        Some(why) => format!("Offline: {why}."),
+                        None => "Offline: the link to the daemon closed.".to_string(),
+                    };
                     if let Some(when) = self.retry_said() {
                         s.push_str(&format!(" Attaching again {when}."));
                     }

@@ -26,7 +26,7 @@ use gpui::{App, Global};
 use apex_core::*;
 use apex_server::proto::ClientMsg;
 use apex_server::providers::SessionUrl;
-use apex_server::remote::{Link, Wake};
+use apex_server::remote::{Attach, Link, Wake};
 use apex_server::{perform, Proposal};
 
 use crate::app::{client_do, Live};
@@ -337,13 +337,7 @@ impl Pool {
         Self::set(cx, id, State::Coming(why));
         crate::shell::log_line(&format!("{id} ({url}): {}", why.word()));
         let (u, w) = (url.clone(), wake);
-        let connecting = cx.background_executor().spawn(async move {
-            if existing {
-                crate::app::Acme::connect_existing_targeted(&u, w)
-            } else {
-                crate::app::Acme::connect_blocking(&u, w)
-            }
-        });
+        let connecting = cx.background_executor().spawn(async move { connect(&u, w, existing) });
         cx.spawn(async move |cx| {
             let r = connecting.await;
             let _ = cx.update(|cx| Pool::landed(cx, id, url, r, files));
@@ -415,18 +409,20 @@ impl Pool {
                         let _ = h.update(cx, |acme, window, cx| acme.offer_restart(&why, window, cx));
                     }
                 }
+                // as the page and the row's card say it: where, too
+                let said = said_of(&asked, &why);
                 match Self::waiting_on(cx, id) {
                     Some(h) => {
-                        Self::set(cx, id, State::Down(why.clone()));
+                        Self::set(cx, id, State::Down(said.clone()));
                         let _ = h.update(cx, |acme, _, cx| {
-                            acme.wait_failed(&why);
+                            acme.wait_failed(&said);
                             cx.notify();
                         });
                     }
                     // the session is not there any more: its tab goes
                     // with it, there being nothing to come back to
                     None if why.starts_with("no session") => Self::let_go(cx, id),
-                    None => Self::set(cx, id, State::Down(why)),
+                    None => Self::set(cx, id, State::Down(said)),
                 }
             }
         }
@@ -446,6 +442,12 @@ impl Pool {
     pub fn fenced(cx: &App, id: TabId) -> bool {
         let Some(pool) = cx.try_global::<Pool>() else { return false };
         pool.parked.get(&id).is_some_and(|p| p.log.lease(Shard::Layout).is_some_and(|l| l.holder != p.node.attachment || l.released.is_some()))
+    }
+
+    /// When a tab with no link is next attached again by itself, said
+    /// ("in 4 s"): none while nothing is set to try.
+    pub fn retry_said(_cx: &App, _id: TabId) -> Option<String> {
+        None
     }
 
     /// Let a tab go: its link closes, its place in the bar with it.
@@ -658,10 +660,13 @@ impl Pool {
         }
         for id in gone {
             if let Some(p) = pool.parked.remove(&id) {
-                crate::shell::log_line(&format!("{id} ({}): link ended", p.url));
+                // what the bridge said as it went, when it said anything
+                // (ssh's "Connection to box closed by remote host.")
+                let why = ended(p.link.last_words());
+                crate::shell::log_line(&format!("{id} ({}): {why}", p.url));
                 // the tab keeps its place: shown again, it attaches again
                 if let Some(t) = pool.tabs.iter_mut().find(|t| t.id == id) {
-                    t.state = State::Down("the link ended".into());
+                    t.state = State::Down(why);
                 }
             }
         }
@@ -684,9 +689,82 @@ impl Pool {
     }
 }
 
+/// A link to the session at `url`, for a UI: this machine's daemon on
+/// its socket (started if it must be), or a destination through its
+/// provider. On a thread: a host can take a while to answer. `existing`
+/// attaches only to a session that is there (a tab of last time); else
+/// one of that label is made when it is gone. Every link this app holds
+/// is made here: armed with the client's rules, its wake behind a target
+/// that can move (to a window now, to the pool when it is parked).
+///
+/// A destination has our apex put on it (`deploy_once`) on the first
+/// contact in this run of the app and not before each attach: three
+/// commands there, saved on every tab after the first and every try
+/// after a link drops. An attach that fails in a way that puts the
+/// install in doubt (another protocol, our command not there) has the
+/// next one look again.
+pub fn connect(url: &SessionUrl, wake: Wake, existing: bool) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
+    let target = WakeTarget::new(wake);
+    let name = crate::app::ui_name();
+    let how = Attach { session: url.session_ref(), create: (!existing).then_some(url.session.as_str()), name: &name, kind: AttachmentKind::Ui, wake: Some(target.forwarding()) };
+    let (mut link, log, node) = match url.dest() {
+        None => {
+            let socket = apex_server::daemon::default_socket();
+            crate::shell::ensure_daemon(&socket)?;
+            Link::attach_socket(&socket, how)?
+        }
+        Some(dest) => {
+            apex_server::providers::deploy_once(&dest)?;
+            let cmd = apex_server::providers::attach_command(&dest, url.session_ref())?;
+            Link::attach_via(&cmd, how).inspect_err(|e| {
+                if apex_server::providers::doubts_install(e) {
+                    apex_server::providers::redeploy(&dest);
+                }
+            })?
+        }
+    };
+    crate::app::Acme::arm(&mut link);
+    Ok((link, log, node, target))
+}
+
+/// Why a link that ended is down: that it ended, and what the bridge
+/// under it said as it went, when it said anything.
+fn ended(last_words: Option<String>) -> String {
+    match last_words {
+        Some(words) => format!("the link ended: {words}"),
+        None => "the link ended".into(),
+    }
+}
+
+/// An attach's failure as the tab's page says it: for a session on
+/// another host, with the host it was, since the reason alone ("closed
+/// before welcome: Permission denied (publickey).") does not say where.
+fn said_of(url: &SessionUrl, why: &str) -> String {
+    if url.is_local() || why.contains(&url.arg) {
+        why.to_string()
+    } else {
+        format!("{}: {why}", url.arg)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_keeps_its_reason_and_says_where() {
+        // what ssh said rides the error to the tab (`Link::attach_via`);
+        // the page names the host when the reason does not
+        let ssh = SessionUrl::parse("ssh://me@box/notes").unwrap();
+        assert_eq!(said_of(&ssh, "closed before welcome: Permission denied (publickey)."), "me@box: closed before welcome: Permission denied (publickey).");
+        assert_eq!(said_of(&ssh, "closed before welcome: me@box: Permission denied (publickey)."), "closed before welcome: me@box: Permission denied (publickey).");
+        assert_eq!(said_of(&SessionUrl::local("notes"), "the daemon did not start"), "the daemon did not start");
+        // a link that ended says what its bridge said as it went
+        assert_eq!(ended(Some("Connection to box closed by remote host.".into())), "the link ended: Connection to box closed by remote host.");
+        assert_eq!(ended(None), "the link ended");
+        // and neither is a reason to stop trying
+        assert!(!crate::standing::hopeless(&ended(None)));
+    }
 
     fn url(label: &str, id: &str) -> SessionUrl {
         SessionUrl::local(label).with_id(id)
