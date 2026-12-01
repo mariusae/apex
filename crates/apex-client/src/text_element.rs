@@ -2126,6 +2126,9 @@ pub struct Deco {
     /// A line of a code block on its wash: which of `Doc::codes`, and
     /// whether it is the block's first, where its copy handle is.
     code: Option<(u32, bool)>,
+    /// And on a block's first line, its fence's info word (its
+    /// language), where it is drawn: on that row, left of the handle.
+    lang: Option<(gpui::ShapedLine, Pixels)>,
 }
 
 /// A document's figure as its line draws it. A diagram: laid out (kept
@@ -2470,7 +2473,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2545,11 +2548,28 @@ impl<'a> DocSet<'a> {
                 let (n, c) = (d.line_at(s), d.codes.get(i as usize));
                 let (a, z, cols, first) = c.map_or((n, n + 1, 0, 0), |c| (c.lines.0, c.lines.1, c.cols, c.first));
                 let pad = px(CODE_PAD);
-                // (and wide enough that its copy handle is clear of its
-                // first line, where there is the room)
-                let clear = x + pad + self.cell * first as f32 + px(HANDLE_GAP + HANDLE + HANDLE_IN);
-                let x1 = (x + self.cell * cols as f32 + pad * 2.).max(clear).min(right).max(x + pad * 2.);
                 let (top, bottom) = (n == a, n + 1 == z);
+                // its info word (its language), small and in the
+                // secondary ink: said on its first row, left of the
+                // handle. (As wide as its columns are, the face being
+                // fixed: every line of the block reckons the wash alike,
+                // and only its first shapes the word.)
+                let word = c.map(|c| c.lang.as_str()).filter(|w| !w.is_empty());
+                let small = self.mono.size - px(1.);
+                let wide = word.map_or(px(0.), |w| self.cell * w.chars().count() as f32 * (small / self.mono.size));
+                let said = if word.is_some() { wide + px(HANDLE_GAP) } else { px(0.) };
+                // (and wide enough that its copy handle, and the word,
+                // are clear of its first line, where there is the room)
+                let first_end = x + pad + self.cell * first as f32;
+                let clear = first_end + said + px(HANDLE_GAP + HANDLE + HANDLE_IN);
+                let x1 = (x + self.cell * cols as f32 + pad * 2.).max(clear).min(right).max(x + pad * 2.);
+                if let Some(w) = word.filter(|_| top) {
+                    let at = crate::doc::lang_start(f32::from(x1), f32::from(first_end), f32::from(wide), HANDLE + HANDLE_IN, HANDLE_GAP);
+                    deco.lang = at.map(|at| {
+                        let run = TextRun { len: w.len(), font: self.mono.font.clone(), color: rgb(th.text_dim), background_color: None, underline: None, strikethrough: None };
+                        (window.text_system().shape_line(SharedString::from(w.to_string()), small, &[run], None), px(at))
+                    });
+                }
                 deco.code = Some((i, top));
                 (above, below) = (if top { px(CODE_PAD_V) } else { px(0.) }, if bottom { px(CODE_PAD_V) } else { px(0.) });
                 deco.wash = Some(Wash { x0: x, x1, up: above, down: below, top, bottom, radius: 6. });
@@ -2953,8 +2973,9 @@ fn to_columns(line: &mut WrappedLine, cells: &[(usize, usize)], xs: &[f32]) {
     *slot = Arc::new(new);
 }
 
-/// What a document's line has under its glyphs: its block's wash, a
-/// quote's bars, its marker, inline code's washes, a rule. `origin` is
+/// What a document's line has under its glyphs: its block's wash (and,
+/// on a code block's, its language), a quote's bars, its marker, inline
+/// code's washes, a rule. `origin` is
 /// the text's, not the line's.
 fn paint_deco(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixels>, cx: &mut App) {
     let th = crate::theme::theme();
@@ -2965,6 +2986,9 @@ fn paint_deco(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixe
         let r = |on: bool| if on { px(w.radius) } else { px(0.) };
         let b = Bounds::from_corners(point(origin.x + w.x0, top - w.up), point(origin.x + w.x1, top + high + w.down));
         window.paint_quad(fill(b, wash).corner_radii(gpui::Corners { top_left: r(w.top), top_right: r(w.top), bottom_left: r(w.bottom), bottom_right: r(w.bottom) }));
+    }
+    if let Some((word, at)) = &d.lang {
+        let _ = word.paint(point(origin.x + *at, top - d.lift), line.lh, gpui::TextAlign::Left, None, window, cx);
     }
     for &x in &d.bars {
         let b = Bounds::from_corners(point(origin.x + x, top - line.above), point(origin.x + x + px(3.), top + high + line.below));
@@ -4035,7 +4059,7 @@ mod doc_tests {
         let mut l = line(start, 1, 18., up, 0.);
         l.y = px(y + up);
         let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
-        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)) }));
+        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None }));
         l
     }
 
@@ -4224,7 +4248,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None })
     }
 
     #[test]

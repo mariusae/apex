@@ -211,6 +211,10 @@ pub struct Code {
     pub cols: usize,
     /// And its first: what its copy handle is drawn clear of.
     pub first: usize,
+    /// Its fence's info word, as written: the language it is in (`sh`,
+    /// `rust`, `diff`). Empty where it says none, and of a block that
+    /// has no fence.
+    pub lang: String,
 }
 
 /// What is drawn in a line's place and is not text, on the one line it
@@ -553,7 +557,7 @@ impl Build<'_> {
         let wide = |n: usize| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
         let cols = (lines.0..lines.1).map(wide).max().unwrap_or(0);
         let first = if lines.0 < lines.1 { wide(lines.0) } else { 0 };
-        self.doc.codes.push(Code { lines, cols, first });
+        self.doc.codes.push(Code { lines, cols, first, lang: String::new() });
         true
     }
 
@@ -652,7 +656,7 @@ impl Build<'_> {
                         self.touch(&r);
                         let (a, z) = self.lines_of(&r);
                         let i = self.doc.codes.len() as u32;
-                        self.doc.codes.push(Code { lines: (a, z + 1), cols: 0, first: 0 });
+                        self.doc.codes.push(Code { lines: (a, z + 1), cols: 0, first: 0, lang: String::new() });
                         for l in &mut self.doc.lines[a..=z] {
                             l.block = Block::Code(i);
                         }
@@ -660,9 +664,11 @@ impl Build<'_> {
                             CodeBlockKind::Fenced(info) => {
                                 // (what the user wrote is shown as written:
                                 // a prompt's is code)
-                                if info.split_whitespace().next() == Some("mermaid") && !matches!(self.doc.lines[a].container, Container::Prompt(_)) {
+                                let word = info.split_whitespace().next().unwrap_or("");
+                                if word == "mermaid" && !matches!(self.doc.lines[a].container, Container::Prompt(_)) {
                                     diagram = Some(String::new());
                                 }
+                                self.doc.codes[i as usize].lang = word.to_string();
                                 self.doc.lines[a].block = Block::Hidden;
                                 let c = src[r.start..].chars().next().unwrap_or('`');
                                 Some((c, src[r.start..].chars().take_while(|x| *x == c).count()))
@@ -794,7 +800,8 @@ impl Build<'_> {
                             let wide = |n: usize| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
                             let cols = (lines.0..lines.1).map(wide).max().unwrap_or(0);
                             let first = if lines.0 < lines.1 { wide(lines.0) } else { 0 };
-                            self.doc.codes[i as usize] = Code { lines: (lines.0, lines.1.max(lines.0)), cols, first };
+                            let lang = std::mem::take(&mut self.doc.codes[i as usize].lang);
+                            self.doc.codes[i as usize] = Code { lines: (lines.0, lines.1.max(lines.0)), cols, first, lang };
                         }
                     }
                     TagEnd::List(_) => {
@@ -1790,6 +1797,16 @@ pub fn cell_start(x: f32, col: f32, wide: f32, align: Align) -> f32 {
     }
 }
 
+/// Where a code block's info word, `wide`, starts on its wash's first
+/// row: its end `gap` left of the copy handle, which has `handle` of the
+/// wash's right (`x1`) -- or none where that is not `gap` clear of the
+/// block's first line, which ends at `first`: the word is said only
+/// where it is over no code.
+pub fn lang_start(x1: f32, first: f32, wide: f32, handle: f32, gap: f32) -> Option<f32> {
+    let at = x1 - handle - gap - wide;
+    (wide > 0. && at >= first + gap).then_some(at)
+}
+
 /// Where what is said of a list's entry starts, from the entry's left:
 /// at the row's right (`room` wide, the detail `detail` wide), or, the
 /// title reaching there, after it and a gap.
@@ -2049,7 +2066,7 @@ mod tests {
         assert_eq!(blocks(&d), vec![Block::Hidden, Block::Code(0), Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph, Block::Blank, Block::Code(1)]);
         assert_eq!((drawn(src, &d, 1), drawn(src, &d, 3)), ("fn a() {}".into(), "  **b**".into()));
         assert_eq!(d.lines[3].spans[0].style, Style::default());
-        assert_eq!(d.codes[0], Code { lines: (1, 4), cols: 9, first: 9 });
+        assert_eq!(d.codes[0], Code { lines: (1, 4), cols: 9, first: 9, lang: "rust".into() });
         assert_eq!(drawn(src, &d, 7), "indented");
         assert_eq!(d.codes[1].lines, (7, 8));
     }
@@ -2061,7 +2078,7 @@ mod tests {
         assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Blank, Block::Paragraph]);
         assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("x = \\frac{a}{b}".into(), "  \\cdot c".into()));
         assert_eq!(d.lines[3].spans[0].style, Style::default(), "a block's line, as code's is");
-        assert_eq!(d.codes[0], Code { lines: (3, 5), cols: 15, first: 15 });
+        assert_eq!(d.codes[0], Code { lines: (3, 5), cols: 15, first: 15, lang: String::new() });
         // what its handle copies is the TeX
         assert_eq!(d.code(src, 0).unwrap(), "x = \\frac{a}{b}\n  \\cdot c");
         // on one line, and with its dollars on its lines' ends
@@ -2779,7 +2796,7 @@ mod tests {
         let src = "before\n\n```mermaid\ngraph TD\n  A-->B\n```\nafter";
         let d = read(src, false);
         assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph]);
-        assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8, first: 8 }]);
+        assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8, first: 8, lang: "mermaid".into() }]);
         assert!(d.figures.is_empty());
         assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("graph TD".into(), "  A-->B".into()));
         assert_eq!(d.figure_at(d.lines[2].start), None);
@@ -2871,7 +2888,7 @@ mod tests {
         use Block::{Blank, Hidden};
         assert_eq!(blocks(&d), vec![Block::Figure(0), Hidden, Hidden, Blank, Hidden, Block::Code(0), Hidden, Blank, Hidden, Block::Code(1), Hidden, Blank, Block::Figure(1), Hidden, Hidden]);
         assert_eq!(d.figures.iter().map(|g| (g.line, g.lines)).collect::<Vec<_>>(), vec![(0, (0, 3)), (12, (12, 15))]);
-        assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1, first: 1 }, Code { lines: (9, 10), cols: 3, first: 3 }]);
+        assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1, first: 1, lang: "rust".into() }, Code { lines: (9, 10), cols: 3, first: 3, lang: "mermaid".into() }]);
         assert_eq!((d.figure_at(d.lines[12].start), d.figure_at(d.lines[9].start)), (Some(1), None));
         assert_eq!(asked(src), vec!["graph TD\n", "pie\n", "graph LR\n"]);
     }
@@ -3237,6 +3254,30 @@ mod tests {
         let src = "```mermaid\ngraph TD\n```";
         let d = Doc::parse_by(src, &|_| true);
         assert_eq!((d.codes.len(), d.code(src, 0)), (0, None));
+    }
+
+    #[test]
+    fn a_fenced_block_keeps_its_info_word_and_one_without_has_none() {
+        let langs = |src: &str| Doc::parse(src).codes.iter().map(|c| c.lang.clone()).collect::<Vec<_>>();
+        assert_eq!(langs("```sh\nls\n```\n\n~~~rust title=x\nfn a() {}\n~~~\n\n```\nplain\n```\n\n    indented\n"), vec!["sh", "rust", "", ""]);
+        assert_eq!(langs("- item\n\n  ```diff\n  +a\n  ```\n\n> ```Python\n> x\n> ```\n"), vec!["diff", "Python"], "as written, wherever the block is");
+        assert_eq!(langs("```c\nnever closed"), vec!["c"]);
+        assert_eq!(langs("$$\nx\n$$\n"), vec![""], "mathematics says none");
+        // it is no line of the block and no text of it
+        let src = "```sh\nls\n```";
+        let d = Doc::parse(src);
+        assert_eq!((d.lines[0].block.clone(), d.code(src, 0).unwrap()), (Block::Hidden, "ls".to_string()));
+    }
+
+    #[test]
+    fn a_blocks_info_word_is_left_of_its_handle_and_only_clear_of_its_first_line() {
+        // a wash to 300, the handle's 23 of its right, 6 between things
+        assert_eq!(lang_start(300., 100., 24., 23., 6.), Some(247.));
+        // the first line reaching under where it would be: not said
+        assert_eq!(lang_start(300., 241., 24., 23., 6.), Some(247.));
+        assert_eq!(lang_start(300., 242., 24., 23., 6.), None);
+        assert_eq!(lang_start(60., 10., 24., 23., 6.), None, "nor in a wash too narrow");
+        assert_eq!(lang_start(300., 100., 0., 23., 6.), None, "and no word is none");
     }
 
     #[test]
