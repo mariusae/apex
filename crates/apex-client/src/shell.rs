@@ -19,6 +19,7 @@ use apex_server::proto::SessionInfo;
 use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
+use crate::list::Which;
 
 actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, MarkAllSeen, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
 
@@ -822,6 +823,28 @@ pub fn foot(left: Option<gpui::AnyElement>, keys: &str) -> gpui::Div {
         .child(div().flex_none().child(keys.to_string()))
 }
 
+/// A picker's foot's keys, the same words in each: what Return does to
+/// the row chosen (`does`; nothing said when there is none to choose),
+/// a key of the picker's own with what it does (`own`), and the way out.
+pub fn foot_keys(does: Option<&str>, own: Option<&str>) -> String {
+    does.map(|d| format!("↩ {d}")).into_iter().chain(own.map(String::from)).chain(["esc close".to_string()]).collect::<Vec<_>>().join("   ")
+}
+
+/// The wheel's turn over a picker's list, in rows (`List::wheel`): a
+/// wheel that clicks says lines, a trackpad pixels, a palette row's
+/// worth to the row.
+pub fn wheel_rows(e: &gpui::ScrollWheelEvent) -> f32 {
+    match e.delta {
+        gpui::ScrollDelta::Lines(p) => -f32::from(p.y),
+        gpui::ScrollDelta::Pixels(p) => -f32::from(p.y) / 34.,
+    }
+}
+
+/// Where a pointer's move was, as a list takes it (`List::pointer`).
+pub fn pointer_at(e: &gpui::MouseMoveEvent) -> (f32, f32) {
+    (f32::from(e.position.x), f32::from(e.position.y))
+}
+
 /// A line between a list's parts.
 pub fn divider() -> gpui::Div {
     let t = crate::theme::theme();
@@ -1540,6 +1563,34 @@ impl Acme {
             });
         })
         .detach();
+    }
+
+    /// The picker that is up, if one is.
+    pub fn list_up(&self) -> Option<Which> {
+        if self.selector.is_some() {
+            Some(Which::Sessions)
+        } else if self.commands.is_some() {
+            Some(Which::Commands)
+        } else if self.quick.is_some() {
+            Some(Which::Files)
+        } else {
+            self.finder.as_ref().map(|f| if f.menu.is_some() { Which::Menu } else { Which::Finder })
+        }
+    }
+
+    /// A picker's key (or its button) pressed: whatever picker is up is
+    /// put away, there being one at a time -- and when that was the one
+    /// asked for, that is all the key does (`list::closes`): true, and
+    /// the caller opens nothing. Each of them opens through here, so the
+    /// same key again closes every one.
+    pub fn again(&mut self, which: Which, cx: &mut Context<Self>) -> bool {
+        let closes = crate::list::closes(self.list_up(), which);
+        self.selector = None;
+        self.commands = None;
+        self.finder = None;
+        // (⌘O's listing is stopped on its host)
+        self.close_quick(cx);
+        closes
     }
 
     /// Whether a one-line field has the keyboard (`key_down` gives it

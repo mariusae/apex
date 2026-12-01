@@ -46,6 +46,12 @@
 //! together, open windows before closed files and this tab before the
 //! others at equal scores.
 //!
+//! The rows of both are gone through as every picker's are (`list`): the
+//! cursor stops at the ends, over the menu's headings, and is kept in
+//! view; the wheel moves the rows; the pointer chooses a row once it has
+//! moved; and the key that brought either up puts it away. A foot says
+//! what Return does to the row chosen.
+//!
 //! What either lists is gathered when it opens (the menu's sessions
 //! again as the caret blinks, from what the sidebar already has in
 //! hand); the rows are ranked once a keystroke, not a frame, and no
@@ -63,6 +69,7 @@ use apex_server::providers::SessionUrl;
 
 use crate::activity::Look;
 use crate::app::Acme;
+use crate::list::{List, Move, Which};
 use crate::pool::TabId;
 use crate::shell::BLINK;
 
@@ -193,6 +200,21 @@ pub enum Pick {
     Lead(Lead),
 }
 
+impl Pick {
+    /// What Return on it does, as the foot says it.
+    fn does(&self) -> &'static str {
+        match self {
+            Pick::Entry(e) if e.window.is_none() && e.closed.is_some() => "open again",
+            Pick::Entry(_) | Pick::Section(_) => "go to",
+            Pick::Session(s) if matches!(s.to, Switch::Open(_)) => "open",
+            Pick::Session(_) => "switch to",
+            Pick::More(part) => part.more(),
+            Pick::Lead(_) => "open",
+            Pick::Head(_) => "",
+        }
+    }
+}
+
 /// The menu's parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -254,17 +276,17 @@ impl Menu {
     }
 }
 
-/// The rows shown at once; in the menu, which shows its parts whole.
-pub const ROWS: usize = 10;
+/// The rows the menu shows at once: a popover's, which shows its parts
+/// whole. (The finder across the tabs is a palette, with a palette's:
+/// `list::ROWS`.)
 const MENU_ROWS: usize = 18;
 /// How many of a part the menu shows before "Show all".
 pub const FEW: usize = 5;
 
 pub struct Finder {
     pub filter: crate::field::LineEdit,
-    pub cursor: usize,
-    /// The first row in view.
-    pub top: usize,
+    /// The cursor and the rows in view (`List`: every picker's).
+    pub list: List,
     /// Open windows in layout order (in the menu, the latest used
     /// first), then closed files by recency.
     entries: Vec<Entry>,
@@ -283,8 +305,6 @@ pub struct Finder {
     pub caret_since: std::time::Instant,
     /// This window's session, whose windows come first at equal scores.
     here: Option<TabId>,
-    /// The wheel's turn not yet a whole row.
-    pub wheel: f32,
     /// The windows' menu, not the palette: its parts and where it leads.
     pub menu: Option<Menu>,
 }
@@ -293,7 +313,7 @@ impl Finder {
     /// The finder across the tabs (⌘⇧O) over `entries`, with this
     /// session's windows' `sections`.
     pub fn new(entries: Vec<Entry>, sections: Vec<Rc<Section>>, within: Option<WindowId>, current: Option<usize>, here: Option<TabId>) -> Finder {
-        let mut f = Finder { filter: crate::field::LineEdit::new(), cursor: 0, top: 0, entries, sessions: Vec::new(), sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), here, wheel: 0., menu: None };
+        let mut f = Finder { filter: crate::field::LineEdit::new(), list: List::new(crate::list::ROWS), entries, sessions: Vec::new(), sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), here, menu: None };
         f.changed();
         f
     }
@@ -306,13 +326,19 @@ impl Finder {
         let mut f = Finder::new(entries, sections, None, None, None);
         f.sessions = sessions;
         f.menu = Some(menu);
+        f.list = List::new(MENU_ROWS);
         f.changed();
         f
     }
 
-    /// The rows shown at once.
-    pub fn rows(&self) -> usize {
-        if self.menu.is_some() { MENU_ROWS } else { ROWS }
+    /// The cursor's row.
+    pub fn cursor(&self) -> usize {
+        self.list.cursor
+    }
+
+    /// The row the cursor is on, when there is one.
+    pub fn chosen(&self) -> Option<&Pick> {
+        self.picked.get(self.list.cursor)
     }
 
     /// "Show all" of `part` taken: the rest of it in place, the cursor on
@@ -340,27 +366,15 @@ impl Finder {
     /// The list ranked again where it stands, not from its start: the
     /// cursor on the row it was on, or the last there is, and in view.
     fn again(&mut self) {
-        let at = self.cursor;
         self.picked = self.rank();
-        self.cursor = at.min(self.picked.len().saturating_sub(1));
-        self.settle(1);
-        let rows = self.rows();
-        if self.cursor >= self.top + rows {
-            self.top = self.cursor + 1 - rows;
-        }
-        self.clamp_top();
+        self.settle();
     }
 
-    /// The cursor off a heading: on from it (`by` 1) or back, to a row
-    /// that can be chosen.
-    fn settle(&mut self, by: i32) {
-        let n = self.picked.len() as i32;
-        for _ in 0..n {
-            if !matches!(self.picked.get(self.cursor), Some(Pick::Head(_))) {
-                break;
-            }
-            self.cursor = (self.cursor as i32 + by).rem_euclid(n) as usize;
-        }
+    /// The cursor off a heading, on a row that can be chosen, and in
+    /// view.
+    fn settle(&mut self) {
+        let picked = &self.picked;
+        self.list.settle(picked.len(), |i| !matches!(picked.get(i), Some(Pick::Head(_))));
     }
 
     pub fn caret_visible(&self) -> bool {
@@ -378,18 +392,15 @@ impl Finder {
     /// before it in view.
     pub fn changed(&mut self) {
         self.picked = self.rank();
-        self.cursor = 0;
-        self.top = 0;
+        self.list.start();
         if self.filter.trim().is_empty() {
             let at = self.current.and_then(|c| self.picked.iter().position(|p| matches!(p, Pick::Section(s) if Rc::ptr_eq(s, &self.sections[c]))));
             let at = at.or_else(|| self.picked.iter().position(|p| matches!(p, Pick::Entry(e) if e.window.is_some() && e.window == self.within)));
             if let Some(i) = at {
-                self.cursor = i;
-                self.top = i.saturating_sub(ROWS / 2);
+                self.list.open_at(i, self.picked.len());
             }
         }
-        self.settle(1);
-        self.clamp_top();
+        self.settle();
     }
 
     /// The menu with nothing typed: its parts under their headings --
@@ -510,30 +521,23 @@ impl Finder {
         scored.into_iter().map(|x| x.5).collect()
     }
 
-    pub fn move_cursor(&mut self, by: i32) {
-        let n = self.picked.len();
-        if n == 0 {
-            return;
-        }
-        self.cursor = (self.cursor as i32 + by).rem_euclid(n as i32) as usize;
-        self.settle(by.signum());
-        // the cursor kept in view (the first row's heading with it)
-        let rows = self.rows();
-        if self.cursor < self.top {
-            self.top = if self.cursor == 1 && matches!(self.picked.first(), Some(Pick::Head(_))) { 0 } else { self.cursor };
-        } else if self.cursor >= self.top + rows {
-            self.top = self.cursor + 1 - rows;
-        }
+    /// The cursor moved as `m` says (`List::go`): over the headings,
+    /// and no further than the ends.
+    pub fn go(&mut self, m: Move) {
+        let picked = &self.picked;
+        self.list.go(m, picked.len(), |i| !matches!(picked.get(i), Some(Pick::Head(_))));
     }
 
-    /// The rows in view moved by `by` (the wheel), the cursor where it is.
-    pub fn scroll(&mut self, by: i32) {
-        self.top = (self.top as i64 + by as i64).max(0) as usize;
-        self.clamp_top();
+    /// The wheel turned `rows` rows: the rows in view moved, the cursor
+    /// where it is. Whether they did.
+    pub fn wheel(&mut self, rows: f32) -> bool {
+        self.list.wheel(rows, self.picked.len())
     }
 
-    fn clamp_top(&mut self) {
-        self.top = self.top.min(self.picked.len().saturating_sub(self.rows()));
+    /// The pointer at `at` over row `i`: chosen, once the pointer has
+    /// moved (`List::pointer`). Whether the cursor moved.
+    pub fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
+        !matches!(self.picked.get(i), None | Some(Pick::Head(_))) && self.list.pointer(at, i)
     }
 }
 
@@ -958,7 +962,9 @@ impl Acme {
 
     /// ⌘⇧O: the finder across the tabs.
     pub fn open_finder(&mut self, cx: &mut Context<Self>) {
-        self.selector = None;
+        if self.again(Which::Finder, cx) {
+            return;
+        }
         let entries = self.finder_entries(cx);
         // this session's open windows' sections, in the windows' order,
         // and which the window the keys are in is showing
@@ -998,10 +1004,9 @@ impl Acme {
     /// sessions, and the windows closed lately; or away with it, when it
     /// is up.
     pub fn open_windows_menu(&mut self, cx: &mut Context<Self>) {
-        if self.finder.as_ref().is_some_and(|f| f.menu.is_some()) {
-            return self.close_finder(cx);
+        if self.again(Which::Menu, cx) {
+            return;
         }
-        self.selector = None;
         let entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
         let (open, closed): (Vec<Entry>, Vec<Entry>) = entries.into_iter().partition(|e| e.window.is_some());
         // the sections of the window the keys are in (one under a lens is
@@ -1062,25 +1067,15 @@ impl Acme {
         match key {
             "escape" => self.close_finder(cx),
             "enter" => {
-                let pick = f.picks().get(f.cursor).cloned();
+                let pick = f.chosen().cloned();
                 if let Some(p) = pick {
                     self.pick(p, window, cx);
                 }
             }
-            "up" => {
-                f.move_cursor(-1);
-                cx.notify();
-            }
-            "down" => {
-                f.move_cursor(1);
-                cx.notify();
-            }
-            "pageup" => {
-                f.move_cursor(-(f.rows() as i32));
-                cx.notify();
-            }
-            "pagedown" => {
-                f.move_cursor(f.rows() as i32);
+            _ if Move::of(key, mods.control, mods.platform, mods.shift).is_some() => {
+                if let Some(m) = Move::of(key, mods.control, mods.platform, mods.shift) {
+                    f.go(m);
+                }
                 cx.notify();
             }
             _ => match f.filter.key(key, ch, mods) {
@@ -1349,12 +1344,17 @@ impl Acme {
         let field = crate::shell::palette_field(crate::field::field_view(&f.filter, f.caret_visible(), hint, true));
         // the menu is a popover: its field and its rows a popover's size
         let field = if menu { field.h(px(38.)).px(px(12.)).text_size(px(crate::shell::POPOVER_TEXT)) } else { field };
-        let row = |picked: bool| {
-            if menu {
-                crate::shell::popover_row(div(), picked, crate::shell::Act::Look).gap(px(8.))
-            } else {
-                crate::shell::palette_row(picked, crate::shell::Act::Look)
-            }
+        // the pointer on a row chooses it, once the pointer has moved
+        let over = |i: usize| {
+            cx.listener(move |this: &mut Acme, e: &gpui::MouseMoveEvent, _, cx| {
+                if this.finder.as_mut().is_some_and(|f| f.pointer(crate::shell::pointer_at(e), i)) {
+                    cx.notify();
+                }
+            })
+        };
+        let row = |picked: bool, i: usize| {
+            let row = if menu { crate::shell::popover_row(div(), picked, crate::shell::Act::Look).gap(px(8.)) } else { crate::shell::palette_row(picked, crate::shell::Act::Look) };
+            row.on_mouse_move(over(i))
         };
         let cwd = self.node.state.meta.cwd.clone();
         let typed = !f.filter.trim().is_empty();
@@ -1367,23 +1367,14 @@ impl Acme {
             .px(px(6.))
             .pb(px(6.))
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                let dy = match e.delta {
-                    gpui::ScrollDelta::Lines(p) => -f32::from(p.y),
-                    gpui::ScrollDelta::Pixels(p) => -f32::from(p.y) / 34.,
-                };
-                if let Some(f) = this.finder.as_mut() {
-                    f.wheel += dy;
-                    let rows = f.wheel.trunc() as i32;
-                    if rows != 0 {
-                        f.wheel -= rows as f32;
-                        f.scroll(rows);
-                        cx.notify();
-                    }
+                if this.finder.as_mut().is_some_and(|f| f.wheel(crate::shell::wheel_rows(e))) {
+                    cx.notify();
                 }
                 cx.stop_propagation();
             }));
-        for (i, pick) in picks.iter().enumerate().skip(f.top).take(f.rows()) {
-            let picked = i == f.cursor;
+        let view = f.list.view(picks.len());
+        for (i, pick) in picks.iter().enumerate().skip(view.start).take(view.len()) {
+            let picked = i == f.cursor();
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Look);
             let go = |p: Pick| {
                 cx.listener(move |this: &mut Acme, _: &gpui::MouseDownEvent, window, cx| {
@@ -1400,7 +1391,7 @@ impl Acme {
                     continue;
                 }
                 Pick::More(part) => {
-                    list = list.child(row(picked).id(("goto", i)).child(div().flex_none().w(px(14.))).child(div().text_color(dim).child(part.more())).on_mouse_down(MouseButton::Left, go(pick.clone())));
+                    list = list.child(row(picked, i).id(("goto", i)).child(div().flex_none().w(px(14.))).child(div().text_color(dim).child(part.more())).on_mouse_down(MouseButton::Left, go(pick.clone())));
                     continue;
                 }
                 Pick::Lead(to) => {
@@ -1409,7 +1400,7 @@ impl Acme {
                         list = list.child(crate::shell::divider());
                     }
                     list = list.child(
-                        row(picked)
+                        row(picked, i)
                             .id(("goto", i))
                             .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
                             .child(div().flex_none().child(says))
@@ -1433,7 +1424,7 @@ impl Acme {
                     let under = if picked { crate::theme::step(t.panel_bg, 1) } else { t.panel_bg };
                     let avatar = div().flex_none().relative().size(px(DISC)).child(disc.child(initial)).children(crate::activity::corner(s.look, DISC, under, t.panel_text, &t));
                     list = list.child(
-                        row(picked)
+                        row(picked, i)
                             .id(("goto", i))
                             .child(avatar)
                             .child(div().flex_1().min_w_0().truncate().when(known && !picked, |d| d.text_color(dim)).child(s.name.clone()))
@@ -1447,7 +1438,7 @@ impl Acme {
                 Pick::Section(s) if menu => {
                     let p = pick.clone();
                     list = list.child(
-                        row(picked)
+                        row(picked, i)
                             .id(("goto", i))
                             .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
                             .child(div().flex_none().w(px(10. * (s.level.saturating_sub(1)) as f32)))
@@ -1473,6 +1464,7 @@ impl Acme {
                     let row = crate::shell::palette_row(picked, crate::shell::Act::Look)
                         .id(("goto", i))
                         .cursor_default()
+                        .on_mouse_move(over(i))
                         .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child("›"))
                         .child(div().flex_none().w(px(12. * (s.level.saturating_sub(1)) as f32)))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(if s.failed { format!("✗ {}", s.title) } else { s.title.clone() }))
@@ -1502,7 +1494,7 @@ impl Acme {
                 };
                 let ink = if picked { t.sweep(false).1 } else { t.panel_dim };
                 list = list.child(
-                    row(picked)
+                    row(picked, i)
                         .id(("goto", i))
                         .child(crate::sidebar::icon_element(crate::text_element::icon_index(icon.icon()), 14., ink))
                         .child(div().flex_1().min_w_0().truncate().child(name))
@@ -1524,6 +1516,7 @@ impl Acme {
             let row = crate::shell::palette_row(picked, crate::shell::Act::Look)
                 .id(("goto", i))
                 .cursor_default()
+                .on_mouse_move(over(i))
                 .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(mark))
                 // one line, whatever the lengths: the name and the badges
                 // keep theirs, the directory gives way and is cut short
@@ -1577,6 +1570,10 @@ impl Acme {
         if picks.is_empty() {
             list = list.child(crate::shell::empty(crate::shell::NOTHING));
         }
+        // the foot every picker has: what Return does to the row chosen,
+        // and the way out
+        let does = f.chosen().map(|p| p.does().to_lowercase()).filter(|d| !d.is_empty());
+        let foot = crate::shell::foot(None, &crate::shell::foot_keys(does.as_deref(), None));
         if menu {
             let panel = crate::shell::popover()
                 .id("windows-menu")
@@ -1588,6 +1585,7 @@ impl Acme {
                 .child(self.overlay_mark())
                 .child(field)
                 .child(list.px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)))
+                .child(foot)
                 .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
             if !self.sidebar_shown() {
                 // (a press off it puts it away, as it does the palettes)
@@ -1606,6 +1604,7 @@ impl Acme {
             .child(self.overlay_mark())
             .child(field)
             .child(list)
+            .child(foot)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         // Manifold's palette, as the picker is
         Some(deferred(crate::shell::palette_place(panel).into_any_element()).with_priority(2))
@@ -1712,9 +1711,9 @@ mod tests {
         let mut f = Finder::new(vec![open("/x/a.md", 1), open("/x/b.rs", 2), open("/x/c.rs", 3)], sections, Some(WindowId(2)), Some(2), None);
         // a.md's sections are not listed: it is not the window the keys are in
         assert_eq!(rows(&f), ["/x/a.md", "/x/b.rs", "§fn one", "§fn two", "§fn three", "/x/c.rs"]);
-        assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.title == "fn two"));
-        f.move_cursor(-1);
-        assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.title == "fn one"));
+        assert!(matches!(&f.picks()[f.cursor()], Pick::Section(s) if s.title == "fn two"));
+        f.go(Move::Up);
+        assert!(matches!(&f.picks()[f.cursor()], Pick::Section(s) if s.title == "fn one"));
     }
 
     /// Typed: sections of every window are found by title, or by the
@@ -1727,7 +1726,7 @@ mod tests {
         assert!(matches!(&f.picks()[0], Pick::Section(s) if s.title == "Install"), "{:?}", f.picks());
         typed(&mut f, "main parse");
         assert!(matches!(&f.picks()[0], Pick::Section(s) if s.window == WindowId(3)), "{:?}", f.picks());
-        assert_eq!(f.cursor, 0);
+        assert_eq!(f.cursor(), 0);
     }
 
     /// Fast: twenty thousand sections ranked for a keystroke.
@@ -1915,21 +1914,25 @@ mod tests {
         // windows and to the files, and to no list of what waits
         assert_eq!(rows(&f), ["# Open windows", "/x/w6.rs", "/x/w2.rs", "/x/w1.rs", "/x/w3.rs", "/x/w4.rs", "… Show all", "# Recently closed", "/x/gone.rs", "/x/", "› All sessions' windows", "› Files"]);
         // the cursor is never on a heading: it starts on the first window,
-        // and goes round past the headings
-        assert_eq!(f.cursor, 1);
-        f.move_cursor(-1);
-        assert_eq!(said(&f.picks()[f.cursor]), "› Files");
-        f.move_cursor(1);
-        assert_eq!(f.cursor, 1);
+        // which is as far up as it goes, and the last row is the end
+        assert_eq!(f.cursor(), 1);
+        f.go(Move::Up);
+        assert_eq!(f.cursor(), 1);
+        f.go(Move::Last);
+        assert_eq!(said(&f.picks()[f.cursor()]), "› Files");
+        f.go(Move::Down);
+        assert_eq!(said(&f.picks()[f.cursor()]), "› Files");
+        f.go(Move::First);
+        assert_eq!(f.cursor(), 1);
         for _ in 0..6 {
-            f.move_cursor(1);
+            f.go(Move::Down);
         }
-        assert_eq!(said(&f.picks()[f.cursor]), "/x/gone.rs", "past Show all and the heading after it");
+        assert_eq!(said(&f.picks()[f.cursor()]), "/x/gone.rs", "past Show all and the heading after it");
         // Show all: the rest in place, the cursor on the first that came
-        f.move_cursor(-1);
-        assert_eq!(said(&f.picks()[f.cursor]), "… Show all");
+        f.go(Move::Up);
+        assert_eq!(said(&f.picks()[f.cursor()]), "… Show all");
         f.show_all(Part::Open);
-        assert_eq!(said(&f.picks()[f.cursor]), "/x/w5.rs");
+        assert_eq!(said(&f.picks()[f.cursor()]), "/x/w5.rs");
         assert_eq!(rows(&f)[..9], ["# Open windows", "/x/w6.rs", "/x/w2.rs", "/x/w1.rs", "/x/w3.rs", "/x/w4.rs", "/x/w5.rs", "/x/w7.rs", "# Recently closed"]);
         // a part with nothing in it is left out
         let f = Finder::menu(vec![open("/x/a.rs", 1)], Vec::new(), Vec::new(), Menu::default());
@@ -1955,7 +1958,7 @@ mod tests {
         // with no window open here the sessions are there still
         let f = Finder::menu(Vec::new(), vec![tabbed("work", 2)], Vec::new(), Menu::default());
         assert_eq!(rows(&f), ["# Sessions", "@work", "› All sessions' windows", "› Files"]);
-        assert_eq!(f.cursor, 1);
+        assert_eq!(f.cursor(), 1);
     }
 
     fn tab(id: u64, url: SessionUrl) -> crate::pool::Tab {
@@ -1989,7 +1992,7 @@ mod tests {
         // no headings and nowhere to lead: what matches, best first
         assert!(f.picks().iter().all(|p| matches!(p, Pick::Entry(_) | Pick::Session(_))), "{:?}", f.picks());
         let mut found = rows(&f);
-        assert_eq!(f.cursor, 0);
+        assert_eq!(f.cursor(), 0);
         found.sort();
         assert_eq!(found, ["/x/", "/x/main.rs", "/x/old/main.rs", "@main", "@mainline"]);
         // at equal scores a window is before a session, and a session
@@ -2022,7 +2025,7 @@ mod tests {
         let mut f = Finder::menu(vec![open("/x/lib.rs", 2), open("/x/parse.rs", 3), gone(file("/x/old/parse.rs"))], vec![tabbed("parsers", 2)], sections, Menu::default());
         assert!(!f.picks().iter().any(|p| matches!(p, Pick::Section(_))), "{:?}", f.picks());
         // the menu opens on its first window, not on a section
-        assert_eq!(f.cursor, 1);
+        assert_eq!(f.cursor(), 1);
         typed(&mut f, "parse");
         assert_eq!(rows(&f).last().map(String::as_str), Some("§fn parse"));
         assert_eq!(rows(&f).len(), 4);
@@ -2031,7 +2034,7 @@ mod tests {
         typed(&mut f, "lib tree");
         assert_eq!(rows(&f), ["§struct Tree"]);
         // picked, it is a section still (⌘C on a command's copies it)
-        assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.window == WindowId(2)));
+        assert!(matches!(&f.picks()[f.cursor()], Pick::Section(s) if s.window == WindowId(2)));
     }
 
     /// The sessions changed under the menu: its rows of them anew, and
@@ -2042,16 +2045,18 @@ mod tests {
         let windows: Vec<Entry> = (1..=7).map(|i| open(&format!("/x/w{i}.rs"), i)).collect();
         let mut f = Finder::menu(windows, vec![tabbed("work", 2)], Vec::new(), Menu::default());
         f.show_all(Part::Open);
-        f.move_cursor(5);
-        assert_eq!(said(&f.picks()[f.cursor]), "/x/w6.rs");
+        for _ in 0..5 {
+            f.go(Move::Down);
+        }
+        assert_eq!(said(&f.picks()[f.cursor()]), "/x/w6.rs");
         f.sessions_now(vec![SessionRow { look: Some(Look::Working(None)), ..tabbed("work", 2) }, tabbed("play", 3)]);
-        assert_eq!(said(&f.picks()[f.cursor]), "/x/w6.rs");
+        assert_eq!(said(&f.picks()[f.cursor()]), "/x/w6.rs");
         assert_eq!(rows(&f)[7..11], ["/x/w7.rs", "# Sessions", "@work", "@play"], "the part shown whole is whole still");
         assert!(matches!(&f.picks()[9], Pick::Session(s) if s.look == Some(Look::Working(None))));
         // fewer than there were: the cursor on the last there is
         typed(&mut f, "p");
         assert_eq!(rows(&f), ["@play"]);
         f.sessions_now(Vec::new());
-        assert_eq!((f.filter.trim().to_string(), f.cursor, f.picks().len()), ("p".to_string(), 0, 0));
+        assert_eq!((f.filter.trim().to_string(), f.cursor(), f.picks().len()), ("p".to_string(), 0, 0));
     }
 }

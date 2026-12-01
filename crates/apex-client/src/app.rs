@@ -7121,7 +7121,7 @@ impl Acme {
         // ⌘C in the finder with a command's section chosen (and nothing selected
         // in its field): the command and its output (`runs`)
         if what == "copy" {
-            let chosen = self.finder.as_ref().filter(|f| f.filter.selection().is_none()).and_then(|f| match f.picks().get(f.cursor) {
+            let chosen = self.finder.as_ref().filter(|f| f.filter.selection().is_none()).and_then(|f| match f.chosen() {
                 Some(crate::finder::Pick::Section(s)) => Some((s.window, s.entry)),
                 _ => None,
             });

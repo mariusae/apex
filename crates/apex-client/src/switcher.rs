@@ -116,7 +116,7 @@ impl Walk {
     /// has moved from where the cards found it. True when the choice
     /// changed.
     pub fn pointer(&mut self, at: (f32, f32), over: usize) -> bool {
-        if self.rest.is_some_and(|r| (r.0 - at.0).abs() < 2. && (r.1 - at.1).abs() < 2.) {
+        if self.rest.is_some_and(|r| !crate::list::moved(r, at)) {
             return false;
         }
         self.rest = None;
