@@ -54,6 +54,9 @@ macro_rules! drawn {
 /// The session's directory at the head of a path: a small folder in
 /// outline, apex's own drawing.
 pub const HERE: &str = "here";
+/// The web at the head of an address, as `HERE` is at a path's: a small
+/// globe in outline, apex's own drawing.
+pub const WEB: &str = "web";
 /// The tick of a copy handle that has copied.
 pub const COPIED: &str = "doc:copied";
 /// A page's Open, in its header (the command is `Open`, in a page): out
@@ -98,6 +101,10 @@ pub const ICONS: &[Icon] = &[
     // to blur at 10 points (Pierre's solid folder, with its stripe, was
     // the heaviest thing in a tag)
     drawn!(HERE, "apex/Here"),
+    // and its fellow at the head of an address: a globe as plain -- its
+    // round, one meridian and the equator, a line each -- for the same
+    // 10 points (Pierre's, with its parallels, is a window's kind's)
+    drawn!(WEB, "apex/Web"),
     // not verbs: a window's status's state (`status_icon`) -- the dots of
     // one at work, the tick in its circle of one done, the shield of one
     // that asks leave, the question, the lock, the warning

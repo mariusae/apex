@@ -64,9 +64,10 @@
   `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it),
   `DelToPage` (`IconFileArrow`, its arrow turned to point left) and
   `Get` (one arc round to its own head, a reload: Pierre's two arrows
-  run straight and read as a swap), and `Here` (the session's
-  directory at the head of a path: a folder in outline with nothing
-  in it, to stand at 10 points among letters).
+  run straight and read as a swap), and `Here` and `Web` (the session's
+  directory at the head of a path, and the web at the head of an
+  address: a folder and a globe in outline with as little in them as
+  says what they are, to stand at 10 points among letters).
 
   To update: copy the files again from `beta/svg/IconNAME/` of the
   library, and for one more icon add its two sizes here and a line to

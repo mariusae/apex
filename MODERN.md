@@ -394,10 +394,10 @@ windows put away out of the tiling, which is the core's
   Undo only with something to undo). The address is drawn and answers
   as a path does in any tag, its parts the other way about: the host in
   the ink, what follows it dim -- each step of its path, then its query
-  and fragment -- and no scheme: in its place `//` drawn as one mark,
-  what is left of an address with its scheme gone, as the session's
-  directory's folder says where a path starts (the `//` is apex's own,
-  the address's two letters drawn close, and no icon of the set). (Plain http to anywhere but this machine
+  and fragment -- and no scheme: in its place a small globe, as the session's
+  directory's folder says where a path starts -- the folder's size, set
+  as it is, apex's own drawing as the folder is (a round, one meridian
+  and the equator). It was `//` drawn as one mark before the folder was. (Plain http to anywhere but this machine
   keeps its scheme, which says something; a file's address is a path,
   its name the bright part.) The page's title follows, quieter still,
   as much of it as there is room for; an address too long for its room

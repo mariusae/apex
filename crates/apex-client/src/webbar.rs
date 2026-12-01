@@ -102,8 +102,6 @@ const ICON: f32 = 22.;
 const ROWS: usize = 12;
 const ROW_H: f32 = crate::shell::POPOVER_ROW_H;
 const PICKER_W: f32 = 420.;
-/// The mark before an address's host: `//`, its two strokes drawn close.
-const SLASHES: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 20"><path fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" d="M5.6 3.2 1.9 17.2M10.1 3.2 6.4 17.2"/></svg>"#;
 
 /// What is down under a web window's address when it is clicked: the
 /// way up from the page (its address a step shorter each, to its site),
@@ -160,7 +158,7 @@ pub fn picks(up: &[(String, String)], past: &[crate::web::Past], q: &str) -> Vec
 }
 
 /// An address as its header says it, and whether it is one of the web's
-/// (drawn after the `//` mark): its scheme left off -- but for plain
+/// (drawn after the globe): its scheme left off -- but for plain
 /// http to anywhere but this machine, which is said, being what a reader
 /// should know; a file's is its path, with no mark.
 pub fn shown(url: &str) -> (bool, String) {
@@ -423,10 +421,14 @@ impl Acme {
                 })
         };
         // the mark of an address, where a path in the session's directory
-        // has its folder: two slashes drawn as one, what is left of it
-        // with its scheme gone (apex's own, and no icon of the set: it is
-        // the address's own letters, drawn close)
-        let mark = |ink: u32| gpui::svg().data(SLASHES).flex_none().w(face.size * 0.62).h(face.size * 1.05).mr(px(1.)).text_color(rgb(ink));
+        // has its folder: a small globe, the folder's size and set as it
+        // is -- its middle the capitals', a little over the row's, a hair
+        // of room after it. (It was `//` drawn as one mark, what is left
+        // of an address with its scheme gone, before the folder was.)
+        let mark = |ink: u32| {
+            let side = (f32::from(face.size) * 10. / 13.).round().max(6.);
+            div().flex_none().mr(px(3.)).mb(px(2.)).child(crate::icons::element(crate::icons::WEB, side, ink))
+        };
         let shown = shown(&name);
         let address: AnyElement = match editing {
             Some(e) => crate::field::field_view(&e.field, e.caret_on(), "Enter an address", true).into_any_element(),

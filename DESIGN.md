@@ -2730,7 +2730,7 @@ The rules are the library's, which were agreed with:
 
 Not icons, and as they were: those marks (`activity.rs`: the dots,
 the hollow ring, the wave), the pointer's badges and the Dock's
-symbols (SF Symbols, AppKit's), a web address's `//`, the bunny.
+symbols (SF Symbols, AppKit's), the bunny.
 
 The drawings are filled paths, their insides cut out by winding or by
 even-odd; the tests rasterise every one with gpui's renderer and look
