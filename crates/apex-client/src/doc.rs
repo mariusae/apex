@@ -472,6 +472,74 @@ impl Build<'_> {
         self.doc.lines[n].block = Block::Entry { depth: depth.min(255) as u8, title: runes(&title), detail: detail.as_ref().map(runes) };
     }
 
+    /// Mathematics, bytes `r` with its dollars, which are markup: what
+    /// is between them is drawn as it is written, as code is (`style`)
+    /// -- nothing here sets TeX. One displayed (`$$`) that has its lines
+    /// to itself, where a block `may` be, is a block of code, a line of
+    /// dollars alone not drawn as a fence is not: said so by `true`.
+    /// Any other is in its line, and a line's end in it a space.
+    fn math(&mut self, r: &Range<usize>, display: bool, may: bool, quote: u8, style: Style) -> bool {
+        let src = self.src;
+        let k = if display { 2 } else { 1 };
+        if r.len() < 2 * k {
+            self.content(r, Style { code: false, ..style });
+            return false;
+        }
+        let (a, z) = self.lines_of(r);
+        let before = &src[self.raw[a].b0..r.start];
+        let alone = may && before.chars().all(|c| matches!(c, ' ' | '\t' | '>')) && src[r.end..self.drawn_end(z).max(r.end)].trim().is_empty();
+        if !alone {
+            self.content(&(r.start + k..r.end - k), style);
+            for n in a..z {
+                self.soft[n] = !self.hard[n];
+            }
+            return false;
+        }
+        // (what a list or a quote it is in puts before each line is not
+        // its: as far in as its dollars are, and no further)
+        let col = before.len();
+        let i = self.doc.codes.len() as u32;
+        let mut lines = (a, z + 1);
+        for n in a..=z {
+            let from = if n == a { r.start + k } else { self.inset(n, col, quote) };
+            let to = if n == z { r.end - k } else { self.drawn_end(n) };
+            let ends = (n == a || n == z) && src[from.min(to)..to].trim().is_empty();
+            let l = &mut self.doc.lines[n];
+            l.spans.clear();
+            l.block = if ends { Block::Hidden } else { Block::Code(i) };
+            match (ends, n == a) {
+                (true, true) => lines.0 = a + 1,
+                (true, false) => lines.1 = z,
+                _ => self.content(&(from.min(to)..to), Style::default()),
+            }
+        }
+        let lines = (lines.0, lines.1.max(lines.0));
+        let wide = |n: usize| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+        let cols = (lines.0..lines.1).map(wide).max().unwrap_or(0);
+        let first = if lines.0 < lines.1 { wide(lines.0) } else { 0 };
+        self.doc.codes.push(Code { lines, cols, first });
+        true
+    }
+
+    /// Where line `n`'s own text starts, in a block set in to column
+    /// `col` and `quote` quotes deep: after each quote's `>` and the
+    /// space after it, and the indent up to that column.
+    fn inset(&self, n: usize, col: usize, quote: u8) -> usize {
+        let t = self.text(n).as_bytes();
+        let mut i = 0;
+        for _ in 0..quote {
+            let j = i + t[i..].iter().take_while(|c| **c == b' ').count();
+            if t.get(j) != Some(&b'>') {
+                break;
+            }
+            i = j + 1 + usize::from(t.get(j + 1) == Some(&b' '));
+        }
+        while i < col && matches!(t.get(i), Some(b' ' | b'\t')) {
+            i += 1;
+        }
+        self.raw[n].b0 + i
+    }
+
     /// Where an inline link's destination is in its source `r`:
     /// `[label](dest "title")`, `dest` perhaps in angle brackets.
     fn dest(&self, r: &Range<usize>) -> Option<(usize, usize)> {
@@ -749,7 +817,20 @@ impl Build<'_> {
                     let pieces = apex_html::pieces(t).unwrap_or_default();
                     self.html(&pieces, &[Seg { at: 0, src: r.start, len: t.len() }], &mut h);
                 }
-                Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
+                // mathematics: its TeX, as code is drawn; a displayed
+                // one with its lines to itself a block of it
+                Event::InlineMath(_) | Event::DisplayMath(_) => {
+                    let display = src[r.clone()].starts_with("$$");
+                    let may = display && code.is_none() && cell.is_none() && heading.is_none();
+                    if !self.math(&r, display, may, quote, style(true)) {
+                        let k = if display { 2 } else { 1 };
+                        let inner = (r.start + k).min(r.end)..r.end.saturating_sub(k).max(r.start);
+                        self.label(&links, &inner);
+                        self.label(&h.links, &inner);
+                        h.texty.push(self.line_of(r.start));
+                    }
+                }
+                Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) => {
                     let st = if code.is_some() { Style::default() } else { style(false) };
                     self.content(&r, st);
                     self.label(&links, &r);
@@ -1832,6 +1913,60 @@ mod tests {
         assert_eq!(d.codes[0], Code { lines: (1, 4), cols: 9, first: 9 });
         assert_eq!(drawn(src, &d, 7), "indented");
         assert_eq!(d.codes[1].lines, (7, 8));
+    }
+
+    #[test]
+    fn displayed_mathematics_is_a_block_of_its_tex_and_its_dollars_are_not_drawn() {
+        let src = "so:\n\n$$\nx = \\frac{a}{b}\n  \\cdot c\n$$\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Blank, Block::Paragraph]);
+        assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("x = \\frac{a}{b}".into(), "  \\cdot c".into()));
+        assert_eq!(d.lines[3].spans[0].style, Style::default(), "a block's line, as code's is");
+        assert_eq!(d.codes[0], Code { lines: (3, 5), cols: 15, first: 15 });
+        // what its handle copies is the TeX
+        assert_eq!(d.code(src, 0).unwrap(), "x = \\frac{a}{b}\n  \\cdot c");
+        // on one line, and with its dollars on its lines' ends
+        let src = "$$e = mc^2$$\n\n$$ a\nb $$";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Code(0), Block::Blank, Block::Code(1), Block::Code(1)]);
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 2), drawn(src, &d, 3)), ("e = mc^2".into(), " a".into(), "b ".into()));
+        assert_eq!(d.lines[0].hidden(), vec![(0, 2), (10, 12)]);
+        // between a paragraph's lines it is a block all the same, and the
+        // lines round it lines of their own
+        let src = "where\n$$\na\n$$\nholds";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Hidden, Block::Code(0), Block::Hidden, Block::Paragraph]);
+        assert_eq!(owners(&d), vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn mathematics_in_a_line_is_drawn_as_code_without_its_dollars() {
+        let src = "and $x + y$ or $$e = mc^2$$ in a line; it costs $5, or $10";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Paragraph]);
+        assert_eq!(shaped(src, &d, 0).text, "and x + y or e = mc^2 in a line; it costs $5, or $10");
+        let code: Vec<String> = d.lines[0].spans.iter().filter(|s| s.style.code).map(|s| runes(src, s.start, s.end)).collect();
+        assert_eq!(code, vec!["x + y", "e = mc^2"]);
+        assert!(d.codes.is_empty());
+        // in a heading, a cell and an item's first line it is in the line
+        let src = "# On $$a$$\n\n| $$b$$ |\n|---|\n\n- $$c$$";
+        let d = Doc::parse(src);
+        assert!(d.codes.is_empty());
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 2), drawn(src, &d, 5)), ("On |a".into(), "b".into(), "c".into()));
+        // and dollars in code are code
+        let src = "the shell's `$$` is its pid\n\n```sh\necho $$\n```";
+        let d = Doc::parse(src);
+        assert_eq!((shaped(src, &d, 0).text, drawn(src, &d, 3)), ("the shell's $$ is its pid".into(), "echo $$".into()));
+    }
+
+    #[test]
+    fn displayed_mathematics_in_a_quote_or_an_item_is_without_what_they_put_before_its_lines() {
+        let src = "> $$\n> a\n>   b\n> $$\n\n- item\n\n  $$\n  c\n   d\n  $$";
+        let d = Doc::parse(src);
+        assert_eq!(d.code(src, 0).unwrap(), "a\n  b");
+        assert_eq!(d.code(src, 1).unwrap(), "c\n d");
+        assert_eq!((d.lines[1].quote, d.lines[8].list), (1, 1));
+        assert_eq!(d.lines[1].block, Block::Code(0));
     }
 
     #[test]

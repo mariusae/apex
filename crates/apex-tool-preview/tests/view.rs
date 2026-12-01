@@ -258,11 +258,6 @@ fn markdown_with_a_block_of_html_is_a_page() {
 }
 
 #[test]
-fn markdown_with_display_mathematics_is_a_page() {
-    is_a_page("math.md", "# M\n\n$$\nx = \\frac{a}{b}\n$$\n");
-}
-
-#[test]
 fn a_file_that_is_not_markdown_is_a_page() {
     is_a_page("plain.html", "<h1>P</h1>\n<p>text</p>\n");
 }
@@ -279,6 +274,17 @@ fn markdown_with_a_converter_of_the_users_is_a_page() {
     assert!(until(&mut c, |c| buffer_of(c, lens).and_then(|b| c.node.state.buffer(b).ok()).is_some_and(|b| b.text.to_string().contains("PLAIN markdown"))), "through the user's converter");
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "View".into() }, T).unwrap();
     assert!(until(&mut c, |c| c.node.state.window(lens).is_err()), "the page gone");
+    assert_eq!(ended(&mut c, &tool), Some(Ok(())));
+}
+
+#[test]
+fn markdown_with_mathematics_is_a_document() {
+    let (sock, mut c, path, w) = open("math.md", "# M\n\n$$\nx = \\frac{a}{b}\n$$\n\nand $x$ in a line\n");
+    let tool = view(&sock, &path, w);
+    assert!(until(&mut c, |c| document(c, w).is_some()), "a document lens; lens {:?}", c.node.state.layout.lens_of(w).map(|l| c.node.window_kind(l)));
+    let lens = document(&c, w).unwrap();
+    assert_eq!(buffer_of(&c, lens), buffer_of(&c, w));
+    c.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "View".into() }, T).unwrap();
     assert_eq!(ended(&mut c, &tool), Some(Ok(())));
 }
 

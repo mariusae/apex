@@ -52,6 +52,10 @@ img { max-width: 100%; }
 dt { font-weight: bold; } dd { margin-left: 1.5em; }
 sup.footnote-reference a, .footnote-definition { font-size: 0.9em; }
 .apex-line { display: inline; }
+/* mathematics, as a document draws it: its TeX in the fixed face, and a
+   displayed one a block on code's wash (nothing here sets it) */
+.math { font-family: var(--apex-mono, Menlo, "DejaVu Sans Mono", monospace); font-size: 12px; font-feature-settings: var(--apex-mono-features, normal); }
+.math-display { display: block; white-space: pre-wrap; background: var(--apex-code-bg); padding: 10px 12px; border-radius: 4px; margin: 0.9em 0; line-height: 1.4; }
 
 /* a mermaid diagram: drawn by the client in place of its source, on the
    page's own paper, centred, not a code block */

@@ -8,9 +8,11 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// What markdown is read with besides CommonMark: tables, strikethrough,
-/// task lists, and a heading's own name (`# Title {#name}`).
+/// task lists, a heading's own name (`# Title {#name}`), and mathematics
+/// between dollars -- `$x$` in a line, `$$…$$` displayed -- which is
+/// read to be shown as the TeX it is written in, not set.
 pub fn options() -> Options {
-    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_HEADING_ATTRIBUTES
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_MATH
 }
 
 /// The length of a front matter block at the top of `text`: a line of
@@ -50,19 +52,19 @@ pub fn front_matter_len(text: &str) -> usize {
 /// them all), a block of HTML with anything in it but the little a
 /// document draws (`crate::drawn`: an image, a centred paragraph, a
 /// fold, a comment are a document's; a table, a script, a style, a
-/// frame, any other tag are a page's), display mathematics. Read as the
-/// document reads it, not looked for: the word mermaid, `$$` in code are
-/// none of them. HTML in a line never wants a page: a tag there that a
-/// document does not draw is shown as the text it is, as it always was.
+/// frame, any other tag are a page's). Read as the document reads it,
+/// not looked for: the word mermaid in prose, a tag in code are neither.
+/// HTML in a line never wants a page: a tag there that a document does
+/// not draw is shown as the text it is, as it always was. Nor does
+/// mathematics: the page has nothing to set it with either, and a
+/// document shows its TeX.
 pub fn needs_page(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
-    // (mathematics is read here to be found: a document does not draw it)
-    let opts = options() | Options::ENABLE_MATH;
     // the mermaid fence being read: its source so far, as the markdown
     // has it (a list's indent, a quote's `>` taken off)
     let mut diagram: Option<String> = None;
     // the block of HTML being read: all of it, as the markdown has it
     let mut html: Option<String> = None;
-    Parser::new_ext(&text[front_matter_len(text)..], opts).any(|ev| match ev {
+    Parser::new_ext(&text[front_matter_len(text)..], options()).any(|ev| match ev {
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
             if info.split_whitespace().next() == Some("mermaid") {
                 diagram = Some(String::new());
@@ -93,7 +95,6 @@ pub fn needs_page(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
             false
         }
         Event::End(TagEnd::HtmlBlock) => html.take().is_some_and(|h| !crate::drawn(&h)),
-        Event::DisplayMath(_) => true,
         _ => false,
     })
 }
@@ -132,5 +133,16 @@ mod tests {
         assert!(needs_page("<table><tr><td>x</td></tr></table>\n", &all), "HTML is asked here, of the table");
         assert!(!needs_page("<p align=\"center\">x</p>\n", &none));
         assert!(!needs_page("---\ntitle: <table>\n---\n# T\n", &none), "front matter is not read for it");
+    }
+
+    #[test]
+    fn mathematics_is_read_and_wants_no_page() {
+        let none = |_: &str| false;
+        assert!(!needs_page("so:\n\n$$\nx = \\frac{a}{b}\n$$\n", &none));
+        assert!(!needs_page("and $$e = mc^2$$ in a line, $x + y$ too\n", &none));
+        let read = |src: &str| Parser::new_ext(src, options()).filter(|e| matches!(e, Event::InlineMath(_) | Event::DisplayMath(_))).count();
+        assert_eq!(read("$$\na\n$$\n\nand $x$\n"), 2);
+        assert_eq!(read("it costs $5, or $10 for two\n"), 0, "dollars that are money");
+        assert_eq!(read("the shell's `$$` is its pid\n\n```sh\necho $$\n```\n"), 0, "and dollars in code");
     }
 }

@@ -1,6 +1,7 @@
 //! `apex md`: Markdown as the page Preview shows (WEB.md §3), the
 //! default converter for `.md` files: GitHub's flavour (tables,
-//! footnotes, task lists), a marker before every block with the source
+//! footnotes, task lists) as a document reads it
+//! (`apex_html::markdown`), a marker before every block with the source
 //! line it starts on (`data-line`, which the preview follows the caret
 //! by), front matter left out, mermaid fences drawn, headings with
 //! GitHub's ids, and the editor's own stylesheet.
@@ -24,7 +25,8 @@ fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
 /// Markdown as a whole page, with the stylesheet Preview pages get.
 pub fn markdown_page(text: &str) -> String {
     use pulldown_cmark::{html, Options, Parser};
-    // read as a document is, and footnotes besides, which a document
+    // read as a document is (mathematics among it: shown as its TeX, as
+    // a document shows it), and footnotes besides, which a document
     // does not draw yet
     let opts = apex_html::markdown::options() | Options::ENABLE_FOOTNOTES;
     // a marker before every block with the source line it starts on, so
@@ -52,6 +54,12 @@ pub fn markdown_page(text: &str) -> String {
             Event::End(TagEnd::CodeBlock) if mermaid => {
                 mermaid = false;
                 events.push(Event::Html(CowStr::from("</pre>\n")));
+                continue;
+            }
+            // (displayed mathematics is a block: without the lines' ends
+            // its dollars were on)
+            Event::DisplayMath(t) => {
+                events.push(Event::DisplayMath(CowStr::from(t.trim_matches(['\n', '\r']).to_string())));
                 continue;
             }
             _ => {}
@@ -169,7 +177,7 @@ mod front_matter_tests {
         assert!(needs("```mermaid\npie\n```\n\n```mermaid\ngraph TD\n```\n"));
         // what else wants a page still does, its diagrams drawn or not
         assert!(needs("```mermaid\ngraph TD\n```\n\n<table><tr><td>x</td></tr></table>\n"));
-        assert!(needs("```mermaid\ngraph TD\n```\n\n$$\nx\n$$\n"));
+        assert!(!needs("```mermaid\ngraph TD\n```\n\n$$\nx\n$$\n"), "mathematics is a document's");
     }
 
     #[test]
@@ -236,12 +244,16 @@ mod front_matter_tests {
     }
 
     #[test]
-    fn display_mathematics_wants_a_page_and_dollars_do_not() {
-        assert!(needs_page("so:\n\n$$\nx = \\frac{a}{b}\n$$\n"));
-        assert!(needs_page("and $$e = mc^2$$ in a line\n"));
-        assert!(!needs_page("it costs $5, or $10 for two\n"));
-        assert!(!needs_page("the shell's `$$` is its pid\n\n```sh\necho $$\n```\n"));
+    fn mathematics_wants_no_page_and_the_page_shows_its_tex_too() {
+        assert!(!needs_page("so:\n\n$$\nx = \\frac{a}{b}\n$$\n"));
+        assert!(!needs_page("and $$e = mc^2$$ in a line\n"));
         assert!(!needs_page("inline $x + y$ is drawn as it is written\n"));
+        // a page there is for another reason: its mathematics is the TeX
+        // without its dollars, a displayed one a block of its own
+        let page = markdown_page("so $x < y$:\n\n$$\nx = \\frac{a}{b}\n$$\n\nit costs $5, or $10 for two\n");
+        assert!(page.contains("<span class=\"math math-inline\">x &lt; y</span>"), "{page}");
+        assert!(page.contains("<span class=\"math math-display\">x = \\frac{a}{b}</span>"), "{page}");
+        assert!(page.contains("it costs $5, or $10 for two"), "{page}");
     }
 
     #[test]
