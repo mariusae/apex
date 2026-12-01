@@ -1,22 +1,33 @@
 //! A window's outline in its scrollbar: a page's headings, or the
 //! outline a tool gives a text (`Buffer::outline`, a language server's
-//! symbols), shown alike, a text's lines standing for a page's height.
+//! symbols), a terminal's commands, a conversation's turns -- shown
+//! alike, a text's lines standing for a page's height.
 //!
-//! The scrollbar down a page's left
-//! (a preview's, a diff's) is acme's, as a text's, and carries the
-//! page's headings (`web::Toc`) as stops down it, dots on the track
-//! where each heading is, over the bar as over the track -- the
-//! heading the view is in in the accent, the others dark, bigger the
-//! higher the heading. The bar is for scrolling first: the pointer in it
-//! brings out only a pill by the accent's stop, naming the part being
-//! read; the pointer onto the pill (it waits for one on its way there,
-//! as a submenu does) opens it into the whole outline, that heading
-//! under the pointer, and a heading chosen there is where the page goes.
-//! Back in the bar, it is a pill again. The bar's buttons are acme's as
-//! ever.
+//! The scrollbar down a window's left is acme's, and carries the
+//! window's outline down it (`lane::marks`): at rest its structure, not
+//! its items -- the top level's stops circles, a crowd a run, what
+//! failed a diamond, the stop the view is at in the accent. The lane is
+//! for scrolling first and its buttons are acme's as ever, on a stop as
+//! off one.
+//!
+//! The pointer in the lane scrubs: the stop nearest its height is the
+//! chosen one, wherever in the lane the pointer is -- there is no dot
+//! to hit -- and beside the pointer a small list names it, its title
+//! the middle row, up to three neighbours above and below, each step
+//! from it smaller and fainter (`scrub`), the middle row level with the
+//! stop. The list follows the pointer down the lane. It does not drop:
+//! it stands while the pointer is in the lane, on the list, or between
+//! the two, and for a moment after it has left both (`hold`). On the
+//! list the rows stop moving, and the row under the pointer is the
+//! chosen one: B3 goes there, B2 sends it (a command run again, a
+//! prompt asked again), and B1 opens the list into the whole outline,
+//! every stop a full row, which then stays without the pointer: B1
+//! there chooses a row, the arrows too, B3 or return goes and puts it
+//! away, as do escape and a press elsewhere.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{anchored, deferred, div, point, px, rgb, AnyElement, Bounds, Context, MouseButton, Pixels, Point};
@@ -32,44 +43,213 @@ const ROW: f32 = crate::shell::POPOVER_ROW_H;
 /// The list's padding, its border's included.
 const PAD: f32 = crate::shell::POPOVER_PAD + crate::shell::HAIRLINE;
 
-/// How big a stop is across, by its heading's level: a first a little
-/// wider than the bar (3), which it sits on, smaller down to a fourth.
-/// Whole points, centred on the lane's axis: a circle, where a Look's
-/// tick (`lane`) is a line.
-const STOP: [f32; 5] = [0., 4., 3., 2., 2.];
+/// How near a window's edge the lists come.
+const EDGE: f32 = 8.;
 
-/// How tall the pill naming the part being read is: a popover row's, a
-/// target the pointer finds.
-const PILL: f32 = crate::shell::POPOVER_ROW_H;
+/// How many neighbours the scrub list shows each side of the chosen stop.
+pub const NEIGHBOURS: usize = 3;
 
-/// The outline's state in the app: which page's is out, its bar (as the
-/// pointer last found it: the bars are laid out after the panel is made),
-/// whether it is the whole list or the pill, the list's top, where the
-/// pill or the list was drawn, and the list's scroll.
+/// The scrub list's rows by how many steps they are from the chosen
+/// one: the text's size, how much of its ink is left, and the row's
+/// height, which shrinks with its text. The chosen row is a popover's;
+/// each step from it is smaller and fainter -- the Dock's falloff, of
+/// text.
+pub const FALL: [(f32, f32, f32); NEIGHBOURS + 1] = [(crate::shell::POPOVER_TEXT, 1., ROW), (11.9, 0.78, 22.), (10.6, 0.56, 19.), (9.5, 0.38, 17.)];
+
+/// How wide the scrub list is.
+const SCRUB_W: f32 = 260.;
+
+/// How long the scrub list stands after the pointer has left both the
+/// lane and the list: a slip off either does not lose it.
+pub const GRACE: Duration = Duration::from_millis(250);
+
+/// How far outside the list the pointer still counts as on its way.
+const SLACK: f32 = 6.;
+
+/// Where the pointer is, for the scrub list: in a lane with an outline,
+/// on the list, between the two (the gap from the lane to the list, the
+/// list's very edge), or away from both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Where {
+    Lane,
+    List,
+    Between,
+    Away,
+}
+
+/// Why the scrub list is out: the pointer in the lane (it follows), on
+/// the list (it holds still), or gone from both, until when.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Hold {
+    #[default]
+    Gone,
+    Lane,
+    List,
+    Leaving(Instant),
+}
+
+/// The scrub list's hold with the pointer now `at`, having been `was`.
+/// In a lane it is out; on the list it stays, held still; between the
+/// two it is as it was, for as long as it takes; away from both it has
+/// `GRACE` to be come back to, and is gone when that is over. A list
+/// that is not out is not brought out by where it would have been.
+pub fn hold(was: Hold, at: Where, now: Instant) -> Hold {
+    match (was, at) {
+        (_, Where::Lane) => Hold::Lane,
+        (Hold::Gone, _) => Hold::Gone,
+        (_, Where::List) => Hold::List,
+        (Hold::Leaving(until), _) if now >= until => Hold::Gone,
+        (Hold::Leaving(until), _) => Hold::Leaving(until),
+        (was, Where::Between) => was,
+        (_, Where::Away) => Hold::Leaving(now + GRACE),
+    }
+}
+
+/// Where `pos` is by the scrub list at `list`, out beside the lane
+/// `lane`: on the list; between -- in the gap from the lane to it, or
+/// within `SLACK` of its edge; else away. (In a lane is the caller's to
+/// say: any window's lane counts, not this one's alone.)
+pub fn whereabouts(pos: Point<Pixels>, lane: Bounds<Pixels>, list: Option<Bounds<Pixels>>) -> Where {
+    let Some(list) = list else { return Where::Away };
+    if list.contains(&pos) {
+        return Where::List;
+    }
+    let gap = Bounds::from_corners(point(lane.right().min(list.right()), list.top()), point(lane.left().max(list.left()), list.bottom()));
+    if list.dilate(px(SLACK)).contains(&pos) || gap.dilate(px(SLACK)).contains(&pos) {
+        return Where::Between;
+    }
+    Where::Away
+}
+
+/// One row of the scrub list: the stop it names, how many steps it is
+/// from the chosen one (`FALL`), its top from the list's, and its height.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ScrubRow {
+    pub stop: usize,
+    pub step: usize,
+    pub top: f32,
+    pub high: f32,
+}
+
+/// The scrub list as it stands: its top in the window, its height, and
+/// its rows.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Scrub {
+    pub top: f32,
+    pub high: f32,
+    pub rows: Vec<ScrubRow>,
+}
+
+/// The scrub list for stop `chosen` of an outline of `n`, the stop `y`
+/// down a window `window_h` high: the chosen stop's row in the middle,
+/// up to `NEIGHBOURS` before it and after it -- fewer at the outline's
+/// ends -- and the middle row level with the stop, but that the list
+/// is kept in the window.
+pub fn scrub(n: usize, chosen: usize, y: f32, window_h: f32) -> Scrub {
+    if n == 0 {
+        return Scrub::default();
+    }
+    let chosen = chosen.min(n - 1);
+    let (mut down, mut mid) = (PAD, 0.);
+    let rows = (chosen.saturating_sub(NEIGHBOURS)..=(chosen + NEIGHBOURS).min(n - 1))
+        .map(|stop| {
+            let step = stop.abs_diff(chosen);
+            let row = ScrubRow { stop, step, top: down, high: FALL[step].2 };
+            if step == 0 {
+                mid = down + row.high / 2.;
+            }
+            down += row.high;
+            row
+        })
+        .collect();
+    let high = down + PAD;
+    Scrub { top: (y - mid).min(window_h - EDGE - high).max(EDGE), high, rows }
+}
+
+impl Scrub {
+    /// The stop whose row is at `y` in the window: the first or the last
+    /// past the list's ends, the pointer being on its padding there.
+    pub fn row_at(&self, y: f32) -> Option<usize> {
+        let y = y - self.top;
+        self.rows.iter().find(|r| y < r.top + r.high).or(self.rows.last()).map(|r| r.stop)
+    }
+}
+
+/// What a button down on a row of the outline's lists does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Press {
+    /// B1 on the scrub list: the whole outline, pinned, this row chosen.
+    Expand,
+    /// B1 on the whole outline: this row chosen, nothing done.
+    Choose,
+    /// B3: the window goes there; the whole outline is put away
+    /// (`away`), the scrub list stays under the pointer.
+    Go { away: bool },
+    /// B2 on something to send: down, and sent when let go on this row.
+    Arm,
+    /// B2 with B1 held on this row, a command's: it and its output copied.
+    Copy,
+    /// B3 with B2 down: B2 taken back, as acme's B2 B3 does.
+    TakeBack,
+    Nothing,
+}
+
+/// What button `b` down on a row does: `whole`, the list is the whole
+/// outline, not the scrub list; `b1` and `b2`, that button is down on
+/// this row and a list's row already; `sendable`, the row has something
+/// B2 sends; `command`, it is a command (which B1 B2 copies); `busy`, a
+/// row was just sent and blinks still. B2 is Send and B3 is go, as on
+/// the row of any list; B1 is the list's own -- opening it, choosing in it.
+pub fn press(b: MouseButton, whole: bool, b1: bool, b2: bool, sendable: bool, command: bool, busy: bool) -> Press {
+    match b {
+        MouseButton::Left if whole => Press::Choose,
+        MouseButton::Left => Press::Expand,
+        MouseButton::Right if b2 => Press::TakeBack,
+        MouseButton::Right => Press::Go { away: whole },
+        MouseButton::Middle if b1 && command => Press::Copy,
+        MouseButton::Middle if sendable && !busy => Press::Arm,
+        _ => Press::Nothing,
+    }
+}
+
+/// A window's outline, kept for its lane: what it was made from
+/// (`Acme::outline_what`), the outline, and the lane's marks.
+#[derive(Default)]
+pub struct Kept {
+    what: u64,
+    toc: Option<Rc<Toc>>,
+    marks: crate::lane::KeptMarks,
+    /// The marks as last made: the lane as the pointer finds it.
+    last: Rc<crate::lane::Marks>,
+}
+
+/// The outline's state in the app: which window's is out, its lane (as
+/// the pointer last found it: the lanes are laid out after the panel is
+/// made), the chosen stop, whether the list out is the scrub list or
+/// the whole outline (pinned), and where each was drawn.
 #[derive(Default)]
 pub struct Outline {
     pub open: Option<WindowId>,
-    /// The item whose stop is nearest the pointer in the bar: what the
-    /// pill names, and what the list opens level with.
+    /// The chosen stop: the one nearest the pointer in the lane, the
+    /// row under it on the scrub list, the row chosen in the whole list.
     pub near: Option<usize>,
     pub bar: Option<Bounds<Pixels>>,
+    /// The whole outline is out, pinned: it stays without the pointer.
     pub whole: bool,
+    /// Why the scrub list is out (`hold`).
+    pub hold: Hold,
+    /// The scrub list as it stands: made as the pointer scrubs, kept as
+    /// it was while the pointer is on it.
+    pub scrub: Scrub,
+    /// The whole list's top.
     pub top: Pixels,
     pub panel_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub scroll: gpui::ScrollHandle,
-    /// The list's row under the pointer: what ⌘C copies, a command's.
+    /// The whole list's row under the pointer: what ⌘C copies, a command's.
     pub hover: Option<usize>,
-    /// Where the pointer last was in the bar, and since when it has been
-    /// out of it on its way to the pill (`toward_pill`).
-    pub left_bar: Option<(Point<Pixels>, Option<std::time::Instant>)>,
-    /// The pill as last drawn: its entry and its width -- what `pill_now`
-    /// takes for its width while it names that entry.
-    pub pill_w: Rc<Cell<Option<(usize, f32)>>>,
-    /// Where the pointer was at its last move, for which way it goes.
-    pub last_pos: Option<Point<Pixels>>,
-    /// Which side of the bar the pill and the list go, and how wide they
-    /// may be there (`side`): the same side for both, so the list opens
-    /// where the pill was.
+    /// Which side of the lane the lists go, and how wide they may be
+    /// there (`side`): the same side for both, so the whole outline
+    /// opens where the scrub list was.
     pub left: bool,
     pub room: Pixels,
     /// The window's height, as the pointer last moved in it.
@@ -82,7 +262,18 @@ pub struct Outline {
     pub b1: Option<usize>,
     /// The row just sent, and when: it blinks as B2's run text does, then
     /// the outline goes (`outline_settle`).
-    pub sent: Option<(usize, std::time::Instant)>,
+    pub sent: Option<(usize, Instant)>,
+}
+
+impl Outline {
+    /// The row the pointer is on, of whichever list is out.
+    pub fn pointed(&self) -> Option<usize> {
+        match (self.whole, self.hold) {
+            (true, _) => self.hover,
+            (false, Hold::List) => self.near,
+            _ => None,
+        }
+    }
 }
 
 /// How wide the list may be: wider with a column of runs at its right.
@@ -103,51 +294,30 @@ fn side(bar: Bounds<Pixels>, width: Pixels, want: f32) -> (bool, Pixels) {
     }
 }
 
-/// How long the pill waits for a pointer on its way to it, out of the bar.
-const ON_THE_WAY: std::time::Duration = std::time::Duration::from_millis(700);
-
-/// Whether the pill keeps the stop it names, `held` from the pointer,
-/// though another is nearer (`best` from it, `gap` from the one held):
-/// until the pointer is past the middle between them by a quarter of
-/// the gap.
-fn keeps(held: f32, best: f32, gap: f32) -> bool {
-    held - best <= gap / 4.
+/// How tall the whole outline of `n` stops is in a window `window_h`
+/// high: as its rows, no taller than the window has room for; a list
+/// that scrolls has no height of its own it would take from its rows.
+fn tall(n: usize, window_h: Pixels) -> Pixels {
+    px(ROW * n as f32 + 2. * PAD).min(window_h - px(2. * EDGE)).max(px(ROW + 2. * PAD))
 }
 
-/// Whether `p` is in the triangle `a b c` (either way round).
-fn in_triangle(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>) -> bool {
-    let side = |p: Point<Pixels>, q: Point<Pixels>, r: Point<Pixels>| f32::from(q.x - p.x) * f32::from(r.y - p.y) - f32::from(q.y - p.y) * f32::from(r.x - p.x);
-    let (d1, d2, d3) = (side(p, a, b), side(p, b, c), side(p, c, a));
-    let neg = d1 < 0. || d2 < 0. || d3 < 0.;
-    let pos = d1 > 0. || d2 > 0. || d3 > 0.;
-    !(neg && pos)
+/// Where the whole outline of `n` stops goes, opened with row `i` at
+/// `y` (the pointer's height) in a window `window_h` high: its top, and
+/// how far its list is scrolled -- the panel moved for the row, within
+/// the window, and where it can go no further, the list scrolled for it.
+fn placed(n: usize, i: usize, y: Pixels, window_h: Pixels) -> (Pixels, Pixels) {
+    let tall = tall(n, window_h);
+    let row = px(PAD + ROW * (i as f32 + 0.5));
+    let top = (y - row).min(window_h - px(EDGE) - tall).max(px(EDGE));
+    let off = (top + row - y).max(px(0.)).min(px(ROW * n as f32 + 2. * PAD) - tall);
+    (top, off)
 }
 
-/// The stops down the bar: each heading where it is in the page
-/// (`toc.at`), as big as its level says, the current one in the accent,
-/// the others darker than the bar at its darkest, whatever they are
-/// over; as `lane::paint_lane` has them.
-pub fn stops(toc: &Toc, scroll: Option<(f64, f64, f64)>, current: Option<usize>) -> Vec<(f32, f32, u32, f32)> {
-    let t = crate::theme::theme();
-    (0..toc.heads.len())
-        .map(|i| {
-            let d = STOP[toc.heads[i].level.min(4) as usize];
-            let (rgb, alpha) = if current == Some(i) { (t.accent, 1.) } else { (crate::text_element::mix(t.text_dim, t.text, 0.5), 1.) };
-            (toc.at(i, scroll), d, rgb, alpha)
-        })
-        .collect()
-}
-
-/// How tall the panel of `n` headings is by `bar`: as its rows, no
-/// taller than the bar; a list that scrolls has no height of its own it
-/// would take from its rows.
-fn tall(n: usize, bar: Bounds<Pixels>) -> Pixels {
-    px(ROW * n as f32 + 2. * PAD).min(bar.size.height - px(16.))
-}
-
-/// Where heading `i`'s stop is down `bar`, as `lane::paint_lane` draws it.
-fn stop_y(toc: &Toc, scroll: Option<(f64, f64, f64)>, bar: Bounds<Pixels>, i: usize) -> Pixels {
-    bar.top() + px(crate::lane::place(f32::from(bar.size.height), toc.at(i, scroll)))
+/// The stops of `toc` as a lane has them, each where it is in the text
+/// as long as `scroll` says it is now (`Toc::at`: a page may have grown
+/// since it said its outline, a terminal's history since its last command).
+fn lane_stops(toc: &Toc, scroll: Option<(f64, f64, f64)>) -> Vec<crate::lane::Stop> {
+    toc.heads.iter().enumerate().map(|(i, h)| crate::lane::Stop { at: toc.at(i, scroll), level: h.level, failed: h.failed }).collect()
 }
 
 /// A heading's title as the outline shows it: a path by its end, which
@@ -175,28 +345,20 @@ impl Acme {
         // tool gave a text, each item at its line
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let entries = apex_server::outline::of(&self.node, w, now)?;
-        let (heads, height, scroll): (Vec<TocHead>, f64, (f64, f64, f64)) = match self.node.state.window(w).ok()?.body {
-            apex_core::Body::Term(t) => {
-                let term = self.node.state.terms.get(&t)?;
+        let scroll = self.outline_scroll(w)?;
+        let (heads, height): (Vec<TocHead>, f64) = match self.node.state.window(w).ok()?.body {
+            apex_core::Body::Term(_) => {
                 if entries.len() < 2 {
                     return None;
                 }
                 let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Term(l) => l as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None }).collect();
-                let height = term.total.max(1) as f64;
-                (heads, height, (term.top as f64, height, term.rows as f64))
+                (heads, scroll.1)
             }
             apex_core::Body::Text(b) => {
                 let buf = self.node.state.buffer(b).ok()?;
                 let n = buf.text.line_count().max(1);
                 let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Text(a) => buf.text.line_of(a.min(buf.text.len())) as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None }).collect();
-                let scroll = match self.layouts.get(&apex_core::ViewId::Body(w)) {
-                    Some(l) => (l.first_line as f64, l.total_lines.max(1) as f64, l.lines.len() as f64),
-                    None => {
-                        let origin = buf.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin).unwrap_or(0);
-                        (buf.text.line_of(origin.min(buf.text.len())) as f64, n as f64, 1.)
-                    }
-                };
-                (heads, n as f64, scroll)
+                (heads, n as f64)
             }
             // a page's is the client's own, positions and all (above)
             apex_core::Body::Page(_) => return None,
@@ -204,6 +366,104 @@ impl Acme {
         let toc = Toc { height, heads };
         let current = toc.current(Some(scroll));
         Some((toc, Some(scroll), current))
+    }
+
+    /// Where window `w`'s view is, as its outline reckons it: its top,
+    /// how long the whole is, and how much of it shows -- a page's
+    /// pixels, a terminal's rows of history, a text's lines.
+    fn outline_scroll(&self, w: WindowId) -> Option<(f64, f64, f64)> {
+        match self.node.state.window(w).ok()?.body {
+            apex_core::Body::Page(_) => self.webs.page_scroll(w),
+            apex_core::Body::Term(t) => {
+                let term = self.node.state.terms.get(&t)?;
+                Some((term.top as f64, term.total.max(1) as f64, term.rows as f64))
+            }
+            apex_core::Body::Text(b) => {
+                let buf = self.node.state.buffer(b).ok()?;
+                Some(match self.layouts.get(&apex_core::ViewId::Body(w)) {
+                    Some(l) => (l.first_line as f64, l.total_lines.max(1) as f64, l.lines.len() as f64),
+                    None => {
+                        let origin = buf.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin).unwrap_or(0);
+                        (buf.text.line_of(origin.min(buf.text.len())) as f64, buf.text.line_count().max(1) as f64, 1.)
+                    }
+                })
+            }
+        }
+    }
+
+    /// What window `w`'s outline is made from, as one number that is
+    /// another when the outline would be: a page's headings and where
+    /// they are; a terminal's marks; a text's version and what its tool
+    /// gave it. None where there is none to make. Cheap, where the
+    /// outline is not (a document's is read out of its whole text): it
+    /// is asked at every frame, and the outline made when it changes.
+    fn outline_what(&self, w: WindowId) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if let Some((toc, _)) = self.webs.toc(w) {
+            toc.height.to_bits().hash(&mut h);
+            for head in &toc.heads {
+                (head.level, head.top.to_bits(), head.failed).hash(&mut h);
+            }
+            return Some(h.finish());
+        }
+        let win = self.node.state.window(w).ok()?;
+        match win.body {
+            apex_core::Body::Term(t) => {
+                let term = self.node.state.terms.get(&t)?;
+                let mut n = 0;
+                for m in term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()) {
+                    (m.prompt, m.exit).hash(&mut h);
+                    n += 1;
+                }
+                (n >= 2).then(|| h.finish())
+            }
+            apex_core::Body::Text(b) => {
+                let buf = self.node.state.buffer(b).ok()?;
+                buf.version.hash(&mut h);
+                match self.node.window_outline(w) {
+                    Some(o) => {
+                        for it in o.items.iter().filter(|it| it.of.is_none()) {
+                            (it.level, it.at, it.exit).hash(&mut h);
+                        }
+                    }
+                    None if win.doc => {}
+                    None => return None,
+                }
+                Some(h.finish())
+            }
+            apex_core::Body::Page(_) => None,
+        }
+    }
+
+    /// Window `w`'s outline as its lane, `height` high, draws it
+    /// (`lane::marks`): made when the outline changes, the view comes to
+    /// another stop or the lane is another, and kept between -- at rest
+    /// a frame asks what it is made from and no more.
+    pub fn lane_marks(&mut self, w: WindowId, height: f32, scale: f32) -> Option<Rc<crate::lane::Marks>> {
+        let Some(what) = self.outline_what(w) else {
+            self.outline_kept.remove(&w);
+            return None;
+        };
+        if self.outline_kept.get(&w).is_none_or(|k| k.what != what) {
+            let toc = self.outline_of(w).map(|(toc, _, _)| Rc::new(toc));
+            self.outline_kept.insert(w, Kept { what, toc, ..Default::default() });
+        }
+        let toc = self.outline_kept.get(&w)?.toc.clone()?;
+        let scroll = self.outline_scroll(w);
+        let current = toc.current(scroll);
+        // how long the text is now is in the key: the stops are placed by it
+        let long = scroll.map_or(toc.height, |s| s.1);
+        let kept = self.outline_kept.get_mut(&w)?;
+        let key = crate::lane::MarkKey::new(what ^ long.to_bits().rotate_left(17), current, height, scale);
+        kept.last = kept.marks.of(key, || crate::lane::marks(&lane_stops(&toc, scroll), current, height, scale));
+        Some(kept.last.clone())
+    }
+
+    /// The stop chosen from window `w`'s outline, while its lists are
+    /// out: its mark shows in the lane, though it was folded into a run.
+    pub fn lane_chosen(&self, w: WindowId) -> Option<usize> {
+        self.outline.near.filter(|_| self.outline.open == Some(w))
     }
 
     /// ⌘↑ ⌘↓ in window `w`: to the outline's entry before or after the
@@ -339,33 +599,84 @@ impl Acme {
         cx.notify();
     }
 
-    /// A button down on entry `i`'s row in window `w`'s outline. B1 goes
-    /// there (and, held, B2 with it copies a command and its output, as
-    /// on its dot); B3 goes there too, as the lens has it -- or, with B2
-    /// down, takes B2 back, as acme's B2 B3 does; B2 is Send, as
+    /// A button down on entry `i`'s row in window `w`'s outline, the
+    /// pointer at `y` (`press`). B3 goes there, as the lens has it -- or,
+    /// with B2 down, takes B2 back, as acme's B2 B3 does; B2 is Send, as
     /// everywhere: down here, sent when let go here (`outline_row_up`).
-    fn outline_row_down(&mut self, w: WindowId, i: usize, b: MouseButton, cx: &mut Context<Self>) {
+    /// B1 is the list's own: on the scrub list it opens the whole
+    /// outline, pinned, this row under the pointer and chosen; there it
+    /// chooses a row and does nothing more (and, held, B2 with it
+    /// copies a command and its output, as on its dot).
+    fn outline_row_down(&mut self, w: WindowId, i: usize, b: MouseButton, y: Pixels, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        match b {
-            MouseButton::Left => {
-                self.outline_go(w, i);
+        let command = apex_server::outline::run_of(&self.node, w, i).is_some();
+        let o = &self.outline;
+        match press(b, o.whole, o.b1 == Some(i), o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) {
+            Press::Expand => {
+                self.outline_expand(i, y);
                 self.outline.b1 = Some(i);
             }
-            MouseButton::Right => {
-                if self.outline.b2.take().is_none() {
-                    self.outline_go(w, i);
+            Press::Choose => (self.outline.near, self.outline.b1) = (Some(i), Some(i)),
+            Press::Go { away } => {
+                self.outline_go(w, i);
+                if away {
+                    self.outline_close();
                 }
             }
-            MouseButton::Middle => {
-                if self.outline.b1 == Some(i) && apex_server::outline::run_of(&self.node, w, i).is_some() {
-                    self.run_act(w, i, crate::runs::RunAct::Copy, cx);
-                } else if self.outline.sent.is_none() && self.outline_sendable(w, i) {
-                    self.outline.b2 = Some(i);
-                }
-            }
-            _ => {}
+            Press::TakeBack => self.outline.b2 = None,
+            Press::Copy => self.run_act(w, i, crate::runs::RunAct::Copy, cx),
+            Press::Arm => self.outline.b2 = Some(i),
+            Press::Nothing => {}
         }
         cx.notify();
+    }
+
+    /// The scrub list opened into the whole outline, row `i` chosen and
+    /// at `y`, under the pointer (`placed`). It is pinned: it stays
+    /// without the pointer, until escape, a press elsewhere, or a row
+    /// gone to.
+    fn outline_expand(&mut self, i: usize, y: Pixels) {
+        let Some(n) = self.outline.open.and_then(|w| self.outline_kept.get(&w)).and_then(|k| k.toc.as_ref()).map(|toc| toc.heads.len()) else { return };
+        let (top, off) = placed(n, i, y, self.outline.window_h);
+        self.outline.top = top;
+        self.outline.scroll.set_offset(point(px(0.), -off));
+        (self.outline.whole, self.outline.near, self.outline.hold, self.outline.hover) = (true, Some(i), Hold::Gone, None);
+        self.outline.panel_at.set(None);
+    }
+
+    /// The outline's lists put away.
+    pub fn outline_close(&mut self) {
+        let o = &mut self.outline;
+        (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
+        o.scrub = Scrub::default();
+        o.panel_at.set(None);
+    }
+
+    /// A key while the whole outline is out, pinned: escape puts it
+    /// away; the arrows choose the row before or after, kept in view;
+    /// return goes to the one chosen, as B3 on it does. Whether the key
+    /// was the outline's.
+    pub fn outline_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let (true, Some(w)) = (self.outline.whole, self.outline.open) else { return false };
+        let n = self.outline_kept.get(&w).and_then(|k| k.toc.as_ref()).map_or(0, |toc| toc.heads.len());
+        match key {
+            "escape" => self.outline_close(),
+            "up" | "down" if n > 0 => {
+                let i = self.outline.near.unwrap_or(0);
+                let to = if key == "up" { i.saturating_sub(1) } else { (i + 1).min(n - 1) };
+                self.outline.near = Some(to);
+                self.outline.scroll.scroll_to_item(to);
+            }
+            "enter" => {
+                if let Some(i) = self.outline.near {
+                    self.outline_go(w, i);
+                }
+                self.outline_close();
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     /// A button let go on entry `i`'s row: B2 down on it, sent.
@@ -403,179 +714,126 @@ impl Acme {
     }
 
     /// Each frame: a row sent, once its blink is over, takes the outline
-    /// with it; drawn again until then.
+    /// with it; drawn again until then. And an outline whose window has
+    /// gone goes too.
     pub fn outline_settle(&mut self, window: &mut gpui::Window) {
+        if self.outline.open.is_some_and(|w| self.node.state.window(w).is_err()) {
+            self.outline_close();
+        }
         let Some((_, at)) = self.outline.sent else { return };
         if crate::app::ran_fade(at.elapsed()).is_some() {
             window.request_animation_frame();
             return;
         }
-        self.outline.sent = None;
-        (self.outline.open, self.outline.whole, self.outline.near, self.outline.hover, self.outline.b2, self.outline.b1) = (None, false, None, None, None, None);
-        self.outline.panel_at.set(None);
-        self.outline.left_bar = None;
+        self.outline_close();
     }
 
     /// The scrollbar a pointer at `pos` is in, of a window with an
-    /// outline: a page's, or a text body's.
+    /// outline (one its lane has drawn: `lane_marks`): a page's, a
+    /// text's, a terminal's. The lane for the body's whole height.
     fn outline_bar_at(&self, pos: Point<Pixels>) -> Option<(WindowId, Bounds<Pixels>)> {
-        if let Some((w, b)) = self.web_bars.iter().find(|(w, b)| b.contains(&pos) && self.webs.toc(**w).is_some()) {
+        let has = |w: &WindowId| self.outline_kept.get(w).is_some_and(|k| k.toc.is_some());
+        if let Some((w, b)) = self.web_bars.iter().find(|(w, b)| b.contains(&pos) && has(w)) {
             return Some((*w, *b));
         }
         if let Some(found) = self.layouts.iter().find_map(|(v, l)| match (v, l.scrollbar) {
-            (apex_core::ViewId::Body(w), Some(bar)) if bar.contains(&pos) && (self.node.window_outline(*w).is_some_and(|o| !o.items.is_empty()) || (self.node.window_doc(*w) && apex_server::outline::of(&self.node, *w, 0).is_some())) => Some((*w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
+            (apex_core::ViewId::Body(w), Some(bar)) if bar.contains(&pos) && has(w) => Some((*w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
             _ => None,
         }) {
             return Some(found);
         }
-        // a terminal's
-        self.term_layouts.iter().find_map(|(w, l)| (l.scrollbar.contains(&pos) && self.outline_of(*w).is_some()).then(|| (*w, Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)))))
+        self.term_layouts.iter().find_map(|(w, l)| (l.scrollbar.contains(&pos) && has(w)).then(|| (*w, Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)))))
     }
 
-    /// The pointer moved: the outline's pill out while it is in a page's
-    /// bar (one with an outline); onto the pill, the whole outline from
-    /// it, staying while the pointer is on it; back in the bar, the pill
-    /// again. Whether anything changed.
-    ///
-    /// The pill is beside its stop, not the pointer, so the way there
-    /// leaves the bar: while the pointer heads for it (in the triangle
-    /// from where it left to the pill's near edge, as a submenu waits),
-    /// for a moment, the pill stays as it was. The whole outline opens
-    /// with the pill's entry under the pointer (`place_outline`).
-    pub fn outline_hover(&mut self, pos: Point<Pixels>, window: gpui::Size<Pixels>) -> bool {
+    /// The pointer moved to `pos`. In the lane of a window with an
+    /// outline it scrubs: the stop nearest its height is chosen
+    /// (`lane::nearest`, by the lane as it was last drawn) and the scrub
+    /// list is out beside it, level with that stop (`scrub`). On the
+    /// list the rows keep still and the row under the pointer is the
+    /// chosen one. Off both, the list has its grace (`hold`), one timer
+    /// and no frames. The whole outline, pinned, is not the pointer's
+    /// to move or to put away.
+    pub fn outline_hover(&mut self, pos: Point<Pixels>, window: gpui::Size<Pixels>, cx: &mut Context<Self>) {
         self.outline.window_h = window.height;
-        let in_bar = self.outline_bar_at(pos);
-        // on the list as drawn; on the pill where it is now, not where it
-        // was drawn last, which a quick pointer outruns
-        let on_it = if self.outline.whole { self.outline.panel_at.get() } else { self.pill_now() }.is_some_and(|b| b.dilate(px(4.)).contains(&pos));
-        let was = (self.outline.open, self.outline.whole, self.outline.near);
-        if in_bar.is_some() {
-            self.outline.left_bar = Some((pos, None));
-        }
-        match in_bar {
-            Some((w, bar)) => {
-                self.outline.bar = Some(bar);
-                if let Some((toc, _, _)) = self.outline_of(w) {
-                    (self.outline.left, self.outline.room) = side(bar, window.width, widest(&toc));
-                }
-                let same = self.outline.open == Some(w) && !self.outline.whole;
-                (self.outline.open, self.outline.whole) = (Some(w), false);
-                // the item under the pointer, not the one being read -- held
-                // while the pointer goes sideways (on its way to the pill)
-                // and until it is clearly nearer another stop, so stops close
-                // together do not pass the pill from one to the next
-                let sideways = self.outline.last_pos.is_some_and(|l| (pos.x - l.x).abs() > (pos.y - l.y).abs() * 2.);
-                let held = self.outline.near.filter(|_| same);
-                self.outline.near = match (held, sideways) {
-                    (Some(i), true) => Some(i),
-                    _ => self.outline_of(w).and_then(|(toc, scroll, _)| {
-                        let d = |i: usize| (stop_y(&toc, scroll, bar, i) - pos.y).abs();
-                        let best = (0..toc.heads.len()).min_by(|&a, &b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal))?;
-                        Some(match held {
-                            Some(i) if i < toc.heads.len() && i != best => {
-                                let gap = (stop_y(&toc, scroll, bar, i) - stop_y(&toc, scroll, bar, best)).abs();
-                                if keeps(f32::from(d(i)), f32::from(d(best)), f32::from(gap)) { i } else { best }
-                            }
-                            _ => best,
-                        })
-                    }),
-                };
-            }
-            None if on_it && self.outline.open.is_some() => {
-                if !self.outline.whole {
-                    self.outline.whole = true;
-                    self.place_outline(pos.y);
-                }
-            }
-            None if self.toward_pill(pos) => {}
-            None => (self.outline.open, self.outline.whole) = (None, false),
-        }
-        self.outline.last_pos = Some(pos);
-        if self.outline.open.is_none() {
-            self.outline.left_bar = None;
-        }
-        if self.outline.open.is_none() {
-            self.outline.panel_at.set(None);
-            self.outline.near = None;
-            self.outline.hover = None;
-        }
-        was != (self.outline.open, self.outline.whole, self.outline.near)
-    }
-
-    /// The pointer out of the bar with the pill out: whether it is on its
-    /// way to the pill -- in the triangle from where it left the bar to
-    /// the pill's near edge, not long since it left.
-    fn toward_pill(&mut self, pos: Point<Pixels>) -> bool {
-        if self.outline.whole || self.outline.open.is_none() {
-            return false;
-        }
-        let (Some(pill), Some((from, mut since))) = (self.pill_now(), self.outline.left_bar) else { return false };
-        let since = *since.get_or_insert_with(std::time::Instant::now);
-        self.outline.left_bar = Some((from, Some(since)));
-        if since.elapsed() > ON_THE_WAY {
-            return false;
-        }
-        // a little behind where it left, so a pointer going straight
-        // across is well inside; to the pill's corners on its near side,
-        // a little past them -- its left, or its right when it is out to
-        // the bar's left
-        let (behind, near) = if self.outline.left { (px(6.), pill.right() - px(8.)) } else { (px(-6.), pill.left() + px(8.)) };
-        let a = point(from.x + behind, from.y);
-        let (b, c) = (point(near, pill.top() - px(6.)), point(near, pill.bottom() + px(6.)));
-        in_triangle(pos, a, b, c)
-    }
-
-    /// Where the pill is now, for the entry it names now: placed as
-    /// `outline_pill` places it, as wide as it was last drawn naming that
-    /// entry, else as its title makes it -- not where the last frame drew
-    /// it, which a pointer quicker than a frame (or than the first frame
-    /// of a pill) would miss.
-    fn pill_now(&self) -> Option<Bounds<Pixels>> {
         if self.outline.whole {
-            return None;
+            return;
         }
-        let (w, bar) = (self.outline.open?, self.outline.bar?);
-        let (toc, scroll, current) = self.outline_of(w)?;
-        let i = self.outline.near.or(current).unwrap_or(0);
-        let head = toc.heads.get(i)?;
-        let y = stop_y(&toc, scroll, bar, i);
-        let top = (y - px(PILL / 2.)).min(bar.bottom() - px(PILL)).max(bar.top());
-        let width = match self.outline.pill_w.get() {
-            Some((j, wd)) if j == i => wd,
-            // padding, the mark, the gaps and the chevron, and the title
-            // at about seven points a character
-            _ => (44. + 7.2 * title(head).chars().count() as f32).min(320.).min(f32::from(self.outline.room)),
+        let was = (self.outline.open, self.outline.near, self.outline.hold);
+        let in_bar = self.outline_bar_at(pos);
+        let at = match (in_bar, self.outline.bar) {
+            (Some(_), _) => Where::Lane,
+            (None, Some(bar)) if self.outline.open.is_some() => whereabouts(pos, bar, self.outline.panel_at.get()),
+            _ => Where::Away,
         };
-        let x = if self.outline.left { bar.left() - px(2. + width) } else { bar.right() + px(2.) };
-        Some(Bounds::new(point(x, top), gpui::size(px(width), px(PILL))))
+        let now = Instant::now();
+        self.outline.hold = hold(self.outline.hold, at, now);
+        match (self.outline.hold, in_bar) {
+            (Hold::Lane, Some((w, bar))) => {
+                let kept = self.outline_kept.get(&w);
+                let places = kept.map(|k| k.last.places.clone()).unwrap_or_default();
+                let near = crate::lane::nearest(&places, f32::from(pos.y - bar.top()));
+                if let Some(toc) = kept.and_then(|k| k.toc.as_ref()) {
+                    (self.outline.left, self.outline.room) = side(bar, window.width, widest(toc));
+                }
+                (self.outline.open, self.outline.bar, self.outline.near) = (Some(w), Some(bar), near);
+                match near {
+                    Some(i) => self.outline.scrub = scrub(places.len(), i, f32::from(bar.top()) + places[i].0, f32::from(window.height)),
+                    None => self.outline.hold = Hold::Gone,
+                }
+            }
+            (Hold::List, _) if at == Where::List => {
+                self.outline.near = self.outline.scrub.row_at(f32::from(pos.y));
+                // off the row B2 went down on: not sent
+                if self.outline.b2.is_some() && self.outline.b2 != self.outline.near {
+                    self.outline.b2 = None;
+                }
+            }
+            _ => {}
+        }
+        match self.outline.hold {
+            Hold::Gone if self.outline.open.is_some() && self.outline.sent.is_none() => self.outline_close(),
+            // the grace's one timer: when it is over the list goes, if
+            // the pointer has not come back
+            Hold::Leaving(until) if was.2 != Hold::Leaving(until) => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(until.saturating_duration_since(Instant::now())).await;
+                    let _ = this.update(cx, |acme, cx| {
+                        if acme.outline_lapse(Instant::now()) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            _ => {}
+        }
+        if was != (self.outline.open, self.outline.near, self.outline.hold) {
+            cx.notify();
+        }
     }
 
-    /// The whole outline opened from the pill: the pill's entry under the
-    /// pointer, at `y` -- the panel moved for it, within the window, and
-    /// where it can go no further, the list scrolled for it.
-    fn place_outline(&mut self, y: Pixels) {
-        let window_h = self.outline.window_h;
-        let (Some(w), Some(bar)) = (self.outline.open, self.outline.bar) else { return };
-        let Some((toc, _, current)) = self.outline_of(w) else { return };
-        let toc = &toc;
-        let i = self.outline.near.or(current).unwrap_or(0);
-        let (n, tall) = (toc.heads.len(), tall(toc.heads.len(), bar));
-        let row = px(PAD + ROW * (i as f32 + 0.5));
-        let top = (y - row).min(window_h - px(8.) - tall).max(px(8.));
-        let off = (top + row - y).max(px(0.)).min(px(ROW * n as f32 + 2. * PAD) - tall);
-        self.outline.top = top;
-        self.outline.scroll.set_offset(point(px(0.), -off));
+    /// The grace over at `now`, the pointer not back in the lane or on
+    /// the list: the scrub list goes. Whether it did.
+    fn outline_lapse(&mut self, now: Instant) -> bool {
+        let leaving = matches!(self.outline.hold, Hold::Leaving(_));
+        if self.outline.whole || self.outline.sent.is_some() || !leaving || hold(self.outline.hold, Where::Away, now) != Hold::Gone {
+            return false;
+        }
+        self.outline_close();
+        true
     }
 
-    /// The outline beside the bar of the page whose it is: its pill
-    /// (`outline_pill`), or the whole of it, a heading a row, indented by
-    /// level, the view's with a menu's chosen bar at its left; B1 on one, the page there.
+    /// The outline's list beside the lane of the window whose it is:
+    /// the scrub list (`outline_scrub`), or, opened from it, the whole
+    /// outline: a stop a row, indented by level, the one chosen in B3's
+    /// colours (B3 goes), the one the view is at with the accent's
+    /// circle it has in the lane.
     pub fn outline_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let w = self.outline.open?;
         let bar = self.outline.bar?;
         let (toc, _, current) = self.outline_of(w)?;
         if !self.outline.whole {
-            return self.outline_pill(w, bar);
+            return self.outline_scrub(w, bar, &toc, cx);
         }
         let t = crate::theme::theme();
         let at = self.outline.panel_at.clone();
@@ -585,10 +843,6 @@ impl Acme {
         let nested = toc.heads.iter().any(|h| h.level > 1);
         let rows = toc.heads.iter().enumerate().map(|(i, h)| {
             let here = current == Some(i);
-            // B2 down on it, or just sent (blinking off a moment, as B2's
-            // run text does): in B2's colours
-            let exec = self.outline.b2 == Some(i)
-                || self.outline.sent.is_some_and(|(j, at)| j == i && crate::app::ran_fade(at.elapsed()).is_some_and(|f| f > 0.));
             let row = div()
                 .id(("toc", i))
                 .relative()
@@ -603,23 +857,12 @@ impl Acme {
                 .overflow_hidden()
                 .cursor_default()
                 .when(h.level == 1 && nested, |d| d.font_weight(crate::fonts::weight(gpui::FontWeight::SEMIBOLD)))
-                // the heading being read: the bar a menu's chosen row
-                // has at its left, B3's, as going there is
-                .when(here, |d| d.child(div().absolute().left(px(3.)).top(px(crate::shell::BAR_INSET)).bottom(px(crate::shell::BAR_INSET)).w(px(2.5)).rounded(px(1.25)).bg(rgb(t.look_hl))))
                 .child(div().flex_none().w(px(12. * (h.level.saturating_sub(1)) as f32)))
                 .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(title(h)))
                 // what more it says (a command's run), quieter, at the right
                 .when_some(h.detail.clone(), |d, detail| d.child(div().flex_none().pl(px(10.)).text_size(px(12.)).font_weight(crate::fonts::weight(gpui::FontWeight::NORMAL)).text_color(rgb(if h.failed { t.text } else { t.panel_dim })).child(detail)))
                 // a command's dot: the command's own buttons, as by its prompt
                 .children(self.dot_view(w, i, cx).map(|d| d.ml(px(6.))))
-                // the buttons, B2 and B3 as option- and command-click too
-                .on_mouse_down(MouseButton::Left, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, crate::app::laptop_button(e), cx)))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |acme, _, _, cx| acme.outline_row_down(w, i, MouseButton::Middle, cx)))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |acme, _, _, cx| acme.outline_row_down(w, i, MouseButton::Right, cx)))
-                // B2 let go on the row it went down on: sent (option-click's
-                // B2 lets go as B1)
-                .on_mouse_up(MouseButton::Middle, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)))
-                .on_mouse_up(MouseButton::Left, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)))
                 .on_hover(cx.listener(move |acme, over: &bool, _, cx| {
                     if *over {
                         acme.outline.hover = Some(i);
@@ -634,14 +877,12 @@ impl Acme {
                         }
                     }
                 }));
-            // going to a heading is B3's: its colours under the pointer;
-            // B2 down on it, or just sent, B2's
-            if exec {
-                return crate::shell::chosen(row, true, crate::shell::Act::Exec, crate::shell::BAR_INSET);
-            }
-            crate::shell::chosen_under_pointer(row, crate::shell::Act::Look, crate::shell::BAR_INSET, "toc-row")
+            let row = self.outline_row(row, w, i, ROW, cx);
+            // the stop the view is at: the accent's circle, as in the lane,
+            // beside where a chosen row's bar is
+            row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent))))
         });
-        let tall = tall(toc.heads.len(), bar);
+        let n = toc.heads.len();
         // the list scrolls in the panel; what marks where the panel is
         // (its hole in the page, `panel_at`) is the panel's, and stays
         let list = div()
@@ -660,7 +901,7 @@ impl Acme {
             .flex_col()
             .min_w(px(170.).min(self.outline.room))
             .max_w(px(widest(&toc)).min(self.outline.room))
-            .h(tall)
+            .h(tall(n, self.outline.window_h))
             .overflow_hidden()
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
@@ -668,56 +909,100 @@ impl Acme {
         Some(deferred(self.beside(bar, self.outline.top).child(crate::shell::fade_in("toc-panel", panel))).with_priority(2).into_any_element())
     }
 
-    /// The outline's pill: the part being read, by its stop; the pointer
-    /// onto it opens the whole outline (`outline_hover`).
-    fn outline_pill(&self, w: WindowId, bar: Bounds<Pixels>) -> Option<AnyElement> {
-        let (toc, scroll, current) = self.outline_of(w)?;
-        let i = self.outline.near.or(current).unwrap_or(0);
-        let head = toc.heads.get(i)?;
+    /// The scrub list (`scrub`): the chosen stop's title its middle
+    /// row, in a chosen row's colours, B3's -- B3 goes; its neighbours
+    /// each step smaller and fainter (`FALL`). A row keeps what says
+    /// what it is: a failed command its diamond, as in the lane, and
+    /// the failed tone; a stop of the top level over deeper ones (a
+    /// prompt over its tool calls) the accent's §; a command its dot.
+    fn outline_scrub(&self, w: WindowId, bar: Bounds<Pixels>, toc: &Toc, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = crate::theme::theme();
         let at = self.outline.panel_at.clone();
-        let drawn_w = self.outline.pill_w.clone();
-        let y = stop_y(&toc, scroll, bar, i);
-        let top = (y - px(PILL / 2.)).min(bar.bottom() - px(PILL)).max(bar.top());
-        let pill = div()
+        let top = toc.heads.iter().map(|h| h.level).min()?;
+        let nested = toc.heads.iter().any(|h| h.level > top);
+        let rows: Vec<_> = self
+            .outline
+            .scrub
+            .rows
+            .iter()
+            .filter_map(|r| {
+                let (i, h) = (r.stop, toc.heads.get(r.stop)?);
+                let (size, strength, high) = FALL[r.step];
+                let picked = self.outline.near == Some(i);
+                // the chosen row is read whatever its step: the pointer
+                // on a neighbour brings it up to the full ink
+                let faded = |ink: u32| crate::text_element::mix(t.panel_bg, ink, if picked { 1. } else { strength });
+                let mark = if h.failed {
+                    let ink = crate::text_element::rgb(faded(t.tone_failed));
+                    let d = (size * 0.6).round();
+                    Some(gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
+                        let (x, y, r) = (f32::from(b.center().x), f32::from(b.center().y), d / 2.);
+                        crate::miniature::quad(window, [(x, y - r), (x + r, y), (x, y + r), (x - r, y)], ink);
+                    }).flex_none().size(px(d)).into_any_element())
+                } else if nested && h.level == top {
+                    Some(div().flex_none().text_color(rgb(faded(t.accent))).child("§").into_any_element())
+                } else {
+                    None
+                };
+                let row = div()
+                    .id(("scrub", i))
+                    .relative()
+                    .flex_none()
+                    .h(px(high))
+                    .flex()
+                    .items_center()
+                    .gap(px((size * 0.4).round()))
+                    .pl(px(12.))
+                    .pr(px(8.))
+                    .rounded(px(crate::shell::POPOVER_ROW_R))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .cursor_default()
+                    .text_size(px(size))
+                    .children(mark)
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().when(!picked, |d| d.text_color(rgb(faded(if h.failed { t.tone_failed } else { t.panel_text })))).child(title(h)))
+                    .children(self.dot_view(w, i, cx).map(|d| d.opacity(if picked { 1. } else { strength })));
+                Some(self.outline_row(row, w, i, high, cx))
+            })
+            .collect();
+        let panel = crate::shell::popover()
             .relative()
             .flex()
-            .items_center()
-            .gap(px(5.))
-            .h(px(PILL))
-            .max_w(px(320.).min(self.outline.room))
-            .px(px(10.))
-            .rounded(px(PILL / 2.))
-            .bg(rgb(t.tag_bg))
-            .border_1()
-            .border_color(rgb(t.body_border))
-            .font_family(crate::fonts::ui())
-            .text_size(px(13.))
-            .text_color(rgb(t.text_dim))
-            .whitespace_nowrap()
+            .flex_col()
+            // one width, whatever its titles: it does not jump about as
+            // the pointer scrubs
+            .w(px(SCRUB_W).min(self.outline.room))
+            .p(px(crate::shell::POPOVER_PAD))
             .child(self.overlay_mark_by(px(0.)))
-            .child(
-                gpui::canvas(
-                    move |b, _, _| {
-                        at.set(Some(b));
-                        drawn_w.set(Some((i, f32::from(b.size.width))));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top(px(0.))
-                .left(px(0.))
-                .size_full(),
-            )
-            // the accent's mark: the stop it names
-            .child(div().flex_none().text_color(rgb(t.accent)).child("§"))
-            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(title(head)))
-            .child(crate::icons::glyph(crate::icons::CHEVRON, 12.));
-        Some(deferred(self.beside(bar, top).child(pill)).with_priority(2).into_any_element())
+            .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
+            .children(rows);
+        Some(deferred(self.beside(bar, px(self.outline.scrub.top)).child(panel)).with_priority(2).into_any_element())
     }
 
-    /// Where the pill or the list goes: beside `bar` at `top`, on the side
-    /// chosen (`side`), its near edge against the bar.
+    /// A row of either list, `high` tall, with its buttons (B2 and B3
+    /// as option- and command-click too: `outline_row_down`) and in its
+    /// colours: the chosen one B3's, going there being B3's; B2 down on
+    /// it, or just sent (blinking off a moment, as B2's run text does),
+    /// B2's.
+    fn outline_row(&self, row: gpui::Stateful<gpui::Div>, w: WindowId, i: usize, high: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let exec = self.outline.b2 == Some(i) || self.outline.sent.is_some_and(|(j, at)| j == i && crate::app::ran_fade(at.elapsed()).is_some_and(|f| f > 0.));
+        let row = row
+            .on_mouse_down(MouseButton::Left, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, crate::app::laptop_button(e), e.position.y, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, MouseButton::Middle, e.position.y, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, MouseButton::Right, e.position.y, cx)))
+            // B2 let go on the row it went down on: sent (option-click's
+            // B2 lets go as B1)
+            .on_mouse_up(MouseButton::Middle, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)));
+        let inset = crate::shell::BAR_INSET * high / ROW;
+        if exec {
+            return crate::shell::chosen(row, true, crate::shell::Act::Exec, inset);
+        }
+        crate::shell::chosen(row, self.outline.near == Some(i), crate::shell::Act::Look, inset)
+    }
+
+    /// Where a list goes: beside `bar` at `top`, on the side chosen
+    /// (`side`), its near edge against the bar.
     fn beside(&self, bar: Bounds<Pixels>, top: Pixels) -> gpui::Anchored {
         if self.outline.left {
             anchored().anchor(gpui::Anchor::TopRight).position(point(bar.left() - px(2.), top))
@@ -785,14 +1070,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pill_holds_its_stop_until_the_pointer_is_clearly_past_the_middle() {
-        // stops 16 apart: the middle is 8 from each
-        assert!(keeps(8., 8., 16.), "at the middle");
-        assert!(keeps(10., 6., 16.), "2 past it, under a quarter of the gap");
-        assert!(!keeps(13., 3., 16.), "5 past it, over a quarter");
-    }
-
-    #[test]
     fn the_outline_goes_where_it_fits_the_right_first() {
         let bar = Bounds::new(point(px(770.), px(0.)), gpui::size(px(10.), px(500.)));
         // room for it on the right
@@ -805,17 +1082,202 @@ mod tests {
     }
 
     #[test]
-    fn a_pointer_heading_for_the_pill_is_in_its_triangle() {
-        // left the bar at (100, 200); the pill's near edge from 190 to 220,
-        // as `toward_pill` widens them
-        let (a, b, c) = (point(px(94.), px(200.)), point(px(118.), px(184.)), point(px(118.), px(226.)));
-        // straight across, and down towards it
-        assert!(in_triangle(point(px(102.), px(200.)), a, b, c));
-        assert!(in_triangle(point(px(110.), px(215.)), a, b, c));
-        // below it, back behind the bar, past its edge
-        assert!(!in_triangle(point(px(110.), px(225.)), a, b, c));
-        assert!(!in_triangle(point(px(90.), px(200.)), a, b, c));
-        assert!(!in_triangle(point(px(130.), px(200.)), a, b, c));
+    fn the_scrub_list_has_the_chosen_stop_in_the_middle_and_its_neighbours_falling_off() {
+        // the tenth of twenty, its stop 400 down a window of 900
+        let s = scrub(20, 10, 400., 900.);
+        assert_eq!(s.rows.iter().map(|r| (r.stop, r.step)).collect::<Vec<_>>(), vec![(7, 3), (8, 2), (9, 1), (10, 0), (11, 1), (12, 2), (13, 3)]);
+        // each step smaller and fainter, and its row shorter with it
+        for step in 1..=NEIGHBOURS {
+            let ((size, strength, high), (s0, st0, h0)) = (FALL[step], FALL[step - 1]);
+            assert!(size < s0 && strength < st0 && high < h0, "step {step}");
+            assert!(high >= size * 1.6, "a row has room for its text");
+        }
+        assert_eq!(FALL[0], (crate::shell::POPOVER_TEXT, 1., crate::shell::POPOVER_ROW_H), "the chosen row is a popover's");
+        assert_eq!(s.rows.iter().map(|r| r.high).collect::<Vec<_>>(), vec![17., 19., 22., 26., 22., 19., 17.]);
+        // the rows one under another, from the padding to the padding
+        let mut down = PAD;
+        for r in &s.rows {
+            assert_eq!(r.top, down);
+            down += r.high;
+        }
+        assert_eq!(s.high, down + PAD);
+        // the middle row level with the stop
+        let mid = s.rows[3];
+        assert_eq!(s.top + mid.top + mid.high / 2., 400.);
+    }
+
+    #[test]
+    fn the_scrub_list_is_clipped_at_the_outlines_ends() {
+        // the first: none before it
+        let s = scrub(20, 0, 400., 900.);
+        assert_eq!(s.rows.iter().map(|r| (r.stop, r.step)).collect::<Vec<_>>(), vec![(0, 0), (1, 1), (2, 2), (3, 3)]);
+        assert_eq!(s.top + s.rows[0].top + 13., 400., "still level with its stop");
+        // the last but one: one after it
+        let s = scrub(20, 18, 400., 900.);
+        assert_eq!(s.rows.iter().map(|r| r.stop).collect::<Vec<_>>(), vec![15, 16, 17, 18, 19]);
+        // an outline of two
+        assert_eq!(scrub(2, 1, 400., 900.).rows.iter().map(|r| (r.stop, r.step)).collect::<Vec<_>>(), vec![(0, 1), (1, 0)]);
+        // a stop there is none of (the outline grew shorter): the last
+        assert_eq!(scrub(3, 9, 400., 900.).rows.last().map(|r| (r.stop, r.step)), Some((2, 0)));
+        // and of none, nothing
+        assert_eq!(scrub(0, 0, 400., 900.), Scrub::default());
+    }
+
+    #[test]
+    fn the_scrub_list_is_kept_in_the_window_at_its_top_and_its_foot() {
+        // a stop at the lane's very top: the list as high as it can be
+        let s = scrub(20, 10, 4., 900.);
+        assert_eq!(s.top, EDGE);
+        // and at its foot
+        let s = scrub(20, 10, 897., 900.);
+        assert_eq!(s.top + s.high, 900. - EDGE);
+        // a window too short for it: from the top
+        assert_eq!(scrub(20, 10, 60., 100.).top, EDGE);
+    }
+
+    #[test]
+    fn on_the_scrub_list_the_row_under_the_pointer_is_the_chosen_one() {
+        let s = scrub(20, 10, 400., 900.);
+        for r in &s.rows {
+            assert_eq!(s.row_at(s.top + r.top + 1.), Some(r.stop));
+            assert_eq!(s.row_at(s.top + r.top + r.high - 1.), Some(r.stop));
+        }
+        // on its padding, over the first row and under the last: those
+        assert_eq!(s.row_at(s.top + 1.), Some(7));
+        assert_eq!(s.row_at(s.top + s.high - 1.), Some(13));
+        assert_eq!(Scrub::default().row_at(10.), None);
+    }
+
+    #[test]
+    fn the_scrub_list_holds_in_the_lane_on_the_list_and_between_and_for_a_grace_after() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // into a lane: out; down it: still
+        let h = hold(Hold::Gone, Where::Lane, t0);
+        assert_eq!(h, Hold::Lane);
+        assert_eq!(hold(h, Where::Lane, t0 + ms(5000)), Hold::Lane);
+        // across the gap to the list, however slowly: as it was, then held
+        let h = hold(h, Where::Between, t0 + ms(6000));
+        assert_eq!(h, Hold::Lane);
+        assert_eq!(hold(h, Where::Between, t0 + ms(9000)), Hold::Lane, "no clock runs between the two");
+        let h = hold(h, Where::List, t0 + ms(9100));
+        assert_eq!(h, Hold::List);
+        // and back the same way
+        assert_eq!(hold(hold(h, Where::Between, t0 + ms(9200)), Where::Lane, t0 + ms(9300)), Hold::Lane);
+        // a slip off the list: it has its grace, counted from the slip
+        let off = t0 + ms(10_000);
+        let h = hold(Hold::List, Where::Away, off);
+        assert_eq!(h, Hold::Leaving(off + GRACE));
+        assert_eq!(hold(h, Where::Away, off + ms(100)), h, "not begun again by a move");
+        // back in time, to either: held again
+        assert_eq!(hold(h, Where::List, off + ms(200)), Hold::List);
+        assert_eq!(hold(h, Where::Lane, off + ms(200)), Hold::Lane);
+        // not back: gone when the grace is over, by a move or by its timer
+        assert_eq!(hold(h, Where::Away, off + GRACE), Hold::Gone);
+        assert_eq!(hold(h, Where::Between, off + GRACE + ms(1)), Hold::Gone);
+        // and from the lane the same
+        assert_eq!(hold(Hold::Lane, Where::Away, off), Hold::Leaving(off + GRACE));
+        // a list that is gone is not brought out by where it was
+        assert_eq!(hold(Hold::Gone, Where::List, off), Hold::Gone);
+        assert_eq!(hold(Hold::Gone, Where::Between, off), Hold::Gone);
+        assert_eq!(hold(Hold::Gone, Where::Away, off), Hold::Gone);
+        assert_eq!(GRACE, ms(250));
+    }
+
+    #[test]
+    fn the_pointer_is_on_the_list_between_it_and_the_lane_or_away() {
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)));
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        // a lane at the window's left, the list 2 to its right
+        let (lane, list) = (b(0., 0., 15., 600.), b(17., 200., 240., 150.));
+        assert_eq!(whereabouts(at(100., 250.), lane, Some(list)), Where::List);
+        // in the gap, and a slip just past the list's edges
+        assert_eq!(whereabouts(at(16., 250.), lane, Some(list)), Where::Between);
+        assert_eq!(whereabouts(at(100., 196.), lane, Some(list)), Where::Between);
+        assert_eq!(whereabouts(at(260., 353.), lane, Some(list)), Where::Between);
+        // well off it
+        assert_eq!(whereabouts(at(100., 180.), lane, Some(list)), Where::Away);
+        assert_eq!(whereabouts(at(400., 250.), lane, Some(list)), Where::Away);
+        // a list out to the lane's left (no room on the right)
+        let (lane, list) = (b(900., 0., 15., 600.), b(658., 200., 240., 150.));
+        assert_eq!(whereabouts(at(899., 250.), lane, Some(list)), Where::Between);
+        assert_eq!(whereabouts(at(700., 250.), lane, Some(list)), Where::List);
+        // no list drawn yet: there is nothing to be on
+        assert_eq!(whereabouts(at(100., 250.), lane, None), Where::Away);
+    }
+
+    #[test]
+    fn b3_on_a_row_goes_and_b2_sends_and_b1_is_the_lists_own() {
+        use MouseButton::{Left, Middle, Right};
+        // (the list whole, B1 here, B2 down, sendable, a command, busy)
+        // B3 goes, on either list; the whole outline is put away by it,
+        // the scrub list stays under the pointer
+        assert_eq!(press(Right, false, false, false, true, true, false), Press::Go { away: false });
+        assert_eq!(press(Right, true, false, false, false, false, false), Press::Go { away: true });
+        // with B2 down it takes B2 back, and goes nowhere
+        assert_eq!(press(Right, false, false, true, true, true, false), Press::TakeBack);
+        // B2 is Send where there is something to send, on either list
+        assert_eq!(press(Middle, false, false, false, true, true, false), Press::Arm);
+        assert_eq!(press(Middle, true, false, false, true, false, false), Press::Arm);
+        // a heading, a symbol: nothing to send, nothing done
+        assert_eq!(press(Middle, false, false, false, false, false, false), Press::Nothing);
+        // nor while the row just sent still blinks
+        assert_eq!(press(Middle, true, false, false, true, true, true), Press::Nothing);
+        // B1 held on a command's row and B2: copied, as on its dot
+        assert_eq!(press(Middle, true, true, false, true, true, false), Press::Copy);
+        assert_eq!(press(Middle, true, true, false, true, false, false), Press::Arm, "a prompt is not a command to copy");
+        // B1 on the scrub list opens the whole outline; there it chooses
+        // a row, and neither goes anywhere
+        assert_eq!(press(Left, false, false, false, true, true, false), Press::Expand);
+        assert_eq!(press(Left, true, false, false, true, true, false), Press::Choose);
+        assert_eq!(press(Left, true, true, false, false, false, true), Press::Choose);
+    }
+
+    #[test]
+    fn the_whole_outline_opens_with_the_chosen_row_under_the_pointer_and_as_tall_as_the_window_allows() {
+        // few rows: as tall as they are, the row put at the pointer
+        let (top, off) = placed(10, 4, px(300.), px(900.));
+        assert_eq!(top + px(PAD + ROW * 4.5), px(300.));
+        assert_eq!(off, px(0.));
+        assert_eq!(tall(10, px(900.)), px(ROW * 10. + 2. * PAD));
+        // more than the window holds: all of the window but its edges,
+        // and the list scrolled to bring the row to the pointer
+        let n = 200;
+        assert_eq!(tall(n, px(900.)), px(900. - 2. * EDGE));
+        let (top, off) = placed(n, 120, px(300.), px(900.));
+        assert_eq!(top, px(EDGE));
+        assert_eq!(top + px(PAD + ROW * 120.5) - off, px(300.));
+        // the last row, the pointer near the top: scrolled as far as it goes
+        let (top, off) = placed(n, n - 1, px(20.), px(900.));
+        assert_eq!((top, off), (px(EDGE), px(ROW * n as f32 + 2. * PAD) - tall(n, px(900.))));
+        // near the window's foot the panel is kept in it
+        let (top, _) = placed(10, 0, px(890.), px(900.));
+        assert_eq!(top + tall(10, px(900.)), px(900. - EDGE));
+    }
+
+    #[test]
+    fn a_lanes_stops_are_placed_by_how_long_the_text_is_now() {
+        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, path: false, send: None };
+        let toc = Toc { height: 1000., heads: vec![head(0., 1, false), head(250., 2, true), head(1000., 1, false)] };
+        let stops = lane_stops(&toc, Some((0., 1000., 100.)));
+        assert_eq!(stops.iter().map(|s| (s.at, s.level, s.failed)).collect::<Vec<_>>(), vec![(0., 1, false), (0.25, 2, true), (1., 1, false)]);
+        // a terminal whose history has grown since: its commands higher
+        assert_eq!(lane_stops(&toc, Some((0., 2000., 100.)))[1].at, 0.125);
+        // before the view has said where it is: as the outline says
+        assert_eq!(lane_stops(&toc, None)[1].at, 0.25);
+    }
+
+    #[test]
+    fn the_row_the_pointer_is_on_is_the_whole_lists_or_the_scrub_lists() {
+        let mut o = Outline { near: Some(3), hover: Some(5), ..Default::default() };
+        // scrubbing in the lane: on no row
+        o.hold = Hold::Lane;
+        assert_eq!(o.pointed(), None);
+        o.hold = Hold::List;
+        assert_eq!(o.pointed(), Some(3));
+        // the whole outline: the row under the pointer, not the one chosen
+        (o.whole, o.hold) = (true, Hold::Gone);
+        assert_eq!(o.pointed(), Some(5));
     }
 }
 

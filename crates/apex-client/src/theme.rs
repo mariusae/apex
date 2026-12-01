@@ -597,6 +597,20 @@ impl Theme {
         (mix(ground, self.text_dim, 0.25), mix(ground, self.text_dim, 0.8), self.text_dim)
     }
 
+    /// A run of an outline's stops in a scrollbar (`lane::marks`): the
+    /// track's own ink, the track made wide for as far as the stops
+    /// crowd. Soft, as the track is, so the bar that lies over it stays
+    /// the darker and narrower thing (twice its contrast and more).
+    pub fn run_ink(&self, ground: u32) -> u32 {
+        self.lane_inks(ground).0
+    }
+
+    /// An outline's stop in a scrollbar: darker than the bar at its
+    /// darkest, whatever it is over.
+    pub fn stop_ink(&self) -> u32 {
+        mix(self.text_dim, self.text, 0.5)
+    }
+
     /// The ground the windows stand on (`text_element::ground`), on
     /// light or dark.
     pub fn ground_in(&self, dark: bool) -> u32 {
@@ -1066,11 +1080,40 @@ mod default_tests {
                     for (what, ink) in [("the bar in use", full), ("the bar at rest", rest)] {
                         assert!(apart_to_all(tick, ink) >= 20., "{who}: a tick is {:.1} from {what}", apart_to_all(tick, ink));
                     }
-                    let stop = mix(t.text_dim, t.text, 0.5);
+                    let stop = t.stop_ink();
                     assert!(apart_to_all(tick, stop) >= 15., "{who}: a tick is {:.1} from a stop", apart_to_all(tick, stop));
                     // the wash the places have in the body would be no
                     // line to see
                     assert!(ratio(t.look_mark_in(dark), g) < 2., "{who}: the body's wash is pale");
+                }
+            }
+        }
+    }
+
+    /// An outline's run in every palette, light and dark, on the paper
+    /// and on a page's ground: soft (the track's ink, 1.3 to 2 from its
+    /// ground), and the bar over it the darker thing by far, at rest
+    /// (2 to 1 on the run and more) and in use. And the marks on it are
+    /// marks: a stop 3 to 1 on the run it may stand in, a failure's
+    /// diamond 3 to 1 on the ground and 2 to 1 on a run, and a step in
+    /// lightness from a stop to every eye -- though it is its shape
+    /// that says it failed, not its red.
+    #[test]
+    fn an_outlines_run_is_soft_under_the_bar_and_its_marks_read_on_it() {
+        for p in PALETTES {
+            for dark in [false, true] {
+                let t = of(p, dark);
+                for (on, g) in [("the paper", t.body_bg), ("a page's ground", t.column)] {
+                    let who = format!("{} on {on}", name(p, dark));
+                    let (_, rest, full) = t.lane_inks(g);
+                    let run = t.run_ink(g);
+                    let r = ratio(run, g);
+                    assert!((1.3..=2.).contains(&r), "{who}: a run {run:06x} is {r:.2}");
+                    assert!(ratio(rest, run) >= 2., "{who}: the bar at rest is {:.2} on a run", ratio(rest, run));
+                    assert!(ratio(full, run) > ratio(rest, run), "{who}: the bar in use");
+                    assert!(ratio(t.stop_ink(), run) >= MARK, "{who}: a stop is {:.2} on a run", ratio(t.stop_ink(), run));
+                    assert!(ratio(t.tone_failed, g) >= MARK, "{who}: a failure is {:.2}", ratio(t.tone_failed, g));
+                    assert!(ratio(t.tone_failed, run) >= 2., "{who}: a failure is {:.2} on a run", ratio(t.tone_failed, run));
                 }
             }
         }

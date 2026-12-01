@@ -2971,8 +2971,9 @@ A tool can give a window an **outline**:
 an anchor -- in text an offset `apply` moves with edits, as it moves
 views; in a page an element or a `data-line`; in a terminal a prompt
 mark. It is the tool's and goes with it. The client draws it as it
-draws a page's headings now (`outline.rs`: ticks on the bar, the list
-the pointer brings out), from the page or from a tool.
+draws a page's headings now (`lane.rs`, `outline.rs`: marks and runs
+down the scrollbar, the list the pointer brings out), from the page
+or from a tool.
 
 The lsp tool gives each file window it serves its symbols
 (`textDocument/documentSymbol`), kept up as the file changes. As built

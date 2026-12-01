@@ -1608,9 +1608,10 @@ pub struct Prepaint {
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
     lane: bool,
-    /// The outline's stops down a body's scrollbar (a tool's, for its
-    /// text: `outline::stops`).
-    stops: Vec<(f32, f32, u32, f32)>,
+    /// The window's outline down a body's scrollbar (`Acme::lane_marks`),
+    /// and the stop chosen from it while its lists are out.
+    stops: Option<std::rc::Rc<crate::lane::Marks>>,
+    chosen: Option<usize>,
     /// The Look's word's places down it, every one in the text
     /// (`Acme::look_ticks`), and how far through the text the one the
     /// selection is on is.
@@ -3492,11 +3493,12 @@ impl Element for TextElement {
                 round: src.round,
                 scroller: src.scroller,
                 lane: acme.lane_open(view) || matches!(view, ViewId::Body(w) if acme.outline.open == Some(w)),
-                // the outline's stops while the pointer is in the bar
+                // the outline's marks, kept between its changes
                 stops: match view {
-                    ViewId::Body(w) if acme.lane_open(view) || acme.outline.open == Some(w) => acme.outline_of(w).map(|(toc, scroll, current)| crate::outline::stops(&toc, scroll, current)).unwrap_or_default(),
-                    _ => Vec::new(),
+                    ViewId::Body(w) => acme.lane_marks(w, f32::from(bounds.size.height), window.scale_factor()),
+                    _ => None,
                 },
+                chosen: view.window().and_then(|w| acme.lane_chosen(w)),
                 // the places the body's marks are, all of them, while
                 // it has marks
                 ticks: match view {
@@ -4000,7 +4002,7 @@ impl Element for TextElement {
 
             // a body's scrollbar
             if let Some((s0, s1, used)) = overlay {
-                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, stops: &pp.stops, ticks: &pp.ticks, here: pp.here });
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, ticks: &pp.ticks, here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
             }
             let layout = TextLayout {
                 bounds,

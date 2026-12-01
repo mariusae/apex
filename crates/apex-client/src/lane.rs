@@ -8,11 +8,18 @@
 //! the lane, a button held there, the text moving) and a little under
 //! it at rest. A text, a document, a terminal and a page draw the same.
 //!
-//! Over them, the marks: an outline's stops, circles (`outline::stops`),
-//! and the places a Look's word is, ticks -- short lines across the
-//! track, in B3's ink. The two differ in shape as well as in ink, since
-//! the reader may not have the hue to tell them by. The one the
-//! selection is on is as wide as the lane.
+//! Over them, the marks: the places a Look's word is, ticks -- short
+//! lines across the track, in B3's ink, the one the selection is on as
+//! wide as the lane -- and the window's outline (`marks`). The outline
+//! at rest is its structure, not its items: a stop of its top level is
+//! a circle; stops standing close together are a run, the track made
+//! wide for as far as they go, and the deeper ones in it are not drawn
+//! one by one; a command that failed is a diamond wherever it stands,
+//! and the stop the view is at a circle in the accent. A tick is a
+//! line, a stop a circle, a failure a diamond: they differ in shape as
+//! well as in ink, since the reader may not have the hue to tell them
+//! by. The stop nearest the pointer in the lane (`nearest`) has its
+//! mark too, ringed, though it was in a run.
 //!
 //! What is here is pure but for `paint_lane`: where each thing is, on
 //! whole pixels, and which ink the bar has.
@@ -171,10 +178,210 @@ impl Ticks {
     }
 }
 
+/// One of an outline's stops, as its lane has it: how far through the
+/// text it is (0 to 1), how deep in the outline (1 the top), and
+/// whether it went wrong (a command that failed).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stop {
+    pub at: f32,
+    pub level: u8,
+    pub failed: bool,
+}
+
+/// Stops nearer each other than this down the lane are a crowd: their
+/// circles would touch or all but, and read as a smear, not as stops.
+pub const CROWD: f32 = 9.;
+/// How wide a run is: wider than the bar (3), which lies over it and
+/// stays the darker, narrower thing.
+pub const RUN: f32 = 5.;
+/// How big a stop's circle is across, by how far under the outline's
+/// top level it is: the top a little wider than the bar it sits on.
+const CIRCLE: [f32; 4] = [4., 3., 2., 2.];
+/// A failed command's diamond, corner to corner: wider than any circle,
+/// and a shape no circle is.
+pub const DIAMOND: f32 = 7.;
+/// The chosen stop's circle, and the ring of the lane's ground round
+/// it (and round a diamond chosen), which stands it off a run or the bar.
+const CHOSEN: f32 = 5.;
+const RING: f32 = 1.;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    Circle,
+    /// A square on its corner: what failed.
+    Diamond,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ink {
+    /// A stop's own: darker than the bar at its darkest.
+    Stop,
+    /// The accent: the stop the view is at.
+    Here,
+    /// The failed tone (`Theme::tone_failed`).
+    Failed,
+}
+
+/// A stop that has a mark of its own: which stop, where down the lane
+/// its middle is (from the lane's top), how wide, and its shape and ink.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Mark {
+    pub stop: usize,
+    pub y: f32,
+    pub wide: f32,
+    pub shape: Shape,
+    pub ink: Ink,
+}
+
+/// An outline in a lane: every stop's place down it (and whether it
+/// failed), in the outline's order; the stops drawn one by one; and
+/// the runs, each its top and how long it is, on whole pixels.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Marks {
+    pub places: Vec<(f32, bool)>,
+    pub marks: Vec<Mark>,
+    pub runs: Vec<(f32, f32)>,
+}
+
+/// An outline's `stops` in a lane `height` high, the view at stop
+/// `current`: what is drawn for it at rest.
+///
+/// - The top level is the shallowest there is in this outline (a
+///   document whose headings start at the second has those for its
+///   top). A stop of it keeps its circle -- unless another of the top
+///   level stands within `CROWD` of it: an outline all of one level and
+///   crowded (a long terminal's commands) is a run, not a smear of dots.
+/// - Stops of any level nearer each other than `CROWD`, one after
+///   another, are a run from the first to the last. A deeper stop in
+///   one is not drawn; one standing alone is a small circle.
+/// - What failed is a diamond and the stop the view is at a circle in
+///   the accent, whatever their level and however crowded (one that is
+///   both, a diamond in the accent).
+pub fn marks(stops: &[Stop], current: Option<usize>, height: f32, scale: f32) -> Marks {
+    let places: Vec<(f32, bool)> = stops.iter().map(|s| (place(height, s.at), s.failed)).collect();
+    let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks::default() };
+    // down the lane, whatever order the outline says them in
+    let mut order: Vec<usize> = (0..stops.len()).collect();
+    order.sort_by(|&a, &b| places[a].0.total_cmp(&places[b].0));
+    let near = |a: usize, b: usize| (places[a].0 - places[b].0).abs() < CROWD;
+    // crowded: by any stop, and by one of the top level
+    let mut crowded = vec![false; stops.len()];
+    let mut among_tops = vec![false; stops.len()];
+    let mut runs: Vec<(f32, f32)> = Vec::new();
+    let mut last_top: Option<usize> = None;
+    let mut open = false;
+    for (k, &i) in order.iter().enumerate() {
+        if k > 0 && near(order[k - 1], i) {
+            (crowded[order[k - 1]], crowded[i]) = (true, true);
+            match runs.last_mut() {
+                Some(run) if open => run.1 = places[i].0,
+                _ => runs.push((places[order[k - 1]].0, places[i].0)),
+            }
+            open = true;
+        } else {
+            open = false;
+        }
+        if stops[i].level == top {
+            if let Some(j) = last_top.filter(|&j| near(j, i)) {
+                (among_tops[j], among_tops[i]) = (true, true);
+            }
+            last_top = Some(i);
+        }
+    }
+    // a run's round ends reach half its width past its first and last
+    // stops -- out to the next whole pixel, so it covers them -- kept
+    // in the lane
+    let runs = runs
+        .into_iter()
+        .map(|(a, b)| {
+            let y = ((a - RUN / 2.).max(0.) * scale).floor() / scale;
+            (y, (((b + RUN / 2.).min(height) * scale).ceil() / scale - y).max(0.))
+        })
+        .collect();
+    let marks = (0..stops.len())
+        .filter_map(|i| {
+            let s = stops[i];
+            let wide = CIRCLE[((s.level - top) as usize).min(CIRCLE.len() - 1)];
+            let here = current == Some(i);
+            let (shape, ink, wide) = match (s.failed, here) {
+                (true, _) => (Shape::Diamond, if here { Ink::Here } else { Ink::Failed }, DIAMOND),
+                (false, true) => (Shape::Circle, Ink::Here, wide),
+                (false, false) if s.level == top && !among_tops[i] => (Shape::Circle, Ink::Stop, wide),
+                (false, false) if s.level != top && !crowded[i] => (Shape::Circle, Ink::Stop, wide),
+                _ => return None,
+            };
+            Some(Mark { stop: i, y: places[i].0, wide, shape, ink })
+        })
+        .collect();
+    Marks { places, marks, runs }
+}
+
+/// The stop nearest `y` down the lane (from its top), of stops at
+/// `places`: the chosen one while the pointer is in the lane, wherever
+/// in it -- there is no dot to hit. Two as near: the one above. None of
+/// an empty outline.
+pub fn nearest(places: &[(f32, bool)], y: f32) -> Option<usize> {
+    let mut best: Option<(usize, f32, f32)> = None;
+    for (i, &(at, _)) in places.iter().enumerate() {
+        let d = (at - y).abs();
+        if best.is_none_or(|(_, bd, bat)| d < bd || (d == bd && at < bat)) {
+            best = Some((i, d, at));
+        }
+    }
+    best.map(|b| b.0)
+}
+
+impl Marks {
+    /// The chosen stop's mark, the one nearest the pointer: in the
+    /// accent, a circle a little bigger than any at rest (a diamond if
+    /// it failed), wherever it was folded into a run.
+    pub fn chosen(&self, stop: usize) -> Option<Mark> {
+        let &(y, failed) = self.places.get(stop)?;
+        let (shape, wide) = if failed { (Shape::Diamond, DIAMOND) } else { (Shape::Circle, CHOSEN) };
+        Some(Mark { stop, y, wide, shape, ink: Ink::Here })
+    }
+}
+
+/// What a window's marks were made from: its outline (`what`, a hash of
+/// the stops as their source says them and of the text's length they
+/// are placed by), the stop the view is at, and its lane (as `TickKey`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MarkKey {
+    pub what: u64,
+    pub current: Option<usize>,
+    pub rows: u32,
+    pub scale: u32,
+}
+
+impl MarkKey {
+    pub fn new(what: u64, current: Option<usize>, height: f32, scale: f32) -> MarkKey {
+        MarkKey { what, current, rows: (height * scale).round() as u32, scale: (scale * 100.).round() as u32 }
+    }
+}
+
+/// A window's marks, kept as its ticks are (`Ticks`): made when what
+/// they were made from changes, handed out as they are between.
+#[derive(Default)]
+pub struct KeptMarks {
+    key: Option<MarkKey>,
+    marks: Rc<Marks>,
+}
+
+impl KeptMarks {
+    pub fn of(&mut self, key: MarkKey, make: impl FnOnce() -> Marks) -> Rc<Marks> {
+        if self.key.as_ref() != Some(&key) {
+            self.marks = Rc::new(make());
+            self.key = Some(key);
+        }
+        self.marks.clone()
+    }
+}
+
 /// What a lane shows: its ground, the part of the text in view (`s0` to
 /// `s1` of the way through), whether it is in use, and the marks down
-/// it -- an outline's stops (`outline::stops`), a Look's ticks (`ticks`)
-/// and the place of the one the selection is on.
+/// it -- a Look's ticks (`ticks`) and the place of the one the
+/// selection is on, the outline's marks and runs (`marks`), and the
+/// stop chosen from it, if one is.
 pub struct Lane<'a> {
     pub ground: u32,
     pub s0: f32,
@@ -183,17 +390,18 @@ pub struct Lane<'a> {
     /// The pointer is in the lane (or its outline is out): a press here
     /// scrolls, and the track says so, darker.
     pub aimed: bool,
-    pub stops: &'a [(f32, f32, u32, f32)],
     pub ticks: &'a [(f32, f32)],
     pub here: Option<f32>,
+    pub marks: Option<&'a Marks>,
+    pub chosen: Option<usize>,
 }
 
 /// A body's scrollbar, in its lane down its left (`bounds`, the body's):
-/// the track, the bar over it, and the marks over both -- a stop or a
-/// tick in the part that shows is on the bar, and is still seen there.
-/// The ticks first and the stops last: a stop is what the pointer goes
-/// to. The lane is acme's whatever is drawn in it: B1, B2 and B3
-/// anywhere down it.
+/// the track, the outline's runs on it (the track made wide), the bar
+/// over them, and the marks over all -- a stop or a tick in the part
+/// that shows is on the bar, and is still seen there. The ticks first
+/// and the stops last, the chosen one last of all. The lane is acme's
+/// whatever is drawn in it: B1, B2 and B3 anywhere down it.
 pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     let th = crate::theme::theme();
     let scale = window.scale_factor();
@@ -209,6 +417,14 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     };
     let (y, len) = track(height, scale);
     quad(window, TRACK, y, len, track_ink);
+    // the runs: under the bar, round-ended
+    if let Some(m) = l.marks {
+        let ink = th.run_ink(l.ground);
+        for &(y, len) in &m.runs {
+            let (x, w) = across(left, RUN, scale);
+            window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(len))), rgb(ink)).corner_radii(px(w / 2.)));
+        }
+    }
     // a text that all fits has no bar: the track alone
     if let Some((y, len)) = bar(height, l.s0, l.s1, scale) {
         quad(window, BAR, y, len, if l.used { full } else { rest });
@@ -220,10 +436,29 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     if let Some((y, high)) = l.here.and_then(|at| ticks([at], height, scale).pop()) {
         quad(window, HERE, y, high, tick);
     }
-    for &(at, d, hue, alpha) in l.stops {
-        let y = bounds.top() + px(place(height, at));
-        let dot = Bounds::new(point(bounds.left() + px(SPINE - d / 2.), y - px(d / 2.)), size(px(d), px(d)));
-        window.paint_quad(fill(dot, rgb(hue).opacity(alpha)).corner_radii(px(d / 2.)));
+    let Some(m) = l.marks else { return };
+    let axis = f32::from(bounds.left()) + SPINE;
+    let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, ink: u32| {
+        let (y, r) = (f32::from(bounds.top()) + y, wide / 2.);
+        match shape {
+            Shape::Circle => {
+                let dot = Bounds::new(point(px(axis - r), px(y - r)), size(px(wide), px(wide)));
+                window.paint_quad(fill(dot, rgb(ink)).corner_radii(px(r)));
+            }
+            Shape::Diamond => crate::miniature::quad(window, [(axis, y - r), (axis + r, y), (axis, y + r), (axis - r, y)], rgb(ink)),
+        }
+    };
+    let ink = |ink: Ink| match ink {
+        Ink::Stop => th.stop_ink(),
+        Ink::Here => th.accent,
+        Ink::Failed => th.tone_failed,
+    };
+    for mark in &m.marks {
+        shape(window, mark.shape, mark.y, mark.wide, ink(mark.ink));
+    }
+    if let Some(mark) = l.chosen.and_then(|i| m.chosen(i)) {
+        shape(window, mark.shape, mark.y, mark.wide + 2. * RING, l.ground);
+        shape(window, mark.shape, mark.y, mark.wide, ink(mark.ink));
     }
 }
 
@@ -420,6 +655,184 @@ mod tests {
         get("words", 8, 320., 1.);
         assert_eq!(made.get(), 5);
         get("words", 8, 320., 1.);
+        assert_eq!(made.get(), 5);
+    }
+
+    /// Stops at these points down a lane 1006 high (a thousandth of the
+    /// text a point, the first at 3), each with its level.
+    fn at(points: &[(f32, u8)]) -> Vec<Stop> {
+        points.iter().map(|&(y, level)| Stop { at: (y - INSET) / 1000., level, failed: false }).collect()
+    }
+
+    const HIGH: f32 = 1006.;
+
+    #[test]
+    fn a_stop_of_the_top_level_keeps_its_circle_and_a_crowd_is_a_run() {
+        // two prompts, 200 apart, and five tool calls close under the
+        // first: the prompts are circles, the calls a run and not drawn
+        let stops = at(&[(100., 1), (106., 2), (112., 2), (118., 2), (124., 2), (130., 2), (300., 1)]);
+        let m = marks(&stops, None, HIGH, 1.);
+        assert_eq!(m.marks.iter().map(|k| (k.stop, k.shape, k.ink, k.wide)).collect::<Vec<_>>(), vec![(0, Shape::Circle, Ink::Stop, 4.), (6, Shape::Circle, Ink::Stop, 4.)]);
+        // the run from the first of the crowd to the last, the prompt
+        // that heads it in it, its round ends half its width past them
+        assert_eq!(m.runs, vec![(97., 36.)]);
+        // every stop has its place, drawn or not: what the pointer chooses by
+        assert_eq!(m.places.len(), 7);
+        assert_eq!(m.places[3], (118., false));
+    }
+
+    #[test]
+    fn a_deep_stop_standing_alone_is_a_small_circle() {
+        let stops = at(&[(100., 1), (150., 2), (200., 3), (260., 4), (300., 1)]);
+        let m = marks(&stops, None, HIGH, 1.);
+        assert!(m.runs.is_empty());
+        // smaller the deeper, down to two points
+        assert_eq!(m.marks.iter().map(|k| k.wide).collect::<Vec<_>>(), vec![4., 3., 2., 2., 4.]);
+        // just out of each other's reach: two stops, no run; just in: a run
+        assert!(marks(&at(&[(100., 2), (109., 2)]), None, HIGH, 1.).runs.is_empty());
+        assert_eq!(marks(&at(&[(100., 2), (108.5, 2)]), None, HIGH, 1.).runs.len(), 1);
+    }
+
+    #[test]
+    fn the_top_level_is_the_shallowest_the_outline_has() {
+        // a document whose headings start at the second: those are its
+        // top, as big as a first would be, and the thirds fold under them
+        let stops = at(&[(100., 2), (105., 3), (110., 3), (400., 2)]);
+        let m = marks(&stops, None, HIGH, 1.);
+        assert_eq!(m.marks.iter().map(|k| (k.stop, k.wide)).collect::<Vec<_>>(), vec![(0, 4.), (3, 4.)]);
+        assert_eq!(m.runs.len(), 1);
+    }
+
+    #[test]
+    fn an_outline_all_of_one_level_and_crowded_is_a_run_not_a_smear_of_dots() {
+        // a long terminal's commands, 3 points apart: a run, no circles
+        let crowd: Vec<(f32, u8)> = (0..100).map(|i| (100. + 3. * i as f32, 1)).collect();
+        let m = marks(&at(&crowd), None, HIGH, 1.);
+        assert!(m.marks.is_empty());
+        assert_eq!(m.runs, vec![(97., 303.)]);
+        // the same commands with room between them: each its circle
+        let apart: Vec<(f32, u8)> = (0..20).map(|i| (100. + 12. * i as f32, 1)).collect();
+        let m = marks(&at(&apart), None, HIGH, 1.);
+        assert_eq!((m.marks.len(), m.runs.len()), (20, 0));
+        // two crowds with air between: two runs
+        let two = at(&[(100., 1), (104., 1), (108., 1), (300., 1), (304., 1)]);
+        assert_eq!(marks(&two, None, HIGH, 1.).runs, vec![(97., 14.), (297., 10.)]);
+    }
+
+    #[test]
+    fn what_failed_keeps_its_diamond_inside_a_run() {
+        let mut stops = at(&[(100., 1), (106., 2), (112., 2), (118., 2), (300., 1)]);
+        stops[2].failed = true;
+        let m = marks(&stops, None, HIGH, 1.);
+        let k = m.marks.iter().find(|k| k.stop == 2).expect("drawn, though deep and in a crowd");
+        assert_eq!((k.shape, k.ink, k.wide, k.y), (Shape::Diamond, Ink::Failed, DIAMOND, 112.));
+        // its neighbours are still folded away
+        assert!(m.marks.iter().all(|k| k.stop != 1 && k.stop != 3));
+        assert_eq!(m.places[2], (112., true));
+        // and in a crowd all of one level
+        let mut crowd = at(&(0..50).map(|i| (100. + 3. * i as f32, 1)).collect::<Vec<_>>());
+        crowd[20].failed = true;
+        let m = marks(&crowd, None, HIGH, 1.);
+        assert_eq!(m.marks.iter().map(|k| (k.stop, k.shape)).collect::<Vec<_>>(), vec![(20, Shape::Diamond)]);
+    }
+
+    #[test]
+    fn the_stop_the_view_is_at_keeps_its_mark_in_the_accent() {
+        let mut stops = at(&[(100., 1), (106., 2), (112., 2), (118., 2), (300., 1)]);
+        // deep in a run: a circle of its own size, in the accent
+        let m = marks(&stops, Some(2), HIGH, 1.);
+        let k = m.marks.iter().find(|k| k.stop == 2).unwrap();
+        assert_eq!((k.shape, k.ink, k.wide), (Shape::Circle, Ink::Here, 3.));
+        // a top one: its circle, in the accent
+        let m = marks(&stops, Some(4), HIGH, 1.);
+        assert_eq!(m.marks.iter().find(|k| k.stop == 4).map(|k| (k.ink, k.wide)), Some((Ink::Here, 4.)));
+        // one that failed: its shape still says so
+        stops[2].failed = true;
+        let m = marks(&stops, Some(2), HIGH, 1.);
+        assert_eq!(m.marks.iter().find(|k| k.stop == 2).map(|k| (k.shape, k.ink)), Some((Shape::Diamond, Ink::Here)));
+    }
+
+    #[test]
+    fn a_runs_ends_are_on_whole_pixels_and_in_the_lane() {
+        for scale in [1., 2.] {
+            let stops = [0., 0.004, 0.31, 0.3137, 0.3171, 0.996, 1.].map(|at| Stop { at, level: 2, failed: false });
+            let m = marks(&stops, None, 301.5, scale);
+            assert_eq!(m.runs.len(), 3);
+            for &(y, len) in &m.runs {
+                assert!(crisp(y, scale) && crisp(y + len, scale), "a run at {y} for {len}, {scale}x");
+                assert!(y >= 0. && y + len <= 301.5);
+            }
+            // as wide as it is said to be, an odd number of points on the axis
+            assert_eq!(across(240., RUN, scale).1, RUN);
+        }
+        // no outline, nothing
+        assert_eq!(marks(&[], None, 300., 1.), Marks::default());
+    }
+
+    #[test]
+    fn the_nearest_stop_to_the_pointer_is_the_chosen_one() {
+        let m = marks(&at(&[(100., 1), (106., 2), (112., 2), (300., 1)]), None, HIGH, 1.);
+        // on one, by one, between two
+        assert_eq!(nearest(&m.places, 100.), Some(0));
+        assert_eq!(nearest(&m.places, 107.5), Some(1));
+        assert_eq!(nearest(&m.places, 111.), Some(2));
+        assert_eq!(nearest(&m.places, 250.), Some(3));
+        // as near to two: the one above
+        assert_eq!(nearest(&m.places, 103.), Some(0));
+        assert_eq!(nearest(&m.places, 206.), Some(2));
+        // past the lane's ends: the first and the last
+        assert_eq!(nearest(&m.places, -40.), Some(0));
+        assert_eq!(nearest(&m.places, 5000.), Some(3));
+        // two at one place: the first
+        assert_eq!(nearest(&[(50., false), (50., false)], 60.), Some(0));
+        // an empty outline has none
+        assert_eq!(nearest(&[], 100.), None);
+    }
+
+    #[test]
+    fn the_chosen_stop_has_a_mark_though_it_was_folded_into_a_run() {
+        let mut stops = at(&[(100., 1), (106., 2), (112., 2), (118., 2)]);
+        stops[3].failed = true;
+        let m = marks(&stops, None, HIGH, 1.);
+        assert!(m.marks.iter().all(|k| k.stop != 2), "not drawn at rest");
+        // bigger than any circle at rest, in the accent, where it is
+        let k = m.chosen(2).unwrap();
+        assert_eq!((k.y, k.shape, k.ink), (112., Shape::Circle, Ink::Here));
+        assert!(k.wide > 4.);
+        // one that failed is still a diamond
+        assert_eq!(m.chosen(3).map(|k| k.shape), Some(Shape::Diamond));
+        // an outline that has changed under the pointer: none
+        assert_eq!(m.chosen(9), None);
+    }
+
+    #[test]
+    fn the_marks_are_made_again_for_a_new_outline_view_or_lane_and_not_otherwise() {
+        let mut kept = KeptMarks::default();
+        let made = std::cell::Cell::new(0);
+        let stops = at(&[(100., 1), (106., 2), (300., 1)]);
+        let mut get = |what: u64, current: Option<usize>, height: f32, scale: f32| {
+            kept.of(MarkKey::new(what, current, height, scale), || {
+                made.set(made.get() + 1);
+                marks(&stops, current, height, scale)
+            })
+        };
+        let first = get(7, Some(0), 300., 2.);
+        // frame after frame of the same: the marks kept, none made
+        for _ in 0..100 {
+            assert!(Rc::ptr_eq(&first, &get(7, Some(0), 300., 2.)));
+        }
+        assert_eq!(made.get(), 1);
+        // the outline changed (a command more, a heading moved)
+        get(8, Some(0), 300., 2.);
+        assert_eq!(made.get(), 2);
+        // the view came to another stop: the accent's mark moves
+        get(8, Some(1), 300., 2.);
+        assert_eq!(made.get(), 3);
+        // the window made taller, or moved to another screen
+        get(8, Some(1), 320., 2.);
+        get(8, Some(1), 320., 1.);
+        assert_eq!(made.get(), 5);
+        get(8, Some(1), 320., 1.);
         assert_eq!(made.get(), 5);
     }
 }

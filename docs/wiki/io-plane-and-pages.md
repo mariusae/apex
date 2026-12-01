@@ -314,11 +314,37 @@ The page's own scrollbar is hidden by `SCROLL_SCRIPT`, and acme's scrollbar is d
 
 `Webs::toc(w)` returns a page's outline only if it has two or more headings, with the current heading. `Webs::toc_go(w, i)` calls `window.__apexTocGo(i)` in the page, which scrolls smoothly to the heading, 12 pixels short of it ([web.rs:1481-1501](crates/apex-client/src/web.rs#L1481-L1501)).
 
-### Ticks and the pointer-revealed list
+### Marks, the scrub list and the whole outline
 
-`outline::ticks` turns the outline into the bar's ticks: one per heading, placed at `toc.at(i)`, as long as its level says (`TICK = [0, 9, 7, 5, 3]` points for levels 0 to 4, so h1 reaches furthest), the current heading in the accent colour and the others in dim text at alpha 0.4, or 0.75 while the lane is open ([outline.rs:26-56](crates/apex-client/src/outline.rs#L26-L56)).
+What follows is one implementation for every window with an outline: a page (`Webs::toc`), a text or document, and a terminal (`Acme::outline_of` turns each into a `Toc`, a text's lines or a terminal's history rows standing for a page's pixels). Only where the outline comes from, and what going to a stop does (`outline_go`), differ by kind.
 
-The outline panel appears when the pointer enters the bar of a page that has an outline. `Acme::outline_hover` ([outline.rs:78](crates/apex-client/src/outline.rs#L78)) is called from the pointer-move path ([app.rs:3666-3667](crates/apex-client/src/app.rs#L3666-L3667)) and finds the bar under the pointer in `web_bars`. It marks the heading whose tick is nearest the pointer's height (`nearest`) and positions the panel level with that heading's row, clamped to the bar and scrolling the list if the panel cannot go higher. When the pointer moves onto the panel itself (within 4 points), the panel stays put so a heading can be chosen; elsewhere it closes. The state lives in `Acme::outline: Outline { open, bar, top, near, panel_at, scroll }` ([app.rs:678-679](crates/apex-client/src/app.rs#L678-L679), [outline.rs:29-41](crates/apex-client/src/outline.rs#L29-L41)). `outline_panel` ([outline.rs:112](crates/apex-client/src/outline.rs#L112)) draws it, anchored at the bar's left, as a deferred overlay added to the root ([main.rs:655](crates/apex-client/src/main.rs#L655)): one 23-point row per heading, indented 12 points per level, h1 and the current heading semibold, the current one in the accent, the nearest washed. A path title longer than 44 characters is cut from the front to its last 43, since the end of a path says most. B1 on a row calls `toc_go` ([outline.rs:149](crates/apex-client/src/outline.rs#L149)). The panel records its bounds in `panel_at`, which is also how it is treated as an overlay over the native view (see the holes below).
+**At rest.** `Acme::lane_marks(w, height, scale)` gives the lane its `lane::Marks`, and the lane draws them always, not only under the pointer. `lane::marks` is pure. It places each stop with `lane::place`, takes the shallowest level present as the top level, and then:
+
+| Stop | Drawn as |
+|---|---|
+| Top level, no other top-level stop within `CROWD` (9 points) | A circle, 4 points across |
+| Deeper, no stop of any level within `CROWD` | A smaller circle (3, 2, 2 points by depth under the top) |
+| Any stop within `CROWD` of its neighbour | Part of a run: the track drawn `RUN` (5 points) wide with round ends from the first such stop to the last, in the track's own ink (`Theme::run_ink`). Deeper stops in a run, and top-level stops that crowd each other, get no mark of their own |
+| Failed (`TocHead::failed`: a command with a non-zero exit) | A diamond 7 points corner to corner, in `tone_failed`, whatever its level and however crowded |
+| The stop the view is at (`Toc::current`) | A circle in the accent, whatever its level and however crowded (a diamond in the accent if it also failed) |
+
+`paint_lane` draws the track, the runs, the bar, a Look's ticks, then the marks, and last the chosen stop's mark. The marks are cached per window (`outline::Kept`, in `Acme::outline_kept`). `Acme::outline_what` hashes what the outline is made from without building it (a page's heading positions, a terminal's prompt marks and exits, a text's buffer version and its tool's items); the `Toc` is rebuilt only when that hash changes, and the marks only when the hash, the text's length, the current stop, or the lane's pixel height or scale changes (`lane::MarkKey`).
+
+**Scrubbing.** `Acme::outline_hover` runs on every pointer move. In the lane of a window with an outline, the chosen stop (`Outline::near`) is the one nearest the pointer's height (`lane::nearest`; a tie goes to the one above), and `outline::scrub` lays out the scrub list: the chosen stop's row in the middle, up to three neighbours each side, sizes and ink strengths from `FALL`, the middle row level with the stop and the list clamped into the window. `outline_scrub` draws it in `shell::popover` chrome beside the lane (`side` picks the right, or the left when there is no room). The chosen stop's mark is drawn in the accent with a ring of the ground, even if it was folded into a run (`Marks::chosen`).
+
+The list is held by a small state machine, `outline::hold`, over `Hold { Gone, Lane, List, Leaving(until) }` and where the pointer is (`whereabouts`: `Lane`, `List`, `Between`, `Away`). In the lane or on the list it stays. Between the two (the gap, or within 6 points of the list's edge) it stays as it was. Away from both it gets `GRACE` (250 ms): `outline_hover` starts one timer, and `outline_lapse` closes the list when it fires unless the pointer came back. On the list the layout is frozen (`Outline::scrub` is not recomputed) and the chosen stop is the row under the pointer (`Scrub::row_at`).
+
+**Buttons.** `outline::press` decides what a button on a row does, for both lists:
+
+| Button | Scrub list | Whole outline |
+|---|---|---|
+| B1 | Opens the whole outline, pinned, with this row chosen and under the pointer (`outline_expand`, `placed`) | Chooses the row; nothing else. Held, B2 copies a command and its output |
+| B2 | Send: armed on press, sent on release on the same row (`outline_send`), then the row blinks and the list closes. Nothing if the row has nothing to send | The same |
+| B3 | Goes to the stop (`outline_go`); the list stays under the pointer | Goes to the stop and closes the list |
+
+The whole outline is the full list: one 26-point row per stop, indented 12 points per level, as tall as the window allows and scrolling. It ignores pointer movement. It closes on Escape, on B3 or Return on a row, after a B2 send, on a press anywhere outside it, or when its window goes; ↑ and ↓ move the chosen row (`outline_key`). A path title longer than 44 characters is cut from the front to its last 43. Both lists record their bounds in `panel_at`, which is also how they are treated as overlays over the native view (see the holes below).
+
+In the lane itself the buttons are still acme's scrollbar everywhere, on a stop or off one.
 
 Sources: [crates/apex-client/src/outline.rs:1-188](crates/apex-client/src/outline.rs#L1-L188), [crates/apex-client/src/web.rs:287-332](crates/apex-client/src/web.rs#L287-L332), [crates/apex-client/src/web.rs:439-553](crates/apex-client/src/web.rs#L439-L553), [crates/apex-client/src/web.rs:1476-1501](crates/apex-client/src/web.rs#L1476-L1501), [crates/apex-client/src/main.rs:445-484](crates/apex-client/src/main.rs#L445-L484), [crates/apex-client/src/app.rs:3657-3667](crates/apex-client/src/app.rs#L3657-L3667)
 

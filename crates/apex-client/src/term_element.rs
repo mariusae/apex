@@ -92,8 +92,10 @@ pub struct Prepaint {
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
     lane: bool,
-    /// The commands' stops down the scrollbar, while the pointer is in it.
-    stops: Vec<(f32, f32, u32, f32)>,
+    /// The commands down the scrollbar (`Acme::lane_marks`), and the one
+    /// chosen while their lists are out.
+    stops: Option<std::rc::Rc<crate::lane::Marks>>,
+    chosen: Option<usize>,
     /// What a Look last found here, while it is still the selection: how
     /// far down the whole screen its row is, for its tick. (Where the
     /// rest are only the host knows.)
@@ -166,7 +168,8 @@ impl Element for TermElement {
             let at = acme.node.state.terms.get(&term).map(|t| t.top)?;
             let scroller = acme.scroller(ViewId::Body(win), at);
             let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(win);
-            let stops = if lane { acme.outline_of(win).map(|(toc, scroll, current)| crate::outline::stops(&toc, scroll, current)).unwrap_or_default() } else { Vec::new() };
+            let stops = acme.lane_marks(win, f32::from(bounds.size.height), window.scale_factor());
+            let chosen = acme.lane_chosen(win);
             let t = acme.node.state.terms.get(&term)?;
             let here = acme.term_hit.filter(|h| h.0 == win && acme.term_sel == Some(*h)).map(|h| h.1 .1 as f32 / t.total.max(1) as f32);
             let th = crate::theme::theme();
@@ -261,7 +264,7 @@ impl Element for TermElement {
             }
             let failed = t.marks.iter().filter(|m| m.exit.is_some_and(|e| e != 0) && m.prompt >= top && m.prompt < top + t.rows as u64).map(|m| (m.prompt - top) as usize).collect();
             let wrapped = t.grid.iter().map(|row| row.last().is_some_and(|c| c.flags & FLAG_WRAP != 0)).collect();
-            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, here, ran: ran.is_some() })
+            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, chosen, here, ran: ran.is_some() })
         })
     }
 
@@ -377,7 +380,7 @@ impl Element for TermElement {
             }
             // the scrollbar
             let (s0, s1) = (top.min(total) as f32 / total as f32, (top + shown).min(total) as f32 / total as f32);
-            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, stops: &pp.stops, ticks: &[], here: pp.here });
+            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, ticks: &[], here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
             let layout = TermLayout {
                 bounds,
                 text_origin: origin,

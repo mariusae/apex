@@ -155,7 +155,8 @@ windows put away out of the tiling, which is the core's
   place shows. A tick is a short line across the track, 7 points by a
   point and a half, in B3's ink (the sweep's words': the wash the
   places have in the body is too pale for a line); an outline's stops
-  stay circles, so the two differ in shape as well as ink. The one the
+  are circles and its failures diamonds, so they differ in shape as
+  well as ink. The one the
   selection is on is as wide as the lane (13). Places nearer than a
   tick is tall are one tick, so there are never more than the lane has
   rows of pixels. They are made from the places the body's marks
@@ -332,9 +333,8 @@ windows put away out of the tiling, which is the core's
   by one scorer (`apex_core::fuzzy`); and a foot says what Return does
   to the row chosen, and escape. Where a list
   already is (the session shown, ⌘⇧O's tab) is a ✓ in the quiet ink;
-  the heading being read, in the outline by a scrollbar, has the chosen
-  row's bar at its left, and the pill naming it there is a popover
-  row's height at 13, a target the pointer finds. What is anchored to a thing -- the B4 menu, the
+  the heading being read, in the outline by a scrollbar, has the
+  accent's circle at its left, as its stop has in the lane. What is anchored to a thing -- the B4 menu, the
   session menu, the pickers, ^F's list, the outline, the cards -- is a
   popover, one chrome for all (`shell::popover`): rounded 9, the
   palette's half-pixel hairline, one nearer shadow, rows 26 high at the
@@ -688,24 +688,57 @@ windows put away out of the tiling, which is the core's
   slash, a file with a space after, as acme's ^F does. A completion done
   is done: the next list (a directory's names, say) comes only with the
   next ^F. No more lists in the errors window.
-- **A page's outline in its scrollbar** (`outline.rs`; the page says
-  it, `web.rs`'s `TOC_SCRIPT`): a page's scrollbar is a text's, in its
-  lane down the page's left, B1 B2 B3 acme's, and on a page rendered
-  from a buffer (a Markdown preview, apex diff) carries the page's
-  headings as stops down it: dots on the track, each where it
-  stands in the page and bigger the higher it is, dark over the bar as
-  over the track, the heading of the part being read in the accent (a
-  scrollspy). The bar is for scrolling first: the pointer in it brings
-  out only a pill by the accent's stop naming the part being read; the
-  pointer onto the pill opens it
-  into the headings as a list, over the page, the one being read in the
-  accent and level with where the pill was, and a click on one goes
-  there (a diff's files by their names, cut from the left when too long,
-  since a path's end says most). Back in the bar, it is a pill again.
-  Only with two headings or more; nothing of it is drawn in the page.
-  The stops show while the pointer is in the bar, and the pill names
-  the item whose stop is nearest the pointer (the list opening level
-  with it), not the one being read.
+- **A window's outline in its scrollbar** (`lane.rs`, `outline.rs`): a
+  page's scrollbar is a text's, in its lane down the page's left, B1 B2
+  B3 acme's, and every window with an outline carries it down that
+  lane -- a page rendered from a buffer its headings (the page says
+  them, `web.rs`'s `TOC_SCRIPT`; two or more), a document its headings,
+  a text what a tool gave it, a terminal its commands, a conversation
+  its turns -- always, not only under the pointer. At rest it is the
+  outline's structure, not its items (`lane::marks`). A stop of the top
+  level -- the shallowest the outline has: a prompt, a first heading, a
+  command -- is a circle on the track where it stands in the text,
+  darker than the bar. Stops nearer each other than 9 points are a
+  run: the track made 5 wide, round-ended, in the track's own soft
+  ink, for as far as they go, the bar (3) lying over it the darker,
+  narrower thing; the deeper stops in a run are not drawn one by one,
+  nor are stops of the top level that crowd each other (a long
+  terminal's commands are a run, not a smear of dots). A deeper stop
+  standing alone is a small circle. What is exceptional keeps a mark
+  of its own however crowded: a command that failed is a diamond in
+  the failed tone, its shape saying so before its red does; the stop
+  the view is at is a circle in the accent (a scrollspy). Drawn the
+  track, the runs, the bar, a Look's ticks, then the marks; made when
+  the outline changes, the view comes to another stop or the lane is
+  another, and kept between (`Acme::lane_marks`), so a frame at rest
+  makes nothing.
+  The pointer in the lane scrubs: the stop nearest its height is the
+  chosen one, wherever in the lane it is (two as near, the one above)
+  -- there is no dot to hit -- and its mark shows in the accent,
+  ringed, though it was folded into a run. Beside the pointer a small
+  list names it (`outline::scrub`), a popover: the chosen stop's title
+  its middle row, in a chosen row's colours, B3's; up to three
+  neighbours above and three below, each step smaller and fainter
+  (13.5, 11.9, 10.6, 9.5 points; all, 0.78, 0.56, 0.38 of the ink),
+  a row's height shrinking with its text -- the Dock's falloff, of
+  text; a failed command with its diamond, in the failed tone; a stop
+  of the top level over deeper ones (a prompt over its tool calls)
+  with the accent's §; a command with its dot. The middle row is level
+  with the stop, the list kept in the window, and it follows the
+  pointer down the lane. It does not drop: it stands while the pointer
+  is in the lane, on the list, or between the two, and for a quarter
+  of a second after it has left both (`outline::hold`: one timer, no
+  frames). On the list the rows keep still and the row under the
+  pointer is the chosen one: B3 goes there, B2 sends it (below), and B1
+  opens the list into the whole outline -- every stop a row, indented
+  by level, the one chosen under the pointer, as tall as the window
+  allows, scrolling under the wheel (a diff's files by their names,
+  cut from the left when too long, since a path's end says most). The
+  whole outline is pinned: it stays without the pointer. B1 on a row
+  there chooses it and does no more, ↑ and ↓ choose too; B3 or return
+  goes and puts it away; B2 sends; escape or a press elsewhere puts it
+  away. The lane's own buttons are acme's as ever, on a stop as off
+  one. Nothing of it is drawn in the page.
   A page may say what its outline is instead: its elements marked
   `data-apex-outline="LEVEL"`, titled by `data-apex-title` or their
   text, are its entries and nothing else (an agent's conversation, a
@@ -1043,13 +1076,15 @@ windows put away out of the tiling, which is the core's
   its prompt's line reads, the prompt left off -- with when it began
   and how it went, as Manifold says it: "18m ago › took 2m 52s",
   "4:05pm › failed after 5.0s (exit 2)", "just now › running"
-  (`PromptMark::cmd`, `started`, `ended`, the server's clock). B1 on
-  one scrolls the terminal to it.
+  (`PromptMark::cmd`, `started`, `ended`, the server's clock). They
+  are all of one level: with room between them each is a circle, a
+  crowd of them a run, and one that failed a diamond in either. B3 on
+  one in the lane's list scrolls the terminal to it.
 - **A tool's outline of a text** (`Buffer::outline`): items a tool
   gives a window's text, each at a place that moves with the edits as
-  dot does, gone with the tool; drawn as a page's headings are, stops
-  down the scrollbar and the list the pointer brings out there, B1 on
-  one putting its line at the top. The lsp tool gives each file it
+  dot does, gone with the tool; drawn as a page's headings are, marks
+  and runs down the scrollbar and the list the pointer brings out
+  there, B3 on one putting its line at the top. The lsp tool gives each file it
   serves its symbols (`textDocument/documentSymbol`, asked again as
   edits settle); an agent's conversation has its turns as headings.
 - **Win's commands are its outline** (`apex tool win`): rc's `rcmain`
@@ -1060,12 +1095,14 @@ windows put away out of the tiling, which is the core's
   as typed (a block of lines one), with when it ran, how long it took
   and its status (`OutlineItem::started`, `ended`, `exit`, protocol
   67), said as a terminal's: "18m ago › failed after 2.0s (exit 2)". So
-  the scrollbar's stops, its pill and list, the finder's sections and the
+  the scrollbar's marks and its lists, the finder's sections and the
   Outline lens have win's commands as they have a terminal's. A
   command's `cmdline=` is the rest of its mark, semicolons and all.
 - **A command is a thing to act on** (`runs.rs`, `outline::run_of`):
   a shell's commands, a terminal's or win's. A row in a list of them is
-  a place, as any outline's row is: B1 or B3 goes there; and B2 on a
+  a place, as any outline's row is: B3 goes there (in the lists by
+  the scrollbar B1 is the list's own: it opens the scrub list into the
+  whole outline, and chooses a row there); and B2 on a
   row of the outline by the scrollbar is Send, as B2 is everywhere --
   the command run again (typed to a terminal's shell; win's sent as its
   Send does), or on an agent's turn, what was asked sent to it again

@@ -1023,8 +1023,12 @@ pub struct Acme {
     /// The scroller lane the pointer is in: a text's, or a terminal's or
     /// page's (by its window's body).
     lane_hover: Option<ViewId>,
-    /// A page's outline out beside its scrollbar (`outline`).
+    /// A window's outline out beside its scrollbar (`outline`): the
+    /// scrub list, or the whole of it.
     pub outline: crate::outline::Outline,
+    /// Each window's outline as its lane draws it, kept
+    /// (`lane_marks`): made when the outline changes, not at a frame.
+    pub outline_kept: std::collections::HashMap<WindowId, crate::outline::Kept>,
     /// Each scrollbar's last position and when it last moved: its bar is
     /// in the full ink while it moves (`lane::in_use`).
     scroll_pos: HashMap<ViewId, u64>,
@@ -2336,6 +2340,7 @@ impl Acme {
             hint_known: HashMap::new(),
             hint_at: None,
             outline: Default::default(),
+            outline_kept: Default::default(),
             scroll_pos: HashMap::new(),
             scrolled_at: HashMap::new(),
             mouse: Mouse::default(),
@@ -4352,6 +4357,11 @@ impl Acme {
         self.url_edit = None;
         self.session_edit = None;
         self.session_menu = false;
+        // one off the whole outline, pinned by its lane, puts it away
+        // (a row's press is the row's, and does not come here)
+        if self.outline.whole && !self.outline.panel_at.get().is_some_and(|b| b.contains(&e.position)) {
+            self.outline_close();
+        }
         // and one off a tag's field puts it away, what was typed taken
         // (`tag_edit_commit`), the click then going on to what it is on;
         // one off the path's picker puts it away
@@ -4745,10 +4755,9 @@ impl Acme {
             self.lane_hover = lane;
             cx.notify();
         }
-        // a page's outline out while the pointer is in its bar, or on it
-        if self.outline_hover(pos, window.viewport_size()) {
-            cx.notify();
-        }
+        // a window's outline: the scrub list out while the pointer is in
+        // its lane or on the list, and a moment after
+        self.outline_hover(pos, window.viewport_size(), cx);
         // the tag under the pointer: its commands come up
         let over = match self.locate(pos) {
             Some((Target::View(v @ (ViewId::Tag(_) | ViewId::ColTag(_) | ViewId::Top)), _)) => Some(v),
@@ -6369,7 +6378,7 @@ impl Acme {
     }
 
     /// Is the pointer in `key`'s scrollbar's lane: its bar in the full
-    /// ink, its outline's stops out, and B1 B2 B3 acme's scrollbar there.
+    /// ink, and B1 B2 B3 acme's scrollbar there.
     pub fn lane_open(&self, key: ViewId) -> bool {
         self.lane_hover == Some(key)
     }
@@ -6791,6 +6800,11 @@ impl Acme {
             self.selector_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
             return;
         }
+        // the whole outline out, pinned: escape, the arrows and return
+        // are its
+        if !e.keystroke.modifiers.modified() && self.outline_key(&e.keystroke.key, cx) {
+            return;
+        }
         let s = self.subject(window, cx);
         // the pointer on a page: the key was the page's, which let it go
         // (an arrow at its top or foot) and WebKit passed it up to us --
@@ -7073,8 +7087,8 @@ impl Acme {
         }
         // ⌘C with the pointer on a command in an outline's list: the
         // command and its output (`runs`)
-        if what == "copy" && self.outline.whole {
-            if let (Some(w), Some(i)) = (self.outline.open, self.outline.hover) {
+        if what == "copy" {
+            if let (Some(w), Some(i)) = (self.outline.open, self.outline.pointed()) {
                 if apex_server::outline::run_of(&self.node, w, i).is_some() {
                     self.run_act(w, i, crate::runs::RunAct::Copy, cx);
                     return;

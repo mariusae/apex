@@ -980,7 +980,7 @@ pub fn chosen<E: gpui::Styled + gpui::ParentElement + gpui::InteractiveElement +
 }
 
 /// A row chosen by the pointer alone (a list with no keys, the session
-/// menu, the outline by a scrollbar): `act`'s wash, ink and bar while
+/// menu): `act`'s wash, ink and bar while
 /// the pointer is on it, as `chosen` draws the chosen row of a list
 /// with keys. `group` names the row for its bar to follow.
 pub fn chosen_under_pointer<E: gpui::Styled + gpui::ParentElement + gpui::InteractiveElement>(row: E, act: Act, inset: f32, group: &'static str) -> E {

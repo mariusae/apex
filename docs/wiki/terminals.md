@@ -184,7 +184,7 @@ Sources: [crates/apex-server/src/term_loop.rs:20-128](crates/apex-server/src/ter
 
 ## Prompt marks by default (`shellmarks.rs`)
 
-The outline of a terminal's commands, ⌘↑/⌘↓, copying a command's output, the "last command" on a window's card, running a command again and the mark beside one that failed all come from OSC 133 marks, which a shell does not emit on its own (fish from 4.0 does, and apex's rc). `TermHost::spawn` therefore calls `shellmarks::arrange` for the shell it is about to start, unless the session's `Newterm.marks` setting is `off`. Nothing of the user's is written; apex's files live in `~/.apex/marks`, rewritten only when their text differs.
+The outline of a terminal's commands (its marks down the scrollbar, where a failed command is a diamond, and the lists the pointer brings out there), ⌘↑/⌘↓, copying a command's output, the "last command" on a window's card, running a command again and the mark beside one that failed all come from OSC 133 marks, which a shell does not emit on its own (fish from 4.0 does, and apex's rc). `TermHost::spawn` therefore calls `shellmarks::arrange` for the shell it is about to start, unless the session's `Newterm.marks` setting is `off`. Nothing of the user's is written; apex's files live in `~/.apex/marks`, rewritten only when their text differs.
 
 | Shell | How it is reached | What stays the user's |
 |---|---|---|
@@ -332,7 +332,7 @@ Sources: [crates/apex-server/src/proto.rs:28-37](crates/apex-server/src/proto.rs
 3. If contrast correction is on, it corrects the ink of every cell that has a colour of its own (`fg != 0 || bg != 0`); see below.
 4. It overlays highlights. A B2/B3 sweep in the button's colour (`term_hl`) wins over the selection (`term_sel`, acme's yellow `body_sel`). Where neither applies, the fading "what B2 just ran" blend (`term_ran`) is drawn.
 5. It builds a `RowDraw` per row. Background runs are merged per colour. Text runs are split by ink and bold. Each byte maps to its column, and underline stretches cover underlined cells and OSC 8 links.
-6. It collects prompt marks with a non-zero exit that are in view, the progress bar, the cursor, and the scrollbar's state (in use or not, the outline's stops, and the row a Look last found, for its tick).
+6. It collects prompt marks with a non-zero exit that are in view, the progress bar, the cursor, and the scrollbar's state (in use or not, the outline's marks from `Acme::lane_marks` and the stop chosen from it, and the row a Look last found, for its tick).
 
 In **paint**, each row is shaped as a single line, so font fallback still works. Glyphs are then placed **cell by cell** at `origin.x + cell_w * col`, so a glyph wider than a cell, such as a Nerd Font icon or a CJK ideograph, cannot push the rest of the row along. Emoji are painted with `paint_emoji`.
 
