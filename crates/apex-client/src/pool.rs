@@ -477,7 +477,7 @@ impl Pool {
     }
 
     /// Each parked session and its replica, in the tabs' order, for what
-    /// looks across the tabs (⌘⇧P).
+    /// looks across the tabs (⌘⇧O).
     pub fn parked_nodes(cx: &App) -> Vec<(TabId, SessionUrl, &Node)> {
         let Some(pool) = cx.try_global::<Pool>() else { return Vec::new() };
         pool.tabs.iter().filter_map(|t| pool.parked.get(&t.id).map(|p| (t.id, p.url.clone(), &p.node))).collect()
