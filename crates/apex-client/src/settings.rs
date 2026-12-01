@@ -255,7 +255,7 @@ impl Settings {
     /// ⌘+ and ⌘−, here: the text's size a step, back to the set's own.
     fn text_size(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme::theme();
-        let button = |id: &'static str, label: &'static str, by: i8| {
+        let button = |id: &'static str, label: gpui::AnyElement, by: i8| {
             div()
                 .id(id)
                 .h(px(24.))
@@ -282,10 +282,10 @@ impl Settings {
             .flex_row()
             .items_center()
             .gap(px(8.))
-            .child(button("smaller", "−", -1))
+            .child(button("smaller", crate::icons::glyph("minus", 12.).into_any_element(), -1))
             .child(div().w(px(56.)).flex().justify_center().child(format!("{pts} pt")))
-            .child(button("bigger", "+", 1))
-            .child(button("actual", "Actual Size", 0))
+            .child(button("bigger", crate::icons::glyph("plus", 12.).into_any_element(), 1))
+            .child(button("actual", "Actual Size".into_any_element(), 0))
             .child(div().text_size(px(11.5)).text_color(rgb(t.panel_dim)).child("⌘+ ⌘− ⌘0"))
     }
 
@@ -309,8 +309,7 @@ impl Settings {
                     .border(px(if on { 0. } else { 1. }))
                     .border_color(rgb(t.panel_border))
                     .when(on, |d| d.bg(rgb(t.panel_chosen_bg)).text_color(rgb(t.panel_chosen_text)))
-                    .text_size(px(11.))
-                    .child(if on { "✓" } else { "" }),
+                    .children(on.then(|| crate::icons::glyph("check", 12.))),
             )
             .child(label)
             .on_mouse_down(

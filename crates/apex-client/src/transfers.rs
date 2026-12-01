@@ -342,7 +342,7 @@ impl crate::app::Acme {
                 .text_size(px(13.))
                 .text_color(rgb(t.text_dim))
                 .hover(move |s| s.bg(rgb(crate::theme::step(t.strip, 2))).text_color(rgb(t.text)))
-                .child("×")
+                .child(crate::icons::glyph("Del", 12.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_, _, _, cx| {
@@ -373,7 +373,7 @@ impl crate::app::Acme {
                             .flex_row()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().flex_none().text_size(px(12.)).text_color(rgb(t.text_dim)).child("↑"))
+                            .child(div().flex_none().text_color(rgb(t.text_dim)).child(crate::icons::glyph("up", 12.)))
                             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(12.)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(t.text)).child(it.title.clone()))
                             .child(x),
                     )

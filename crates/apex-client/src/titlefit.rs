@@ -179,23 +179,8 @@ fn mark(f: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
 
 /// A chevron pointing right, faint: what comes next is in what came
 /// before.
-fn chevron(ink: gpui::Hsla) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let c = b.center();
-            let mut p = gpui::PathBuilder::stroke(px(1.25));
-            p.move_to(point(c.x - px(1.5), c.y - px(3.5)));
-            p.line_to(point(c.x + px(2.), c.y));
-            p.line_to(point(c.x - px(1.5), c.y + px(3.5)));
-            if let Ok(path) = p.build() {
-                window.paint_path(path, ink);
-            }
-        },
-    )
-    .flex_none()
-    .w(px(CHEVRON_W))
-    .h(px(12.))
+fn chevron(ink: u32) -> impl IntoElement {
+    div().flex_none().w(px(CHEVRON_W)).h(px(12.)).flex().justify_center().child(crate::icons::element(crate::icons::CHEVRON, 12., ink))
 }
 
 fn ui_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
@@ -381,7 +366,7 @@ impl Acme {
             .items_center()
             .font_family(crate::fonts::ui())
             .text_size(px(SIZE))
-            .child(chevron(rgb(t.quiet(ground(&t), 0.4)).into()))
+            .child(chevron(t.quiet(ground(&t), 0.4)))
             .child(body)
             .child(div().flex_none().w(px(GAP)))
             .when(folded, |d| d.child(mark(move |b| marks.borrow_mut().procs = Some(b))));
@@ -443,7 +428,7 @@ impl Acme {
             .justify_center()
             .text_color(rgb(t.quiet(under, 0.3)))
             .hover(move |s| s.text_color(rgb(t.text)))
-            .child("×")
+            .child(crate::icons::glyph("Del", 12.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {

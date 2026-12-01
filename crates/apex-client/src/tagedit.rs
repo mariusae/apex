@@ -824,7 +824,7 @@ impl Acme {
                                 // a folder's way in, at the row's end
                                 dim(div().id(("into", i)).flex_none().px(px(6.)).rounded(px(3.)))
                                     .hover(|s| s.bg(rgb(t.panel_hover)))
-                                    .child("›")
+                                    .child(crate::icons::glyph(crate::icons::CHEVRON, 12.))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {

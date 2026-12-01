@@ -131,7 +131,7 @@ impl Acme {
             .relative()
             .when(open, move |d| d.bg(rgb(hover)))
             .hover(move |s| s.bg(rgb(hover)))
-            .child(chevron_glyph(crate::text_element::rgb(t.text_dim)))
+            .child(chevron_glyph(t.text_dim))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -198,7 +198,7 @@ impl Acme {
             panel = panel.child(
                 row(("session-menu-row", i))
                     // the one shown: the quiet mark every list has for where it is
-                    .child(div().flex_none().w(px(12.)).text_color(rgb(t.panel_dim)).child(if current { crate::shell::HERE } else { "" }))
+                    .child(div().flex_none().w(px(12.)).text_color(rgb(t.panel_dim)).children(current.then(crate::shell::here)))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .children(crate::activity::mark(look, crate::activity::LABEL, t.panel_text, &t))
                     .when_some(host, |d, host| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(t.panel_dim)).child(host)))
@@ -219,7 +219,7 @@ impl Acme {
         }
         panel = panel.child(crate::shell::divider()).child(
             row(("session-menu-new", 0))
-                .child(div().flex_none().w(px(12.)).text_color(rgb(t.panel_dim)).child("+"))
+                .child(div().flex_none().w(px(12.)).text_color(rgb(t.panel_dim)).child(crate::icons::glyph("plus", 12.)))
                 .child("New Session…")
                 .on_mouse_down(
                     MouseButton::Left,
@@ -234,20 +234,8 @@ impl Acme {
     }
 }
 
-/// A chevron pointing down, 8 across.
-pub(crate) fn chevron_glyph(ink: gpui::Hsla) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let c = b.center();
-            let mut p = gpui::PathBuilder::stroke(px(1.5));
-            p.move_to(gpui::point(c.x - px(4.), c.y - px(2.)));
-            p.line_to(gpui::point(c.x, c.y + px(2.)));
-            p.line_to(gpui::point(c.x + px(4.), c.y - px(2.)));
-            if let Ok(path) = p.build() {
-                window.paint_path(path, ink);
-            }
-        },
-    )
-    .size(px(12.))
+/// A chevron pointing down: a list drops from here (the sessions under
+/// the title bar's name, the windows' menu from the sidebar's foot).
+pub(crate) fn chevron_glyph(ink: u32) -> impl IntoElement {
+    crate::icons::element(crate::icons::CHEVRON_DOWN, 12., ink)
 }

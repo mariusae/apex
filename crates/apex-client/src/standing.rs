@@ -751,26 +751,9 @@ enum Action {
     RestartDaemon,
 }
 
-/// An eye, 14 across: watching.
+/// An eye: watching.
 fn eye(ink: u32) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let c = b.center();
-            let ink: gpui::Hsla = rgb(ink).into();
-            let mut p = gpui::PathBuilder::stroke(px(1.4));
-            p.move_to(gpui::point(c.x - px(6.), c.y));
-            p.curve_to(gpui::point(c.x + px(6.), c.y), gpui::point(c.x, c.y - px(7.)));
-            p.curve_to(gpui::point(c.x - px(6.), c.y), gpui::point(c.x, c.y + px(7.)));
-            if let Ok(path) = p.build() {
-                window.paint_path(path, ink);
-            }
-            let r = px(2.);
-            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(c.x - r, c.y - r), gpui::size(r * 2., r * 2.)), ink).corner_radii(r));
-        },
-    )
-    .flex_none()
-    .size(px(14.))
+    crate::icons::element("eye", 16., ink)
 }
 
 /// Two links of a chain apart, 14 across: the link lost.

@@ -487,7 +487,7 @@ impl Acme {
                 .text_size(px(13.))
                 .text_color(rgb(t.text_dim))
                 .hover(move |s| s.bg(rgb(crate::theme::step(bg, 2))).text_color(rgb(t.text)))
-                .child("×")
+                .child(crate::icons::glyph("Del", 12.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {

@@ -862,10 +862,11 @@ pub fn fade_in<E: gpui::Styled + IntoElement + 'static>(id: impl Into<gpui::Elem
 }
 
 /// The mark for the one a list is already at -- the session shown, the
-/// heading being read, the tab the keys are in -- in the quiet ink.
-pub const HERE: &str = "✓";
-
-const GLASS: &[u8] = include_bytes!("../assets/glass.svg");
+/// heading being read, the tab the keys are in -- in the quiet ink of
+/// the text about it: a tick.
+pub fn here() -> impl IntoElement {
+    crate::icons::glyph("check", 12.)
+}
 
 /// The palette's search row: a magnifying glass, then the field, 15
 /// high in a row 48 high.
@@ -880,7 +881,7 @@ pub fn palette_field(field: impl IntoElement) -> gpui::Div {
         .gap(px(8.))
         .px(px(16.))
         .text_size(px(15.))
-        .child(gpui::svg().data(GLASS).flex_none().size(px(14.)).text_color(rgb(t.panel_dim)))
+        .child(crate::icons::element("search", 16., t.panel_dim))
         .child(div().flex_1().min_w_0().child(field))
 }
 
@@ -1098,14 +1099,15 @@ impl Row {
         }
     }
 
-    /// The glyph at the left: an arrow for somewhere to go, a plus for
-    /// something to make.
-    pub fn glyph(&self) -> &'static str {
+    /// The icon at the left (its name in `icons::ICONS`): an arrow for
+    /// somewhere to go, a plus for something to make, a tick for a name
+    /// to take.
+    pub fn glyph(&self) -> Option<&'static str> {
         match self {
-            Row::GoTo(..) | Row::Open(_) => "→",
-            Row::Create(..) | Row::NewHost => "+",
-            Row::Rename(_) => "✓",
-            Row::Note(_) => "",
+            Row::GoTo(..) | Row::Open(_) => Some("go"),
+            Row::Create(..) | Row::NewHost => Some("plus"),
+            Row::Rename(_) => Some("check"),
+            Row::Note(_) => None,
         }
     }
 
@@ -2039,7 +2041,7 @@ impl Acme {
             let r = row.clone();
             let mut el = palette_row(picked, Act::Look)
                 .id(("picker-row", i))
-                .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(row.glyph()))
+                .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).children(row.glyph().map(|g| crate::icons::glyph(g, 12.))))
                 .child(div().flex_none().overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.title()))
                 .when_some(row.where_(), |d, w| d.child(div().flex_none().text_size(px(12.)).text_color(dim).child(w)))
                 // what picking it does, in the secondary words after the

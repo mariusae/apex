@@ -6223,7 +6223,6 @@ impl Acme {
     pub fn end_pill(&self, w: WindowId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         use gpui::{div, prelude::*};
         const SIDE: f32 = 30.;
-        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="black" d="M12 19.5 5.2 12.7a1.1 1.1 0 0 1 1.56-1.56L10.9 15.3V5a1.1 1.1 0 0 1 2.2 0v10.3l4.14-4.16a1.1 1.1 0 0 1 1.56 1.56Z"/></svg>"#;
         let fresh = *self.ends_up.get(&w)?;
         let t = crate::theme::theme();
         let working = self.node.place_status(w).is_some_and(|s| s.state == apex_core::status::State::Working);
@@ -6231,7 +6230,7 @@ impl Acme {
         let mark = if working {
             gpui::canvas(|_, _, _| {}, move |b, _, window, _| crate::text_element::paint_spinner(window, b.center(), 6., 1.5, ink)).size(px(16.)).into_any_element()
         } else {
-            gpui::svg().data(DOWN).size(px(15.)).text_color(gpui::rgb(t.text)).into_any_element()
+            crate::icons::element("down", 16., t.text).into_any_element()
         };
         let shadow = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: point(px(0.), px(1.)), blur_radius: px(5.), spread_radius: px(0.), inset: false };
         let pill = div()

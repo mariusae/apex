@@ -288,7 +288,7 @@ impl Acme {
             let row = crate::shell::palette_row(picked, crate::shell::Act::Look)
                 .id(("quick", i))
                 .cursor_default()
-                .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(if *is_dir { "▸" } else { "·" }))
+                .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(if *is_dir { "kind:dir" } else { "file" }, 12.)))
                 .child(div().flex_none().max_w(gpui::relative(0.6)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
                 .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12.)).text_color(dim).child(dir))
                 // the pointer on a row chooses it, once it has moved

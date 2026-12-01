@@ -345,7 +345,7 @@ impl Acme {
             .cursor_default()
             .hover(move |s| s.bg(rgb(hover)))
             .text_color(rgb(t.text_dim))
-            .child(div().flex_none().w(px(AVATAR)).flex().justify_center().text_size(px(16.)).child("+"))
+            .child(div().flex_none().w(px(AVATAR)).flex().justify_center().child(crate::icons::glyph("plus", 16.)))
             .child(div().text_size(px(13.)).child("New Session"))
             .on_mouse_down(
                 MouseButton::Left,
@@ -448,7 +448,7 @@ impl Acme {
                 .font_weight(crate::fonts::weight(FontWeight::NORMAL))
                 .text_color(rgb(t.text_dim))
                 .hover(move |s| s.bg(rgb(theme::step(t.strip, 2))).text_color(rgb(t.text)))
-                .child("×")
+                .child(crate::icons::glyph("Del", 12.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -615,7 +615,7 @@ impl Acme {
                     .text_size(px(14.))
                     .text_color(rgb(t.text_dim))
                     .hover(move |s| s.bg(rgb(theme::step(hover, 1))).text_color(rgb(t.text)))
-                    .child("×")
+                    .child(crate::icons::glyph("Del", 12.))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -691,7 +691,7 @@ impl Acme {
                 .cursor_default()
                 .text_color(rgb(t.text_dim))
                 .hover(move |s| s.bg(rgb(hover)))
-                .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(16.)).child("+"))
+                .child(div().flex_none().w(px(16.)).flex().justify_center().child(crate::icons::glyph("plus", 16.)))
                 .child(div().text_size(px(13.)).child("New"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -742,7 +742,7 @@ impl Acme {
                 .text_size(px(13.))
                 .text_color(rgb(t.text_dim))
                 .hover(move |s| s.bg(rgb(theme::step(under, 2))).text_color(rgb(t.text)))
-                .child("×")
+                .child(crate::icons::glyph("Del", 12.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -882,7 +882,7 @@ impl Acme {
                 .cursor_default()
                 .when(open, move |d| d.bg(rgb(hover)))
                 .hover(move |s| s.bg(rgb(hover)))
-                .child(crate::titlebar::chevron_glyph(crate::text_element::rgb(t.text_dim)))
+                .child(crate::titlebar::chevron_glyph(t.text_dim))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -1103,14 +1103,7 @@ pub fn sidebar_badge(badge: Option<Option<crate::activity::Tone>>, under: u32) -
 
 /// The sidebar button's glyph: a window with a panel down its left.
 pub fn sidebar_glyph(ink: u32) -> impl IntoElement {
-    div()
-        .w(px(15.))
-        .h(px(12.))
-        .rounded(px(3.))
-        .border(px(1.25))
-        .border_color(rgb(ink))
-        .flex()
-        .child(div().w(px(4.5)).h_full().border_r(px(1.25)).border_color(rgb(ink)))
+    crate::icons::element("sidebar", 16., ink)
 }
 
 #[cfg(test)]

@@ -711,7 +711,7 @@ impl Acme {
             // the accent's mark: the stop it names
             .child(div().flex_none().text_color(rgb(t.accent)).child("§"))
             .child(div().min_w_0().overflow_hidden().text_ellipsis().child(title(head)))
-            .child(div().flex_none().child("›"));
+            .child(crate::icons::glyph(crate::icons::CHEVRON, 12.));
         Some(deferred(self.beside(bar, top).child(pill)).with_priority(2).into_any_element())
     }
 

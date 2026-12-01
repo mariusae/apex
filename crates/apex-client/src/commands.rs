@@ -30,12 +30,15 @@ pub enum Origin {
 }
 
 impl Origin {
+    /// Its icon's name in `icons::ICONS`: a chevron for a word of the
+    /// tag, a gear for a tool's, the clock run back for one run lately,
+    /// the bolt for apex's own.
     fn glyph(self) -> &'static str {
         match self {
-            Origin::Tag => "›",
-            Origin::Tool => "⚙",
-            Origin::Recent => "↺",
-            Origin::Apex => "▸",
+            Origin::Tag => crate::icons::CHEVRON,
+            Origin::Tool => "gear",
+            Origin::Recent => "recent",
+            Origin::Apex => "bolt",
         }
     }
     fn word(self) -> &'static str {
@@ -394,13 +397,13 @@ impl Acme {
                     };
                     (from.glyph(), text.clone(), says)
                 }
-                Row::Typed(text) => ("↩", text.clone(), "run as typed  ⇧↩".to_string()),
+                Row::Typed(text) => ("return", text.clone(), "run as typed  ⇧↩".to_string()),
             };
             list = list.child(
                 crate::shell::palette_row(picked, crate::shell::Act::Exec)
                     .id(("command", i))
                     .cursor_default()
-                    .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(glyph))
+                    .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(glyph, 12.)))
                     .child(div().flex_none().max_w(px(360.)).truncate().child(text))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(dim).child(says))
                     // the pointer on a row chooses it, once it has moved

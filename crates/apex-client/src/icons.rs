@@ -205,6 +205,22 @@ pub fn element(name: &str, side: f32, ink: u32) -> impl IntoElement {
     element_of(index(name), side, ink)
 }
 
+/// The icon called `name` where a letter once stood for it (a ×, a ›, a
+/// +), `side` across: in the ink of the text about it, as the letter
+/// was, so a row's ink is its icon's, and its hover's too.
+pub fn glyph(name: &str, side: f32) -> gpui::Canvas<()> {
+    let i = index(name);
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, cx| {
+            let ink = window.text_style().color;
+            paint(window, i, b, ink, cx)
+        },
+    )
+    .flex_none()
+    .size(px(side))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +293,36 @@ mod tests {
         assert_eq!(verb("status:done"), None, "not every icon is a verb");
         assert_eq!(verb("Look"), None);
         assert_eq!((verb_command(index(DEL_TO_TERM)), verb_command(index(DEL_TO_PAGE)), verb_command(index("Put"))), ("Del", "Del", "Put"));
+    }
+
+    #[test]
+    fn every_icon_a_surface_asks_for_by_name_is_in_the_table() {
+        // (`index` gives the first icon for a name it does not know: a
+        // name mistyped would be drawn as a ×)
+        let has = |name: &str| ICONS.iter().any(|i| i.name == name);
+        // the names in the sources, where one is given to these as written
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut asked = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            for call in ["icons::glyph(\"", "icons::element(\"", "icon_index(\"", "icons::index(\"", "icons::icon(\""] {
+                for (at, _) in text.match_indices(call) {
+                    let name = text[at + call.len()..].split('"').next().unwrap();
+                    assert!(has(name), "{name}");
+                    asked += 1;
+                }
+            }
+        }
+        assert!(asked > 20, "{asked}");
+        // and those that come by way of a table of their own: a window's
+        // kind, a status's state, a picker's row, a command's origin
+        use crate::card::Kind;
+        for k in [Kind::Text, Kind::Dir, Kind::Term, Kind::Errors, Kind::Page, Kind::Agent] {
+            assert!(has(k.icon()), "{}", k.icon());
+        }
+        for name in ["go", "plus", "check", "return", "gear", "recent", "bolt", "file", "status:working", "status:done", "status:hand", "status:question", "status:lock", "status:error", CHEVRON, CHEVRON_DOWN, HERE, COPIED, OPEN_OUT] {
+            assert!(has(name), "{name}");
+        }
     }
 
     #[test]

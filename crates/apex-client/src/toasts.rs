@@ -175,7 +175,7 @@ impl Acme {
                                 .text_color(rgb(t.panel_dim))
                                 .hover(|s| s.bg(rgb(t.panel_hover)))
                                 .cursor_default()
-                                .child("×")
+                                .child(crate::icons::glyph("Del", 12.))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {

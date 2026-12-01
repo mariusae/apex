@@ -1473,7 +1473,7 @@ impl Acme {
                     list = list.child(
                         row(picked, i)
                             .id(("goto", i))
-                            .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
+                            .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(crate::icons::CHEVRON, 12.)))
                             .child(div().flex_none().child(says))
                             .child(div().flex_1())
                             .child(div().flex_none().text_size(px(11.5)).text_color(dim).child(key))
@@ -1485,8 +1485,8 @@ impl Acme {
                 // before them, as before where the menu leads
                 Pick::Typed(_) | Pick::Create(_) => {
                     let (glyph, says, right) = match pick {
-                        Pick::Create(u) => ("+", format!("New session “{}”", u.session), (!u.is_local()).then(|| u.arg.clone()).unwrap_or_default()),
-                        Pick::Typed(text) => ("↩", format!("Open “{text}”"), "as typed  ⇧↩".to_string()),
+                        Pick::Create(u) => ("plus", format!("New session “{}”", u.session), (!u.is_local()).then(|| u.arg.clone()).unwrap_or_default()),
+                        Pick::Typed(text) => ("return", format!("Open “{text}”"), "as typed  ⇧↩".to_string()),
                         _ => unreachable!(),
                     };
                     if matches!(pick, Pick::Typed(_)) && i > 0 {
@@ -1495,7 +1495,7 @@ impl Acme {
                     list = list.child(
                         row(picked, i)
                             .id(("goto", i))
-                            .child(div().flex_none().w(px(if menu { 14. } else { 16. })).flex().justify_center().text_color(dim).child(glyph))
+                            .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(glyph, 12.)))
                             .child(div().flex_1().min_w_0().truncate().child(says))
                             .child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(right))
                             .on_mouse_down(MouseButton::Left, go(pick.clone())),
@@ -1532,7 +1532,7 @@ impl Acme {
                     list = list.child(
                         row(picked, i)
                             .id(("goto", i))
-                            .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
+                            .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(crate::icons::CHEVRON, 12.)))
                             .child(div().flex_none().w(px(10. * (s.level.saturating_sub(1)) as f32)))
                             .child(div().min_w_0().truncate().child(if s.failed { format!("✗ {}", s.title) } else { s.title.clone() }))
                             .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(dim).child(s.detail.clone().unwrap_or_default()))
@@ -1557,7 +1557,7 @@ impl Acme {
                         .id(("goto", i))
                         .cursor_default()
                         .on_mouse_move(over(i))
-                        .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child("›"))
+                        .child(div().flex_none().w(px(16.)).flex().justify_center().text_color(dim).child(crate::icons::glyph(crate::icons::CHEVRON, 12.)))
                         .child(div().flex_none().w(px(12. * (s.level.saturating_sub(1)) as f32)))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(if s.failed { format!("✗ {}", s.title) } else { s.title.clone() }))
                         .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12.)).text_color(dim).child(s.detail.clone().unwrap_or_default()))
@@ -1647,7 +1647,11 @@ impl Acme {
                         .border_color(rgb(t.panel_border))
                         .text_color(dim)
                         // this tab: the quiet mark every list has for where it is
-                        .child(if here { format!("{} {label}", crate::shell::HERE) } else { label });
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .children(here.then(crate::shell::here))
+                        .child(div().min_w_0().overflow_hidden().text_ellipsis().child(label));
                     d.child(badge)
                 })
                 .on_mouse_down(

@@ -99,7 +99,6 @@ const STRIP_RADIUS: f32 = 14.;
 const STRIP_ACTIVE: f32 = 2.;
 /// The send button at the box's right: a circle this wide, an arrow up.
 const SEND: f32 = 22.;
-const SEND_ARROW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="black" d="M12 4.5 5.2 11.3a1.1 1.1 0 0 0 1.56 1.56L10.9 8.7V19a1.1 1.1 0 0 0 2.2 0V8.7l4.14 4.16a1.1 1.1 0 0 0 1.56-1.56Z"/></svg>"#;
 
 impl Render for Acme {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -529,7 +528,7 @@ impl Render for Acme {
                         .justify_center()
                         .bg(if empty { gpui::rgb(t.body_border) } else { gpui::rgb(t.accent) })
                         .cursor(if empty { CursorStyle::Arrow } else { CursorStyle::PointingHand })
-                        .child(gpui::svg().data(SEND_ARROW).size(px(14.)).text_color(gpui::rgb(t.body_bg)))
+                        .child(icons::element("up", 12., t.body_bg))
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |acme, _, _, cx| {
