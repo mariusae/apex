@@ -1668,7 +1668,7 @@ impl app::Acme {
         // away, and the rest moves up to the edge
         let lights = if self.fullscreen { 8. } else { LIGHTS_W };
         // the session: its name (a click to rename it), the chevron for
-        // the others, a mark when one of them wants the user -- not while
+        // the others, the mark of how its work stands -- not while
         // the sidebar is out, which says all that; then acme's top row,
         // and the stash's room at the right end
         // the session's host and directory, the crumbs to change it by;

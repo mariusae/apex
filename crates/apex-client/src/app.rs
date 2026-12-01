@@ -2566,6 +2566,16 @@ impl Acme {
         Pool::notified(cx, id)
     }
 
+    /// How the work of the session a tab names stands
+    /// (`activity::session_look`), asked of its replica: this window's
+    /// own, or a parked one's. None for one the app holds no replica of.
+    pub fn tab_look(&self, id: TabId, cx: &gpui::App) -> Option<crate::activity::Look> {
+        if id == self.tab {
+            return (self.connected && self.waiting.is_none()).then(|| crate::activity::session_look(&self.node)).flatten();
+        }
+        Pool::parked_nodes(cx).into_iter().find(|(p, _, _)| *p == id).and_then(|(_, _, node)| crate::activity::session_look(node))
+    }
+
     /// Window `w`'s status cleared, as the user does by clicking its pill,
     /// and as apex status clear does: none at all (and so its
     /// notification lowered). The next status said for it, by its program

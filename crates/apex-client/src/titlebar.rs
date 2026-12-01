@@ -1,9 +1,11 @@
 //! The title bar's session: its name in bold after the sidebar's button,
-//! a chevron after it, and a mark when another session wants the user.
+//! the one mark of how its work stands (`activity::session_look`, as its
+//! disc has it in the sidebar), and a chevron after it; another session
+//! wanting the user is the button's badge.
 //! A click on the name makes it a field: return renames the session (on
 //! its daemon, as the picker's rename does), escape or a click elsewhere
 //! leaves it as it was. A click on the chevron brings the sessions down
-//! under it -- this one checked -- and a
+//! under it -- this one checked, each with its mark -- and a
 //! click on one goes to it; New Session opens the picker.
 
 use std::time::Instant;
@@ -139,8 +141,11 @@ impl Acme {
                     cx.stop_propagation();
                 }),
             );
-        // (another session wanting the user is the sidebar button's badge
+        // how this session's work stands, its one mark after its name: the
+        // sidebar is in while this is drawn, and its disc with it.
+        // (Another session wanting the user is the sidebar button's badge
         // to say: `sidebar_badge`)
+        let look = crate::activity::mark(self.tab_look(self.tab, cx), crate::activity::LABEL, t.text, &t).map(|m| div().flex_none().mx(px(3.)).child(m));
         let menu = open.then(|| self.session_menu_panel(h, cx));
         div()
             .relative()
@@ -152,6 +157,7 @@ impl Acme {
             .gap(px(2.))
             .font_family(crate::fonts::ui())
             .child(name)
+            .children(look)
             .child(chevron)
             .children(menu)
             .into_any_element()
@@ -186,11 +192,15 @@ impl Acme {
             // where it stands, when it does not lead: the same word the
             // tabs and the sidebar say
             let word = self.tab_word(&tab, cx);
+            // and how its work stands, its one mark, as its disc has it
+            // in the sidebar and its row in the windows' menu
+            let look = self.tab_look(id, cx);
             panel = panel.child(
                 row(("session-menu-row", i))
                     // the one shown: the quiet mark every list has for where it is
                     .child(div().flex_none().w(px(12.)).text_color(rgb(t.panel_dim)).child(if current { crate::shell::HERE } else { "" }))
                     .child(div().flex_1().min_w_0().truncate().child(name))
+                    .children(crate::activity::mark(look, crate::activity::LABEL, t.panel_text, &t))
                     .when_some(host, |d, host| d.child(div().flex_none().text_size(px(12.)).text_color(rgb(t.panel_dim)).child(host)))
                     .when_some(word, |d, word| d.child(div().flex_none().text_size(px(12.)).italic().text_color(rgb(t.panel_dim)).child(word)))
                     .on_mouse_down(

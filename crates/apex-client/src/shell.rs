@@ -1886,6 +1886,7 @@ impl Acme {
     /// do with the words for it at the right.
     pub fn selector_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let sel = self.selector.as_ref()?;
+        let t = crate::theme::theme();
         let rows = sel.rows();
         let hint = if let Some(u) = &sel.renaming {
             format!("New name for {}…", u.session)
@@ -1908,7 +1909,13 @@ impl Acme {
                 // what picking it does, in the secondary words after the
                 // name, as Manifold's "Action"
                 .when(!row.title().starts_with(&row.action()), |d| d.child(div().flex_none().text_size(px(12.)).text_color(dim).child(row.action())))
-                .child(div().flex_1());
+                .child(div().flex_1())
+                // a session open here: how its work stands, its one
+                // mark, at the row's end (`activity::session_look`)
+                .children(match row {
+                    Row::GoTo(id, _) => crate::activity::mark(self.tab_look(*id, cx), crate::activity::LABEL, t.panel_text, &t),
+                    _ => None,
+                });
             if !row.pickable() {
                 el = el.text_color(dim);
             }
