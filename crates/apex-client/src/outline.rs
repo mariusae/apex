@@ -1248,17 +1248,18 @@ impl Acme {
             .pb(px(crate::shell::POPOVER_PAD))
             .children(rows)
             .when(n == 0, |d| d.child(crate::shell::empty(crate::shell::NOTHING)));
-        // as wide as the outline's titles make it; and with something
-        // typed, as wide as it was drawn before: the panel's top and
-        // its width stay, and it is shorter by the rows that are gone
-        let drawn = self.outline.panel_at.get().filter(|_| !self.outline.filter.trim().is_empty()).map(|b| b.size.width);
+        // one width, whatever its titles and whatever is typed (as the
+        // scrub list has one): the panel's top and its width stay, and
+        // it is shorter by the rows that are gone. (It was as wide as
+        // its titles made it, and held with something typed at the
+        // width it was last drawn at -- measured inside its hairline,
+        // so each drawing was a point narrower than the last, and a
+        // recalled filter shrank it away as its caret blinked.)
         let panel = crate::shell::popover()
             .relative()
             .flex()
             .flex_col()
-            .min_w(px(220.).min(self.outline.room))
-            .max_w(px(widest(&toc)).min(self.outline.room))
-            .when_some(drawn, |d, w| d.w(w))
+            .w(px(widest(&toc)).min(self.outline.room))
             .h(tall(n.max(1), self.outline.window_h))
             .overflow_hidden()
             .child(self.overlay_mark_by(px(0.)))
