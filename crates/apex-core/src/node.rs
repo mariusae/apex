@@ -2216,6 +2216,35 @@ impl Node {
         Ok(Some(w))
     }
 
+    /// `Back` (or `Fwd`): to the top of that stack, which goes, the place
+    /// left put on the other. `from` is the window it was asked in; a
+    /// page there is where it goes back (or forward) from, as its own
+    /// place, not the text last selected. The window landed in, or none
+    /// if it must be opened first (`gotos`) or is another session's
+    /// (`switches`).
+    pub fn nav(&mut self, log: &mut Log, back: bool, from: Option<WindowId>) -> Result<Option<WindowId>> {
+        let stack = if back { &self.state.layout.nav_back } else { &self.state.layout.nav_forward };
+        let Some(loc) = stack.last().cloned() else {
+            return Err(CoreError::Missing(if back { "nothing to go back to".into() } else { "nothing to go forward to".into() }));
+        };
+        let at = from.and_then(|w| self.page_loc(w)).or_else(|| self.current_loc());
+        self.append(log, Shard::Layout, Op::Layout(LayoutOp::NavPop { back, at }))?;
+        // a page closed since: its place is gone with it (its name is
+        // its window's, no file's)
+        if !self.elsewhere(&loc) && self.gone_page(&loc) {
+            return Err(CoreError::Missing("the window it was is closed".into()));
+        }
+        if self.elsewhere(&loc) {
+            self.switches.push(loc); // back to another session
+            return Ok(None);
+        }
+        let w = self.land(log, &loc)?;
+        if w.is_none() {
+            self.gotos.push(loc);
+        }
+        Ok(w)
+    }
+
     /// Positions a client should bring on screen (acme's `textshow`),
     /// since the last call: the start of new `+Errors` text, a tool's
     /// `Show`.
@@ -2281,7 +2310,7 @@ impl Node {
         }
         match verb {
             "Cut" | "Paste" | "Snarf" | "Undo" | "Redo" | "Look" | "Edit" | "Newcol" | "Delcol" | "Del" | "Delete" | "Zerox"
-            | "Stash" | "Font" | "Sort" | "Exit" | "Tab" | "Indent" | "ID" | "Send" | "View" => Handler::Leader,
+            | "Stash" | "Font" | "Sort" | "Exit" | "Tab" | "Indent" | "ID" | "Send" | "View" | "Back" | "Fwd" => Handler::Leader,
             "New" if t.split_whitespace().nth(1).is_none() => Handler::Leader,
             _ => Handler::Server,
         }
@@ -2493,6 +2522,17 @@ impl Node {
             // that make one claim the word where they do (DESIGN.md
             // "Lenses"), and where none does, nothing happens
             "View" => {}
+            // the session's stack of places, which every Goto pushes: the
+            // top of it, from the window asked in. With nowhere to go
+            // nothing happens, and that is no failure to write down -- a
+            // key pressed once too often is not an error
+            "Back" | "Fwd" => {
+                let back = cmd == "Back";
+                let l = &self.state.layout;
+                if !(if back { &l.nav_back } else { &l.nav_forward }).is_empty() {
+                    self.nav(log, back, win)?;
+                }
+            }
             "Tab" => {
                 let w = win.ok_or_else(|| CoreError::Missing("Tab needs a window".into()))?;
                 match arg.and_then(|a| a.parse::<u32>().ok()) {

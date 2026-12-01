@@ -129,10 +129,10 @@ fn a_rule_may_name_the_tool_that_owns_the_window() {
     // ... and not the agent's, though it is named the same way
     assert!(menu(&mut c, b).is_empty());
     // a window no tool owns is owned by nobody: the empty name, which
-    // is how the lsp's Back and Fwd say they are for real files
+    // is how a rule says it is for real files
     let f = acp.new_window("/tmp/proj/main.rs").unwrap();
-    acp.offer(Rule::verb("Back").owner("")).unwrap();
-    assert_eq!(menu(&mut c, f), vec!["Back"]);
+    acp.offer(Rule::verb("Blame").owner("")).unwrap();
+    assert_eq!(menu(&mut c, f), vec!["Blame"]);
     assert_eq!(menu(&mut c, a), vec!["Snarfout"]);
     assert!(menu(&mut c, b).is_empty());
 }

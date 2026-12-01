@@ -71,9 +71,9 @@ fn documents_sync_diagnostics_show_and_verbs_act() {
     std::thread::spawn(move || {
         let _ = apex_tool_lsp::run(&s2, "main", false);
     });
-    // Back and Fwd are there from the start; the verbs only once the
-    // (deliberately delayed) initialize has been answered
-    assert!(until(&mut c, |n| n.state.meta.rules.values().any(|r| r.rule.verb == "Back")), "nav rules installed");
+    // the verbs come only once the (deliberately delayed) initialize has
+    // been answered; Back and Fwd are apex's own, and no rule of the tool's
+    assert!(until(&mut c, |n| n.state.meta.attachments.values().any(|a| a.name == "lsp")), "the tool attached");
     assert!(!c.node.state.meta.rules.values().any(|r| r.rule.verb == "Fmt"), "verbs before ready");
     assert!(until(&mut c, |n| n.state.meta.rules.values().any(|r| r.rule.verb == "Fmt")), "verbs installed once ready");
     // the server's diagnostic window, made stashed as it started,
@@ -108,12 +108,12 @@ fn documents_sync_diagnostics_show_and_verbs_act() {
     // Fmt: the server's edit replaces the text
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Fmt".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| text_of(n, "main.go").as_deref() == Some("package main\n\nfunc f() {}\n")), "formatted: {:?}", text_of(&c.node, "main.go"));
-    // what the verbs menu would offer this window: the lsp's, and the stack's
-    // (Outline, every window's, aside)
+    // what the verbs menu would offer this window: the lsp's (Outline,
+    // every window's, aside)
     let verbs: Vec<String> = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w), None).into_iter().filter(|v| v != "Outline").collect();
-    let want: Vec<String> = apex_tool_lsp::VERBS.iter().chain(apex_tool_lsp::NAV_VERBS.iter()).map(|s| s.to_string()).collect();
+    let want: Vec<String> = apex_tool_lsp::VERBS.iter().map(|s| s.to_string()).collect();
     assert_eq!(verbs, want);
-    // Def recorded where we came from: Back returns there
+    // Def recorded where we came from: Back, apex's own word, returns there
     c.propose(Proposal::Select { view: ViewId::Body(w), q0: 0, q1: 0 }, Duration::from_secs(5)).unwrap();
     // (the f moved by one with the formatting; the server reads the text there)
     c.send(&ClientMsg::Plumb { ctx: ExecCtx::Window(w), text: "f".into(), dir: None, edit_only: false, dry: false, at: Some(Span { buffer: b, q0: 19, q1: 19 }), sel: Some(Span { buffer: b, q0: 19, q1: 20 }), alt: None, reverse: false, verb: Some("Def".into()) });

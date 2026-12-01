@@ -590,10 +590,11 @@ goes to the definition (B3 itself stays acme's look; on a laptop, where
 cmd-click is B3, ctrl-cmd-click is cmd-B3), and the tools menu of a
 source window offers Def Refs Type Hov Sig Fmt Rn. Definitions open and select; references, hover and signatures go
 to the errors window; Fmt replaces the text with the server's formatting; Rn NAME
-renames. Back and Fwd, offered everywhere, walk the session's navigation
-stack: every jump (Def, B3 on file:line, apex B, the app's cmd-p) records
-where it left from, and Back returns there, Fwd undoes a Back; cmd-[ and
-shift-cmd-B3 are Back, cmd-] is Fwd.
+renames. Back and Fwd are apex's own words, this tool running or not:
+they walk the session's navigation stack. Every jump (Def, B3 on
+file:line, apex B) records where it left from, and Back returns there,
+Fwd undoes a Back; cmd-[ and shift-cmd-B3 are Back, cmd-] is Fwd. With
+nowhere to go they do nothing.
 
 Start it from the host's profile: apex tool lsp & (see apex help scripts).
 APEX_LSP_DEBUG=1 traces the JSON-RPC on stderr.

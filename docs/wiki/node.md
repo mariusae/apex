@@ -259,6 +259,7 @@ Execs deferred to the server are picked up by `Server::poll_execs` ([lib.rs:1029
 | `Send` | On a text window: the selection, or else the snarf buffer, appended to the body with a newline |
 | `Font` | Toggles `WindowOp::Font { mono }` |
 | `Sort` | `sort_column`, sorting windows by path |
+| `Back` / `Fwd` | `nav`: the top of the session's stack of places, from the window asked in; with nowhere to go, nothing, and no failure |
 | `Exit` | Sets `quit_requested`; returns `Executed::Quit` |
 
 After a successful built-in, `exec` appends `Done` unless the window no longer exists. `Del` removes the window's log, and in that case the metalog's `ShardDel` is the record ([node.rs:2125-2144](crates/apex-core/src/node.rs#L2125-L2144)). `Proposal::Exec` turns an `Executed::Failed` into an error for the proposer ([proposal.rs:430-441](crates/apex-server/src/proposal.rs#L430-L441)).

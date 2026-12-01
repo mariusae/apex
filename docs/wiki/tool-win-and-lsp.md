@@ -212,7 +212,7 @@ The unit tests check that a 😀 (one char, two UTF-16 units) shifts the column 
 
 ### Verbs and navigation rules
 
-When the tool starts, `install_rules` adds `Back` and `Fwd` rules at priority -1, so the menu lists them after the language verbs. These rules have `kind: File` and `owner: Some("")`; the code comment says they are for "a file window and one no tool owns", which leaves out terminals, agent windows and wins. They need no server: `on_plumb` proposes `Nav { back, from }` ([crates/apex-tool-lsp/src/lib.rs:467-477](crates/apex-tool-lsp/src/lib.rs#L467-L477), [crates/apex-tool-lsp/src/lib.rs:846-859](crates/apex-tool-lsp/src/lib.rs#L846-L859)).
+`Back` and `Fwd` are not the tool's. They were once its rules (`kind: File`, `owner: Some("")`), which left the words a shell command in every other window and whenever the tool was not running. They are now apex's own built-ins (`plumb::BUILTINS`), which the leader performs with `Node::nav` in any window; the tool installs no rule until a language server is ready.
 
 The language verbs are added only once a server of that language has answered `initialize`. `install_verbs` adds one rule per verb with `file: \.(ext|...)$` and `kind: File` at priority 0. When a language's last server dies, `remove_verbs` sends `RuleRm` for them. The appearance of the verbs in the menu is therefore the user's sign that a server is ready ([crates/apex-tool-lsp/src/lib.rs:399-426](crates/apex-tool-lsp/src/lib.rs#L399-L426)). The module comment says cmd-B3 on an identifier is `Def` at the pointer, while plain B3 stays acme's Look.
 
@@ -286,14 +286,14 @@ Sources: [crates/apex-tool-lsp/src/lib.rs:479-843](crates/apex-tool-lsp/src/lib.
 
 The test then checks, in order:
 
-1. `Back` is installed before `Fmt`, and `Fmt` appears only after `initialize` has been answered.
+1. `Fmt` appears only after `initialize` has been answered.
 2. The diagnostic window, labelled `fake-lsp.py`, is stashed, working at 30%, and then done.
 3. The window shows the message and `len=25`, then `len=33` after an 8-char insert.
 4. `Def` selects the definition.
 5. `Hov` writes to `+Errors`.
 6. `Fmt` rewrites the buffer.
-7. The menu for the window is exactly `VERBS` followed by `NAV_VERBS`.
-8. `Back` returns to where the second `Def` started.
+7. The menu for the window is exactly `VERBS`.
+8. `Back`, apex's own word, returns to where the second `Def` started.
 
 The unit tests in `lib.rs` and `pos.rs` cover root discovery, extension lookup, `server_name`, and the UTF-16 conversions.
 

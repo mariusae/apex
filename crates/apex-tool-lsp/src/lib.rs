@@ -12,8 +12,8 @@
 //! What it offers, through rules owned by its attachment: the verbs
 //! `Def Refs Type Hov Sig Fmt Rn` in the tools menu of source windows
 //! (cmd-B3 on an identifier is `Def` at the pointer; B3 itself stays
-//! acme's look), and `Back`/`Fwd` in any file window no tool owns.
-//! Diagnostics go to
+//! acme's look). `Back` and `Fwd`, which return from where `Def` went,
+//! are apex's own words, the tool running or not. Diagnostics go to
 //! `root/+lsp`. Each file a server serves has its symbols for an
 //! outline (`textDocument/documentSymbol`, nested a level a parent),
 //! asked for as it opens and again once its edits settle; the client
@@ -46,9 +46,6 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const MESSAGES: usize = 20;
 /// The verbs offered in source windows.
 pub const VERBS: [&str; 7] = ["Def", "Refs", "Type", "Hov", "Sig", "Fmt", "Rn"];
-/// Offered everywhere: the session's navigation stack (Goto records
-/// every jump; these pop it).
-pub const NAV_VERBS: [&str; 2] = ["Back", "Fwd"];
 
 /// A language the tool knows: how to recognise its files, what to run,
 /// and what marks a workspace root.
@@ -437,7 +434,6 @@ pub fn run(socket: &Path, session: &str, verbose: bool) -> Result<(), String> {
     let (tx, rx) = channel();
     let mut t = Tool { remote, verbose: verbose || debug(), rules: HashMap::new(), servers: HashMap::new(), docs: HashMap::new(), waiting: HashMap::new(), tx, rx, failed: Vec::new(), outline_due: HashMap::new() };
     t.log(&format!("attached to session {session}; servers start as files of known languages open"));
-    t.install_rules()?;
     t.main_loop()
 }
 
@@ -523,23 +519,6 @@ impl Tool {
         let meta = &self.remote.node.state.meta;
         let keys: Vec<String> = [SERVER, self.remote.attachment()].iter().filter_map(|a| meta.settings.get(a)).flat_map(|m| m.keys().cloned()).collect();
         languages(|k| self.setting(k), keys)
-    }
-
-    /// The rules that name us from the start: Back and Fwd, the
-    /// session's stack, which need no server -- in a file window no
-    /// tool owns, since going about the source is what they are for. The verbs (cmd-B3 is `Def`
-    /// at the pointer; B3 itself stays acme's look) come with each
-    /// language's server, once it is ready (`install_verbs`).
-    fn install_rules(&mut self) -> Result<(), String> {
-        for v in NAV_VERBS {
-            // in a file window and one no tool owns: the stack is for
-            // going about the source, not for a terminal, an agent's
-            // window or a win's, whose menus have their own words
-            let r = PlumbRule { start: None, verb: v.into(), owner: Some(String::new()), unlisted: false, tag: false, text: None, file: None, kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("lsp".into()), win: None, to: None };
-            // a priority below the verbs', so the menu lists them after
-            self.remote.rule_add(r, -1, true, TIMEOUT)?;
-        }
-        Ok(())
     }
 
     fn main_loop(&mut self) -> Result<(), String> {
@@ -976,19 +955,6 @@ impl Tool {
 
     /// A rule named us: a verb from the menu, or cmd-B3 (`Def`).
     fn on_plumb(&mut self, p: ToolPlumb) {
-        if p.verb == "Back" || p.verb == "Fwd" {
-            // the session's stack: pop it, and the leader lands there
-            let from = match p.ctx {
-                ExecCtx::Window(w) => Some(w),
-                _ => None,
-            };
-            match self.propose(Proposal::Nav { back: p.verb == "Back", from }, TIMEOUT) {
-                Ok(_) => {}
-                Err(e) => self.errors(Some(&p.dir), &format!("{}: {e}\n", p.verb)),
-            }
-            self.remote.plumb_ack(p.id, true);
-            return;
-        }
         let span = p.at.or(p.sel);
         let Some(span) = span else {
             self.remote.plumb_ack(p.id, false);

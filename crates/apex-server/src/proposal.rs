@@ -430,28 +430,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.switches.push(Loc { session: Some(session), name: window.map(|w| w.0.to_string()).unwrap_or_default(), pos: Pos::Keep });
             Ok(None)
         }
-        Proposal::Nav { back, from } => {
-            let stack = if back { &node.state.layout.nav_back } else { &node.state.layout.nav_forward };
-            let Some(loc) = stack.last().cloned() else {
-                return Err(CoreError::Missing(if back { "nothing to go back to".into() } else { "nothing to go forward to".into() }));
-            };
-            let at = from.and_then(|w| node.page_loc(w)).or_else(|| node.current_loc());
-            node.append(log, Shard::Layout, Op::Layout(LayoutOp::NavPop { back, at }))?;
-            // a page closed since: its place is gone with it (its name is
-            // its window's, no file's)
-            if !node.elsewhere(&loc) && node.gone_page(&loc) {
-                return Err(CoreError::Missing("the window it was is closed".into()));
-            }
-            if node.elsewhere(&loc) {
-                node.switches.push(loc); // back to another session
-                return Ok(None);
-            }
-            let w = node.land(log, &loc)?;
-            if w.is_none() {
-                node.gotos.push(loc);
-            }
-            Ok(w)
-        }
+        Proposal::Nav { back, from } => node.nav(log, back, from),
         Proposal::PutTrimmed { buffer, version, runs, hash } => {
             if node.state.buffer(buffer)?.version != version {
                 // typed into while the file was written: what is on disk

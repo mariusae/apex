@@ -76,6 +76,8 @@ pub const ABOUT: &[(&str, &str, &[&str])] = &[
     ("Load", "Read a session's layout from a file", &[]),
     ("View", "Show this window another way, where a tool offers one", &["preview"]),
     ("Send", "Send what is in the input strip", &["submit"]),
+    ("Back", "Go back to where the last jump left from", &["previous", "return"]),
+    ("Fwd", "Go forward again after going back", &["forward", "next"]),
     ("Exit", "Close apex's window; the session stays", &["quit"]),
     ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
     ("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"]),

@@ -913,6 +913,40 @@ fn jumps_stack_up_and_back_returns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Back and Fwd are apex's own words, performed by the leader in any
+/// window with no tool running; with nowhere to go they do nothing, and
+/// say nothing.
+#[test]
+fn back_and_fwd_are_words_of_apexs_own_and_quiet_with_nowhere_to_go() {
+    let (mut log, mut node, col, server, _rx) = session();
+    let dir = std::env::temp_dir().join(format!("apex-navword-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    assert_eq!(Node::resolve("Back"), Handler::Leader);
+    assert_eq!(Node::resolve("Fwd"), Handler::Leader);
+    assert!(apex_core::plumb::is_builtin("Back") && apex_core::plumb::is_builtin("Fwd"));
+    let p = server.open_file(col, None, &dir, "a.txt", None).unwrap();
+    let a = perform(&mut node, &mut log, vec![p]).unwrap();
+    // nowhere to go: done, not failed, and no window made to say so
+    let windows = node.state.windows.len();
+    for word in ["Back", "Fwd"] {
+        assert!(matches!(node.exec(&mut log, ExecCtx::Window(a), word).unwrap(), Executed::Done(_)), "{word}");
+        assert!(matches!(node.exec(&mut log, ExecCtx::Top, word).unwrap(), Executed::Done(_)), "{word} in the top row");
+    }
+    assert_eq!(node.state.windows.len(), windows, "nothing written anywhere");
+    // a jump within the file, and the words walk the stack both ways
+    node.select(&mut log, ViewId::Body(a), 4, 7).unwrap();
+    node.seltext = Some(ViewId::Body(a));
+    let name = dir.join("a.txt").display().to_string();
+    apex_server::proposal::apply(&mut node, &mut log, apex_server::Proposal::Goto { loc: Loc { session: None, name, pos: Pos::Line(3) } }).unwrap();
+    assert_eq!(node.selection(ViewId::Body(a)).unwrap(), (8, 14));
+    node.exec(&mut log, ExecCtx::Window(a), "Back").unwrap();
+    assert_eq!(node.selection(ViewId::Body(a)).unwrap(), (4, 7));
+    node.exec(&mut log, ExecCtx::Top, "Fwd").unwrap();
+    assert_eq!(node.selection(ViewId::Body(a)).unwrap(), (8, 14));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn osc8_hyperlinks_reach_the_grid() {
     let (mut log, mut node, _col, mut server, mut rx) = session();
