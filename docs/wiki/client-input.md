@@ -38,7 +38,7 @@ A Mac trackpad has one button, so `logical_button` follows plan9port's mapping. 
 There are two more ways in:
 
 - **Force click** on a trackpad (`mouse_pressure`) turns a B1 press into a B3 press at the same spot. This only happens if the B1 press has not swept anything yet. The unfinished B1 is dropped and a synthetic ⌘-click is fed back through `mouse_down` ([app.rs:4713-4739](crates/apex-client/src/app.rs#L4713-L4739)).
-- **B5**, a mouse's forward button, runs `Back` in the window under the pointer, just as ⌘[ does. It does nothing while the B4 menu is up ([app.rs:3616-3623](crates/apex-client/src/app.rs#L3616-L3623)).
+- **B5**, a mouse's forward button, runs `Back` in the subject's window, just as ⌘[ does. With shift held it runs `Fwd`, as ⌘] does: gpui reports only two buttons past the third, and the other one is B4. Both go through `menu_command`, so each beeps when there is nowhere to go. It does nothing while the B4 menu is up ([app.rs:4675-4687](crates/apex-client/src/app.rs#L4675-L4687)).
 
 ### What each press records
 
@@ -147,7 +147,40 @@ Sources: [menu.rs:1-164](crates/apex-client/src/menu.rs#L1-L164), [app.rs:3388-3
 
 `key_down` first makes the caret solid, then offers the key to whatever has a field open. The order is: the overview (arrows, return, escape are its), ctrl-tab and the switcher, ^F's completion list, the finder, quick-open, a page's URL field, tag editing, the path picker, the cwd picker, the session name, the session dropdown (Escape closes it), the command palette, and the session selector. Each of these returns once it has handled the key.
 
-If none of them took it, the key goes to the text under the pointer, as in acme. A key whose pointer is over a page's native view (and which is not a ⌘ key) is the page's, and returns. Otherwise `self.pointer(window)` is either where a warp last put the pointer or the real pointer position. `locate` turns that point into a target. Over an overlay, the key goes to `kept_target`, wherever keys went before. Over a page's scrollbar, it goes to the last selected text (`node.seltext`). Over no window at all, it goes nowhere. A key in a window also attends to that window, which dismisses its notification ([app.rs:4961-5115](crates/apex-client/src/app.rs#L4961-L5115)).
+If none of them took it, the key goes to the subject (see *The subject* below). `key_typed` calls `self.subject(window, cx)` and uses what comes back. If a page has the keys and the key is not a ⌘ key, the key was the page's, and `key_typed` returns. Otherwise the key goes to the terminal with the keys (`Subject::term`) or the text with the caret (`Subject::text`). Over a read-only body that text is the window's input strip, except for the keys that move through the body or copy from it (`body_keeps`). With neither a terminal nor a text (the pointer is on no window, or on a page's header or scrollbar) the key goes nowhere. A key in a window also attends to that window, which dismisses its notification ([app.rs:6713-6830](crates/apex-client/src/app.rs#L6713-L6830)).
+
+### The subject
+
+What a key or a command acts on is decided in one place, `subject::decide` in `subject.rs`. It is a pure function of a small `Inputs` struct, so it is tested without a window:
+
+| Input | What it is |
+|---|---|
+| `place` | Where the pointer is, already resolved to a `Place`: `Text { view, strip }`, `Term`, `Page`, `PageEdge` (a page's header or scrollbar), `Overlay` (a toast, a panel, a list) or `Ground` |
+| `heading` | The `Place` a pending warp is taking the pointer to, if there is one |
+| `field` | Whether a one-line field has the keyboard (`has_field`) |
+| `was` | The subject until now, which an `Overlay` keeps |
+| `last` | The last text selected in (`node.seltext`) |
+
+The `Subject` it returns has the window (`window`), whether that window is ringed (`marked`), the text with the caret (`view`), the read-only body the pointer is on while its strip has the caret (`over`), the terminal with the keys (`term`), and whether a page has them (`page`). The rules are:
+
+- The pointer's place decides, unless a warp is under way. Then the place the warp is headed for decides, from the moment it is asked for until it lands.
+- On an overlay the subject stays what it was.
+- A column's tag and the top row have a caret but no window, and the ground has neither. With no window ringed, `window` is the window of the last selected text and `marked` is false. This is the only fallback.
+- A field with the keyboard is flagged (`field`) and changes nothing else.
+
+`Acme` gathers the inputs in `subject_now` (`place_at` resolves a point with `locate`, the page headers and the overlays; `heading` reads the pending warp) and stores the result in `Acme::subject`. `settle` brings it up to date and applies what follows from it: the ring (`key_window` returns `subject.ringed()`), `caret_view` and `caret_term`, the active window for notifications (`note_active`) and the terminal told it has the keyboard (`term_focus_now`). `settle` runs on every mouse move, on the tick (a page keeps the pointer's moves to itself), on every frame a warp is pending, and from `Acme::subject`, which every key calls before it acts. So the ring is always drawn from the same value the key used ([app.rs:2783-2893](crates/apex-client/src/app.rs#L2783-L2893)).
+
+| Key | What it asks of the subject |
+|---|---|
+| ⌘W, ⌘S, ⌘R (`menu_command` with `Del`, `Put`, `Get`) | A ringed window (`wants_mark`), else a beep. ⌘W then closes `first_base` of it |
+| ⌘M (`stash_key`) | A ringed window and no field with the keyboard, else a beep |
+| Cut, Paste, Undo, Redo (`menu_edit`) | The terminal, or `text(true)`: the text with the caret. Else a beep |
+| Copy, Select All (`menu_edit`) | The terminal, or `text(false)`: the body under the pointer. With no caret, the last selected text |
+| Typing (`key_typed`) | The terminal or the text, else nothing |
+| ⌘↩ (`view_key`) | `Send` when the caret is in a strip and the pointer is on it (`on_strip`) or something is typed. Else `View` in `window` |
+| ⌘F, ⌘G (`find_start`, `find_next`), ⌘⇧P (`open_commands`), the windows' menu, ⌘⇧O, `New`, `Back`, `Fwd` | `window`, marked or not |
+
+A click, the wheel and a drop act where they happen. They use `locate` on the event's own position, which is the same hit test `place_at` is built on.
 
 A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy the last command's output), ⌘V (paste), and every un-⌘'d key encoded through `term_key`. A text target makes its column active for any key except the arrows and paging keys. Escape in a tag with a live look ends it through `look_done`. Escape in a body whose selection is one of the look's marks (`look_found`) ends it the same way, where `text_key` would have cut the selection. Anything else goes to `text_key`, and afterwards `live_look` for a tag. A key in a body ends any live look in that window.
 
@@ -175,7 +208,7 @@ A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy 
 
 A selection that a key types over or erases is snarfed first (`Snarfed::Lost`): into the session's snarf buffer only. The system clipboard is written by Cut, Copy and the chords (`Snarfed::Asked`), not by typing. `type_text` records the start of the current typing in `typed_start` so that Escape can select it. After typing or erasing, `iq1` records where the typing ended, which Home and End return to. Every handled key marks the view `want_visible`, so the next render scrolls the caret into view ([app.rs:5248-5447](crates/apex-client/src/app.rs#L5248-L5447)). `text_key` calls `flash_watching` (in `standing.rs`) first. When another client holds the lease, typed keys have no effect and the standing banner flashes ([standing.rs:276](crates/apex-client/src/standing.rs#L276)).
 
-The Edit menu's actions (Undo, Redo, Cut, Copy, Paste, Select All) go through `menu_edit`, and the File menu's commands (Put, Get, Del, New) go through `menu_command`. Select All selects all of what the keys are in: a field's line, a page, a tag's text, a body, an input strip, a terminal's screen. A key that finds nothing to do beeps (`attention::beep`) and writes nothing: no window for a command that wants one, `View` that no rule claims, `Back` or `Fwd` with an empty stack (`key_idle`), ⌘G that finds nothing, an Undo, Cut, Copy or Paste with nothing to work on. +Errors is for a word that was typed and failed. Both use acme's rule: they act on the window under the pointer (`window_at_pointer`), or failing that on the last selected text. While an overlay is open they act on its field instead, and over a page they act on the page ([app.rs:5117-5246](crates/apex-client/src/app.rs#L5117-L5246)).
+The Edit menu's actions (Undo, Redo, Cut, Copy, Paste, Select All) go through `menu_edit`, and the File menu's commands (Put, Get, Del, New) go through `menu_command`. Select All selects all of what the keys are in: a field's line, a page, a tag's text, a body, an input strip, a terminal's screen. A key that finds nothing to do beeps (`attention::beep`) and writes nothing: no window for a command that wants one, `View` that no rule claims, `Back` or `Fwd` with an empty stack (`key_idle`), ⌘G that finds nothing, an Undo, Cut, Copy or Paste with nothing to work on. +Errors is for a word that was typed and failed. Both ask the subject. `menu_command` runs its word in the subject's window, and `Del`, `Put` and `Get` beep unless that window is ringed. `menu_edit` works on the text with the caret. While an overlay is open it works on the overlay's field instead, and over a page it works on the page ([app.rs:6895-7110](crates/apex-client/src/app.rs#L6895-L7110)).
 
 Sources: [app.rs:4961-5447](crates/apex-client/src/app.rs#L4961-L5447), [standing.rs:276](crates/apex-client/src/standing.rs#L276)
 
@@ -210,7 +243,7 @@ sequenceDiagram
 - **Closed:** the centre of the Del (or stacked-Del) atom in the next window's tag layout.
 - **Selection:** the selection's first rune, halfway down its line, so that pressing B3 again goes to the next match. A terminal or page has no text layout, so it falls back to the top of the body.
 
-If the target window is still gliding (see `glide.rs`), the pointer travels with it, re-warped every frame to where the window is drawn. Meanwhile `warp_onto` makes the destination own the keys and the focus ring, whatever the pointer passes over. The pending warp is only cleared once the window has landed ([app.rs:2452-2554](crates/apex-client/src/app.rs#L2452-L2554), [glide.rs:66-74](crates/apex-client/src/glide.rs#L66-L74)). Setting `APEX_DEBUG_WARP` logs each warp with its target and slot ([app.rs:2525](crates/apex-client/src/app.rs#L2525)).
+If the target window is still gliding (see `glide.rs`), the pointer travels with it, re-warped every frame to where the window is drawn. Meanwhile the subject is the warp's destination (`heading`), which owns the keys and the focus ring whatever the pointer passes over. This holds from the moment the warp is queued, including the frames it waits for the new layout, and `resolve_warp` calls `settle` on each of them and once more when the pointer lands. The pending warp is only cleared once the window has landed ([app.rs:2452-2554](crates/apex-client/src/app.rs#L2452-L2554), [glide.rs:66-74](crates/apex-client/src/glide.rs#L66-L74)). Setting `APEX_DEBUG_WARP` logs each warp with its target and slot ([app.rs:2525](crates/apex-client/src/app.rs#L2525)).
 
 macOS sends no event for a warp. `warp::move_to` converts the view point to global y-down display coordinates through the NSView's window and the main screen, and calls `CGWarpMouseCursorPosition`. It then calls `CGAssociateMouseAndMouseCursorPosition(true)`, because otherwise a warp briefly freezes mouse movement. Finally it calls `setHiddenUntilMouseMoves: false`, so that a pointer moved from the keyboard (ctrl-tab, a Goto) is not left hidden ([warp.rs:36-115](crates/apex-client/src/warp.rs#L36-L115)). The client keeps the warped position in `self.pointer`. `mouse_move` drops it, along with `warp_onto`, once the real mouse moves more than a pixel away. Until then, `pointer()` and `key_view` treat the warped position as where the pointer is. Over a page, `pointer()` asks the system for the native mouse position instead, because the page's moves never reach gpui ([app.rs:2555-2566](crates/apex-client/src/app.rs#L2555-L2566)).
 
@@ -222,9 +255,9 @@ Sources: [app.rs:107-112](crates/apex-client/src/app.rs#L107-L112), [app.rs:2414
 
 ### The keys' caret
 
-Each text draws its own selection. Only one view has the *keys' caret*: the view `key_view` names. That is the text under the pointer, or the warp's destination while it glides. There is none when apex is not in front or the pointer is over a terminal.
+Each text draws its own selection. Only one view has the *keys' caret*: the subject's `view`. That is the text under the pointer, or the warp's destination until the warp lands. There is none when apex is not in front, or when the pointer is over a terminal, a page or no window.
 
-`caret_tick` runs on every mouse move. It updates `caret_view` and `caret_term`. When either changes, it restarts the blink: solid for 500 ms, then toggling every 530 ms. With View ▸ Blink Cursor off, the caret stays solid. A click or key also restarts it from solid. `caret_tick` returns true only when something visible changed, so frames are only redrawn when the caret changes. While the pointer is over a toast or panel it changes nothing ([app.rs:2254-2316](crates/apex-client/src/app.rs#L2254-L2316)).
+`caret_tick` runs on every mouse move and on the tick. It calls `settle`, which updates `caret_view` and `caret_term` from the subject. When either changes, it restarts the blink: solid for 500 ms, then toggling every 530 ms. With View ▸ Blink Cursor off, the caret stays solid. A click or key also restarts it from solid. `caret_tick` returns true only when something visible changed, so frames are only redrawn when the caret changes. While the pointer is over a toast or panel it changes nothing ([app.rs:2254-2316](crates/apex-client/src/app.rs#L2254-L2316)).
 
 `source()` passes `key_caret: Some(caret_on)` to that view's `TextElement`, except for the tag whose path picker is open ([app.rs:3062](crates/apex-client/src/app.rs#L3062)). The element paints the keys' caret as a 2 px accent-coloured bar as tall as the ink. Other views' carets are a thin bar in text colour. When the client is fenced (another client leads), both are drawn hollow. With View ▸ Smooth Cursor on, `glide_caret` moves the caret from where it was last drawn to its new position over 90 ms, easing out. If the text's frame or scroll changed, it jumps there at once ([text_element.rs:459-520](crates/apex-client/src/text_element.rs#L459-L520), [text_element.rs:2290-2330](crates/apex-client/src/text_element.rs#L2290-L2330)).
 
@@ -264,7 +297,7 @@ stateDiagram-v2
 
 After each key in a tag, `live_look(w)` runs. If the caret is a point inside the live argument and the argument has changed, it searches again from the anchor with `find_match`. Adding a letter therefore narrows to the same place or a later one, and deleting a letter goes back. An empty argument puts the selection back at the anchor. If nothing is found, the selection stays where it is, `failed` is set, and the argument is drawn struck through. `look_from` keeps `node.seltext` pointing at the tag, so the keys keep going into the argument, and it records `show_at` so the match scrolls into view ([look.rs:58-121](crates/apex-client/src/look.rs#L58-L121), [look.rs:179-199](crates/apex-client/src/look.rs#L179-L199)).
 
-The two shortcuts work on the window acme would act on (`window_at_pointer`):
+The two shortcuts work on the subject's window. That is the ringed window, or with none ringed the window of the last selected text, since a look changes nothing:
 
 - **⌘F (`find_start`).** If the tag has no `Look`, it types `Look// ` at the tag's start. It then calls `node.make_look_live` to rewrite the argument as `Look/…/`, selects the argument so it can be typed over, warps the pointer onto it with `Warp::Sel(Tag)`, and starts a `Live` look.
 - **⌘G / ⌘⇧G (`find_next`).** It searches for the argument again past or before the body's selection. If the argument is empty, it uses the selected text and writes it into the tag with `set_look_arg`. If a match is found, the pointer warps onto it as it does after B3. During a live look, the anchor moves to the match ([look.rs:201-272](crates/apex-client/src/look.rs#L201-L272)).

@@ -263,7 +263,7 @@ impl Render for Acme {
             .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
-            // B5, a mouse's forward button: Back
+            // B5, a mouse's forward button: Back; with shift, Fwd
             .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(Self::b5_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             // files from the Finder: their paths where they land (`drops`)

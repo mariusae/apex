@@ -42,6 +42,9 @@ Every routing fault in UX.md was two of these disagreeing: the caret
 in one window and the keys in another; ⌘↩ sending or not by where in
 the window the pointer was; ⌘W closing a window nothing marked.
 
+*This one is mended: there is one definition now (below, "Nine
+definitions of the subject, for one", as built).*
+
 ### The verb has seven spellings
 
 `Put` is a word in the tag, an icon, a menu item, ⌘S, a row in ⌘⇧P, an
@@ -80,6 +83,46 @@ What follows from it:
 - a warp's hazards are mended where they are (the second click on a
   Del; a terminal not told it has the keys), not by taking the warp
   away.
+
+*As built* (`subject.rs`). `subject::decide` is the one function. It is
+told where the pointer is, resolved already to what is there (`Place`:
+a text and the strip that takes its keys, a terminal, a page, a page's
+header or scrollbar, a toast or a panel, the ground), where a warp is
+taking it, whether a field has the keyboard, what the subject was, and
+the last text selected in. It says the window, whether that window is
+ringed (`marked`), the text with the caret, the terminal with the keys,
+whether a page has them. It knows nothing of gpui, and a table tests
+it: for each kind of place, what is ringed is what a click, a key and a
+command find.
+
+The app keeps what it said (`Acme::subject`, brought up to now by
+`settle`: when the pointer moves, on the tick, as a warp goes, and by
+every key before it acts). The ring, the carets, the window whose
+notifications are attended to and the terminal told it has the keys are
+read from that one value, so the indicator and the routing cannot
+differ; and ⌘W, ⌘M, ⌘S, ⌘R, ⌘F, ⌘G, ⌘↩, ⌘⇧P, the Edit menu, typing and
+the windows' menu ask it and nothing else. Of the nine, `key_view`,
+`key_term`, `window_at_pointer` and `command_target` are gone, with
+`pointer_on_window`, `kept_target` and `warp_onto`; `key_window` reads
+the subject; `key_down`, `menu_edit` and `view_key` ask it. (A click,
+the wheel and a drop are where they happen, by `locate`, which the
+subject's `Place` is made of.)
+
+- **One fallback.** With no window ringed -- the pointer on the ground,
+  the sidebar, the title bar, a column's tag, the top row -- the
+  subject's window is the last selected in, unmarked. What only looks
+  or opens may use it: ⌘F, ⌘G, ⌘⇧P, the windows' menu, `New`. What
+  destroys, moves or goes to a file may not, and beeps: ⌘W, ⌘M, ⌘S,
+  ⌘R; and cut, paste, undo and redo are done where the caret is or not
+  at all.
+- **Under a warp the subject is where it is headed**, from the moment
+  the warp is asked for until it lands: the frames it waits for the new
+  layout and the glide it rides, to a terminal as to a text.
+- **A field with the keyboard** (a palette's, a tag's being renamed)
+  has the typing and the Edit menu; the ring stays where the pointer
+  is, and nothing is stashed from under it.
+- **Not built:** the keys that would move the ring to the window left,
+  right, above or below. apex is worked with the mouse.
 
 ### Five of the six palettes
 
@@ -303,7 +346,7 @@ notification, which has a place at the set's end but no look.
 | Replicated state, sessions, who leads | Coherent, and held to its principles |
 | Tools as peers; plumbing; rules | Coherent. The protocol has several ways to do each thing (ARCHITECTURE.md) |
 | Lenses and input strips | Coherent and new: the best idea added since acme |
-| The subject: focus | Not. Nine answers to one question |
+| The subject: focus | Coherent now: one answer (`subject::decide`), and the ring is drawn from it |
 | Verbs | Coherent in spirit, in seven pieces |
 | Pages | A foreign body inside the grammar |
 | Palettes, switching, attention | Accreted: each answered a real need by itself |
@@ -319,7 +362,7 @@ with its own rules.
 1. **Documents.** They bring the window used most back inside the
    grammar. Being built.
 2. **One function for the subject**, under the rule that the ring and
-   the pointer are in the same window.
+   the pointer are in the same window. Built: `subject.rs`.
 
 Both take away more code than they add. Most of what is left open in
 UX.md, and several items in PERFORMANCE.md, are symptoms of one or the
@@ -336,7 +379,8 @@ attention.
 2. **The trackpad's chord stays.** Its accident goes: a key after the
    modifier undoes the chord.
 3. **The ring is the subject; warps stay.** The ring and the pointer
-   are always in the same window.
+   are always in the same window. Built (`subject.rs`), without keys
+   that move the ring between windows.
 4. **Documents**: markdown drawn by apex, the buffer the only thing
    there is, only where a tool asks; the conversation first, a
    markdown file's `View` with it.

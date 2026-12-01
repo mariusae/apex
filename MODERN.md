@@ -89,9 +89,18 @@ windows put away out of the tiling, which is the core's
   All still acme's layout boxes: B1, B2 and B3 on them as ever. A
   window grown to the whole column with others hidden behind it has a
   square handle; alone in its column it stays round.
+- **One subject** (`subject.rs`). What a key or a command acts on is
+  said in one place, `subject::decide`, and the ring and the carets are
+  drawn from what it said: the window the pointer is in is ringed and
+  is the one acted on, and under a warp the one it is headed for. With
+  no window ringed (the pointer on the ground, a column's tag, the top
+  row) what only looks or opens goes to the last window selected in --
+  ⌘F, ⌘G, ⌘⇧P, the windows' menu -- and what destroys, moves or goes
+  to a file beeps: ⌘W, ⌘M, ⌘S, ⌘R, cut, paste, undo. A page's header
+  and its scrollbar are their window's, and ring it.
 - **The caret says where the keys go.** Every text's caret is a plain
-  dark line, but the one the keys go to (acme's rule: the text under the
-  pointer, else the last selected in; none while apex is not in front)
+  dark line, but the one the keys go to (the subject's: the text under
+  the pointer; none on no window, or while apex is not in front)
   is the accent blue, a little wider, blinking as iOS's does -- solid for
   half a second after a key, a click or the pointer coming to it, then
   on and off every 530 ms (Settings ▸ Behaviour, the blink off: steady). Its
@@ -552,8 +561,8 @@ windows put away out of the tiling, which is the core's
   when, a click going there. ⌘J, the Dock's mark and the sidebar
   button's badge go by the same places the sidebar marks (below, *What
   wants you is one set*).
-- **⌘⇧P** (`commands.rs`) is a palette of commands to run in the window
-  under the pointer: the words in its tag, its tools (the B4 menu's),
+- **⌘⇧P** (`commands.rs`) is a palette of commands to run in the
+  subject's window (the one ringed, else the last selected in): the words in its tag, its tools (the B4 menu's),
   what was run lately anywhere in the session, and apex's own, fuzzy-
   matched (the pickers' scorer; apex's own by their other names a
   little behind, and by what they say after every name); return runs

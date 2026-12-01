@@ -59,10 +59,15 @@ file's.
 - **⌘↩ sends wherever the caret is in a strip**, not only with the
   pointer on the strip.
 - **On a toast, ⌘W is the ringed window's**, as typing is.
-- **On no window, ⌘W, cut, paste and undo beep.** They acted on the
-  last text selected in, which nothing marked. Put, Get, Look, copy
-  and select all still go there: they lose nothing.
-- **⌘⇧P is for the window with the keys.**
+- **On no window, ⌘W, ⌘M, ⌘S, ⌘R, cut, paste and undo beep.** They
+  acted on the last text selected in, which nothing marked. Look, the
+  palette, copy and select all still go there: they lose nothing.
+- **⌘⇧P is for the window with the keys**, else the last selected in.
+- **A page's header and scrollbar ring their window**, and a key typed
+  there goes nowhere; ⌘W closed the window from there with no ring,
+  and on the scrollbar the keys went to a window beside it.
+- **Under a warp the keys go where the caret went**: where it is
+  headed.
 - **A terminal the pointer is warped onto is told it has the keys.**
 - **Nothing left up outlives a change of session**: a palette, a field
   being typed, the hints' questions.
@@ -207,12 +212,14 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 
 ### Still shown and done differently
 
-- **One function for where the keys go.** `key_view`, `key_window`,
+- ~~**One function for where the keys go.** `key_view`, `key_window`,
   `key_term`, `key_down`, `menu_edit`, `window_at_pointer`,
-  `view_key`, `command_target` and `scroll_wheel` each decide it. The
-  disagreements found are fixed one by one; the cure is one function
-  they all ask, and a test that the indicator and the routing agree
-  for each kind of window. Medium.
+  `view_key`, `command_target` and `scroll_wheel` each decide it.~~
+  Done: `subject::decide` is the one they ask, the ring and the carets
+  are drawn from what it said, and a table tests that what is ringed
+  is what a click, a key and a command act on for each kind of place
+  (MODEL.md). Left: the test is of the decision, not of a window
+  drawn; nothing drives the app to see the ring where the test says.
 - **Keys and clicks swallowed without a sign**: any key during the ctrl-tab walk
   that is not its own (Esc; the arrows and return once its cards are
   up); every key and click while looking under a lens;

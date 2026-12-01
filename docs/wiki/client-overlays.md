@@ -94,7 +94,7 @@ The overlays have no common type. `Acme::key_down` first gives the key to the ov
 9. `commands`;
 10. `selector`.
 
-A key that reaches no overlay is sent to the page under the pointer, or to the text, terminal or `kept_target`. Any key that reaches the text afterwards is followed by `completion_follow` ([app.rs:5113](crates/apex-client/src/app.rs#L5113)).
+A key that reaches no overlay is sent to the subject: the page under the pointer, or the text or terminal with the keys (on a toast or a panel, whichever had them before). Any key that reaches the text afterwards is followed by `completion_follow` ([app.rs:5113](crates/apex-client/src/app.rs#L5113)).
 
 A mouse press anywhere closes them, again in a fixed order ([app.rs:3339-3387](crates/apex-client/src/app.rs#L3339-L3387)). `url_edit`, `session_edit`, `session_menu`, `tag_edit`, `picker`, `cwd_picker` and `completion` are dropped and the press goes on as usual. A press that closes `commands`, `finder`, `quick` or `selector` is used up by the close and does nothing else. Clicks on rows still work because each panel calls `stop_propagation` on its own mouse-down, so the press never reaches `mouse_down`.
 
@@ -249,7 +249,7 @@ Sources: [quickopen.rs:1-315](crates/apex-client/src/quickopen.rs#L1-L315), [pro
 
 ## ⌘⇧P: the command palette
 
-`open_commands` toggles. It first finds the target window with `command_target`: the visible window under `last_mouse`, or else the window of the last selected text ([commands.rs:148-153](crates/apex-client/src/commands.rs#L148-L153)). It then gathers `(text, Origin)` items with no duplicates, skipping empty strings and `|` ([commands.rs:100-146](crates/apex-client/src/commands.rs#L100-L146)):
+`open_commands` toggles. Its target window is the subject's (`self.subject.window`): the ringed window, or with none ringed the window of the last selected text ([commands.rs:271-276](crates/apex-client/src/commands.rs#L271-L276)). It then gathers `(text, Origin)` items with no duplicates, skipping empty strings and `|` ([commands.rs:100-146](crates/apex-client/src/commands.rs#L100-L146)):
 
 | Origin | Glyph | Items |
 |---|---|---|
