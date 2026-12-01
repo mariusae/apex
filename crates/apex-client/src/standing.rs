@@ -6,9 +6,23 @@
 //! coming back. Anything but leading is said by a chip after the
 //! session's name -- a mark and a word, never colour alone -- and by a
 //! banner under the title bar saying what it means and what to do:
-//! watching names the client that leads and offers Take over, which is
-//! never done for the user (two clients each taking the lead back is
-//! worse than one asking). A lost link is attached again by itself,
+//! watching names the client that leads and offers Take over.
+//!
+//! The lead is never taken from another client by itself: no link this
+//! app makes on its own account means to lead (`pool`), so an app
+//! launched on a second machine, a tab brought back in the background
+//! and a link made again after a drop all watch where another client
+//! leads. It is taken by the user, in one of two ways. A session that
+//! watches because it stepped aside -- it was attached while the other
+//! led -- takes the lead when the user acts in it, a key or a click:
+//! showing it is only looking, and acting there is meaning it. One that
+//! watches because the lead was taken from it asks, with Take over:
+//! two clients each taking the lead back at a keystroke is worse than
+//! one asking. And where nobody leads, acting takes it. Taking the lead
+//! is attaching again, meaning to (the key or click that asked is not
+//! itself carried over).
+//!
+//! A lost link is attached again by itself,
 //! sooner and then less often, and at once after the Mac wakes; but a
 //! link that is only stalled while edits made here are not yet in the
 //! daemon is waited for, as attaching again would drop them, and the
@@ -175,11 +189,22 @@ impl Acme {
         self.reconnect_now(lost, window, cx);
     }
 
-    /// Take the lead from the client that has it: attach again, as the
-    /// daemon lets the latest UI lead. Only ever asked for.
+    /// Take the lead from the client that has it: attach again, meaning
+    /// to lead (`Pool::mean_to_lead`), which no other attach of this
+    /// app's does. Only ever the user's doing: the button, or acting in
+    /// a session that stepped aside (`acted_watching`).
     pub fn take_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::shell::log_line(&format!("{}: taking over from {}", self.url, self.leader().unwrap_or_else(|| "nobody".into())));
+        Pool::mean_to_lead(cx, self.tab);
         self.reconnect_now(None, window, cx);
+    }
+
+    /// Whether acting in this window, which watches, takes the lead:
+    /// nobody leads; or it stepped aside for the client that does, and
+    /// did not have the lead taken from it (the module's doc).
+    fn acting_takes_lead(&self, cx: &gpui::App) -> bool {
+        let Backend::Remote(link) = &self.backend else { return false };
+        self.fenced() && self.connected && self.waiting.is_none() && takes_on_acting(self.leader().is_some(), link.joined_watching, Pool::stepped_aside(cx, self.tab))
     }
 
     fn reconnect_now(&mut self, lost: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -228,6 +253,11 @@ impl Acme {
             }
         }
         let standing = self.standing(cx);
+        // whether the lead was taken from this session, or it stepped
+        // aside: what acting in it does while it watches
+        if let (Backend::Remote(link), true) = (&self.backend, self.connected) {
+            Pool::note_standing(cx, self.tab, self.fenced(), link.joined_watching);
+        }
         match &standing {
             Standing::Leading | Standing::Watching { .. } => {
                 if self.retry.take().is_some() {
@@ -280,12 +310,51 @@ impl Acme {
         changed
     }
 
-    /// Typing or clicking while watching: the banner says so again.
+    /// A click while watching: the lead taken, where acting takes it
+    /// (`acting_takes_lead`); else the banner says again that nothing
+    /// done here takes.
     pub fn flash_watching(&mut self, cx: &mut Context<Self>) {
-        if self.fenced() {
-            self.fence_flash = Some(Instant::now());
-            cx.notify();
+        if !self.fenced() {
+            return;
         }
+        if self.acting_takes_lead(cx) {
+            self.take_over_soon(cx);
+            return;
+        }
+        self.fence_flash = Some(Instant::now());
+        cx.notify();
+    }
+
+    /// A key in the text while watching: as a click (`flash_watching`),
+    /// but a key that only reads -- copying, selecting it all -- is no
+    /// act, and takes nothing from anyone.
+    pub fn typed_watching(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if !self.fenced() {
+            return;
+        }
+        if acts(ks) && self.acting_takes_lead(cx) {
+            self.take_over_soon(cx);
+            return;
+        }
+        self.fence_flash = Some(Instant::now());
+        cx.notify();
+    }
+
+    /// `take_over`, from where there is no window to hand (a key's
+    /// handler): once this update is done.
+    fn take_over_soon(&mut self, cx: &mut Context<Self>) {
+        let mine = cx.entity_id();
+        cx.defer(move |cx| {
+            for h in cx.windows().into_iter().filter_map(|w| w.downcast::<Acme>()) {
+                let _ = h.update(cx, |acme, window, cx| {
+                    // (still watching: two keys before the first is acted
+                    // on are one taking)
+                    if cx.entity_id() == mine && acme.fenced() {
+                        acme.take_over(window, cx);
+                    }
+                });
+            }
+        });
     }
 
     /// When the next try is, said: "in 4 s", or "now".
@@ -369,13 +438,15 @@ impl Acme {
                     let (mark, tint) = self.standing_look(&Standing::Offline { why: None });
                     return Some(self.banner(mark, tint, note.clone(), vec![("Dismiss", Action::Dismiss)], false, cx));
                 }
-                Standing::Watching { leader } => (
-                    match leader {
-                        Some(who) => format!("Watching: {who} leads this session. What is typed here does not take."),
-                        None => "Watching: nobody leads this session. What is typed here does not take.".into(),
-                    },
-                    vec![("Take over", Action::TakeOver)],
-                ),
+                Standing::Watching { leader } => {
+                    let who = match leader {
+                        Some(who) => format!("{who} leads"),
+                        None => "nobody leads".into(),
+                    };
+                    // what acting here does: takes the lead, or nothing
+                    let then = if self.acting_takes_lead(cx) { "Typing or clicking here takes the lead." } else { "What is typed here does not take." };
+                    (format!("Watching: {who} this session. {then}"), vec![("Take over", Action::TakeOver)])
+                }
                 Standing::Stalled => {
                     let mut s = "The daemon is not answering.".to_string();
                     match (&lost, self.retry_said()) {
@@ -595,6 +666,21 @@ impl Acme {
     }
 }
 
+/// Whether acting in a session that watches takes the lead: where nobody
+/// leads it does; where another client does, only if this one stepped
+/// aside for it on this link (`joined_watching`) and has not had the lead
+/// taken from it (`stepped_aside` false: it asks, with Take over).
+fn takes_on_acting(led_by_another: bool, joined_watching: bool, stepped_aside: bool) -> bool {
+    !led_by_another || (joined_watching && stepped_aside)
+}
+
+/// Whether a key in the text is an act -- something it means to change
+/// -- or only reads: ⌘C copies and ⌘A selects, and looking at a session
+/// another client leads takes nothing from it.
+fn acts(ks: &gpui::Keystroke) -> bool {
+    !(ks.modifiers.platform && matches!(ks.key.as_str(), "c" | "a"))
+}
+
 /// What a banner's or a card's button does.
 #[derive(Clone, Copy, Debug)]
 enum Action {
@@ -666,6 +752,24 @@ mod tests {
         assert!(hopeless("the daemon speaks apex protocol 47 (build x), this is protocol 48 (build y); …"));
         assert!(hopeless("let go: 8 sessions are as many as stay attached"));
         assert!(!hopeless("connection refused"));
+    }
+
+    #[test]
+    fn acting_takes_the_lead_from_nobody_or_from_one_stepped_aside_for() {
+        // nobody leads: acting takes it, however this window came to watch
+        assert!(takes_on_acting(false, false, false));
+        assert!(takes_on_acting(false, true, true));
+        // another leads, and this session stepped aside for it (a tab
+        // brought back while the other led): acting here takes the lead
+        assert!(takes_on_acting(true, true, true));
+        // the lead was taken from this one: it asks, and a key takes nothing
+        assert!(!takes_on_acting(true, false, false));
+        // ... still, after its link dropped and came back watching
+        assert!(!takes_on_acting(true, true, false));
+        // a key that only reads is no act
+        let key = |k: &str, platform| gpui::Keystroke { modifiers: gpui::Modifiers { platform, ..Default::default() }, key: k.into(), key_char: None };
+        assert!(acts(&key("x", false)) && acts(&key("v", true)) && acts(&key("backspace", false)));
+        assert!(!acts(&key("c", true)) && !acts(&key("a", true)));
     }
 
     #[test]

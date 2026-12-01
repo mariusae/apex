@@ -137,6 +137,10 @@ pub struct Link {
     /// What the bridge under the link says on its stderr (`bridge`): none
     /// for a socket, or a bridge whose stderr is the caller's own.
     said: Option<Said>,
+    /// A UI's: it was not given the lead when it attached -- another UI
+    /// led, and it did not mean to take it (`Attach::lead`). It stepped
+    /// aside, where one that led and was fenced later had the lead taken.
+    pub joined_watching: bool,
 }
 
 impl Drop for Link {
@@ -174,7 +178,18 @@ pub struct Attach<'a> {
     pub name: &'a str,
     pub kind: AttachmentKind,
     pub wake: Option<Wake>,
+    /// A UI's: whether it means to lead -- to take the lead from a UI
+    /// that has it -- and the client's own name for itself, by which the
+    /// daemon knows an attachment it left behind (`ClientMsg::Hello`).
+    /// One that does not mean to still leads where no other UI does.
+    pub lead: bool,
+    pub client: &'a str,
 }
+
+/// The hello of a client that says nothing of leading (a command, a
+/// test, a tool attached as a UI): it means to, as every UI once did,
+/// and has no name.
+const LEADS: (bool, &str) = (true, "");
 
 /// How long a daemon has to say its first word (`Build`) on a new
 /// connection, and then to send the session (`Welcome`, which carries
@@ -293,7 +308,7 @@ impl Link {
     /// left running.
     pub fn attach_over(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>, closer: Option<Box<dyn FnOnce() + Send>>, how: Attach) -> io::Result<(Link, Log, Node)> {
         let script = if how.kind == AttachmentKind::Ui { local_attach() } else { None };
-        Self::over_streams_inner(reader, writer, closer, how.session, how.name, how.kind, how.wake, how.create.map(str::to_string), script)
+        Self::over_streams_inner(reader, writer, closer, how.session, how.name, how.kind, how.wake, how.create.map(str::to_string), script, (how.lead, how.client))
     }
 
     /// Attach to the daemon on the socket at `path`, as `how` says.
@@ -347,7 +362,7 @@ impl Link {
         wake: Option<Wake>,
     ) -> io::Result<(Link, Log, Node)> {
         let attach = if kind == AttachmentKind::Ui { local_attach() } else { None };
-        Self::over_streams_inner(reader, writer, closer, session, name, kind, wake, Some(label.to_string()), attach)
+        Self::over_streams_inner(reader, writer, closer, session, name, kind, wake, Some(label.to_string()), attach, LEADS)
     }
 
     /// Attach over any byte stream pair: a child's stdout and stdin, say,
@@ -362,7 +377,7 @@ impl Link {
         wake: Option<Wake>,
     ) -> io::Result<(Link, Log, Node)> {
         let attach = if kind == AttachmentKind::Ui { local_attach() } else { None };
-        Self::over_streams_inner(reader, writer, closer, session, name, kind, wake, None, attach)
+        Self::over_streams_inner(reader, writer, closer, session, name, kind, wake, None, attach, LEADS)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -376,6 +391,7 @@ impl Link {
         wake: Option<Wake>,
         create: Option<String>,
         attach: Option<Script>,
+        (lead, client): (bool, &str),
     ) -> io::Result<(Link, Log, Node)> {
         // ended with the attach when the attach fails, however it does
         let mut closer = Closer(closer);
@@ -394,7 +410,7 @@ impl Link {
                 create = None;
             }
         }
-        out.send(&ClientMsg::Hello { session: session.to_string(), name: name.to_string(), kind, attach: attach.clone() })?;
+        out.send(&ClientMsg::Hello { session: session.to_string(), name: name.to_string(), kind, attach: attach.clone(), lead, client: client.to_string() })?;
         // a daemon that never answers must not hold a client forever, nor
         // for long: its first word is waited for a little (whatever
         // carries the link has its own patience before that: ssh's
@@ -418,7 +434,7 @@ impl Link {
                 ServerMsg::Error { text } if text.starts_with("no session") && create.is_some() => {
                     let label = create.take().unwrap();
                     out.send(&ClientMsg::NewSession { name: label.clone(), dir: None })?;
-                    out.send(&ClientMsg::Hello { session: label, name: name.to_string(), kind, attach: attach.clone() })?;
+                    out.send(&ClientMsg::Hello { session: label, name: name.to_string(), kind, attach: attach.clone(), lead, client: client.to_string() })?;
                 }
                 ServerMsg::Error { text } => return Err(io::Error::other(text)),
                 _ => {}
@@ -433,7 +449,8 @@ impl Link {
         for shard in log.shards() {
             sent.insert(shard, log.last_seq(shard));
         }
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None }, log, node))
+        let joined_watching = kind == AttachmentKind::Ui && log.lease(Shard::Layout).is_some_and(|l| l.holder != attachment || l.released.is_some());
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {
@@ -975,6 +992,15 @@ impl Remote {
         Ok(Remote { log, node, link })
     }
 
+    /// Attach as a UI that does not mean to lead, as an app does for a
+    /// session it brings back in the background, calling itself `client`
+    /// (`Attach::lead`): it leads where no other UI does, and else
+    /// watches.
+    pub fn connect_yielding(path: &Path, session: &str, name: &str, client: &str) -> io::Result<Remote> {
+        let (link, log, node) = Link::attach_socket(path, Attach { session, create: None, name, kind: AttachmentKind::Ui, wake: None, lead: false, client })?;
+        Ok(Remote { log, node, link })
+    }
+
     /// Attach through a command's stdin/stdout (`ssh host apex attach
     /// --stdio`, or the same bridge run locally).
     pub fn via(cmd: &str, session: &str, name: &str, kind: AttachmentKind) -> io::Result<Remote> {
@@ -1224,6 +1250,7 @@ impl Remote {
             None,
             None,
             attach,
+            LEADS,
         )?;
         Ok(Remote { log, node, link })
     }
@@ -1376,7 +1403,7 @@ mod tests {
     fn an_attach_that_fails_says_what_the_bridge_said_and_ends_it() {
         // a bridge that refuses as ssh does: a line on stderr, no frames
         let cmd = "echo 'ssh: connect to host box port 22: Connection refused' >&2; exit 255";
-        let e = match Link::attach_via(cmd, Attach { session: "default", create: None, name: "t", kind: AttachmentKind::Tool, wake: None }) {
+        let e = match Link::attach_via(cmd, Attach { session: "default", create: None, name: "t", kind: AttachmentKind::Tool, wake: None, lead: false, client: "" }) {
             Err(e) => e,
             Ok(_) => panic!("attached to nothing"),
         };

@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 74;
+pub const PROTOCOL: u32 = 75;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -55,10 +55,17 @@ impl TermColors {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClientMsg {
-    /// Attach to a session as a new attachment. A UI attachment takes the
-    /// leases; a tool follows and proposes.
+    /// Attach to a session as a new attachment. A tool follows and
+    /// proposes. A UI leads -- it is given the leases -- when it means to
+    /// (`lead`: the user took the lead there), and otherwise only when
+    /// that takes them from nobody: no UI leads the session, or the one
+    /// that does is this same client (`client`), an attachment it left
+    /// behind on a link that dropped. Else it joins watching, and the UI
+    /// that leads goes on leading. `client` is the app's own name for
+    /// itself, the same on every link it makes and from launch to launch;
+    /// empty for a client that has none, which is nobody's twin.
     /// `session`: its id, a unique prefix of it, or its label.
-    Hello { session: String, name: String, kind: AttachmentKind, attach: Option<Script> },
+    Hello { session: String, name: String, kind: AttachmentKind, attach: Option<Script>, lead: bool, client: String },
     /// Make a session labelled `name` (fine if it exists: it is left as
     /// it is, its directory too), starting in `dir` (absolute, on the
     /// daemon's host) or else where the daemon is.

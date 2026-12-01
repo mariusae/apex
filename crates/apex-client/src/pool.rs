@@ -16,6 +16,14 @@
 //! Parked sessions keep their lead: the daemon goes on forwarding tools'
 //! proposals to them, and they apply them, refresh their tags and open
 //! what their gotos ask for. Nothing is parked across a launch.
+//!
+//! No link made here means to take the lead from another client: a tab
+//! coming back at launch, one attached in the background, one attached
+//! again after its link dropped all say so in their hello (`connect`),
+//! and lead only where no other UI does -- else they watch, parked or
+//! shown, and the client that leads is left leading. The lead is taken
+//! from another only by the user (`mean_to_lead`: Take over, or acting
+//! in a session that stepped aside -- `standing`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -181,6 +189,19 @@ pub struct Pool {
     next: u64,
     /// Wakes the tending task.
     wake: Wake,
+    /// What the pool keeps of a tab beside what the bar shows (`More`).
+    more: HashMap<TabId, More>,
+}
+
+/// What the pool keeps of a tab that is nobody's to draw.
+#[derive(Clone, Copy, Debug, Default)]
+struct More {
+    /// The next link made for the tab means to lead (`mean_to_lead`):
+    /// the user took the lead there. Said once, in that link's hello.
+    take: bool,
+    /// Another client took the lead from this tab's session while it
+    /// led: it is taken back only when asked for (`Pool::stepped_aside`).
+    displaced: bool,
 }
 
 impl Global for Pool {}
@@ -207,7 +228,7 @@ impl Pool {
                 Tab { id: TabId(next), url, state: State::Down("not attached".into()) }
             })
             .collect();
-        cx.set_global(Pool { tabs, parked: HashMap::new(), settled: Vec::new(), next, wake });
+        cx.set_global(Pool { tabs, parked: HashMap::new(), settled: Vec::new(), next, wake, more: HashMap::new() });
         cx.spawn(async move |cx| {
             use futures::StreamExt;
             while rx.next().await.is_some() {
@@ -335,9 +356,11 @@ impl Pool {
         }
         let (url, wake) = (tab.url.clone(), pool.wake.clone());
         Self::set(cx, id, State::Coming(why));
-        crate::shell::log_line(&format!("{id} ({url}): {}", why.word()));
+        // meant to lead or not, said once: in this link's hello
+        let lead = cx.global_mut::<Pool>().more.get_mut(&id).is_some_and(|m| std::mem::take(&mut m.take));
+        crate::shell::log_line(&format!("{id} ({url}): {}{}", why.word(), if lead { " (to lead)" } else { "" }));
         let (u, w) = (url.clone(), wake);
-        let connecting = cx.background_executor().spawn(async move { connect(&u, w, existing) });
+        let connecting = cx.background_executor().spawn(async move { connect(&u, w, existing, lead) });
         cx.spawn(async move |cx| {
             let r = connecting.await;
             let _ = cx.update(|cx| Pool::landed(cx, id, url, r, files));
@@ -441,7 +464,38 @@ impl Pool {
     /// and nothing it is told there takes.
     pub fn fenced(cx: &App, id: TabId) -> bool {
         let Some(pool) = cx.try_global::<Pool>() else { return false };
-        pool.parked.get(&id).is_some_and(|p| p.log.lease(Shard::Layout).is_some_and(|l| l.holder != p.node.attachment || l.released.is_some()))
+        pool.parked.get(&id).is_some_and(|p| fenced(&p.log, &p.node))
+    }
+
+    /// The next link made for this tab means to lead: the user took the
+    /// lead there (Take over; acting in a session that stepped aside).
+    /// The only way a link of this app's takes the lead from another
+    /// client.
+    pub fn mean_to_lead(cx: &mut App, id: TabId) {
+        if cx.try_global::<Pool>().is_some() {
+            cx.global_mut::<Pool>().more.entry(id).or_default().take = true;
+        }
+    }
+
+    /// How a tab's session stands, as its link has it now (the window's,
+    /// or the parked one's): remembered for `stepped_aside`. A session
+    /// that led and is fenced had the lead taken from it; one that leads
+    /// again has it back.
+    pub fn note_standing(cx: &mut App, id: TabId, fenced: bool, joined_watching: bool) {
+        let Some(pool) = cx.try_global::<Pool>() else { return };
+        let was = pool.more.get(&id).is_some_and(|m| m.displaced);
+        let now = displaced(was, fenced, joined_watching);
+        if now != was {
+            cx.global_mut::<Pool>().more.entry(id).or_default().displaced = now;
+        }
+    }
+
+    /// Whether a tab's session watches because it stepped aside (it was
+    /// attached while another client led, and did not take the lead),
+    /// not because the lead was taken from it: acting in it takes the
+    /// lead, where the other is asked first (`standing`).
+    pub fn stepped_aside(cx: &App, id: TabId) -> bool {
+        cx.try_global::<Pool>().is_some_and(|p| !p.more.get(&id).is_some_and(|m| m.displaced))
     }
 
     /// When a tab with no link is next attached again by itself, said
@@ -462,6 +516,7 @@ impl Pool {
         }
         pool.tabs.retain(|t| t.id != id);
         pool.settled.retain(|s| *s != id);
+        pool.more.remove(&id);
         pool.save_tabs();
     }
 
@@ -527,8 +582,9 @@ impl Pool {
     pub fn park(cx: &mut App, id: TabId, p: Parked) {
         let Some(pool) = cx.try_global::<Pool>() else { return };
         // the window shows this tab already: a second attachment of ours
-        // would take the lead from it (the daemon lets the latest UI
-        // lead), leaving the window fenced; this link is let go
+        // has taken the lead from it (of one client's attachments the
+        // daemon lets the latest lead), leaving the window fenced; this
+        // link is let go
         if Self::shown_tabs(cx).contains(&id) {
             crate::shell::log_line(&format!("{id} ({}): shown already; not parked", p.url));
             let mut p = p;
@@ -628,7 +684,16 @@ impl Pool {
             }
             let _ = p.node.take_shows();
             let _ = p.link.take_made();
+            // one that watches does none of a leader's work: the daemon
+            // sends it none (proposals go to the client that leads), and
+            // nothing it sequenced would take
+            let watching = fenced(&p.log, &p.node);
+            let m = pool.more.entry(*id).or_default();
+            m.displaced = displaced(m.displaced, watching, p.link.joined_watching);
             for loc in p.node.take_gotos() {
+                if watching {
+                    continue;
+                }
                 let Some(col) = p.node.state.layout.cols.first().map(|c| c.id) else { continue };
                 if apex_core::is_url(&loc.name) {
                     perform(&mut p.node, &mut p.log, vec![Proposal::open_url(col, &loc.name)]);
@@ -639,6 +704,7 @@ impl Pool {
             let asks = std::mem::take(&mut p.link.client_asks);
             for (ask, verb, args) in asks {
                 let result = match verb.as_str() {
+                    _ if watching => Err(format!("{verb}: this client only watches the session")),
                     "open" => client_do("open", &args).map(|_| None),
                     other => Err(format!("{other}: the session is parked, nobody sees it")),
                 };
@@ -703,10 +769,13 @@ impl Pool {
 /// after a link drops. An attach that fails in a way that puts the
 /// install in doubt (another protocol, our command not there) has the
 /// next one look again.
-pub fn connect(url: &SessionUrl, wake: Wake, existing: bool) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
+///
+/// `lead`: the link means to lead, the user having taken the lead there.
+/// Any other leads only where no other client does, and else watches.
+pub fn connect(url: &SessionUrl, wake: Wake, existing: bool, lead: bool) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
     let target = WakeTarget::new(wake);
     let name = crate::app::ui_name();
-    let how = Attach { session: url.session_ref(), create: (!existing).then_some(url.session.as_str()), name: &name, kind: AttachmentKind::Ui, wake: Some(target.forwarding()) };
+    let how = Attach { session: url.session_ref(), create: (!existing).then_some(url.session.as_str()), name: &name, kind: AttachmentKind::Ui, wake: Some(target.forwarding()), lead, client: client_id() };
     let (mut link, log, node) = match url.dest() {
         None => {
             let socket = apex_server::daemon::default_socket();
@@ -725,6 +794,46 @@ pub fn connect(url: &SessionUrl, wake: Wake, existing: bool) -> std::io::Result<
     };
     crate::app::Acme::arm(&mut link);
     Ok((link, log, node, target))
+}
+
+/// This app's own name for itself in its hellos (`ClientMsg::Hello`):
+/// made once and kept beside the client's other state, so it is the same
+/// on every link and from launch to launch. A daemon knows by it that
+/// the UI leading a session is this app's own attachment, left on a link
+/// that dropped, and not another client to step aside for.
+pub fn client_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let p = crate::shell::state_file().with_file_name("client-id");
+        if let Some(id) = std::fs::read_to_string(&p).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            return id;
+        }
+        let id = apex_core::log::new_session_id();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(&p, format!("{id}\n"));
+        id
+    })
+}
+
+/// Whether a replica is fenced: another attachment holds the layout's
+/// lease, or it was let go.
+fn fenced(log: &Log, node: &Node) -> bool {
+    log.lease(Shard::Layout).is_some_and(|l| l.holder != node.attachment || l.released.is_some())
+}
+
+/// Whether the lead was taken from a session (`More::displaced`), given
+/// what it was and how its link stands: leading, it was not, whatever
+/// went before; fenced on a link that led, it was; fenced on a link that
+/// never led (it joined watching), it is what it was -- a link made
+/// again by itself after the lead was taken does not forget that.
+fn displaced(was: bool, fenced: bool, joined_watching: bool) -> bool {
+    match (fenced, joined_watching) {
+        (false, _) => false,
+        (true, false) => true,
+        (true, true) => was,
+    }
 }
 
 /// Why a link that ended is down: that it ended, and what the bridge
@@ -750,6 +859,20 @@ fn said_of(url: &SessionUrl, why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_whose_lead_was_taken_is_not_one_that_stepped_aside() {
+        // attached while another led: it stepped aside
+        assert!(!displaced(false, true, true));
+        // it led, and is fenced: the lead was taken
+        assert!(displaced(false, true, false));
+        // its link dropped and was made again by itself, watching: the
+        // lead was still taken, and is not taken back by a keystroke
+        assert!(displaced(true, true, true));
+        // it leads again (Take over): forgotten
+        assert!(!displaced(true, false, false));
+        assert!(!displaced(true, false, true));
+    }
 
     #[test]
     fn a_failure_keeps_its_reason_and_says_where() {

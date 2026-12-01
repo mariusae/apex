@@ -1889,14 +1889,14 @@ impl Acme {
     /// pool when the session is parked. The pool makes every link
     /// (`pool::connect`).
     fn connect_targeted(url: &SessionUrl, wake: Wake) -> std::io::Result<(Link, Log, Node, WakeTarget)> {
-        crate::pool::connect(url, wake, false)
+        crate::pool::connect(url, wake, false, false)
     }
 
     /// Attach through a command's stdin and stdout (`--via`), armed with
     /// the client's rules as every link is; what the command says on its
     /// stderr is kept, for the failure to say.
     pub fn connect_via(cmd: &str, session: &str, label: &str, wake: Wake) -> std::io::Result<(Link, Log, Node)> {
-        let how = apex_server::remote::Attach { session, create: Some(label), name: "apex", kind: AttachmentKind::Ui, wake: Some(wake) };
+        let how = apex_server::remote::Attach { session, create: Some(label), name: "apex", kind: AttachmentKind::Ui, wake: Some(wake), lead: false, client: crate::pool::client_id() };
         let (mut link, log, node) = Link::attach_via(cmd, how)?;
         Self::arm(&mut link);
         Ok((link, log, node))
@@ -7192,7 +7192,7 @@ impl Acme {
 
     fn text_key(&mut self, v: ViewId, ks: &Keystroke, cx: &mut Context<Self>) {
         // nothing typed takes while another client leads: said again
-        self.flash_watching(cx);
+        self.typed_watching(ks, cx);
         let m = ks.modifiers;
         // ⌘↑ ⌘↓ in a body with an outline (win's commands, a file's
         // symbols): from entry to entry, before the other ⌘ keys

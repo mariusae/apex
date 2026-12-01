@@ -674,3 +674,75 @@ fn ending_a_session_counts_unnamed_text_and_says_what_runs() {
     assert!(said(&sock).contains("1 unsaved window (1 with no file), 1 terminal running; Put them, or end it with -f"), "{:?}", said(&sock));
     apex_server::remote::end_session(&sock, "main", true).unwrap();
 }
+
+/// Who leads the layout, as this replica has it.
+fn leader(r: &Remote) -> Option<AttachmentId> {
+    r.log.lease(Shard::Layout).filter(|l| l.released.is_none()).map(|l| l.holder)
+}
+
+#[test]
+fn a_ui_that_does_not_mean_to_lead_leaves_the_one_that_does_leading() {
+    use apex_server::remote::{Attach, Link};
+    use apex_server::Proposal;
+    let sock = daemon();
+    // the desk's app leads the session, and types
+    let mut desk = Remote::connect_yielding(&sock, "main", "apex on desk", "desk").unwrap();
+    assert_eq!(leader(&desk), Some(desk.attachment()), "nobody led: the first UI does, asked to or not");
+    assert!(!desk.link.joined_watching);
+    let col = desk.node.state.layout.cols[0].id;
+    let w = desk.node.new_window(&mut desk.log, col, "notes", "one\n").unwrap();
+    desk.flush();
+    // the laptop's app launches and brings the session back as a tab
+    // nobody is looking at: it watches, and the desk is not fenced
+    let mut laptop = Remote::connect_yielding(&sock, "main", "apex on laptop", "laptop").unwrap();
+    assert!(laptop.link.joined_watching);
+    assert_eq!(leader(&laptop), Some(desk.attachment()));
+    assert!(wait(&mut laptop, |r| r.node.state.windows.contains_key(&w)));
+    let v = ViewId::Body(w);
+    let b = desk.node.view_buffer(v).unwrap();
+    desk.node.insert_text(&mut desk.log, b, 4, "two\n").unwrap();
+    desk.flush();
+    assert!(wait(&mut desk, |r| r.acked(Shard::Buffer(b)) > 0), "the desk's edit was not taken: it was fenced");
+    assert!(wait(&mut laptop, |r| body(r, w) == "one\ntwo\n"));
+    assert_eq!(leader(&desk), Some(desk.attachment()));
+    // what only a leader answers goes to the desk, not the watcher: a
+    // tool's proposal
+    let mut tool = Remote::connect_as(&sock, "main", "tool", AttachmentKind::Tool).unwrap();
+    let id = tool.link.propose(Proposal::Select { view: v, q0: 0, q1: 3 });
+    assert!(wait(&mut desk, |r| r.node.selection(v).ok() == Some((0, 3))));
+    assert!(wait(&mut tool, |r| r.link.applied.contains_key(&id)));
+    assert!(wait(&mut laptop, |r| r.node.selection(v).ok() == Some((0, 3))));
+    assert!(laptop.link.client_asks.is_empty() && laptop.link.take_made().is_empty());
+    // the laptop's link drops and is made again by itself: still watching
+    drop(laptop);
+    let mut laptop = Remote::connect_yielding(&sock, "main", "apex on laptop", "laptop").unwrap();
+    assert!(laptop.link.joined_watching);
+    assert_eq!(leader(&laptop), Some(desk.attachment()));
+    // the session is shown on the laptop and the lead taken there: the
+    // same attach, meaning to lead, as Take over has always been
+    drop(laptop);
+    let (link, log, node) = Link::attach_socket(&sock, Attach { session: "main", create: None, name: "apex on laptop", kind: AttachmentKind::Ui, wake: None, lead: true, client: "laptop" }).unwrap();
+    let mut laptop = Remote { log, node, link };
+    assert!(!laptop.link.joined_watching);
+    assert_eq!(leader(&laptop), Some(laptop.attachment()));
+    assert!(wait(&mut desk, |r| leader(r) == Some(laptop.attachment())), "the desk was not told it watches now");
+    // the desk's link goes quiet without closing (the daemon still has
+    // its attachment) and the desk attaches again: it does not take the
+    // lead back by itself
+    let mut desk2 = Remote::connect_yielding(&sock, "main", "apex on desk", "desk").unwrap();
+    assert!(desk2.link.joined_watching);
+    assert_eq!(leader(&desk2), Some(laptop.attachment()));
+    // but a client's own attachment left behind is no other UI: the
+    // laptop's link made again while the daemon still holds its old one
+    // leads as it did
+    let laptop2 = Remote::connect_yielding(&sock, "main", "apex on laptop", "laptop").unwrap();
+    assert!(!laptop2.link.joined_watching);
+    assert_eq!(leader(&laptop2), Some(laptop2.attachment()));
+    // and when whoever leads goes, the next to attach leads, unasked
+    drop(laptop2);
+    drop(laptop);
+    assert!(wait(&mut desk2, |r| leader(r) == Some(SERVER)));
+    let desk3 = Remote::connect_yielding(&sock, "main", "apex on desk", "desk").unwrap();
+    assert_eq!(leader(&desk3), Some(desk3.attachment()));
+    drop((desk, desk2, desk3, tool));
+}

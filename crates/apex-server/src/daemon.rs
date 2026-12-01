@@ -65,6 +65,23 @@ pub fn spawn_server(exe: &Path, socket: &Path, session: &str) -> io::Result<()> 
     Err(io::Error::other(did_not_start(log.as_deref(), &said)))
 }
 
+/// Whether a UI saying hello is given the lead. One that means to lead
+/// (`lead`) is: the user took it. One that does not -- a tab coming back
+/// at launch, a session attached in the background, a link made again by
+/// itself -- leads only when that takes the lead from nobody: no UI
+/// leads (`leading` none), or the one that does is this client's own
+/// (`leading` its name), the attachment it left on a link that dropped,
+/// which the daemon may not have seen go. A client with no name is
+/// nobody's twin. Else it watches, and the UI that leads is left leading:
+/// an app launched on a second machine does not fence the first in
+/// every session it brings back.
+fn takes_lead(lead: bool, leading: Option<&str>, client: &str) -> bool {
+    lead || match leading {
+        None => true,
+        Some(theirs) => !client.is_empty() && theirs == client,
+    }
+}
+
 /// The daemon's log: `apexd.log` beside its socket, where what it says
 /// (its stderr) is appended.
 pub fn log_path(socket: &Path) -> Option<std::path::PathBuf> {
@@ -185,6 +202,9 @@ struct Conn {
     session: Option<u64>,
     attachment: Option<AttachmentId>,
     kind: AttachmentKind,
+    /// The client's own name for itself, as its hello gave it (`Hello`):
+    /// two connections with one name are one app.
+    client: String,
     out: Sender<ServerMsg>,
     /// How far each shard has been forwarded to this connection.
     sent: HashMap<Shard, Seq>,
@@ -814,7 +834,7 @@ impl Daemon {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
         });
-        self.conns.insert(id, Conn { session: None, attachment: None, kind: AttachmentKind::Tool, out, sent: HashMap::new(), streams: HashMap::new(), adopted: Vec::new(), paced: Default::default(), paced_in: 0 });
+        self.conns.insert(id, Conn { session: None, attachment: None, kind: AttachmentKind::Tool, client: String::new(), out, sent: HashMap::new(), streams: HashMap::new(), adopted: Vec::new(), paced: Default::default(), paced_in: 0 });
     }
 
     fn send(&self, id: u64, m: ServerMsg) {
@@ -868,7 +888,7 @@ impl Daemon {
 
     fn handle(&mut self, id: u64, m: ClientMsg) {
         match m {
-            ClientMsg::Hello { session, name, kind, attach } => self.hello(id, session, name, kind, attach),
+            ClientMsg::Hello { session, name, kind, attach, lead, client } => self.hello(id, session, name, kind, attach, lead, client),
             ClientMsg::NewSession { name, dir } => {
                 // making a session that exists is fine: it is there
                 match crate::providers::valid_label(&name).and_then(|()| self.new_session_in(&name, dir.as_deref()).map(|_| ())) {
@@ -899,7 +919,7 @@ impl Daemon {
         }
     }
 
-    fn hello(&mut self, id: u64, session: String, name: String, kind: AttachmentKind, attach: Option<Script>) {
+    fn hello(&mut self, id: u64, session: String, name: String, kind: AttachmentKind, attach: Option<Script>, lead: bool, client: String) {
         let Some(key) = self.resolve(&session) else {
             self.send(id, ServerMsg::Error { text: format!("no session {session}") });
             return;
@@ -907,7 +927,9 @@ impl Daemon {
         let s = self.sessions.get_mut(&key).unwrap();
         let (a, e) = s.log.attach(kind, &name);
         let _ = s.view.state.apply(Shard::Meta, &e);
-        if kind == AttachmentKind::Ui {
+        // the UI that leads the session now, if one does: the client it is
+        let leading = s.leader.filter(|l| *l != id).and_then(|l| self.conns.get(&l)).map(|c| c.client.as_str());
+        if kind == AttachmentKind::Ui && takes_lead(lead, leading, &client) {
             // transfer else reclaim: single-player, so reclaim now
             for shard in s.log.shards().collect::<Vec<_>>() {
                 if shard.is_pinned() {
@@ -934,6 +956,7 @@ impl Daemon {
             c.session = Some(sid);
             c.attachment = Some(a);
             c.kind = kind;
+            c.client = client;
             c.sent = marks;
         }
         self.send(id, ServerMsg::Welcome { attachment: a, snapshot });
@@ -2252,6 +2275,21 @@ fn io_status(e: &std::io::Error) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ui_leads_when_it_means_to_or_takes_the_lead_from_nobody() {
+        // it means to: whoever leads
+        assert!(takes_lead(true, Some("desk"), "laptop"));
+        assert!(takes_lead(true, None, ""));
+        // it does not: only where nobody leads, or it does itself (the
+        // attachment it left behind on a link that dropped)
+        assert!(takes_lead(false, None, "laptop"));
+        assert!(takes_lead(false, Some("laptop"), "laptop"));
+        assert!(!takes_lead(false, Some("desk"), "laptop"));
+        // a client with no name is nobody's twin, another's with none too
+        assert!(!takes_lead(false, Some(""), ""));
+        assert!(!takes_lead(false, Some("desk"), ""));
+    }
 
     #[test]
     fn a_daemon_that_did_not_start_names_its_log_and_its_last_word() {
