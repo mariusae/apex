@@ -851,6 +851,38 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     assert_eq!(said(&c), Some((apex_core::status::State::Working, Some("Working".into()))));
     assert!(!text_of(&c, lens).contains("Working") && !text_of(&c, lens).contains("Running"), "how it stands is not in the text");
+
+    // it asks leave for a call: the question is the end of the
+    // conversation, with the words that answer it, and those are words
+    // of the conversation for as long as it asks -- its hook waiting,
+    // as Claude Code's does, on a call of its own naming
+    let words = |c: &Remote| apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(lens), c.node.window_kind(lens), Some(lens), c.node.window_owner(lens));
+    assert!(!words(&c).iter().any(|x| x == "Allow" || x == "Deny" || x == "Ask"), "nothing asked yet: {:?}", words(&c));
+    event::append(&logs, &Event { call: Some("c2".into()), title: Some("Bash: rm -rf target".into()), ..ev("PreToolUse") }).unwrap();
+    event::append(&logs, &Event { call: Some("claude-0badf00d".into()), title: Some("Bash: rm -rf target".into()), ..ev("PermissionRequest") }).unwrap();
+    let asked = ":::prompt\nbuild it\n:::\n\n:::aside\n**It asks:** Bash: rm -rf target\n\nAllow Deny Ask\n:::\n";
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !(text_of(&c, lens).ends_with(asked) && ["Allow", "Deny", "Ask"].iter().all(|x| words(&c).iter().any(|y| y == x)) && said(&c).is_some_and(|s| s.0 == apex_core::status::State::Blocked)) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(text_of(&c, lens).ends_with(asked), "{}", text_of(&c, lens));
+    assert!(["Allow", "Deny", "Ask"].iter().all(|x| words(&c).iter().any(|y| y == x)), "{:?}", words(&c));
+    assert_eq!(said(&c), Some((apex_core::status::State::Blocked, Some("Bash: rm -rf target — Allow, Deny or Ask".into()))), "how it is answered, and not that its terminal answers it");
+    // B2 on Allow there: the answer the hook is waiting for
+    let log = event::log_path(&logs, "0b1c1425-aaaa");
+    let from = std::fs::metadata(&log).unwrap().len();
+    let hook = std::thread::spawn(move || hook::await_decision(&log, from, "claude-0badf00d", Duration::from_secs(5)));
+    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Allow".into() }, Duration::from_secs(5)).unwrap();
+    assert_eq!(hook.join().unwrap(), Some("allow".to_string()));
+    // answered: the line says what was decided, and the words are gone
+    // from the conversation's own
+    let record = ":::prompt\nbuild it\n:::\n\n:::aside\nAllowed: Bash: rm -rf target\n:::\n";
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !(text_of(&c, lens).ends_with(record) && !words(&c).iter().any(|x| x == "Allow")) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(text_of(&c, lens).ends_with(record), "{}", text_of(&c, lens));
+    assert!(!words(&c).iter().any(|x| x == "Allow" || x == "Deny" || x == "Ask") && words(&c).iter().any(|x| x == "Stop"), "{:?}", words(&c));
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

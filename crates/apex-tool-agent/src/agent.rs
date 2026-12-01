@@ -33,6 +33,17 @@ pub struct Exchange {
     pub said: String,
 }
 
+/// An answer of apex's to a permission asked: the call (as the
+/// transcript names it, when that was known), `allow`, `deny` or `ask`,
+/// what was asked, and how many turns the agent had finished by then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub call: String,
+    pub word: String,
+    pub title: String,
+    pub turn: usize,
+}
+
 /// A subagent out on the agent's behalf: what kind, and the call it
 /// is making.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -63,9 +74,20 @@ pub struct Agent {
     /// The tool calls going, oldest first: more than one at once when
     /// the agent runs them in parallel. The last is the line.
     pub running: Vec<(String, String)>,
-    /// The call it is asking permission for, and its id.
+    /// The call it is asking permission for, and its id: the one a
+    /// `Decision` answers, which its hook waits for. A question with no
+    /// id is one apex cannot answer (the agent's own, a dialog's): it is
+    /// answered at the agent's prompt.
     pub asked: Option<String>,
     pub asking: Option<String>,
+    /// When it asked, and the call as its transcript names it: the one
+    /// going with that title when it asked (a request's own id may be
+    /// made from the request, and name nothing there).
+    pub asked_at: i64,
+    pub asked_call: Option<String>,
+    /// What apex answered to what it asked, oldest first: the record a
+    /// conversation keeps of each.
+    pub decisions: Vec<Decision>,
     /// Its last word on the turn.
     pub said: Option<String>,
     /// The last exchange finished, which the page shows: it stands
@@ -90,7 +112,14 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(session: &str) -> Agent {
-        Agent { session: session.to_string(), kind: String::new(), cwd: String::new(), transcript: None, pid: None, apex: None, win: None, rev: None, started: 0, last: 0, state: State::Starting, prompt: None, running: Vec::new(), asked: None, asking: None, said: None, exchange: None, exchanges: Vec::new(), why: None, subagents: 0, subs: BTreeMap::new(), decided: None, mode: None, plan: None }
+        Agent { session: session.to_string(), kind: String::new(), cwd: String::new(), transcript: None, pid: None, apex: None, win: None, rev: None, started: 0, last: 0, state: State::Starting, prompt: None, running: Vec::new(), asked: None, asking: None, asked_at: 0, asked_call: None, decisions: Vec::new(), said: None, exchange: None, exchanges: Vec::new(), why: None, subagents: 0, subs: BTreeMap::new(), decided: None, mode: None, plan: None }
+    }
+
+    /// Whether apex can answer what it asks, now: a permission whose
+    /// hook is still waiting to hear (`hook::WAIT`), not yet answered.
+    /// After that the agent's own prompt has the question.
+    pub fn answerable(&self, now: i64) -> bool {
+        self.state == State::Asking && self.asking.is_some() && self.decided.is_none() && now - self.asked_at < crate::hook::WAIT.as_millis() as i64
     }
 
     /// Enough of the id to tell it apart, and to B3.
@@ -209,11 +238,14 @@ impl Agent {
                 self.state = State::Asking;
                 self.asked = e.title.clone();
                 self.asking = e.call.clone();
+                self.asked_at = e.ms;
+                self.asked_call = self.running.iter().rev().find(|(_, t)| Some(t) == e.title.as_ref()).map(|(id, _)| id.clone()).or_else(|| e.call.clone());
                 self.decided = None;
             }
-            // the pane's answer, written into the log as the record of it
+            // apex's answer, written into the log as the record of it
             "Decision" if e.call.is_some() && e.call == self.asking => {
                 self.decided = e.kind.clone();
+                self.decisions.push(Decision { call: self.asked_call.clone().or_else(|| e.call.clone()).unwrap_or_default(), word: e.kind.clone().unwrap_or_default(), title: self.asked.clone().unwrap_or_default(), turn: self.exchanges.len() });
                 match e.kind.as_deref() {
                     Some("allow") => self.state = State::Working,
                     Some("deny") => {
@@ -501,6 +533,30 @@ mod tests {
     }
 
     #[test]
+    fn a_permission_is_apexs_to_answer_while_its_hook_waits_and_a_question_is_not() {
+        let ev = |event: &str, ms: i64| Event { ms, agent: "claude".into(), event: event.into(), session: "s".into(), ..Event::default() };
+        let mut a = Agent::new("s");
+        a.apply(&Event { text: Some("clean up".into()), ..ev("UserPromptSubmit", 1000) });
+        // Claude Code names the call before it asks, and the request names
+        // one of the hook's making: the first is the transcript's
+        a.apply(&Event { call: Some("toolu_1".into()), title: Some("Bash: Remove the build directory".into()), ..ev("PreToolUse", 2000) });
+        a.apply(&Event { call: Some("claude-00c0ffee".into()), title: Some("Bash: Remove the build directory".into()), ..ev("PermissionRequest", 2020) });
+        assert_eq!((a.state, a.asking.as_deref(), a.asked_call.as_deref()), (State::Asking, Some("claude-00c0ffee"), Some("toolu_1")));
+        let wait = crate::hook::WAIT.as_millis() as i64;
+        assert!(a.answerable(2020) && a.answerable(2020 + wait - 1));
+        assert!(!a.answerable(2020 + wait), "its hook has given up: the agent's own prompt has it");
+        // answered: no longer to answer, and kept by the call the
+        // transcript knows
+        a.apply(&Event { call: Some("claude-00c0ffee".into()), kind: Some("deny".into()), ..ev("Decision", 3000) });
+        assert!(!a.answerable(3000));
+        assert_eq!(a.decisions, vec![Decision { call: "toolu_1".into(), word: "deny".into(), title: "Bash: Remove the build directory".into(), turn: 0 }]);
+        // a question of its own names no call: it asks, and apex cannot say
+        a.apply(&Event { title: Some("AskUserQuestion: Which way?".into()), ..ev("PermissionRequest", 4000) });
+        assert_eq!((a.state, a.asked.as_deref()), (State::Asking, Some("AskUserQuestion: Which way?")));
+        assert!(!a.answerable(4000));
+    }
+
+    #[test]
     fn an_agent_goes_through_its_states_and_the_pane_says_so() {
         let mut ag = Agents::default();
         ag.apply(&Event { kind: Some("startup".into()), ..ev("0b1c1425-aaaa", "SessionStart", 1000) });
@@ -529,6 +585,9 @@ mod tests {
         assert_eq!(ag.get("0b1c1425-aaaa").unwrap().doing().as_deref(), Some("? Bash: Remove the build directory  asked at the terminal"));
         ag.apply(&Event { call: Some("t3".into()), kind: Some("allow".into()), ..ev("0b1c1425-aaaa", "Decision", 6600) });
         assert_eq!(ag.get("0b1c1425-aaaa").unwrap().state, State::Working);
+        // and each answer is kept, a record of what was decided
+        let kept: Vec<(&str, &str, &str, usize)> = ag.get("0b1c1425-aaaa").unwrap().decisions.iter().map(|d| (d.call.as_str(), d.word.as_str(), d.title.as_str(), d.turn)).collect();
+        assert_eq!(kept, vec![("t3", "ask", "Bash: Remove the build directory", 0), ("t3", "allow", "Bash: Remove the build directory", 0)]);
         assert_eq!(b[1].1, "▶ claude  ~/src/apex  9e21ab77  2m\n  port the rc shell\n");
         // allowed and run: working again
         ag.apply(&Event { call: Some("t3".into()), ..ev("0b1c1425-aaaa", "PostToolUse", 7000) });

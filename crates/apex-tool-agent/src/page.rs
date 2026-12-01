@@ -41,6 +41,41 @@ enum Part<'a> {
     Said(&'a str),
     Call(Call<'a>),
     Note(&'a str),
+    /// A permission it asks now: what for, what the call is, and
+    /// whether apex can answer it.
+    Ask { title: &'a str, show: &'a Show, words: bool },
+    /// One apex answered: how, and what it was.
+    Decided { word: &'a str, title: &'a str },
+}
+
+/// What a conversation has that its transcript has not, the hooks' word
+/// and apex's own: the permission the agent asks now, and those apex
+/// has answered.
+#[derive(Clone, Copy, Default)]
+pub struct Standing<'a> {
+    pub asks: Option<Asks<'a>>,
+    pub decisions: &'a [crate::agent::Decision],
+}
+
+/// A permission asked and not yet answered: what for, in a line (the
+/// call's title); the call, as the transcript names it; and whether
+/// apex can answer (`Agent::answerable`), or only the agent's own prompt.
+#[derive(Clone, Copy)]
+pub struct Asks<'a> {
+    pub title: &'a str,
+    pub call: Option<&'a str>,
+    pub words: bool,
+}
+
+impl<'a> Standing<'a> {
+    /// As agent `a` stands at `now` (milliseconds).
+    pub fn of(a: &'a crate::agent::Agent, now: i64) -> Standing<'a> {
+        let asks = match (a.state, a.asked.as_deref(), a.decided.as_deref()) {
+            (crate::agent::State::Asking, Some(title), None) => Some(Asks { title, call: a.asked_call.as_deref().or(a.asking.as_deref()), words: a.answerable(now) }),
+            _ => None,
+        };
+        Standing { asks, decisions: &a.decisions }
+    }
 }
 
 /// A call: its title, its tool's name first; what it was (the command,
@@ -59,7 +94,9 @@ struct Call<'a> {
 /// `:::prompt`, what the agent did on the way a `:::fold` under a line
 /// that says it (a call an item of its list, what the call was under
 /// it: `item`), what it said in between an `:::aside`, its answer the
-/// markdown it wrote. How it stands is not here: its window's status
+/// markdown it wrote. A permission it asks is an aside after the call
+/// it is for, with the words that answer it (`ask`), and once answered
+/// a line there that says how. How it stands is not here: its window's status
 /// says that, and the client draws it at the document's foot.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Doc {
@@ -70,8 +107,11 @@ pub struct Doc {
 }
 
 /// An agent's conversation from its transcript (`transcript::Item`s),
-/// for its lens: a turn after a turn, the latest last.
-pub fn told(items: &[crate::transcript::Item]) -> Doc {
+/// for its lens: a turn after a turn, the latest last; and as it stands
+/// (`st`), what it asks after the call it asks about -- the one of that
+/// id, or the last so titled -- and at the end when the transcript has
+/// no such call yet.
+pub fn told(items: &[crate::transcript::Item], st: &Standing) -> Doc {
     use crate::transcript::Item;
     use std::collections::HashMap;
     // what a call failed with, and where an edit landed: said after it
@@ -83,8 +123,28 @@ pub fn told(items: &[crate::transcript::Item]) -> Doc {
         Item::At { id, line } => Some((id.as_str(), *line)),
         _ => None,
     }).collect();
+    // the calls apex was asked about: each answer's, then the one asked
+    // now (which is not yet answered, whatever was said of it before)
+    let call_of = |id: Option<&str>, title: &str, taken: &HashMap<usize, Part>| {
+        let by_id = id.and_then(|id| items.iter().position(|i| matches!(i, Item::Call { id: c, .. } if c == id)));
+        by_id.or_else(|| items.iter().enumerate().rposition(|(n, i)| matches!(i, Item::Call { title: t, .. } if t == title) && !taken.contains_key(&n)))
+    };
+    let mut asked: HashMap<usize, Part> = HashMap::new();
+    for d in st.decisions {
+        if let Some(n) = call_of(Some(&d.call), &d.title, &asked) {
+            asked.insert(n, Part::Decided { word: &d.word, title: &d.title });
+        }
+    }
+    let mut asks = st.asks;
+    if let Some(a) = asks {
+        if let Some(n) = call_of(a.call, a.title, &HashMap::new()) {
+            let Item::Call { show, .. } = &items[n] else { unreachable!() };
+            asked.insert(n, Part::Ask { title: a.title, show, words: a.words });
+            asks = None;
+        }
+    }
     let mut turns: Vec<Turn> = Vec::new();
-    for it in items {
+    for (n, it) in items.iter().enumerate() {
         match it {
             Item::User(t) => turns.push(Turn { asked: Some(t), ..Turn::default() }),
             Item::Agent(t) | Item::Call { title: t, .. } | Item::Note(t) if turns.is_empty() => {
@@ -103,17 +163,36 @@ pub fn told(items: &[crate::transcript::Item]) -> Doc {
             Item::Note(t) => turn.parts.push(Part::Note(t)),
             _ => {}
         }
+        if let Some(p) = asked.remove(&n) {
+            turn.parts.push(p);
+        }
+    }
+    // asked about a call the transcript has not yet: at the end
+    if let Some(a) = asks {
+        if turns.is_empty() {
+            turns.push(Turn::default());
+        }
+        turns.last_mut().expect("a turn").parts.push(Part::Ask { title: a.title, show: &Show::Nothing, words: a.words });
     }
     doc(&turns)
 }
 
 /// An agent's conversation as its hooks told it (no transcript to read):
-/// what was asked and its last word, a turn each.
-pub fn conversation(a: &crate::agent::Agent) -> Doc {
-    let mut turns: Vec<Turn> = a.exchanges.iter().map(|x| Turn { asked: Some(&x.asked), parts: vec![Part::Said(&x.said)], plan: None }).collect();
+/// what was asked and its last word, a turn each; in each the
+/// permissions apex answered in it, and at the end the one asked now.
+pub fn conversation(a: &crate::agent::Agent, now: i64) -> Doc {
+    let st = Standing::of(a, now);
+    let decided = |turn: usize| st.decisions.iter().filter(move |d| d.turn == turn).map(|d| Part::Decided { word: &d.word, title: &d.title });
+    let mut turns: Vec<Turn> = a.exchanges.iter().enumerate().map(|(n, x)| Turn { asked: Some(&x.asked), parts: decided(n).chain([Part::Said(&x.said)]).collect(), plan: None }).collect();
     let finished = a.exchanges.last().map(|x| x.asked.trim()) == a.prompt.as_deref().map(str::trim);
     if let Some(p) = a.prompt.as_deref().filter(|_| !finished && going(a)) {
-        turns.push(Turn { asked: Some(p), ..Turn::default() });
+        turns.push(Turn { asked: Some(p), parts: decided(a.exchanges.len()).collect(), plan: None });
+    }
+    if let Some(q) = st.asks {
+        if turns.is_empty() {
+            turns.push(Turn::default());
+        }
+        turns.last_mut().expect("a turn").parts.push(Part::Ask { title: q.title, show: &Show::Nothing, words: q.words });
     }
     doc(&turns)
 }
@@ -151,7 +230,7 @@ fn doc(turns: &[Turn]) -> Doc {
             }
         }
         // what it did on the way (up to its last call), and its answer
-        let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call(_))).map_or(0, |i| i + 1);
+        let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call(_) | Part::Ask { .. } | Part::Decided { .. })).map_or(0, |i| i + 1);
         along(&t.parts[..cut], &mut md);
         if let Some(steps) = t.plan {
             block(&mut md, "aside", &checklist(steps));
@@ -211,9 +290,41 @@ fn along(parts: &[Part], md: &mut String) {
                 flush(&mut run, md);
                 block(md, "aside", &plain(s.trim()));
             }
+            Part::Ask { title, show, words } => {
+                flush(&mut run, md);
+                block(md, "aside", &ask(title, show, *words));
+            }
+            Part::Decided { word, title } => {
+                flush(&mut run, md);
+                let how = match *word {
+                    "allow" => "Allowed",
+                    "deny" => "Denied",
+                    _ => "Left to its terminal",
+                };
+                block(md, "aside", &format!("{how}: {}", plain_line(title.lines().next().unwrap_or("").trim())));
+            }
         }
     }
     flush(&mut run, md);
+}
+
+/// A permission the agent asks, as the aside that puts it to the user:
+/// what for, in bold's company so that it is seen among what is said in
+/// passing; what the call is, as a fold has it (the command, the diff:
+/// what is to be allowed is that, and a title may be the agent's
+/// description of it); and the words that answer it, to be B2'd where
+/// they stand -- the conversation offers them for as long as apex can
+/// answer (`Agent::answerable`). When it cannot (the agent's own
+/// question, or its hook has stopped waiting), where it is answered:
+/// its terminal, which `View` shows.
+fn ask(title: &str, show: &Show, words: bool) -> String {
+    let mut md = format!("**It asks:** {}\n\n", plain_line(title.lines().next().unwrap_or("").trim()));
+    for (info, lines) in shown(&Call { title, show, at: None, failed: None }) {
+        fenced(&mut md, "", info, &lines);
+        md.push('\n');
+    }
+    md.push_str(if words { "Allow Deny Ask" } else { "It is answered in its terminal: View" });
+    md
 }
 
 /// A turn's plan, a list of tasks: a step done ticked, the one in hand
@@ -272,8 +383,22 @@ fn item(c: &Call, room: &mut usize, md: &mut String) -> bool {
         t.push_str(&format!(":{line}"));
     }
     md.push_str(&if c.failed.is_some() && !t.is_empty() { format!("- ~~{t}~~\n") } else { format!("- {t}\n") });
-    // what is under it, a block each: what it is called, its lines, and
-    // the line that says what was cut
+    let blocks = shown(c);
+    let want: usize = blocks.iter().map(|(_, l)| l.len()).sum();
+    if want > *room {
+        return false;
+    }
+    *room -= want;
+    for (info, lines) in blocks {
+        // set in under its item
+        fenced(md, "  ", info, &lines);
+    }
+    true
+}
+
+/// What a call was, a block each: what the block is called, and its
+/// lines, the last saying what was cut (`item`).
+fn shown<'a>(c: &Call<'a>) -> Vec<(&'static str, Vec<String>)> {
     let mut blocks: Vec<(&str, Vec<String>)> = Vec::new();
     match c.show {
         // (a plan is the turn's, once: `checklist`)
@@ -317,24 +442,21 @@ fn item(c: &Call, room: &mut usize, md: &mut String) -> bool {
             blocks.push(("", out));
         }
     }
-    let want: usize = blocks.iter().map(|(_, l)| l.len()).sum();
-    if want > *room {
-        return false;
+    blocks
+}
+
+/// Lines as a block of code called `info`, set in by `indent`, in a
+/// fence longer than any in them.
+fn fenced(md: &mut String, indent: &str, info: &str, lines: &[String]) {
+    let ticks = lines.iter().flat_map(|l| l.split(|c| c != '`').map(str::len)).max().unwrap_or(0).max(2) + 1;
+    let fence = "`".repeat(ticks);
+    md.push_str(&format!("{indent}{fence}{info}\n"));
+    for l in lines {
+        md.push_str(if l.is_empty() { "" } else { indent });
+        md.push_str(l);
+        md.push('\n');
     }
-    *room -= want;
-    for (info, lines) in blocks {
-        // set in under its item, in a fence longer than any in it
-        let ticks = lines.iter().flat_map(|l| l.split(|c| c != '`').map(str::len)).max().unwrap_or(0).max(2) + 1;
-        let fence = "`".repeat(ticks);
-        md.push_str(&format!("  {fence}{info}\n"));
-        for l in lines {
-            md.push_str(if l.is_empty() { "" } else { "  " });
-            md.push_str(&l);
-            md.push('\n');
-        }
-        md.push_str(&format!("  {fence}\n"));
-    }
-    true
+    md.push_str(&format!("{indent}{fence}\n"));
 }
 
 /// A line of code, cut where it is longer than a line is let be.
@@ -675,8 +797,16 @@ mod tests {
         assert_eq!(escape("<a & b>"), "&lt;a &amp; b&gt;");
     }
 
-    use crate::agent::{Agent, Exchange, State};
+    use crate::agent::{Agent, Decision, Exchange, State};
     use crate::transcript::Item;
+
+    /// A conversation with nothing asked of apex.
+    fn told(items: &[Item]) -> Doc {
+        super::told(items, &Standing::default())
+    }
+    fn conversation(a: &Agent) -> Doc {
+        super::conversation(a, 0)
+    }
 
     fn user(t: &str) -> Item {
         Item::User(t.into())
@@ -832,6 +962,79 @@ mod tests {
         let long: Vec<(Step, String)> = (0..25).map(|i| (Todo, format!("step {i}"))).collect();
         let l = checklist(&long);
         assert!(l.lines().count() == PLAN_STEPS + 1 && l.ends_with("- [ ] step 19\n- … 5 more steps"), "{l}");
+    }
+
+    /// An agent asking leave for `title`, the call of that id, at 1000.
+    fn asking(call: Option<&str>, title: &str) -> Agent {
+        let mut a = Agent::new("s");
+        a.state = State::Asking;
+        a.prompt = Some("clean up".into());
+        a.asked = Some(title.into());
+        a.asking = call.map(|_| "claude-00c0ffee".to_string());
+        a.asked_call = call.map(String::from);
+        a.asked_at = 1000;
+        a
+    }
+
+    #[test]
+    fn a_permission_asked_is_an_aside_at_the_end_with_the_words_that_answer_it() {
+        // after the call it is for, which is the end: what for, the
+        // command itself (the title is the agent's word for it), the words
+        let items = [user("clean up"), call("1", "Read: Makefile"), ran("2", "Bash: Remove the build directory", "rm -rf build")];
+        let a = asking(Some("2"), "Bash: Remove the build directory");
+        let d = super::told(&items, &Standing::of(&a, 2000));
+        assert_eq!(d.md, ":::prompt\nclean up\n:::\n\n:::fold Read a file · ran a command\n- Read: Makefile\n- Bash: Remove the build directory\n  ```sh\n  rm -rf build\n  ```\n:::\n\n:::aside\n**It asks:** Bash: Remove the build directory\n\n```sh\nrm -rf build\n```\n\nAllow Deny Ask\n:::\n");
+        // the call found by its title, when the request named another
+        let mut b = a.clone();
+        b.asked_call = Some("claude-00c0ffee".into());
+        assert_eq!(super::told(&items, &Standing::of(&b, 2000)), d);
+        // an edit: its diff; a call whose title says it all: the title
+        let e = super::told(&[user("fix"), edit("1", "Edit: a.rs", &["-x", "+y"], 0)], &Standing::of(&asking(Some("1"), "Edit: a.rs"), 2000)).md;
+        assert!(e.ends_with(":::aside\n**It asks:** Edit: a.rs\n\n```diff\n-x\n+y\n```\n\nAllow Deny Ask\n:::\n"), "{e}");
+        let e = super::told(&[user("fix"), ran("1", "Bash: make *.o", "make *.o")], &Standing::of(&asking(Some("1"), "Bash: make *.o"), 2000)).md;
+        assert!(e.ends_with(":::aside\n**It asks:** Bash: make \\*.o\n\nAllow Deny Ask\n:::\n"), "{e}");
+        // its hook done waiting, or a question of its own: no words that
+        // would answer nothing, and where it is answered
+        let late = super::told(&items, &Standing::of(&a, 1000 + crate::hook::WAIT.as_millis() as i64)).md;
+        assert!(late.ends_with("```sh\nrm -rf build\n```\n\nIt is answered in its terminal: View\n:::\n") && !late.contains("Allow"), "{late}");
+        let q = super::told(&[user("clean up"), said("Let me ask.")], &Standing::of(&asking(None, "AskUserQuestion: Which way?"), 2000)).md;
+        assert_eq!(q, ":::prompt\nclean up\n:::\n\n:::aside\nLet me ask.\n:::\n\n:::aside\n**It asks:** AskUserQuestion: Which way?\n\nIt is answered in its terminal: View\n:::\n");
+        // with no transcript: at the end of the turn going
+        assert_eq!(super::conversation(&a, 2000).md, ":::prompt\nclean up\n:::\n\n:::aside\n**It asks:** Bash: Remove the build directory\n\nAllow Deny Ask\n:::\n");
+        // and an agent that asks nothing has none
+        let mut idle = a.clone();
+        idle.state = State::Working;
+        assert!(Standing::of(&idle, 2000).asks.is_none());
+    }
+
+    #[test]
+    fn a_permission_answered_is_a_line_that_says_how_and_answers_nothing() {
+        let decided = |word: &str| Decision { call: "2".into(), word: word.into(), title: "Bash: Remove the build directory".into(), turn: 0 };
+        let mut items = vec![user("clean up"), call("1", "Read: Makefile"), ran("2", "Bash: Remove the build directory", "rm -rf build")];
+        let record = |items: &[Item], d: &[Decision]| super::told(items, &Standing { asks: None, decisions: d }).md;
+        let d = record(&items, &[decided("allow")]);
+        assert!(d.ends_with("  rm -rf build\n  ```\n:::\n\n:::aside\nAllowed: Bash: Remove the build directory\n:::\n") && !d.contains("Allow "), "{d}");
+        assert!(record(&items, &[decided("deny")]).ends_with(":::aside\nDenied: Bash: Remove the build directory\n:::\n"));
+        // handed on and then allowed: the last word on it
+        assert!(record(&items, &[decided("ask")]).ends_with(":::aside\nLeft to its terminal: Bash: Remove the build directory\n:::\n"));
+        assert_eq!(record(&items, &[decided("ask"), decided("allow")]), d);
+        // it stays where it was as the turn goes on, what comes next after it
+        items.extend([result("2", true), call("3", "Read: build.log"), said("Clean.")]);
+        let d = record(&items, &[decided("allow")]);
+        assert!(d.ends_with(":::aside\nAllowed: Bash: Remove the build directory\n:::\n\n:::fold Read a file\n- Read: build.log\n:::\n\nClean.\n"), "{d}");
+        // the same asked again: a question once more, the record of the
+        // first with its own call
+        items.extend([user("again"), ran("4", "Bash: Remove the build directory", "rm -rf build")]);
+        let mut a = asking(Some("4"), "Bash: Remove the build directory");
+        a.decisions = vec![decided("allow")];
+        let d = super::told(&items, &Standing::of(&a, 2000)).md;
+        assert_eq!((d.matches("Allowed: ").count(), d.matches("**It asks:**").count()), (1, 1), "{d}");
+        assert!(d.find("Allowed: ").unwrap() < d.find(":::prompt\nagain").unwrap() && d.ends_with("Allow Deny Ask\n:::\n"), "{d}");
+        // with no transcript: in the turn it was answered in
+        let mut a = Agent::new("s");
+        a.exchanges.push(Exchange { asked: "clean up".into(), said: "Clean.".into() });
+        a.decisions = vec![decided("deny")];
+        assert_eq!(super::conversation(&a, 0).md, ":::prompt\nclean up\n:::\n\n:::aside\nDenied: Bash: Remove the build directory\n:::\n\nClean.\n");
     }
 
     #[test]

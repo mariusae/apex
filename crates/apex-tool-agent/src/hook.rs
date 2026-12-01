@@ -16,9 +16,9 @@ use serde_json::Value;
 use crate::event::{self, Event, Tail};
 use crate::transcript::call_title;
 
-/// How long a permission request waits on the pane for an answer
+/// How long a permission request waits on the tool for an answer
 /// before it is left to the agent's own prompt.
-const WAIT: Duration = Duration::from_secs(90);
+pub const WAIT: Duration = Duration::from_secs(90);
 
 pub fn run(agent: &str) -> i32 {
     let agent = crate::install::canonical(agent).unwrap_or(agent);
@@ -86,11 +86,14 @@ pub fn run(agent: &str) -> i32 {
         }
     }
     let log = event::log_path(&dir, &ev.session);
-    // a question is asked of the pane, when there is one: the answer
-    // comes back as a `Decision` event in the log, and is the agent's
-    // decision. None in time, or `ask`, and the agent's own prompt has it.
-    // A subagent's question is never asked: the pane has nothing to say
-    // to it, and waiting would hold the agent up for nothing
+    // a permission is asked of the tool, when one is running (with a
+    // pane or without: it answers from the agent's window and from its
+    // conversation): the answer comes back as a `Decision` event in the
+    // log, and is the agent's decision. None in time, or `ask`, and the
+    // agent's own prompt has it. A subagent's question is never asked:
+    // the tool has nothing to say to it, and waiting would hold the
+    // agent up for nothing. Nor is a question that is no permission
+    // (`question`), which names no call: it has no yes or no
     let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     let _ = event::append(&dir, &ev);
     if agent == "agy" {
@@ -282,9 +285,14 @@ pub fn await_decision(log: &Path, from: u64, call: &str, wait: Duration) -> Opti
 }
 
 /// What the agent is told: Claude Code's shape for a permission
-/// decision, which Codex shares.
+/// decision, which Codex shares. Why, of a refusal: it is the agent
+/// that is told (to allow has no message in that shape).
 pub fn decision_json(behavior: &str) -> String {
-    serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": behavior, "message": format!("{behavior}ed in apex") } } }).to_string()
+    let decision = match behavior {
+        "deny" => serde_json::json!({ "behavior": "deny", "message": "denied in apex" }),
+        b => serde_json::json!({ "behavior": b }),
+    };
+    serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } }).to_string()
 }
 
 /// The event as the log keeps it: the fields every hook has, and the
@@ -340,7 +348,7 @@ pub fn event_from(agent: &str, v: &Value) -> Event {
         rev: None,
         sub: s("agent_id"),
         tool: tool.clone(),
-        call: s("tool_use_id").or_else(|| (agent == "muse" && event == "PermissionRequest").then(|| request_id(tool.as_deref(), v.get("tool_input").unwrap_or(&Value::Null)))),
+        call: s("tool_use_id").or_else(|| (event == "PermissionRequest" && !tool.as_deref().is_some_and(question)).then(|| request_id(agent, tool.as_deref(), v.get("tool_input").unwrap_or(&Value::Null)))),
         title,
         text,
         kind,
@@ -445,15 +453,26 @@ fn last_agy_reply(path: &str) -> Option<String> {
     last
 }
 
-/// A question names no call, as Muse has it: one is made from the
-/// request itself, so that the pane's answer finds its question.
-fn request_id(tool: Option<&str>, input: &Value) -> String {
+/// A permission request names no call, as Muse and Claude Code have
+/// it (Claude Code's `PreToolUse` names the call, the request that
+/// follows it does not): one is made from the request itself, so that
+/// the tool's answer finds its question -- without one the hook had
+/// nothing to wait for, and an answer given in apex went nowhere.
+fn request_id(agent: &str, tool: Option<&str>, input: &Value) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
     tool.hash(&mut h);
     input.to_string().hash(&mut h);
-    format!("muse-{:08x}", h.finish() as u32)
+    format!("{agent}-{:08x}", h.finish() as u32)
+}
+
+/// A tool that asks the user something of its own (Claude Code's
+/// `AskUserQuestion`: a choice among its options). The agent asks leave
+/// for it as for any call, but to allow it is not to answer it: it is
+/// answered at the agent's own prompt, and the hook does not wait.
+pub fn question(tool: &str) -> bool {
+    tool == "AskUserQuestion"
 }
 
 /// How much of a prompt or an answer is kept, and of anything else.
@@ -661,9 +680,19 @@ mod tests {
         assert_eq!(event_from("muse", &v).call, Some(call.clone()));
         assert_ne!(event_from("muse", &serde_json::json!({"session_id": "s", "hook_event_name": "PermissionRequest", "cwd": "/x",
             "tool_name": "bash", "tool_input": {"command": "ls"}})).call, Some(call));
-        // ...but only for muse: the others name theirs
+        // and so for Claude Code, whose request names none either -- or
+        // the hook has nothing to wait for and no answer of apex's is heard
         let e = event_from("claude", &v);
-        assert_eq!(e.call, None);
+        assert!(e.call.as_deref().is_some_and(|c| c.starts_with("claude-")), "{:?}", e.call);
+        // a call that names itself is that call
+        let mut named = v.clone();
+        named["tool_use_id"] = "toolu_1".into();
+        assert_eq!(event_from("claude", &named).call.as_deref(), Some("toolu_1"));
+        // a question of the agent's own is no permission: no call, no wait
+        let q: Value = serde_json::json!({"session_id": "s", "hook_event_name": "PermissionRequest", "cwd": "/x",
+            "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Which way?", "options": [{"label": "A"}, {"label": "B"}]}]}});
+        let e = event_from("claude", &q);
+        assert_eq!((e.call, e.title.as_deref()), (None, Some("AskUserQuestion: Which way?")));
         // its subagents say which by another name, and nothing of the parent
         let v: Value = serde_json::json!({"session_id": "child-1", "child_session_id": "child-1", "subagent_id": "Explore",
             "hook_event_name": "SubagentStart", "cwd": "/x"});
@@ -779,7 +808,8 @@ mod tests {
         assert_eq!(await_decision(&log, from, "t1", Duration::from_millis(50)), Some("allow".into()));
         event::append(&dir, &ev("Decision", "t2", Some("ask"))).unwrap();
         assert_eq!(await_decision(&log, from, "t2", Duration::from_millis(50)), None);
-        assert!(decision_json("allow").contains("\"behavior\":\"allow\""));
+        assert_eq!(decision_json("allow"), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#);
+        assert_eq!(decision_json("deny"), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"denied in apex"}}}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

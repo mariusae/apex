@@ -106,6 +106,8 @@ pub fn call_title(tool: &str, input: &Value, cwd: &str) -> String {
         "WebFetch" | "read_url_content" => s("url").or_else(|| s("Url")).map(String::from),
         "WebSearch" | "search_web" => s("query").or_else(|| s("Query")).map(String::from),
         "Skill" => s("skill").map(String::from),
+        // what it asks the user: the first of its questions
+        "AskUserQuestion" => input.get("questions").and_then(|q| q.get(0)).and_then(|q| q.get("question")).and_then(Value::as_str).map(String::from).or_else(|| s("question").map(String::from)),
         "TodoWrite" | "update_plan" | "write_todos" => Some("plan".to_string()),
         "shell" | "shell_command" | "exec_command" | "local_shell" | "container.exec" => command_of(input),
         "apply_patch" => s("patch").or_else(|| s("input")).map(patched_files),

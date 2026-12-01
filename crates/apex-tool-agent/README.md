@@ -169,179 +169,30 @@ several to choose from, `+Errors` says so.
 ## Answering
 
 `Allow`, `Deny` and `Ask` are verbs, in the agent's own window while it
-asks and, in the pane, written into its block to be B2'd where they
-stand. The answer is written into the agent's log as a `Decision`, the
-record of it, and the hook that asked -- which has been waiting, up to a
-minute and a half, since it saw the tool was there -- reads it and
-tells the agent. `Ask` hands the question to the agent's own prompt, as
-does saying nothing in time. With no agent tool running a hook does not
-wait at all, so an agent is never held up by one that is not there.
-Until the answer is in, the agent's terminal shows the hook running and
-no prompt: the notification is what says where the question is.
+asks, in its conversation, and, in the pane, written into its block to
+be B2'd where they stand. The answer is written into the agent's log as
+a `Decision`, the record of it, and the hook that asked -- which has
+been waiting, up to a minute and a half, since it saw the tool was
+there (with a pane or without) -- reads it and tells the agent. `Ask`
+hands the question to the agent's own prompt, as does saying nothing in
+time: after that the words are offered no longer, since nothing would
+hear them. With no agent tool running a hook does not wait at all, so
+an agent is never held up by one that is not there. Until the answer is
+in, the agent's terminal shows the hook running and no prompt: the
+notification is what says where the question is.
 
-When an agent comes to ask, or its turn fails, its window's status says
-so -- the box in its tag, and the notification its handle carries --
-and nothing else does: no line in `+Errors`, no toast.
+In its conversation the permission is the document's last lines, an
+aside after the call it is for: what it asks, the command itself or the
+edit's diff (a call's title may be the agent's description of it), and
+`Allow Deny Ask` to be B2'd. Answered, the aside is one line that says
+how -- `Allowed: Bash: rm -rf build` -- and stays there, a record.
 
-## Reaching the agent
-
-`Goto` goes to the agent itself: the window it was started in, in
-whatever apex session that was -- apex puts `apexsession` and `winid`
-in a command's environment, the agent passes them on to its hooks, and
-the hook keeps them -- so the pane is a way straight to any agent,
-wherever it is; a notification is the same way to one of this session's.
-An agent started outside apex has nowhere to go to, and `+Errors` says
-so.
-
-`Send TEXT` types the text into that window, Enter after it, by `apex
-term send`, which reaches a terminal in any session: `Send 0b1c now run
-the tests`, or `Send now run the tests` with dot in the block. In a
-transcript window `Send` in the tag sends what is typed after the end
-of the transcript, as apex-acp's window does, and takes it away again,
-since it comes back as the agent's own record of it. `apex` must be on
-PATH, which in an apex terminal it is.
-
-`CopyContext` is offered in every text window -- a file's, a
-directory's, `+Errors` -- and copies that window's selection, or the
-whole current line when there is none, with where it came from, fenced,
-to the snarf buffer and the clipboard:
-
-    /path/to/file:123:
-    ```
-    the selected text
-    ```
-
-to paste into a prompt however it fits, so the agent reads the place as
-well as the text; B3 on the first line goes there.
-
-`Start [claude|codex|muse|pi|agy] [DIR]` makes a terminal beside the pane
-running the agent, in the pane's directory or the one named, by
-`Newterm`; the hooks pick it up from there. `Resume ID` does the same
-with a past session, in the directory it was had in, so the agent
-replays it there.
-
-## In the agent's own window
-
-An agent running in a terminal of the tool's own session is known by
-the session and window its hooks recorded, and its verbs are offered on
-that window: `Transcript`, `Preview` and `Changes` in the terminal's
-tools menu for as long as the agent runs, and `Allow`, `Deny` and `Ask`
-for as long as it asks -- so the agent's window is the place to answer
-it from, as apex-acp's is, with nothing added to the agent. The verbs go
-when the agent does. A rule may name a window
-(`Rule::verb("Preview").window(w)`), which is all this is. Without `-a`
-this and the notifications are the whole of the tool's face.
-
-`View` (⌘↩) in the agent's window makes its conversation a lens on the
-terminal (DESIGN.md "Lenses"): every exchange, what was asked quoted
-and then the answer, and the turn going with what it is doing, kept up
-as the agent goes, the page at its foot; under it an input strip,
-whose text `Send` (⌘↩ in the strip) types into the terminal, pasted
-then Enter; `Stop` in its tag presses Escape, the agents' interrupt.
-`View` on the conversation takes it away, the terminal back; a draft
-left in the strip is put back the next time. The conversation is read
-from the session's transcript, the file its hooks name (Muse's found
-by its session), so a session resumed (`--resume`, `/resume`) shows
-the whole of it, what came before the hooks said anything too. It is
-drawn as Manifold draws an agent's: a turn a section, what was asked
-in a bubble at the right, in the page's face with what it quotes as
-code in the code face -- what was typed while it
-worked (steering, a prompt queued) too, as the terminal shows it; what
-the agent did on the way, each run of tool calls folded to a line
-("Read 3 files · ran 2 commands") that opens to their titles, a failed
-one struck through; what it said between runs quieter; its answer as
-the page's text; and, while it works, what it is doing beside dots, or
-that it needs you. Each turn is a mark for the page's outline. It is of the agent
-running in the terminal now: resume another there, and it is that
-one's. An agent whose transcript cannot be found has its exchanges as
-the hooks told them.
-
-## The transcript
-
-`AGENTDIR/-claude+0b1c1425`: named for the agent's own directory, so a
-`path:line` in it is B3'd from where the agent worked, and for the
-agent after a `-` as apex-acp's window is, with the id after a `+` so
-two agents in one directory have windows of their own. B3 anywhere in a
-block opens it, as does `Open`; so does B3 on a session's id wherever
-it is written -- a terminal, a commit message, `+Errors` -- a hex word
-that names no session of ours being handed back to what B3 always
-does. It is read from the agent's own record (Claude Code's
-`~/.claude/projects/.../SESSION.jsonl`, Codex's rollout, Muse's
-`session.jsonl`, found by the session since Muse says nothing of where
-it is, pi's `~/.pi/agent/sessions/--DIR--/TIME_ID.jsonl`, Antigravity's
-`~/.gemini/antigravity-cli/brain/ID/.system_generated/logs/transcript.jsonl`) as that grows, and reads as apex-acp's transcript window does:
-
-    ~
-
-    what is in /etc/hosts?
-
-    ✓ Read: /etc/hosts
-        127.0.0.1 localhost
-        ::1 localhost
-    • It names localhost, and nothing else worth saying.
-
-`~` where a prompt begins and what you sent under it; `•` a message of
-the agent's; a line a tool call, `⋯` made, `▶` running, `?` asking, `✓`
-done, `✗` failed, the glyph written over in place as the hooks and the
-record say; under it what more there is to say -- the whole command
-where the title was the words for it, an edit as its diff, a plan as
-its steps -- and then the result, cut to a dozen lines. `–` is apex
-itself: an API error, or that the agent is gone. `-thoughts` shows the
-agent's thinking as `  ·` lines. The window follows its own output as a
-win does, so scrolling back to read something holds it still, and its
-handle pulses while the agent works. What is typed after the end is a
-draft, and stays yours while the transcript goes on above it.
-
-Subagents' doings are not in the transcript; the pane, with `-a`, shows
-them.
-
-## The page
-
-`Preview` opens a page with the last exchange the agent finished, rendered as apex-acp's `Preview` renders its own: what
-was asked, quoted, and then the answer -- the agent's last word on the
-turn, not the running commentary on the way to it, which the
-transcript has. It is written afresh as each turn ends, so it always
-shows the latest answer whole, and holds still while the next one is
-being made. `Back` and `Fwd` in the preview move through the agent's
-earlier and later finished replies. While an earlier reply is showing,
-new replies do not move the page; `Latest` catches it up. `Preview` again
-closes it. The page is
-`AGENTDIR/-claude+ID+Preview`, and goes through the converter the
-session names for markdown (`Preview.md`, `apex md` unless a setting
-says otherwise), so it looks like every other preview.
-
-## The changes
-
-`Changes` opens `ROOT/-claude+ID+diff`, at the root of the agent's
-repository, with what the repository says has changed since the session
-began: the status, a line a file, and then the diff, each hunk's header
-followed by the `path:line` it lands at, which B3 opens. The hook
-recorded where the repository stood when the session started, so
-commits the agent made since are in it, not only what is uncommitted;
-with nothing recorded, it is since the last commit. Git, Sapling and
-Mercurial are known by the directory at their root and asked in their
-own words (`git diff --no-prefix`, `sl diff --noprefix`, `hg diff
---noprefix`). `Changes` again writes it afresh, in the diff window too.
-
-## The history
-
-`History` is a verb of the pane's (`-a`). It opens
-`DIR/-agent+history` with the sessions that directory has had, newest first, as apex-acp's `Resume` lists them:
-
-    – sessions in /Users/me/src/apex, newest first; B3 an id for its transcript, Resume ID to take it up
-
-      0b1c1425-a679-4e30-a289-4d0d2f2d47c4  3:45PM      claude  build an experimental tool, apex-agent…
-      9e21ab77-0049-41a2-b614-f7ad8a71fb56  Tue11:14AM  codex   port the rc shell
-
-The time is at the resolution that tells it apart. B3 on an id opens the
-transcript, read from the record on disk, with a word at the top saying
-it is a past session; `Resume ID` takes it up again in a new terminal.
-`History` again closes the listing.
-
-## As text
-
-The same logs are there for scripts. `apex tool agent ls` prints every agent
-as the pane would.
+A request that names no call is given one made from the request, so the
+answer finds it: Muse's, and Claude Code's, whose `PreToolUse` names the
+call and whose `PermissionRequest` does not. A tool that is itself a
+question to the user (Claude Code's `AskUserQuestion`) is not apex's to
+allow: its hook does not wait, and the conversation says it is answered
+in the terminal.
 `apex tool agent wait ID` (an id, a prefix, or a kind when there is one)
 returns when the agent is no longer working, with its state as the exit
 status: 0 its turn is over, 1 it is asking something, 2 the turn

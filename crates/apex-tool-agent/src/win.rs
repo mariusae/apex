@@ -28,6 +28,8 @@
 //! the terminal's own tools menu while the agent runs, and `Allow
 //! Deny Ask` while it asks -- so the agent's window is the place to
 //! answer it from, as apex-acp's is, with nothing added to the agent.
+//! Its conversation (`View`) is another: the permission it asks is the
+//! document's last lines, the words that answer it among them.
 //! An agent that wants you has its window notified, so the window's
 //! handle and the session's square say someone is waiting and a click
 //! on the square goes to them; it is lowered as soon as the agent is
@@ -115,8 +117,11 @@ struct Lens {
     session: String,
     /// The terminal it is a lens on.
     base: WindowId,
-    /// The words offered on it (`LENS_VERBS`), each with its rule.
+    /// The words offered on it (`LENS_VERBS`), each with its rule; and
+    /// those that answer a permission (`ASKING_VERBS`), offered, and in
+    /// its tag, for as long as its agent asks one apex can answer.
     rules: Vec<(RuleId, &'static str)>,
+    asking: Vec<(RuleId, &'static str)>,
     /// The markdown it last wrote, so that only a change is written,
     /// and the outline it last gave (a turn each).
     md: String,
@@ -138,7 +143,7 @@ struct Told {
 impl Lens {
     /// The word rule `r` of this lens is for.
     fn word(&self, r: RuleId) -> Option<&'static str> {
-        self.rules.iter().find(|(x, _)| *x == r).map(|(_, v)| *v)
+        self.rules.iter().chain(&self.asking).find(|(x, _)| *x == r).map(|(_, v)| *v)
     }
 }
 
@@ -229,19 +234,25 @@ pub struct Pane {
 /// How an agent stands, as its window's status (OSC 7501's states): at
 /// work, as far along as its plan is done, what the call it runs is
 /// doing ("Running make"; between calls, "Working"); blocked on the
-/// call it asks to run, or a question, and where to answer; its turn
-/// over, done until the user has `seen` it and idle after; failed, and
-/// why; once it has ended, nothing. The one account of it: the handle,
+/// call it asks leave for, with the words that answer it while apex can
+/// (`Agent::answerable` at `now`: they are in its conversation and on
+/// its window), or on a question that is its own prompt's to take, and
+/// that it is answered there; its turn over, done until the user has
+/// `seen` it and idle after; failed, and why; once it has ended,
+/// nothing. The one account of it: the handle,
 /// the sidebar and the foot of its conversation (a document's foot is
 /// its place's status) all say this.
-fn status_of(a: &agent::Agent, seen: bool) -> Option<apex_tool::Status> {
+fn status_of(a: &agent::Agent, seen: bool, now: i64) -> Option<apex_tool::Status> {
     use crate::transcript::brief;
     use apex_tool::{Kind, State as S, Status};
     Some(match a.state {
         State::Working => Status::new(S::Working).progress(a.plan.map(|(done, of)| (done * 100 / of.max(1)).min(100) as u8)).msg(a.running.last().map(|(_, t)| brief(&page::activity(t))).unwrap_or_else(|| "Working".into())),
         State::Starting => Status::new(S::Working).msg("Starting"),
         State::Asking => match &a.asked {
-            Some(call) => Status::new(S::Blocked).kind(Some(Kind::Permission)).msg(format!("{} — answer in its terminal (⌘↩)", brief(call))),
+            Some(call) if a.answerable(now) => Status::new(S::Blocked).kind(Some(Kind::Permission)).msg(format!("{} — Allow, Deny or Ask", brief(call))),
+            // answered by apex and not yet by its hook, or handed on
+            Some(call) if a.decided.as_deref().is_some_and(|d| d != "ask") => Status::new(S::Blocked).kind(Some(Kind::Permission)).msg(brief(call)),
+            Some(call) => Status::new(S::Blocked).kind(Some(if a.asking.is_some() { Kind::Permission } else { Kind::Question })).msg(format!("{} — answer in its terminal (⌘↩)", brief(call))),
             None => Status::new(S::Blocked).kind(Some(Kind::Question)).msg("Answer in its terminal (⌘↩)"),
         },
         State::Idle if seen => Status::new(S::Idle),
@@ -407,7 +418,7 @@ impl Pane {
                 Some(Event::Deleted { window }) if Some(window) == self.w => return Ok(()),
                 Some(Event::Deleted { window }) => {
                     if let Some(l) = self.lenses.remove(&window) {
-                        for (r, _) in l.rules {
+                        for (r, _) in l.rules.into_iter().chain(l.asking) {
                             self.t.withdraw(r);
                         }
                         if let Some(dir) = l.told.as_ref().and_then(|t| t.tail.path.parent()).map(Path::to_path_buf) {
@@ -497,14 +508,16 @@ impl Pane {
 
     /// The agents running in terminals of this session, and what is
     /// offered on their windows: verbs for as long as the agent runs,
-    /// and the three that answer a question for as long as it asks.
+    /// and the three that answer a permission for as long as it asks
+    /// one apex can answer (`Agent::answerable`).
     /// A window gone, or an agent gone, takes its verbs away.
     fn sync_targets(&mut self) -> apex_tool::Result<()> {
         let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
+        let now = event::now_ms();
         // what should be targeted now
         let want: Vec<(WindowId, String, bool)> = current_in_windows(&self.agents, &self.session, &windows, self.w)
             .into_iter()
-            .map(|(w, a)| (w, a.session.clone(), a.state == State::Asking && a.decided.is_none()))
+            .map(|(w, a)| (w, a.session.clone(), a.answerable(now)))
             .collect();
         // gone: the window, or the agent, or another agent in its place
         let stale: Vec<WindowId> = self.targets.iter().filter(|(w, t)| !want.iter().any(|(ww, s, _)| ww == *w && *s == t.session)).map(|(w, _)| *w).collect();
@@ -609,13 +622,14 @@ impl Pane {
             return;
         }
         let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
+        let now = event::now_ms();
         let want: HashMap<WindowId, apex_tool::Status> = current_in_windows(&self.agents, &self.session, &windows, self.w)
             .into_iter()
             .filter(|(w, _)| self.t.term_status(*w).is_empty())
             .filter_map(|(w, a)| {
                 // done until the user has seen it (taken its notification)
                 let seen = self.flags.get(&a.session).is_none_or(|f| f.dismissed);
-                status_of(a, seen).map(|s| (w, s))
+                status_of(a, seen, now).map(|s| (w, s))
             })
             .collect();
         let gone: Vec<WindowId> = self.said.keys().copied().filter(|w| !want.contains_key(w)).collect();
@@ -727,7 +741,13 @@ impl Pane {
             "Decision" if ev.kind.as_deref() == Some("allow") => Some("▶"),
             _ => None,
         };
-        if let (Some(id), Some(g)) = (&ev.call, glyph) {
+        // (what is asked and answered is about the call as the transcript
+        // names it, which the request may not)
+        let id = match ev.event.as_str() {
+            "PermissionRequest" | "Decision" => self.agents.get(&ev.session).and_then(|a| a.asked_call.clone()).or_else(|| ev.call.clone()),
+            _ => ev.call.clone(),
+        };
+        if let (Some(id), Some(g)) = (&id, glyph) {
             if let Some(op) = d.wr.glyph(id, g) {
                 apply(&mut self.t, d.w, op)?;
             }
@@ -982,9 +1002,11 @@ impl Pane {
 
     // ---- answering ----
 
-    /// `Allow`, `Deny`, `Ask`: the pane's answer to the question an
-    /// agent is asking, written into its log as a `Decision`, which is
-    /// the record of it and what the hook, waiting, reads. `Ask` hands
+    /// `Allow`, `Deny`, `Ask`: apex's answer to the permission an
+    /// agent is asking -- in the pane, on the agent's window or in its
+    /// conversation, all by this one way -- written into its log as a
+    /// `Decision`, which is the record of it and what the hook, waiting,
+    /// reads. `Ask` hands
     /// the question to the agent's own prompt. With dot outside any
     /// block, the one agent asking is meant.
     fn decide(&mut self, word: &str, at: Option<Range>) -> apex_tool::Result<bool> {
@@ -1012,7 +1034,9 @@ impl Pane {
     fn decide_for(&mut self, word: &str, key: &str) -> apex_tool::Result<bool> {
         let Some(a) = self.agents.get(key) else { return Ok(true) };
         let (Some(call), State::Asking) = (a.asking.clone(), a.state) else {
-            self.t.errors(None, &format!("{word}: {} {} is not asking anything\n", a.kind, a.short()))?;
+            // (a question of its own is asked, and is not apex's to answer)
+            let why = if a.state == State::Asking { "asks what only its terminal can answer" } else { "is not asking anything" };
+            self.t.errors(None, &format!("{word}: {} {} {why}\n", a.kind, a.short()))?;
             return Ok(true);
         };
         let ev = event::Event { ms: event::now_ms(), agent: a.kind.clone(), event: "Decision".into(), session: a.session.clone(), call: Some(call), kind: Some(word.to_ascii_lowercase()), ..event::Event::default() };
@@ -1258,13 +1282,13 @@ impl Pane {
         // agent's it is, its label says (each lens has a buffer of its own
         // whatever it is called)
         let path = format!("{}/", a.cwd.trim_end_matches('/'));
-        let doc = page::conversation(&a);
+        let doc = page::conversation(&a, event::now_ms());
         let w = self.t.lens_text(base, &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
         let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
-        let _ = self.t.set_tag(w, "Look Changes Stop");
+        let _ = self.t.set_tag(w, &lens_tag(false));
         let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
         let _ = self.t.set_clean(w);
         let mut rules = Vec::new();
@@ -1277,7 +1301,7 @@ impl Pane {
         // that look takes where the lens is now, its top, for where it is
         let spot = self.spots.get(key).copied();
         // written again from the transcript, once it is read
-        self.lenses.insert(w, Lens { session: key.to_string(), base, rules, md: doc.md, outline: doc.turns, told: None });
+        self.lenses.insert(w, Lens { session: key.to_string(), base, rules, asking: Vec::new(), md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
         // where it was left: showing what it showed then, which at its
         // end is its end still (and what has come since is under it, the
@@ -1372,6 +1396,10 @@ impl Pane {
             return self.changes_for(&key);
         } else if verb == "Transcript" {
             self.open_detail(&key)?;
+        } else if ASKING_VERBS.contains(&verb) {
+            // a word of the question in the conversation, or of its tag:
+            // the answer, as the agent's terminal gives it
+            return self.decide_for(verb, &key);
         } else if verb == "Stop" {
             // the agents' interrupt: Escape
             self.t.term_key(base, "escape", Some("\x1b"))?;
@@ -1381,8 +1409,9 @@ impl Pane {
 
     /// Each conversation lens kept up with its agent: the one running in
     /// its terminal now (another after a `/resume`, from the start of its
-    /// transcript), its transcript read as it grows, what changed in what
-    /// it says written and nothing else (nearly always more at its end:
+    /// transcript), the words that answer a permission offered while it
+    /// asks one (`lens_asking`), its transcript read as it grows, what
+    /// changed in what it says written and nothing else (nearly always more at its end:
     /// the view does not move and a selection stays), its outline its
     /// turns, and its strip's draft remembered, so a lens gone (its
     /// terminal, the user's Del) leaves it for the next.
@@ -1410,6 +1439,9 @@ impl Pane {
             }
             let Some(l) = self.lenses.get(&w) else { continue };
             let Some(a) = self.agents.get(&l.session).cloned() else { continue };
+            let now_ms = event::now_ms();
+            self.lens_asking(w, a.answerable(now_ms))?;
+            let Some(l) = self.lenses.get(&w) else { continue };
             // called what its terminal is called now (an agent names its
             // session once it knows what it is about, and again as that
             // changes)
@@ -1454,8 +1486,8 @@ impl Pane {
                 }
             }
             let doc = match &l.told {
-                Some(t) if !t.items.is_empty() => page::told(&t.items),
-                _ => page::conversation(&a),
+                Some(t) if !t.items.is_empty() => page::told(&t.items, &page::Standing::of(&a, now_ms)),
+                _ => page::conversation(&a, now_ms),
             };
             // where it is scrolled to, as of this look (a lens deleted
             // out from under us is not there to ask)
@@ -1489,6 +1521,31 @@ impl Pane {
             if let Some(l) = self.lenses.get_mut(&w) {
                 l.md = doc.md;
                 l.outline = doc.turns;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether conversation `w` offers the words that answer a
+    /// permission: while its agent asks one apex can answer, they are
+    /// words of the window (so B2 on one, in the question the document
+    /// ends with or in the tag, is the answer) and in its tag; and not
+    /// before or after, when they would answer nothing.
+    fn lens_asking(&mut self, w: WindowId, on: bool) -> apex_tool::Result<()> {
+        let Some(l) = self.lenses.get(&w) else { return Ok(()) };
+        if on == !l.asking.is_empty() {
+            return Ok(());
+        }
+        let mut rules = Vec::new();
+        if on {
+            for v in ASKING_VERBS {
+                rules.push((self.t.offer(Rule::verb(v).window(w))?, v));
+            }
+        }
+        let _ = self.t.set_tag(w, &lens_tag(on));
+        if let Some(l) = self.lenses.get_mut(&w) {
+            for (r, _) in std::mem::replace(&mut l.asking, rules) {
+                self.t.withdraw(r);
             }
         }
         Ok(())
@@ -1632,7 +1689,7 @@ impl Pane {
             return Ok(());
         }
         let Some(a) = self.agents.get(session).cloned() else { return Ok(()) };
-        let asking = match (a.state, a.asking.as_deref()) {
+        let asking = match (a.state, a.asked_call.as_deref().or(a.asking.as_deref())) {
             (State::Asking, Some(id)) => Some(id),
             _ => None,
         };
@@ -1693,6 +1750,12 @@ impl Drop for Pane {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.presence);
     }
+}
+
+/// A conversation's tag: its words, and while its agent asks a
+/// permission apex can answer, those that answer it.
+fn lens_tag(asking: bool) -> String {
+    if asking { format!("Look Changes Stop {}", ASKING_VERBS.join(" ")) } else { "Look Changes Stop".to_string() }
 }
 
 /// A conversation's outline: its turns, each where what was asked is.
@@ -1779,7 +1842,7 @@ mod tests {
         use crate::agent::{Agent, State};
         use apex_tool::{Kind, State as S};
         let mut a = Agent::new("s");
-        let said = |a: &Agent, seen: bool| super::status_of(a, seen).map(|s| (s.state, s.kind, s.progress, s.msg));
+        let said = |a: &Agent, seen: bool| super::status_of(a, seen, 1000).map(|s| (s.state, s.kind, s.progress, s.msg));
         a.state = State::Working;
         assert_eq!(said(&a, false), Some((S::Working, None, None, Some("Working".into()))), "between its calls");
         a.running.push(("1".into(), "Bash: cargo test\nmore".into()));
@@ -1789,8 +1852,26 @@ mod tests {
         assert_eq!(said(&a, false).and_then(|s| s.3).as_deref(), Some("Reading main.rs"), "the last of them");
         a.state = State::Asking;
         assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Question), None, Some("Answer in its terminal (⌘↩)".into()))));
-        a.asked = Some("rm -rf target".into());
-        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Permission), None, Some("rm -rf target — answer in its terminal (⌘↩)".into()))), "what about, and where to answer");
+        // a question of its own: what, and that its terminal answers it
+        a.asked = Some("AskUserQuestion: Which way?".into());
+        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Question), None, Some("AskUserQuestion: Which way? — answer in its terminal (⌘↩)".into()))));
+        // a permission, its hook waiting: what for, and the words that
+        // answer it here -- not the terminal
+        a.asked = Some("Bash: rm -rf target".into());
+        a.asking = Some("t1".into());
+        a.asked_at = 900;
+        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Permission), None, Some("Bash: rm -rf target — Allow, Deny or Ask".into()))), "what about, and how it is answered");
+        // answered, till the agent goes on: what it was
+        a.decided = Some("allow".into());
+        assert_eq!(said(&a, false).and_then(|s| s.3).as_deref(), Some("Bash: rm -rf target"));
+        // handed to its terminal, or its hook done waiting: there
+        a.decided = Some("ask".into());
+        assert_eq!(said(&a, false).and_then(|s| s.3).as_deref(), Some("Bash: rm -rf target — answer in its terminal (⌘↩)"));
+        a.decided = None;
+        a.asked_at = 900 - crate::hook::WAIT.as_millis() as i64;
+        assert_eq!(said(&a, false), Some((S::Blocked, Some(Kind::Permission), None, Some("Bash: rm -rf target — answer in its terminal (⌘↩)".into()))));
+        assert_eq!(super::lens_tag(false), "Look Changes Stop");
+        assert_eq!(super::lens_tag(true), "Look Changes Stop Allow Deny Ask");
         a.state = State::Idle;
         assert_eq!(said(&a, false).map(|s| s.0), Some(S::Done), "its turn over, not yet seen");
         assert_eq!(said(&a, true).map(|s| s.0), Some(S::Idle), "and seen");
