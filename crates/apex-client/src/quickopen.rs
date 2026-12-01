@@ -6,7 +6,9 @@
 //! host leaves an older one part way); an answer to an older one is shown
 //! only while the newest has not come. Closing it (escape, a pick, a
 //! click elsewhere, another ⌘O) stops the walk and the matching on the
-//! host. Return opens the one chosen; a folder opens as its window.
+//! host. Return opens the one chosen; a folder opens as its window. Its
+//! rows are gone through as every picker's are (`list`): Tab is ↓ here
+//! as in the others, and completes nothing.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,11 +21,10 @@ use apex_server::proto::{ClientMsg, ServerMsg};
 
 use crate::app::{Acme, Backend};
 use crate::field::{Edited, LineEdit};
+use crate::list::{List, Move, Which, ROWS};
 
 /// A page: how many matches are asked for at a time.
 const PAGE: usize = 200;
-/// The rows shown at once.
-const ROWS: usize = 12;
 /// How often what has come is taken in while it is up.
 const POLL: Duration = Duration::from_millis(40);
 
@@ -45,7 +46,8 @@ pub struct QuickOpen {
     pub done: bool,
     pub capped: bool,
     pub error: Option<String>,
-    pub cursor: usize,
+    /// The cursor and the rows in view (`List`: every picker's).
+    pub list: List,
     pub caret_since: Instant,
     /// The caret as last drawn (on or off in its blink).
     blinked: bool,
@@ -66,11 +68,29 @@ fn count(n: u64) -> String {
     out
 }
 
+impl QuickOpen {
+    /// The cursor moved as `m` says (`List::go`).
+    pub fn go(&mut self, m: Move) {
+        self.list.go(m, self.items.len(), |_| true);
+    }
+
+    /// The wheel turned `rows` rows: the rows in view moved. Whether
+    /// they did.
+    pub fn wheel(&mut self, rows: f32) -> bool {
+        self.list.wheel(rows, self.items.len())
+    }
+
+    /// The pointer at `at` over row `i`: chosen, once it has moved.
+    pub fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
+        i < self.items.len() && self.list.pointer(at, i)
+    }
+}
+
 impl Acme {
-    /// ⌘O: the listing of the session's directory, begun.
+    /// ⌘O: the listing of the session's directory, begun; or, when it is
+    /// up, put away.
     pub fn open_quick(&mut self, cx: &mut Context<Self>) {
-        if self.quick.is_some() {
-            self.close_quick(cx);
+        if self.again(Which::Files, cx) {
             return;
         }
         let root = self.node.state.meta.cwd.clone();
@@ -78,8 +98,6 @@ impl Acme {
             self.notice("Open: the session has no directory yet\n");
             return;
         }
-        self.finder = None;
-        self.commands = None;
         self.next_find += 1;
         let id = self.next_find;
         let local = match &mut self.backend {
@@ -96,7 +114,7 @@ impl Acme {
                 Some((job, queue))
             }
         };
-        self.quick = Some(QuickOpen { id, root, filter: LineEdit::new(), gen: 0, limit: PAGE, shown: 0, items: Vec::new(), matched: 0, indexed: 0, done: false, capped: false, error: None, cursor: 0, caret_since: Instant::now(), blinked: true, local });
+        self.quick = Some(QuickOpen { id, root, filter: LineEdit::new(), gen: 0, limit: PAGE, shown: 0, items: Vec::new(), matched: 0, indexed: 0, done: false, capped: false, error: None, list: List::new(ROWS), caret_since: Instant::now(), blinked: true, local });
         self.quick_query(false);
         // what comes taken in while it is up, and drawn when it changed
         // or the caret blinks
@@ -130,7 +148,7 @@ impl Acme {
         q.gen += 1;
         if fresh {
             q.limit = PAGE;
-            q.cursor = 0;
+            q.list.start();
         }
         let (id, gen, query, limit) = (q.id, q.gen, q.filter.trim().to_string(), q.limit);
         match (&mut self.backend, &q.local) {
@@ -165,7 +183,7 @@ impl Acme {
                 q.done = done;
                 q.capped = capped;
                 q.error = error;
-                q.cursor = q.cursor.min(q.items.len().saturating_sub(1));
+                q.list.settle(q.items.len(), |_| true);
                 took = true;
             }
         }
@@ -182,12 +200,12 @@ impl Acme {
         cx.notify();
     }
 
-    /// The cursor moved: when it nears the end of what came and more
-    /// match, the next page is asked for.
+    /// The cursor moved, or the rows under the wheel: when either nears
+    /// the end of what came and more match, the next page is asked for.
     fn quick_moved(&mut self) {
         let Some(q) = self.quick.as_mut() else { return };
         let more = (q.matched as usize) > q.items.len();
-        if more && q.cursor + ROWS >= q.items.len() && q.limit <= q.items.len() {
+        if more && q.list.cursor.max(q.list.top) + ROWS >= q.items.len() && q.limit <= q.items.len() {
             q.limit += PAGE;
             self.quick_query(false);
         }
@@ -202,8 +220,7 @@ impl Acme {
         let _ = window;
         let Some(q) = self.quick.as_mut() else { return };
         q.caret_since = Instant::now();
-        let last = q.items.len().saturating_sub(1);
-        let cursor = q.cursor;
+        let cursor = q.list.cursor;
         match key {
             "escape" => {
                 self.close_quick(cx);
@@ -213,18 +230,18 @@ impl Acme {
                 self.quick_pick(cursor, cx);
                 return;
             }
-            "up" => q.cursor = q.cursor.saturating_sub(1),
-            "down" => q.cursor = (q.cursor + 1).min(last),
-            "pageup" => q.cursor = q.cursor.saturating_sub(ROWS),
-            "pagedown" => q.cursor = (q.cursor + ROWS).min(last),
-            _ => {
-                if q.filter.key(key, ch, mods) == Edited::No {
+            _ => match Move::of(key, mods.control, mods.platform, mods.shift) {
+                Some(m) => q.go(m),
+                None => {
+                    match q.filter.key(key, ch, mods) {
+                        Edited::Changed => self.quick_changed(),
+                        Edited::Moved => {}
+                        Edited::No => return,
+                    }
+                    cx.notify();
                     return;
                 }
-                self.quick_changed();
-                cx.notify();
-                return;
-            }
+            },
         }
         self.quick_moved();
         cx.notify();
@@ -252,10 +269,16 @@ impl Acme {
         let q = self.quick.as_ref()?;
         let hint = format!("Open in {}", crate::sidebar::shown(&q.root, "").trim_end_matches('/'));
         let field = crate::shell::palette_field(crate::field::field_view(&q.filter, crate::tagedit::caret_on(q.caret_since), &hint, true));
-        let mut list = div().flex().flex_col().px(px(6.)).pb(px(6.));
-        let first = q.cursor.saturating_sub(ROWS - 1).min(q.items.len().saturating_sub(ROWS));
-        for (i, (rel, is_dir)) in q.items.iter().enumerate().skip(first).take(ROWS) {
-            let picked = i == q.cursor;
+        let mut list = div().id("quick-rows").flex().flex_col().px(px(6.)).pb(px(6.)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            if this.quick.as_mut().is_some_and(|q| q.wheel(crate::shell::wheel_rows(e))) {
+                this.quick_moved();
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }));
+        let view = q.list.view(q.items.len());
+        for (i, (rel, is_dir)) in q.items.iter().enumerate().skip(view.start).take(view.len()) {
+            let picked = i == q.list.cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Look);
             let (dir, name) = match rel.rfind('/') {
                 Some(k) => (rel[..=k].to_string(), rel[k + 1..].to_string()),
@@ -268,6 +291,12 @@ impl Acme {
                 .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(if *is_dir { "▸" } else { "·" }))
                 .child(div().flex_none().max_w(gpui::relative(0.6)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
                 .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12.)).text_color(dim).child(dir))
+                // the pointer on a row chooses it, once it has moved
+                .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                    if this.quick.as_mut().is_some_and(|q| q.pointer(crate::shell::pointer_at(e), i)) {
+                        cx.notify();
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -296,7 +325,8 @@ impl Acme {
                 format!("{} matching · {walked}{capped}", count(q.matched))
             }
         };
-        let foot = crate::shell::foot(Some(status.into_any_element()), "↩ open");
+        let does = (!q.items.is_empty()).then_some("open");
+        let foot = crate::shell::foot(Some(status.into_any_element()), &crate::shell::foot_keys(does, None));
         let panel = crate::shell::palette_panel()
             .child(self.overlay_mark())
             .child(field)
@@ -308,8 +338,35 @@ impl Acme {
 }
 
 #[cfg(test)]
+impl QuickOpen {
+    /// A listing with `n` matches come, no host behind it.
+    pub(crate) fn with(n: usize) -> QuickOpen {
+        let items = (0..n).map(|i| (format!("src/f{i}.rs"), false)).collect();
+        QuickOpen { id: 1, root: "/x/".into(), filter: LineEdit::new(), gen: 1, limit: PAGE, shown: 1, items, matched: n as u64, indexed: n as u64, done: true, capped: false, error: None, list: List::new(ROWS), caret_since: Instant::now(), blinked: true, local: None }
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::count;
+    use super::{count, QuickOpen};
+    use crate::list::{Move, ROWS};
+
+    #[test]
+    fn what_came_is_gone_through_to_its_end_a_view_at_a_time() {
+        let mut q = QuickOpen::with(30);
+        q.go(Move::Up);
+        assert_eq!((q.list.cursor, q.list.top), (0, 0));
+        q.go(Move::PageDown);
+        q.go(Move::PageDown);
+        q.go(Move::PageDown);
+        assert_eq!((q.list.cursor, q.list.view(30)), (29, 30 - ROWS..30));
+        q.go(Move::Down);
+        assert_eq!(q.list.cursor, 29, "the last is the end");
+        // fewer came (a key typed): the cursor on the last there is
+        q.items.truncate(4);
+        q.list.settle(4, |_| true);
+        assert_eq!((q.list.cursor, q.list.top), (3, 0));
+    }
 
     #[test]
     fn counts_have_their_thousands_set_apart() {
