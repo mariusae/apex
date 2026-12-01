@@ -747,7 +747,7 @@ pub struct Acme {
     /// that came in for it, to be shown.
     pub completion: Option<crate::completion::Completion>,
     pub candidates: Vec<apex_server::proto::Candidates>,
-    /// ⌘⇧P: the palette of commands to run.
+    /// ⌘P: the palette of commands to run.
     pub commands: Option<crate::commands::Commands>,
     /// A web window's address being typed in its header.
     pub url_edit: Option<crate::webbar::UrlEdit>,
@@ -6448,7 +6448,7 @@ impl Acme {
     /// B4 on a window: the tools menu (libdraw's `menuhit`, as the
     /// mariusae/plan9port acme uses it): the verbs the rules offer this
     /// window -- or, where no tool offers one, the window's own words
-    /// (`commands::menu_items`, of the rows ⌘⇧P lists from) -- popped up
+    /// (`commands::menu_items`, of the rows ⌘P lists from) -- popped up
     /// so the last one chosen is under the pointer, which is warped onto
     /// it; tracked while the button is held; the item under the pointer
     /// on release runs as B2 would, none if it is released outside. It

@@ -29,7 +29,7 @@ state), large (the protocol, and the tools that speak it).
 
 ### Today
 
-⌘⇧P opens a palette for the window under the pointer
+⌘P opens a palette for the window under the pointer
 (`apex-client/src/commands.rs`). It gathers, in this order:
 
 - the window's verbs and the words in its tag,
@@ -350,7 +350,7 @@ real machine. The parser gets tests.
   any rule, and says so in a dry run.
 - `Acme::switch_for` looks for the session on every host the app has
   listed, and a file not open in the session come to is opened there.
-- `Addr` is the client's own command; ⌘⇧P finds it by "address" and
+- `Addr` is the client's own command; ⌘P finds it by "address" and
   "link".
 - The app is registered with macOS for the `apex` scheme
   (`mac/Info.plist`), and takes what it is handed by gpui's open-URLs

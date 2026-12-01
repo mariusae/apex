@@ -32,7 +32,7 @@
 //! listed: the Outline command and the scrollbar's stops show an outline.
 //!
 //! ⌘P was a list of its own once, the finder over this session alone: the
-//! menu has its place, and the key is no key now.
+//! menu has its place, and the key is the command palette's now.
 //!
 //! ⌘⇧O is the finder, a palette, across every tab of the window: the
 //! windows open in each session the tabs hold (this one's and the parked
@@ -46,7 +46,7 @@
 //! together, open windows before closed files and this tab before the
 //! others at equal scores.
 //!
-//! Typed in, both end with what was typed itself, as ⌘⇧P's list does:
+//! Typed in, both end with what was typed itself, as ⌘P's list does:
 //! "Open “x”", which plumbs the text as B3 on it would in the window the
 //! keys were in -- a path opens, an address goes, a word is looked for
 //! -- so Return with nothing matching does something, and ⇧↩ is that row
@@ -1413,8 +1413,6 @@ impl Acme {
         let menu = f.menu.is_some();
         let hint = if menu { "Search windows and sessions…" } else { "Go to a window or section in any tab, or a file closed lately…" };
         let field = crate::shell::palette_field(crate::field::field_view(&f.filter, f.caret_visible(), hint, true));
-        // the menu is a popover: its field and its rows a popover's size
-        let field = if menu { field.h(px(38.)).px(px(12.)).text_size(px(crate::shell::POPOVER_TEXT)) } else { field };
         // the pointer on a row chooses it, once the pointer has moved
         let over = |i: usize| {
             cx.listener(move |this: &mut Acme, e: &gpui::MouseMoveEvent, _, cx| {
@@ -1424,7 +1422,7 @@ impl Acme {
             })
         };
         let row = |picked: bool, i: usize| {
-            let row = if menu { crate::shell::popover_row(div(), picked, crate::shell::Act::Look).gap(px(8.)) } else { crate::shell::palette_row(picked, crate::shell::Act::Look) };
+            let row = crate::shell::palette_row(picked, crate::shell::Act::Look);
             row.on_mouse_move(over(i))
         };
         let cwd = self.node.state.meta.cwd.clone();
@@ -1435,8 +1433,8 @@ impl Acme {
             .id("finder-list")
             .flex()
             .flex_col()
-            .px(px(6.))
-            .pb(px(6.))
+            .px(px(crate::shell::POPOVER_PAD))
+            .pb(px(crate::shell::POPOVER_PAD))
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
                 if this.finder.as_mut().is_some_and(|f| f.wheel(crate::shell::wheel_rows(e))) {
                     cx.notify();
@@ -1671,13 +1669,8 @@ impl Acme {
         let does = f.chosen().map(|p| p.does().to_lowercase()).filter(|d| !d.is_empty());
         let foot = crate::shell::foot(None, &crate::shell::foot_keys(does.as_deref(), typed.then_some("⇧↩ open as typed")));
         if menu {
-            let panel = crate::shell::popover()
+            let panel = crate::shell::palette_panel()
                 .id("windows-menu")
-                .w(px(360.))
-                .max_w(gpui::relative(0.92))
-                .flex()
-                .flex_col()
-                .overflow_hidden()
                 .child(self.overlay_mark())
                 .child(field)
                 .child(list.px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)))

@@ -1,5 +1,5 @@
 //! The list under a picker's field: the one way a cursor moves through
-//! rows, which the windows' menu (⌘⇧A), the finder (⌘⇧O), ⌘O, ⌘⇧P and
+//! rows, which the windows' menu (⌘⇧A), the finder (⌘⇧O), ⌘O, ⌘P and
 //! the session picker (⌘T) all have. Each of them had its own once, and
 //! no two agreed: one went round at the ends and three stopped, two had
 //! page keys, one could not reach its own thirteenth row. What a picker
@@ -62,7 +62,7 @@ impl Move {
     }
 }
 
-/// The pickers, by their keys: ⌘⇧A, ⌘⇧O, ⌘O, ⌘⇧P, ⌘T.
+/// The pickers, by their keys: ⌘⇧A, ⌘⇧O, ⌘O, ⌘P, ⌘T.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     Menu,
@@ -410,7 +410,7 @@ mod tests {
     picker!(crate::shell::Selector);
 
     /// The four palettes, thirty rows in each: ⌘⇧O's windows, ⌘O's
-    /// files, ⌘⇧P's commands (a row chosen, as once something is typed)
+    /// files, ⌘P's commands (a row chosen, as once something is typed)
     /// and ⌘T's sessions with its host to add.
     fn four() -> Vec<(&'static str, Box<dyn Picker>)> {
         let mut commands = crate::commands::Commands::with((0..30).map(|i| (format!("cmd{i}"), crate::commands::Origin::Recent)).collect());
@@ -418,7 +418,7 @@ mod tests {
         vec![
             ("⌘⇧O", Box::new(crate::finder::Finder::with(30)) as Box<dyn Picker>),
             ("⌘O", Box::new(crate::quickopen::QuickOpen::with(30))),
-            ("⌘⇧P", Box::new(commands)),
+            ("⌘P", Box::new(commands)),
             ("⌘T", Box::new(crate::shell::Selector::with(30))),
         ]
     }

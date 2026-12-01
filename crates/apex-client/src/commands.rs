@@ -1,4 +1,4 @@
-//! ⌘⇧P: a palette of commands to run in the window under the pointer
+//! ⌘P: a palette of commands to run in the window under the pointer
 //! (where it was when the palette came up) -- the words in its tag, the
 //! tools that apply to it (the B4 menu's), the commands run lately
 //! anywhere in the session, and apex's own -- fuzzy-matched as typed, by
@@ -297,7 +297,7 @@ impl Acme {
     /// several words whole, then its words), its tools' verbs, its own
     /// words, what was run lately anywhere in the session, and apex's
     /// words that apply to a window of its kind (`words::WORDS`). Once
-    /// each, in that order. What ⌘⇧P lists, and what the B4 menu lists
+    /// each, in that order. What ⌘P lists, and what the B4 menu lists
     /// from (`menu_items`).
     pub fn rows_for(&self, w: Option<WindowId>) -> Vec<(String, Origin)> {
         let mut items: Vec<(String, Origin)> = Vec::new();
@@ -356,7 +356,7 @@ impl Acme {
             .collect()
     }
 
-    /// ⌘⇧P: the palette, for the subject's window -- the one ringed, a
+    /// ⌘P: the palette, for the subject's window -- the one ringed, a
     /// page the pointer is on among them; else the last selected in.
     pub fn open_commands(&mut self, cx: &mut Context<Self>) {
         if self.again(Which::Commands, cx) {
@@ -423,7 +423,7 @@ impl Acme {
         let c = self.commands.as_ref()?;
         let hint = format!("Run a command in {}…", c.target);
         let field = crate::shell::palette_field(crate::field::field_view(&c.filter, c.caret_on(), &hint, true));
-        let mut list = div().id("command-rows").flex().flex_col().px(px(6.)).pb(px(6.)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+        let mut list = div().id("command-rows").flex().flex_col().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
             if this.commands.as_mut().is_some_and(|c| c.wheel(crate::shell::wheel_rows(e))) {
                 cx.notify();
             }

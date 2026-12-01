@@ -1561,7 +1561,7 @@ fn empty_column(t: &theme::Theme, bunny: bool) -> gpui::AnyElement {
                 .child(row("⌘N", "a new window"))
                 .child(row("⌥⌘N", "a terminal"))
                 .child(row("⇧⌘N", "win, acme's shell"))
-                .child(row("⌘⇧P", "every command")),
+                .child(row("⌘P", "every command")),
         )
         .into_any_element()
 }

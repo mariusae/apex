@@ -177,7 +177,7 @@ pub const KEYS: &[Key] = &[
     // going
     key(&["cmd-shift-a"], Does::Act(Act::Windows)),
     key(&["cmd-shift-o"], Does::Act(Act::GotoAll)),
-    key(&["cmd-shift-p"], Does::Act(Act::Commands)),
+    key(&["cmd-p"], Does::Act(Act::Commands)),
     key(&["cmd-["], Word("Back")),
     key(&["cmd-]"], Word("Fwd")),
     key(&["cmd-j"], Does::Act(Act::NextNotification)),
@@ -288,7 +288,7 @@ pub fn text() -> String {
         let caps: Vec<String> = k.keys.iter().map(|keys| keycap(keys)).collect();
         out.push_str(&format!("{:<14}{}\n", caps.join(" "), k.says()));
     }
-    out.push_str("\nThe words no key runs: typed and run with B2, or found with ⌘⇧P.\n\n");
+    out.push_str("\nThe words no key runs: typed and run with B2, or found with ⌘P.\n\n");
     let keyed = |name: &str| KEYS.iter().any(|k| matches!(k.does, Word(w) | WordOr(w, _) if w == name));
     for w in apex_core::words::WORDS.iter().filter(|w| w.own() && !keyed(w.name)) {
         out.push_str(&format!("{:<14}{}\n", w.name, apex_core::words::says(w)));
@@ -337,7 +337,7 @@ mod tests {
         let heard: usize = KEYS.iter().filter(|k| matches!(k.does, Heard(_))).map(|k| k.keys.len()).sum();
         assert_eq!(bound.len(), seen.len() - heard);
         // the keys that are gone stay gone
-        for gone in ["cmd-p", "cmd-shift-j", "cmd-1", "cmd-9", "cmd-shift-k", "cmd-shift-[", "cmd-shift-]"] {
+        for gone in ["cmd-shift-p", "cmd-shift-j", "cmd-1", "cmd-9", "cmd-shift-k", "cmd-shift-[", "cmd-shift-]"] {
             assert!(!seen.contains(gone), "{gone}");
         }
     }

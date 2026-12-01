@@ -95,7 +95,7 @@ windows put away out of the tiling, which is the core's
   is the one acted on, and under a warp the one it is headed for. With
   no window ringed (the pointer on the ground, a column's tag, the top
   row) what only looks or opens goes to the last window selected in --
-  ⌘F, ⌘G, ⌘⇧P, the windows' menu -- and what destroys, moves or goes
+  ⌘F, ⌘G, ⌘P, the windows' menu -- and what destroys, moves or goes
   to a file beeps: ⌘W, ⌘M, ⌘S, ⌘R, cut, paste, undo. A page's header
   and its scrollbar are their window's, and ring it.
 - **The caret says where the keys go.** Every text's caret is a plain
@@ -255,7 +255,7 @@ windows put away out of the tiling, which is the core's
   session's and is none's on this session's host, "New session “x”",
   which makes one as ⌘T's picker does. ⌘P was the finder over this session
   alone, a palette of its own: the menu has its place, and the key
-  is no key now. A window
+  is the command palette's now. A window
   closed -- Del, ⌘W, a tool's delete: noticed as the layout loses it --
   is remembered per session on this machine (`recent-files`, the last
   fifty, each once by what would be opened): a file with the line it
@@ -272,14 +272,16 @@ windows put away out of the tiling, which is the core's
   ("new shell" -- its last command is never run again); a transcript,
   Win there. What is open again is closed no longer.
 - **Palettes.** The picker (⌘T) and the lists that come with it in the
-  middle of the window (⌘⇧O, ⌘O, ⌘⇧P) are Manifold's command
-  palette: a card 560 wide centred across the window, its top 30% of
-  the way down, rounded 12 with a hairline and a soft shadow, over a
-  light scrim; a 48-point search row with a magnifying glass, rows 34
-  high with the title at 13.5 and what follows in the secondary ink. The
+  middle of the window (⌘⇧O, ⌘O, ⌘P -- the command palette, which was
+  ⌘⇧P) are drawn as the windows' menu is, one kind of thing with it: a
+  popover's card 360 wide, centred across the window, its top 30% of
+  the way down, over a light scrim; a 38-point search row with a
+  magnifying glass, a popover's rows (26 high, the text at 13.5, what
+  follows in the secondary ink). They were Manifold's command palette
+  once, 560 wide with taller rows. The
   chosen row, in every list, wears the colours of what choosing it does,
   as the B4 menu's does (`shell::chosen`): B2's faint wash, ink and a bar
-  at its left where it runs a command (⌘⇧P), B3's where it goes to a
+  at its left where it runs a command (⌘P), B3's where it goes to a
   place or opens a thing (the windows' menu, ⌘⇧O, ⌘O, the picker, the folder and path
   pickers, ^F's list, the session menu, the outline by a scrollbar);
   in a list with no keys, the row under the pointer. The pickers'
@@ -562,7 +564,7 @@ windows put away out of the tiling, which is the core's
   when, a click going there. ⌘J, the Dock's mark and the sidebar
   button's badge go by the same places the sidebar marks (below, *What
   wants you is one set*).
-- **⌘⇧P** (`commands.rs`) is a palette of commands to run in the
+- **⌘P** (`commands.rs`) is a palette of commands to run in the
   subject's window (the one ringed, else the last selected in): the words in its tag, its tools (the B4 menu's),
   what was run lately anywhere in the session, and apex's own, fuzzy-
   matched (the pickers' scorer; apex's own by their other names a
@@ -579,7 +581,7 @@ windows put away out of the tiling, which is the core's
   scroll, until it lands.
 - **Empty columns** say what to do there, faintly, in the middle of
   them (where there is room): ⌘⇧A to go to a window, ⌘N for a new window,
-  ⌥⌘N for a terminal (Newterm), ⇧⌘N for win, ⌘⇧P for every command. Drawing only: the
+  ⌥⌘N for a terminal (Newterm), ⇧⌘N for win, ⌘P for every command. Drawing only: the
   column's ground takes the buttons as ever.
 - **Errors as toasts** (`toasts.rs`): a command's errors still go to its
   errors window, but that window is made in the stash (as every
@@ -1236,16 +1238,16 @@ windows put away out of the tiling, which is the core's
 - **One table of words** (`apex_core::words`). Each of apex's words
   is declared once: what it does, the other names it is looked for by,
   what it destroys, who performs it, where it applies, its icon, and
-  each of its meanings where it has several (`Send`'s three). ⌘⇧P's
+  each of its meanings where it has several (`Send`'s three). ⌘P's
   rows and what they say, the B4 menu, a tag's icons, the menu bar and
   the keys all read it, and the leader's, the server's and the
-  client's dispatch are held to it by the compiler and a test. ⌘⇧P
+  client's dispatch are held to it by the compiler and a test. ⌘P
   finds `End` now, lists only the words that apply where it was
   opened, and says what a tool's verb's rule says where it said
   "tool".
 - **What destroys is never the default.** `Get`, `Del`, `Delete`,
   `Delcol`, `Kill`, `Exit` and `End` say what they destroy on their
-  rows in ⌘⇧P ("Close this window · destroys the window (⌘⇧T opens it
+  rows in ⌘P ("Close this window · destroys the window (⌘⇧T opens it
   again)"), are listed after every match that destroys nothing unless
   typed whole (by name or by another name: `close`, `quit`), and where
   one is the first row all the same no row is chosen until the cursor

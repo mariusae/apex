@@ -47,7 +47,7 @@ definitions of the subject, for one", as built).*
 
 ### The verb has seven spellings
 
-`Put` is a word in the tag, an icon, a menu item, ⌘S, a row in ⌘⇧P, an
+`Put` is a word in the tag, an icon, a menu item, ⌘S, a row in ⌘P, an
 entry in the B4 menu, and a builtin. Each has its own path through the
 code, its own rule for what it acts on, and its own wording (Put,
 Save, "Save this window's file").
@@ -103,7 +103,7 @@ The app keeps what it said (`Acme::subject`, brought up to now by
 every key before it acts). The ring, the carets, the window whose
 notifications are attended to and the terminal told it has the keys are
 read from that one value, so the indicator and the routing cannot
-differ; and ⌘W, ⌘M, ⌘S, ⌘R, ⌘F, ⌘G, ⌘↩, ⌘⇧P, the Edit menu, typing and
+differ; and ⌘W, ⌘M, ⌘S, ⌘R, ⌘F, ⌘G, ⌘↩, ⌘P, the Edit menu, typing and
 the windows' menu ask it and nothing else. Of the nine, `key_view`,
 `key_term`, `window_at_pointer` and `command_target` are gone, with
 `pointer_on_window`, `kept_target` and `warp_onto`; `key_window` reads
@@ -114,7 +114,7 @@ subject's `Place` is made of.)
 - **One fallback.** With no window ringed -- the pointer on the ground,
   the sidebar, the title bar, a column's tag, the top row -- the
   subject's window is the last selected in, unmarked. What only looks
-  or opens may use it: ⌘F, ⌘G, ⌘⇧P, the windows' menu, `New`. What
+  or opens may use it: ⌘F, ⌘G, ⌘P, the windows' menu, `New`. What
   destroys, moves or goes to a file may not, and beeps: ⌘W, ⌘M, ⌘S,
   ⌘R; and cut, paste, undo and redo are done where the caret is or not
   at all.
@@ -130,7 +130,7 @@ subject's `Place` is made of.)
 ### Five of the six palettes
 
 ⌘P (windows), ⌘⇧O (windows in every session), ⌘O (files), ⌘T
-(sessions), ⌘⇧P (commands) and ⌘⇧J (what waits) are one box with six
+(sessions), ⌘P (commands) and ⌘⇧J (what waits) are one box with six
 scopes. Today they are six implementations: some wrap at the ends and
 some stop, three matchers, page keys in two, and a wheel that scrolls
 the text behind two of them.
@@ -139,7 +139,7 @@ the text behind two of them.
 session's windows is the windows' menu (⌘⇧A; `finder.rs`,
 MODERN.md), a popover and not a palette, which lists the other
 sessions too, by name; and ⌘⇧J's list of what waits is no more -- the
-sidebar shows what waits. The palettes are four: ⌘⇧O, ⌘O, ⌘T and ⌘⇧P.
+sidebar shows what waits. The palettes are four: ⌘⇧O, ⌘O, ⌘T and ⌘P.
 
 *And since:* they are one list under four contents. `list.rs` holds
 the cursor, the rows in view, the keys, the wheel and the pointer's
@@ -326,7 +326,7 @@ The seven spellings, now:
 | `Node::resolve` and `Node::builtin`'s match | a match over `LeaderWord`, the leader's rows as a type: every one has an arm and nothing else has |
 | `Server::perform`'s match | the same, over `ServerWord` |
 | the client's intercepts in `execute_from` | the same, over `ClientWord` (`Acme::client_word`) |
-| `commands::ABOUT` and `OWN` | gone: ⌘⇧P's rows and what they say are the table's (`Acme::rows_for`), and the B4 menu lists from the same rows |
+| `commands::ABOUT` and `OWN` | gone: ⌘P's rows and what they say are the table's (`Acme::rows_for`), and the B4 menu lists from the same rows |
 | `icons::VERBS` | gone: a word's icon is the one its row names; `icons.rs` keeps the drawings |
 | `shell::menus()` and `bindings()` | an item is a word with its key beside it; the keys are one list (`keys::KEYS`), each naming the word it runs |
 
@@ -340,7 +340,7 @@ What destroys: `Get` (what was changed and not saved), `Del`,
 `Delete`, `Delcol`, `Kill`, `Exit`, `End`. Not `Put`: it is what
 saving is, and the server will not write over a file changed under it
 unasked. Such a word says what it destroys beside what it does, and
-is never run by default: ⌘⇧P lists it after every match that destroys
+is never run by default: ⌘P lists it after every match that destroys
 nothing unless it was typed whole, and where it is the first row all
 the same no row is chosen until the cursor goes to one; the B4 menu
 never opens with one under the pointer. Nothing is asked, but by

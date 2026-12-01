@@ -1497,7 +1497,7 @@ this one (detach, attach).
   ⌘[ and ⌘] are a UI hack that executes those words in the window under
   the pointer, on purpose: the keys are not the functionality.
 - *As built* (and since: the windows' menu, ⌘⇧A, has this
-  finder's place over one session, and ⌘P is no key; the finder is ⌘⇧O's, across the
+  finder's place over one session, and ⌘P is the command palette's key; the finder is ⌘⇧O's, across the
   tabs, alone -- MODERN.md)*:* ⌘P (File ▸ Go to…) is Zed's file finder in acme's colours
   (`client/finder.rs`): every open window of the session (files,
   directories, terminals, win, +Errors, marked ● or ▶) and the windows
@@ -1515,7 +1515,7 @@ this one (detach, attach).
   consecutive matches, a penalty for the wrong case and for long paths),
   open before closed at equal scores. Enter or a click shows the window
   or opens the file, and warps the pointer to it as acme's warps do.
-  ⌘⇧P (Go to in All Tabs…) is the same across the window's tabs: each
+  ⌘P (Go to in All Tabs…) is the same across the window's tabs: each
   tab's open windows, from its session's replica (this one's, and the
   parked ones' in the pool, `Pool::parked_nodes`), in the tabs' order,
   and each one's files closed lately; every row carries a badge naming

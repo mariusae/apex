@@ -123,7 +123,7 @@ The ⌘ hint asks about the same destination: `hint_ask` sends the dry plumb wit
 
 ## The B4 tools menu
 
-B4 (a real fourth button, or shift-click) on a window opens the verbs that the plumbing rules offer that window. `menu_open` gets them from `commands::menu_items(rows_for(window))`: the rows ⌘⇧P lists from, cut down to the tools' verbs (`plumb::verbs_for`), or, where the window has none, to the window's own words (`Node::window_verbs`), those that destroy something last. It opens with the last choice under the pointer unless that choice destroys something (`commands::menu_start`); then it opens on the first item, so a click alone never runs `Del`. B4 on a layout box does something else: it folds the window or column (`fold_box`, [app.rs:4439](crates/apex-client/src/app.rs#L4439)).
+B4 (a real fourth button, or shift-click) on a window opens the verbs that the plumbing rules offer that window. `menu_open` gets them from `commands::menu_items(rows_for(window))`: the rows ⌘P lists from, cut down to the tools' verbs (`plumb::verbs_for`), or, where the window has none, to the window's own words (`Node::window_verbs`), those that destroy something last. It opens with the last choice under the pointer unless that choice destroys something (`commands::menu_start`); then it opens on the first item, so a click alone never runs `Del`. B4 on a layout box does something else: it folds the window or column (`fold_box`, [app.rs:4439](crates/apex-client/src/app.rs#L4439)).
 
 `menu.rs` ports libdraw's `menuhit` as the mariusae/plan9port acme uses it. `Menu::place` positions the menu so that the item chosen last is under the pointer. The client remembers that item by text in `menu_last`. The menu is centred across the pointer and kept inside acme's area. It has 26 px rows (`ROW_H`) and a minimum width of 120. Past `MAXUNSCROLL` (25) items, or more than fit on screen, it shows `NSCROLL` (20) items at a time with a scroll lane down the right. `menu_open` then warps the pointer onto the centre of that item, as menuhit's `moveto` does, so a plain B4 click repeats the last choice ([menu.rs:19-32](crates/apex-client/src/menu.rs#L19-L32), [menu.rs:64-91](crates/apex-client/src/menu.rs#L64-L91), [app.rs:4772-4793](crates/apex-client/src/app.rs#L4772-L4793)).
 
@@ -178,7 +178,7 @@ The `Subject` it returns has the window (`window`), whether that window is ringe
 | Copy, Select All (`menu_edit`) | The terminal, or `text(false)`: the body under the pointer. With no caret, the last selected text |
 | Typing (`key_typed`) | The terminal or the text, else nothing |
 | ⌘↩ (`run_word` with `Run { word: "View", strip: Some("Send") }`) | `Send` when the caret is in a strip and the pointer is on it (`on_strip`) or something is typed (`strip_waiting`). Else `View` in `window` |
-| ⌘F, ⌘G (`find_start`, `find_next`), ⌘⇧P (`open_commands`), the windows' menu, ⌘⇧O, `New`, `Back`, `Fwd` | `window`, marked or not |
+| ⌘F, ⌘G (`find_start`, `find_next`), ⌘P (`open_commands`), the windows' menu, ⌘⇧O, `New`, `Back`, `Fwd` | `window`, marked or not |
 
 A click, the wheel and a drop act where they happen. They use `locate` on the event's own position, which is the same hit test `place_at` is built on.
 

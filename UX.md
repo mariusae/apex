@@ -43,7 +43,7 @@ file's.
 - **Putall tries every file** and says each it could not write.
 - **A file deleted under its window** is flagged, keeps its text, and
   Put asks before writing it back.
-- **⌘⇧P and Return no longer close the window.** Del was the first row
+- **⌘P and Return no longer close the window.** Del was the first row
   and chosen; its verbs come after the tag's words and tools, and no
   row is chosen until something is typed or the cursor moved.
 - **A double click on Del closes one window, not two.** The pointer is
@@ -62,7 +62,7 @@ file's.
 - **On no window, ⌘W, ⌘M, ⌘S, ⌘R, cut, paste and undo beep.** They
   acted on the last text selected in, which nothing marked. Look, the
   palette, copy and select all still go there: they lose nothing.
-- **⌘⇧P is for the window with the keys**, else the last selected in.
+- **⌘P is for the window with the keys**, else the last selected in.
 - **A page's header and scrollbar ring their window**, and a key typed
   there goes nowhere; ⌘W closed the window from there with no ring,
   and on the scrollbar the keys went to a window beside it.
@@ -71,7 +71,7 @@ file's.
 - **A terminal the pointer is warped onto is told it has the keys.**
 - **Nothing left up outlives a change of session**: a palette, a field
   being typed, the hints' questions.
-- **⌘W and the wheel do not reach under ⌘⇧P.**
+- **⌘W and the wheel do not reach under ⌘P.**
 - **⌥ held and let go arms no compose sequence**; only a tap does.
 - **⌘O's Return waits for the query's answer.**
 - **Modifiers are taken as they are when apex is back in front**: a
@@ -132,7 +132,7 @@ another pins Acme's colours.
 - **⌘⇧J** (gone since, the list and its key: the sidebar shows what
   waits): its cursor is the row it is on, not a number into a list
   that changes under it; page keys; a count; a foot.
-- **⌘⇧P**: says how many more match and what its keys do.
+- **⌘P**: says how many more match and what its keys do.
 - **A hint's label** stays in the window, and its questions are
   forgotten with the session they were asked of.
 
@@ -229,19 +229,19 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   ⌘P) and ^F wrap at the ends, the rest stop; three matchers; page
   keys in two; ⌘⇧O and ⌘T open again where the others close. One palette type owning cursor,
   scroll, keys and wheel. Medium.~~ Done: one list (`list.rs`) under
-  the windows' menu, ⌘⇧O, ⌘O, ⌘⇧P and ⌘T. The cursor stops at the
+  the windows' menu, ⌘⇧O, ⌘O, ⌘P and ⌘T. The cursor stops at the
   ends in all of them (⌘↑ ⌘↓, Home and End are the first and last);
   ↑ ↓, ^P ^N, ⇧Tab Tab and the page keys move it; the wheel moves the
   rows; the pointer chooses a row once it has moved; each one's key
   again closes it; one matcher (`apex_core::fuzzy`); twelve rows in a
-  palette; and ⌘⇧P's matches past the twelfth, which were counted and
+  palette; and ⌘P's matches past the twelfth, which were counted and
   could not be come to, are listed. A test holds the four palettes to
   one script. Left: ^F's list and the folder pickers under a path and
   the directory, which are not on it (^F wraps, and matches by
   prefix).
 - ~~**The finder (⌘⇧O) and the windows' menu (⌘⇧A) with nothing
   matching do nothing on Return.** (The finder's comment said a path
-  could be opened as typed; it never was.) A typed row, as ⌘⇧P has.
+  could be opened as typed; it never was.) A typed row, as ⌘P has.
   Small.~~ Done: "Open “x”", always the last row, plumbed as B3 on
   the text would be; ⇧↩ from any row; and in the menu "New session
   “x”" for a name ⌘T would make.
@@ -274,7 +274,7 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   from the one list of keys (`keys::KEYS`). The B4 menu is a button's
   and is in no list of keys; the guide has it.
 - **Feet with their keys** on ~~⌘⇧O, the windows' menu, ⌘T and~~ the
-  overview, as ⌘⇧P and ⌘O have. Done for the pickers: each foot says
+  overview, as ⌘P and ⌘O have. Done for the pickers: each foot says
   what Return does to the row chosen, and escape. The overview has
   none still.
 - ~~**Words.** "Tab" and "session" for one thing; Find and Look, Copy

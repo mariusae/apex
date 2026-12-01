@@ -788,24 +788,16 @@ pub fn palette_place(panel: impl IntoElement) -> gpui::AnimationElement<gpui::Di
     fade_in("palette", div().absolute().top(px(0.)).left(px(0.)).size_full().bg(gpui::rgba(veil())).flex().flex_col().items_center().child(div().flex_none().h(gpui::relative(0.3))).child(panel))
 }
 
-/// The palette's card, as Manifold's: 560 wide (less on a narrow
-/// window), rounded 12, a half-pixel hairline round it and a soft shadow
-/// under it.
+/// How wide every picker is: the windows' menu's width.
+pub const PICKER_W: f32 = 360.;
+
+/// A picker's card: the windows' menu's -- a popover's chrome (its
+/// ground, hairline, corners and shadow), `PICKER_W` wide (less on a
+/// narrow window). The palettes were Manifold's once, 560 wide and
+/// rounder, with taller rows; they are one kind of thing with the menu,
+/// and are drawn as it is.
 pub fn palette_panel() -> gpui::Div {
-    let t = crate::theme::theme();
-    let shadow = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.2), offset: gpui::point(px(0.), px(6.)), blur_radius: px(24.), spread_radius: px(0.), inset: false };
-    div()
-        .w(px(560.))
-        .max_w(gpui::relative(0.92))
-        .bg(rgb(t.panel_bg))
-        .border(px(HAIRLINE))
-        .border_color(rgb(t.panel_border))
-        .rounded(px(12.))
-        .shadow(vec![shadow])
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .font_family(crate::fonts::ui())
+    popover().w(px(PICKER_W)).max_w(gpui::relative(0.92)).flex().flex_col().overflow_hidden()
 }
 
 /// Every overlay's hairline: the palette's and the popovers' alike.
@@ -947,19 +939,19 @@ pub fn here() -> impl IntoElement {
     crate::icons::glyph("check", 12.)
 }
 
-/// The palette's search row: a magnifying glass, then the field, 15
-/// high in a row 48 high.
+/// A picker's search row: a magnifying glass, then the field, at a
+/// popover's size in a row 38 high.
 pub fn palette_field(field: impl IntoElement) -> gpui::Div {
     let t = crate::theme::theme();
     div()
         .flex_none()
-        .h(px(48.))
+        .h(px(38.))
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.))
-        .px(px(16.))
-        .text_size(px(15.))
+        .px(px(12.))
+        .text_size(px(POPOVER_TEXT))
         .child(crate::icons::element("search", 16., t.panel_dim))
         .child(div().flex_1().min_w_0().child(field))
 }
@@ -1001,12 +993,10 @@ pub fn chosen_under_pointer<E: gpui::Styled + gpui::ParentElement + gpui::Intera
         .child(div().absolute().left(px(3.)).top(px(inset)).bottom(px(inset)).w(px(2.5)).rounded(px(1.25)).bg(rgb(bar)).opacity(0.).group_hover(group, |s| s.opacity(1.)))
 }
 
-/// A palette row: 34 high and rounded 7, the icon's column, the title
-/// at 13.5 and what follows it at 12 in the secondary ink; the one
-/// chosen in `act`'s colours with its bar (`chosen`).
+/// A picker's row: a popover's (`popover_row`), its parts 8 apart; the
+/// one chosen in `act`'s colours with its bar (`chosen`).
 pub fn palette_row(picked: bool, act: Act) -> gpui::Div {
-    let row = div().relative().flex_none().h(px(34.)).px(px(12.)).rounded(px(7.)).flex().flex_row().items_center().gap(px(10.)).text_size(px(13.5));
-    chosen(row, picked, act, 9.)
+    popover_row(div(), picked, act).gap(px(8.))
 }
 
 /// A palette row's secondary words' ink: the secondary, or on the
@@ -2107,7 +2097,7 @@ impl Acme {
         let field = palette_field(crate::field::field_view(&sel.filter, caret_on, &hint, true));
         // the rows in view alone; the keys move the cursor through the
         // rest and the wheel the rows, as in every picker
-        let mut list = div().id("picker-rows").flex().flex_col().px(px(6.)).pb(px(6.)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+        let mut list = div().id("picker-rows").flex().flex_col().px(px(POPOVER_PAD)).pb(px(POPOVER_PAD)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
             if this.selector.as_mut().is_some_and(|s| s.wheel(wheel_rows(e))) {
                 cx.notify();
             }
