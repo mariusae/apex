@@ -762,6 +762,15 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     assert!(screen(&c).lines().any(|l| l.trim() == "hello-lens"), "the prompt typed and entered: {}", screen(&c));
     assert_eq!(strip(&c).map(|s| s.2).as_deref(), Some(""));
+    // and in the conversation at once, the prompt it will be when the
+    // agent has it: the agent had nothing to do, so it is not queued
+    let sent = ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n\n:::prompt\necho hello-lens\n:::\n";
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while text_of(&c, lens) != sent && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(text_of(&c, lens), sent);
+    assert_eq!(outline(&c).map(|o| o.len()), Some(1), "no turn of the outline until it is one");
     // `Send TEXT`: the text sent, a draft in the strip left as it is
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "a draft".into() }, Duration::from_secs(5)).unwrap();
@@ -772,6 +781,12 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     assert!(screen(&c).lines().any(|l| l.trim() == "resent-lens"), "the text sent: {}", screen(&c));
     assert_eq!(strip(&c).map(|s| s.2).as_deref(), Some("a draft"), "the draft left");
+    // sent behind one not yet taken: queued, and says so
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !text_of(&c, lens).ends_with(":::prompt\necho hello-lens\n:::\n\n:::aside\nQueued\n:::\n\n:::prompt\necho resent-lens\n:::\n") && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(text_of(&c, lens).ends_with(":::prompt\necho hello-lens\n:::\n\n:::aside\nQueued\n:::\n\n:::prompt\necho resent-lens\n:::\n"), "{}", text_of(&c, lens));
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 7, text: String::new() }, Duration::from_secs(5)).unwrap();
     // a prompt of several lines, to Claude: typed, its lines broken with
@@ -824,6 +839,23 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     // and View again: the draft where it was
     let lens = view(&mut c);
     assert_eq!(c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| b.text.to_string()).as_deref(), Some("half a thought"));
+    // the agent, its turn over, took none of what was sent (they were
+    // commands for the shell in its place): they go from the
+    // conversation, a while after it was last heard from
+    let settled = ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n";
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while text_of(&c, lens) != settled && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(text_of(&c, lens), settled, "what was never taken is gone");
+    // a prompt sent that it does take: there at once, and the same text
+    // when the agent says it has it -- nothing written again
+    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send build it".into() }, Duration::from_secs(5)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !text_of(&c, lens).ends_with(":::prompt\nbuild it\n:::\n") && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n\n:::prompt\nbuild it\n:::\n");
     // the next turn: what was asked put after what was there, and what
     // the agent is doing said by its window's status -- the terminal's,
     // which is its place's, and so the foot of the document -- and not

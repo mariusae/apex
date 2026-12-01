@@ -49,12 +49,22 @@ enum Part<'a> {
 }
 
 /// What a conversation has that its transcript has not, the hooks' word
-/// and apex's own: the permission the agent asks now, and those apex
-/// has answered.
+/// and apex's own: the permission the agent asks now, those apex has
+/// answered, and the prompts sent to it that it has not taken yet.
 #[derive(Clone, Copy, Default)]
 pub struct Standing<'a> {
     pub asks: Option<Asks<'a>>,
     pub decisions: &'a [crate::agent::Decision],
+    pub sent: &'a [Sent],
+}
+
+/// A prompt sent to the agent from apex and not yet a turn of its own:
+/// its words, and whether it waits behind the agent's work (`queued`)
+/// or was sent to an agent with nothing to do, which takes it at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub text: String,
+    pub queued: bool,
 }
 
 /// A permission asked and not yet answered: what for, in a line (the
@@ -74,7 +84,7 @@ impl<'a> Standing<'a> {
             (crate::agent::State::Asking, Some(title), None) => Some(Asks { title, call: a.asked_call.as_deref().or(a.asking.as_deref()), words: a.answerable(now) }),
             _ => None,
         };
-        Standing { asks, decisions: &a.decisions }
+        Standing { asks, decisions: &a.decisions, sent: &[] }
     }
 }
 
@@ -96,7 +106,9 @@ struct Call<'a> {
 /// it: `item`), what it said in between an `:::aside`, its answer the
 /// markdown it wrote. A permission it asks is an aside after the call
 /// it is for, with the words that answer it (`ask`), and once answered
-/// a line there that says how. How it stands is not here: its window's status
+/// a line there that says how. A prompt sent and not yet taken is a
+/// `:::prompt` at the end, under a line that says it is queued when it
+/// waits behind the agent's work. How it stands is not here: its window's status
 /// says that, and the client draws it at the document's foot.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Doc {
@@ -174,14 +186,14 @@ pub fn told(items: &[crate::transcript::Item], st: &Standing) -> Doc {
         }
         turns.last_mut().expect("a turn").parts.push(Part::Ask { title: a.title, show: &Show::Nothing, words: a.words });
     }
-    doc(&turns)
+    doc(&turns, st.sent)
 }
 
 /// An agent's conversation as its hooks told it (no transcript to read):
 /// what was asked and its last word, a turn each; in each the
-/// permissions apex answered in it, and at the end the one asked now.
-pub fn conversation(a: &crate::agent::Agent, now: i64) -> Doc {
-    let st = Standing::of(a, now);
+/// permissions apex answered in it, and at the end the one asked now
+/// (`st`, as the agent stands).
+pub fn conversation(a: &crate::agent::Agent, st: &Standing) -> Doc {
     let decided = |turn: usize| st.decisions.iter().filter(move |d| d.turn == turn).map(|d| Part::Decided { word: &d.word, title: &d.title });
     let mut turns: Vec<Turn> = a.exchanges.iter().enumerate().map(|(n, x)| Turn { asked: Some(&x.asked), parts: decided(n).chain([Part::Said(&x.said)]).collect(), plan: None }).collect();
     let finished = a.exchanges.last().map(|x| x.asked.trim()) == a.prompt.as_deref().map(str::trim);
@@ -194,7 +206,7 @@ pub fn conversation(a: &crate::agent::Agent, now: i64) -> Doc {
         }
         turns.last_mut().expect("a turn").parts.push(Part::Ask { title: q.title, show: &Show::Nothing, words: q.words });
     }
-    doc(&turns)
+    doc(&turns, st.sent)
 }
 
 /// How many turns are shown, the latest: the rest said in a line.
@@ -205,7 +217,7 @@ fn block(md: &mut String, name: &str, body: &str) {
     md.push_str(&format!(":::{name}\n{body}\n:::\n\n"));
 }
 
-fn doc(turns: &[Turn]) -> Doc {
+fn doc(turns: &[Turn], sent: &[Sent]) -> Doc {
     let mut md = String::new();
     let mut marks = Vec::new();
     let shown = &turns[turns.len().saturating_sub(MOST)..];
@@ -214,7 +226,7 @@ fn doc(turns: &[Turn]) -> Doc {
         1 => block(&mut md, "aside", "1 earlier turn"),
         n => block(&mut md, "aside", &format!("{n} earlier turns")),
     }
-    if shown.is_empty() {
+    if shown.is_empty() && sent.is_empty() {
         block(&mut md, "aside", "Nothing asked yet: what you write below is its first prompt.");
     }
     for t in shown {
@@ -245,6 +257,16 @@ fn doc(turns: &[Turn]) -> Doc {
                 _ => {}
             }
         }
+    }
+    // what was sent and is not yet a turn: a prompt each, as sent, in
+    // the order sent, those that wait behind the agent's work under a
+    // line that says so. They are no turns of the outline: nothing has
+    // come of them, and one is a turn there once the agent takes it
+    for (n, s) in sent.iter().enumerate() {
+        if s.queued && !sent[..n].iter().any(|x| x.queued) {
+            block(&mut md, "aside", "Queued");
+        }
+        block(&mut md, "prompt", &plain(s.text.trim()));
     }
     // one newline at its end: what comes next is put after it, and
     // nothing before it is written again
@@ -805,7 +827,7 @@ mod tests {
         super::told(items, &Standing::default())
     }
     fn conversation(a: &Agent) -> Doc {
-        super::conversation(a, 0)
+        super::conversation(a, &Standing::of(a, 0))
     }
 
     fn user(t: &str) -> Item {
@@ -1000,7 +1022,7 @@ mod tests {
         let q = super::told(&[user("clean up"), said("Let me ask.")], &Standing::of(&asking(None, "AskUserQuestion: Which way?"), 2000)).md;
         assert_eq!(q, ":::prompt\nclean up\n:::\n\n:::aside\nLet me ask.\n:::\n\n:::aside\n**It asks:** AskUserQuestion: Which way?\n\nIt is answered in its terminal: View\n:::\n");
         // with no transcript: at the end of the turn going
-        assert_eq!(super::conversation(&a, 2000).md, ":::prompt\nclean up\n:::\n\n:::aside\n**It asks:** Bash: Remove the build directory\n\nAllow Deny Ask\n:::\n");
+        assert_eq!(super::conversation(&a, &Standing::of(&a, 2000)).md, ":::prompt\nclean up\n:::\n\n:::aside\n**It asks:** Bash: Remove the build directory\n\nAllow Deny Ask\n:::\n");
         // and an agent that asks nothing has none
         let mut idle = a.clone();
         idle.state = State::Working;
@@ -1011,7 +1033,7 @@ mod tests {
     fn a_permission_answered_is_a_line_that_says_how_and_answers_nothing() {
         let decided = |word: &str| Decision { call: "2".into(), word: word.into(), title: "Bash: Remove the build directory".into(), turn: 0 };
         let mut items = vec![user("clean up"), call("1", "Read: Makefile"), ran("2", "Bash: Remove the build directory", "rm -rf build")];
-        let record = |items: &[Item], d: &[Decision]| super::told(items, &Standing { asks: None, decisions: d }).md;
+        let record = |items: &[Item], d: &[Decision]| super::told(items, &Standing { decisions: d, ..Standing::default() }).md;
         let d = record(&items, &[decided("allow")]);
         assert!(d.ends_with("  rm -rf build\n  ```\n:::\n\n:::aside\nAllowed: Bash: Remove the build directory\n:::\n") && !d.contains("Allow "), "{d}");
         assert!(record(&items, &[decided("deny")]).ends_with(":::aside\nDenied: Bash: Remove the build directory\n:::\n"));
@@ -1034,7 +1056,39 @@ mod tests {
         let mut a = Agent::new("s");
         a.exchanges.push(Exchange { asked: "clean up".into(), said: "Clean.".into() });
         a.decisions = vec![decided("deny")];
-        assert_eq!(super::conversation(&a, 0).md, ":::prompt\nclean up\n:::\n\n:::aside\nDenied: Bash: Remove the build directory\n:::\n\nClean.\n");
+        assert_eq!(conversation(&a).md, ":::prompt\nclean up\n:::\n\n:::aside\nDenied: Bash: Remove the build directory\n:::\n\nClean.\n");
+    }
+
+    #[test]
+    fn a_prompt_sent_and_not_yet_taken_is_at_the_end_and_says_if_it_is_queued() {
+        let sent = |text: &str, queued: bool| Sent { text: text.into(), queued };
+        let with = |items: &[Item], sent: &[Sent]| super::told(items, &Standing { sent, ..Standing::default() });
+        // sent while the agent works: at the end at once, under a line
+        // that says it waits, and no turn of the outline yet
+        let going = [user("fix the build"), call("1", "Read: Makefile")];
+        let d = with(&going, &[sent("and run the *tests*\n", true)]);
+        assert_eq!(d.md, ":::prompt\nfix the build\n:::\n\n:::fold Read a file\n- Read: Makefile\n:::\n\n:::aside\nQueued\n:::\n\n:::prompt\nand run the \\*tests\\*\n:::\n");
+        assert_eq!(d.turns.len(), 1);
+        // several: in the order sent, under the one line
+        let two = with(&going, &[sent("and run the tests", true), sent("then commit", true)]);
+        assert!(two.md.ends_with(":::aside\nQueued\n:::\n\n:::prompt\nand run the tests\n:::\n\n:::prompt\nthen commit\n:::\n"), "{}", two.md);
+        // the agent takes the first: the turn it is, where the sent one
+        // stood, and the other still waiting after it
+        let taken = [user("fix the build"), call("1", "Read: Makefile"), said("Fixed."), user("and run the tests")];
+        let after = with(&taken, &[sent("then commit", true)]);
+        assert!(after.md.ends_with("Fixed.\n\n:::prompt\nand run the tests\n:::\n\n:::aside\nQueued\n:::\n\n:::prompt\nthen commit\n:::\n"), "{}", after.md);
+        assert_eq!(after.turns.len(), 2);
+        // sent to an agent with nothing to do: its prompt, as it will be
+        // when the agent has it -- nothing is written again then
+        let idle = [user("fix the build"), said("Fixed.")];
+        let d = with(&idle, &[sent("and the docs", false)]);
+        assert_eq!(d.md, ":::prompt\nfix the build\n:::\n\nFixed.\n\n:::prompt\nand the docs\n:::\n");
+        assert_eq!(told(&[user("fix the build"), said("Fixed."), user("and the docs")]).md, d.md);
+        // the first thing ever sent, and with no transcript
+        assert_eq!(with(&[], &[sent("hello", false)]).md, ":::prompt\nhello\n:::\n");
+        let a = Agent::new("s");
+        let q = [sent("hello", true)];
+        assert_eq!(super::conversation(&a, &Standing { sent: &q, ..Standing::of(&a, 0) }).md, ":::aside\nQueued\n:::\n\n:::prompt\nhello\n:::\n");
     }
 
     #[test]

@@ -133,6 +133,72 @@ struct Lens {
     told: Option<Told>,
 }
 
+/// A prompt sent to an agent and not yet a turn of its conversation:
+/// as the conversation shows it; when it was sent; how many prompts of
+/// these words the agent's transcript had when it was first read after
+/// that, with those of the same words sent before it and not yet taken
+/// (one more, and this one is taken); and when the agent's hook said
+/// it had a prompt of these words.
+struct Pending {
+    sent: page::Sent,
+    at: i64,
+    had: Option<usize>,
+    taken: Option<i64>,
+}
+
+/// How long a prompt sent stays in a conversation with nothing to say
+/// the agent has it: after the agent was last heard from with its turn
+/// over (interrupted, it gives what was queued back to its own prompt),
+/// or after its hook said it took one the transcript then did not show.
+const SETTLE: i64 = 5000;
+
+/// Two prompts with the same words, however they are spaced: what was
+/// typed into a terminal and what the agent wrote down of it.
+fn same(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+/// How many prompts of these words a transcript has.
+fn asked(items: &[transcript::Item], text: &str) -> usize {
+    items.iter().filter(|i| matches!(i, transcript::Item::User(t) if same(t, text))).count()
+}
+
+/// What was sent to agent `a` and is still not its own, at `now`: one
+/// goes when the transcript (`items`, when the conversation is read
+/// from one) has a prompt of its words more than it had -- the turn it
+/// is now is in its place; with no transcript, when the agent's hook
+/// says it has it; and when the agent never took it -- gone, or its
+/// turn over (or failed) and nothing heard for `SETTLE`: interrupted,
+/// or a line that was no prompt.
+fn settle(q: &mut Vec<Pending>, a: Option<&agent::Agent>, items: Option<&[transcript::Item]>, now: i64) {
+    let Some(a) = a.filter(|a| a.state != State::Ended) else {
+        q.clear();
+        return;
+    };
+    let quiet = matches!(a.state, State::Idle | State::Failed);
+    // (those of the same words are taken in the order sent)
+    let mut ahead: Vec<String> = Vec::new();
+    q.retain_mut(|p| {
+        let before = ahead.iter().filter(|t| same(t, &p.sent.text)).count();
+        ahead.push(p.sent.text.clone());
+        if let Some(items) = items {
+            let n = asked(items, &p.sent.text);
+            match p.had {
+                // (its hook spoke before its transcript was read: the
+                // prompt there is this one)
+                None if p.taken.is_some() && n > before => return false,
+                None => p.had = Some(n + before),
+                Some(had) if n > had => return false,
+                Some(_) => {}
+            }
+        }
+        match p.taken {
+            Some(at) => items.is_some() && now - at <= SETTLE,
+            None => !(quiet && now - a.last.max(p.at) > SETTLE),
+        }
+    });
+}
+
 /// A transcript read for a lens: the file, how it is read, what it said.
 struct Told {
     tail: Tail,
@@ -187,6 +253,10 @@ pub struct Pane {
     /// What was in a lens's input strip, not sent, when it went: put back
     /// the next time, by agent.
     drafts: HashMap<String, String>,
+    /// The prompts sent to each agent from here that it has not taken
+    /// yet, by session, in the order sent: its conversation shows them
+    /// at its end until it does (`settle`).
+    sent: HashMap<String, Vec<Pending>>,
     /// Where each agent's conversation was scrolled to when last seen, by
     /// session: the first rune it showed (`note_spot`). A lens made again
     /// opens there.
@@ -371,7 +441,7 @@ impl Pane {
         let presence = event::panes_dir(&opts.dir).join(std::process::id().to_string());
         let _ = std::fs::write(&presence, b"");
         let (session, _) = t.session();
-        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
+        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), sent: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
         let dir = pane.opts.dir.clone();
         pane.watch(&dir);
         pane.look()?;
@@ -731,6 +801,17 @@ impl Pane {
     fn heard(&mut self, ev: &event::Event, _was: Option<State>) -> apex_tool::Result<()> {
         if ev.event == "Stop" {
             self.show_page(&ev.session)?;
+        }
+        // a prompt the agent has: the first of those sent from here with
+        // its words is taken (`settle` takes it away once the
+        // conversation has it); and one sent to an agent that had
+        // nothing to do was to be its next prompt -- another is, so it
+        // was not taken as one
+        if let (true, Some(text), Some(q)) = (matches!(ev.event.as_str(), "UserPromptSubmit" | "PreInvocation"), ev.text.as_deref(), self.sent.get_mut(&ev.session)) {
+            if let Some(p) = q.iter_mut().find(|p| p.taken.is_none() && p.at <= ev.ms + 1000 && same(&p.sent.text, text)) {
+                p.taken = Some(ev.ms);
+            }
+            q.retain(|p| p.sent.queued || p.taken.is_some() || p.at > ev.ms + 1000);
         }
         let Some(d) = self.details.values_mut().find(|d| d.session == ev.session) else { return Ok(()) };
         let glyph = match ev.event.as_str() {
@@ -1158,12 +1239,31 @@ impl Pane {
         };
         let sent = if session == self.session { self.type_prompt(WindowId(win), kind == "claude", text).map_err(|e| e.0) } else { term_send(&session, win, text) };
         match sent {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.note_sent(key, text)?;
+                Ok(true)
+            }
             Err(e) => {
                 self.t.errors(None, &format!("Send: {e}\n"))?;
                 Ok(false)
             }
         }
+    }
+
+    /// A prompt just sent to agent `key`, kept until the agent has it
+    /// (`settle`), and its conversation written with it: queued, if the
+    /// agent is at work or others wait before it. A line for the agent
+    /// itself and not its model (`/compact`) is no prompt, and no turn
+    /// comes of it.
+    fn note_sent(&mut self, key: &str, text: &str) -> apex_tool::Result<()> {
+        if text.trim().is_empty() || text.trim_start().starts_with('/') {
+            return Ok(());
+        }
+        let Some(a) = self.agents.get(key) else { return Ok(()) };
+        let q = self.sent.entry(key.to_string()).or_default();
+        let queued = !q.is_empty() || matches!(a.state, State::Working | State::Asking | State::Starting);
+        q.push(Pending { sent: page::Sent { text: text.trim().to_string(), queued }, at: event::now_ms(), had: None, taken: None });
+        self.render_lenses()
     }
 
     /// A prompt typed into terminal `w` of this session, and entered.
@@ -1282,7 +1382,10 @@ impl Pane {
         // agent's it is, its label says (each lens has a buffer of its own
         // whatever it is called)
         let path = format!("{}/", a.cwd.trim_end_matches('/'));
-        let doc = page::conversation(&a, event::now_ms());
+        // (with what was sent to it and it has not taken: a lens made
+        // again says what the last one did)
+        let sent: Vec<page::Sent> = self.sent.get(key).map(|q| q.iter().map(|p| p.sent.clone()).collect()).unwrap_or_default();
+        let doc = page::conversation(&a, &page::Standing { sent: &sent, ..page::Standing::of(&a, event::now_ms()) });
         let w = self.t.lens_text(base, &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
         let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
@@ -1389,6 +1492,8 @@ impl Pane {
             if !text.is_empty() {
                 let claude = self.agents.get(&key).is_some_and(|a| a.kind == "claude");
                 self.type_prompt(base, claude, text)?;
+                // in the conversation at once, until the agent has it
+                self.note_sent(&key, text)?;
                 // what comes of it is at the end
                 self.show_end(w);
             }
@@ -1410,12 +1515,22 @@ impl Pane {
     /// Each conversation lens kept up with its agent: the one running in
     /// its terminal now (another after a `/resume`, from the start of its
     /// transcript), the words that answer a permission offered while it
-    /// asks one (`lens_asking`), its transcript read as it grows, what
+    /// asks one (`lens_asking`), its transcript read as it grows, what was
+    /// sent to it and it has not taken at its end (`settle`), what
     /// changed in what it says written and nothing else (nearly always more at its end:
     /// the view does not move and a selection stays), its outline its
     /// turns, and its strip's draft remembered, so a lens gone (its
     /// terminal, the user's Del) leaves it for the next.
     fn render_lenses(&mut self) -> apex_tool::Result<()> {
+        // what was sent to an agent whose conversation is not open
+        // settles by its hooks' word alone
+        let now_ms = event::now_ms();
+        for (key, q) in self.sent.iter_mut() {
+            if !self.lenses.values().any(|l| l.session == *key) {
+                settle(q, self.agents.get(key), None, now_ms);
+            }
+        }
+        self.sent.retain(|_, q| !q.is_empty());
         let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
         let now: HashMap<WindowId, String> = current_in_windows(&self.agents, &self.session, &windows, self.w).into_iter().map(|(w, a)| (w, a.session.clone())).collect();
         let ws: Vec<WindowId> = self.lenses.keys().copied().collect();
@@ -1485,9 +1600,20 @@ impl Pane {
                     t.items.extend(items);
                 }
             }
-            let doc = match &l.told {
-                Some(t) if !t.items.is_empty() => page::told(&t.items, &page::Standing::of(&a, now_ms)),
-                _ => page::conversation(&a, now_ms),
+            // what was sent and the agent has not taken, as of what its
+            // transcript says now
+            let items = l.told.as_ref().map(|t| t.items.as_slice()).filter(|i| !i.is_empty());
+            let sent: Vec<page::Sent> = match self.sent.get_mut(&l.session) {
+                Some(q) => {
+                    settle(q, Some(&a), items, now_ms);
+                    q.iter().map(|p| p.sent.clone()).collect()
+                }
+                None => Vec::new(),
+            };
+            let st = page::Standing { sent: &sent, ..page::Standing::of(&a, now_ms) };
+            let doc = match items {
+                Some(items) => page::told(items, &st),
+                None => page::conversation(&a, &st),
             };
             // where it is scrolled to, as of this look (a lens deleted
             // out from under us is not there to ask)
@@ -1504,7 +1630,9 @@ impl Pane {
                 }
             }
             let Some(l) = self.lenses.get(&w) else { continue };
-            if l.md == doc.md {
+            // (a prompt sent that the agent takes is the text it was, and
+            // a turn of the outline it was not)
+            if l.md == doc.md && l.outline == doc.turns {
                 continue;
             }
             // against what the text holds (what was last written, unless
@@ -1877,6 +2005,76 @@ mod tests {
         assert_eq!(said(&a, true).map(|s| s.0), Some(S::Idle), "and seen");
         a.state = State::Ended;
         assert_eq!(said(&a, false), None, "gone: nothing");
+    }
+
+    #[test]
+    fn a_prompt_sent_stays_until_the_agent_has_it_or_never_will() {
+        use super::{settle, Pending};
+        use crate::agent::{Agent, State};
+        use crate::transcript::Item;
+        let pending = |text: &str, at: i64| Pending { sent: crate::page::Sent { text: text.into(), queued: true }, at, had: None, taken: None };
+        let left = |q: &Vec<Pending>| q.iter().map(|p| p.sent.text.clone()).collect::<Vec<_>>();
+        let user = |t: &str| Item::User(t.into());
+        let mut a = Agent::new("s");
+        a.state = State::Working;
+        a.last = 1000;
+        // at work: it waits, however long, the transcript not having it
+        let mut q = vec![pending("run the tests", 2000), pending("then commit", 2100)];
+        let mut items = vec![user("fix it"), user("run the tests")];
+        settle(&mut q, Some(&a), Some(&items), 60_000);
+        assert_eq!(left(&q), ["run the tests", "then commit"], "one of those words asked before is not this one");
+        // the transcript has it, spaced as the agent wrote it: taken, and
+        // the other waits still
+        items.push(user("run  the\ntests"));
+        settle(&mut q, Some(&a), Some(&items), 61_000);
+        assert_eq!(left(&q), ["then commit"]);
+        // two of the same words are taken one at a time
+        let mut q = vec![pending("continue", 2000), pending("continue", 2100)];
+        settle(&mut q, Some(&a), Some(&items), 3000);
+        items.push(user("continue"));
+        settle(&mut q, Some(&a), Some(&items), 4000);
+        assert_eq!(q.len(), 1);
+        items.push(user("continue"));
+        settle(&mut q, Some(&a), Some(&items), 5000);
+        assert_eq!(q.len(), 0);
+        // with no transcript, the hook's word takes it
+        let mut q = vec![pending("hello", 2000)];
+        settle(&mut q, Some(&a), None, 3000);
+        assert_eq!(q.len(), 1);
+        q[0].taken = Some(3500);
+        settle(&mut q, Some(&a), None, 3600);
+        assert_eq!(q.len(), 0);
+        // the hook's word before the transcript is read: the prompt there
+        // is this one; and with a transcript that never shows it, it goes
+        // a while after
+        let mut q = vec![pending("fix it", 2000)];
+        q[0].taken = Some(2500);
+        settle(&mut q, Some(&a), Some(&items), 2600);
+        assert_eq!(q.len(), 0);
+        let mut q = vec![pending("cut short…", 2000)];
+        q[0].taken = Some(2500);
+        settle(&mut q, Some(&a), Some(&items), 2600);
+        assert_eq!(q.len(), 1);
+        settle(&mut q, Some(&a), Some(&items), 2500 + super::SETTLE + 1);
+        assert_eq!(q.len(), 0);
+        // never taken: its turn over (interrupted) and nothing heard for a
+        // while, counted from when it was sent if that was later; or gone
+        let mut q = vec![pending("then commit", 2100)];
+        a.state = State::Idle;
+        a.last = 9000;
+        settle(&mut q, Some(&a), Some(&items), 9000 + super::SETTLE);
+        assert_eq!(q.len(), 1, "it may yet be taken: an agent takes what was queued as its turn ends");
+        settle(&mut q, Some(&a), Some(&items), 9001 + super::SETTLE);
+        assert_eq!(q.len(), 0);
+        let mut q = vec![pending("late", 20_000)];
+        settle(&mut q, Some(&a), Some(&items), 20_000 + super::SETTLE);
+        assert_eq!(q.len(), 1);
+        a.state = State::Ended;
+        settle(&mut q, Some(&a), Some(&items), 20_001);
+        assert_eq!(q.len(), 0);
+        let mut q = vec![pending("orphan", 1)];
+        settle(&mut q, None, None, 2);
+        assert_eq!(q.len(), 0);
     }
 
     #[test]
