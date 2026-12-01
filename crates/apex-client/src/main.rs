@@ -63,6 +63,7 @@ mod procs;
 mod text_element;
 mod theme;
 mod warp;
+mod watch;
 mod web;
 mod zoom;
 mod opens;

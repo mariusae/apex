@@ -17,6 +17,18 @@
 //! proposals to them, and they apply them, refresh their tags and open
 //! what their gotos ask for. Nothing is parked across a launch.
 //!
+//! Every tab's link is watched here (`watch`), shown or parked, by one
+//! mechanism: pinged every few seconds, judged stalled when the daemon
+//! stops answering, given up on and made again -- soon, then less often
+//! -- and asked at once when the Mac wakes or its network changes. The
+//! pool does it for the sessions it holds (`watch_all`, a tick a
+//! second) and the window, with the same watch, for the one it shows
+//! (`Pool::step`, from `standing`). A parked session whose link is
+//! stalled, gone or being made again says so by its tab's word, as the
+//! shown one does, and what its replica last held -- its marks, what
+//! waits there -- is not offered as how things stand: it is not shown
+//! at all until the link is up again and the replica caught up.
+//!
 //! No link made here means to take the lead from another client: a tab
 //! coming back at launch, one attached in the background, one attached
 //! again after its link dropped all say so in their hello (`connect`),
@@ -27,7 +39,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{App, Global};
 
@@ -38,6 +50,7 @@ use apex_server::remote::{Attach, Link, Wake};
 use apex_server::{perform, Proposal};
 
 use crate::app::{client_do, Live};
+use crate::watch::{self, Watch};
 
 /// How many sessions stay parked; the least recently parked goes first.
 /// A tab beyond that keeps its place, with no link under it, until it is
@@ -76,6 +89,10 @@ pub enum State {
     Coming(Why),
     /// Attached: shown in the window, or parked here.
     Up,
+    /// Attached and parked, the daemon not answering: the link is open
+    /// and what the replica holds is as old as its last word. (The
+    /// window says this of the session it shows itself: `standing`.)
+    Stalled,
     /// No link, and why (the tab's card says it in full).
     Down(String),
 }
@@ -85,6 +102,7 @@ impl State {
         match self {
             State::Coming(why) => Some(why.word()),
             State::Up => None,
+            State::Stalled => Some("stalled"),
             State::Down(_) => Some("offline"),
         }
     }
@@ -98,12 +116,14 @@ pub enum Why {
     Attaching,
     /// A tab of last time, coming back at launch.
     Restoring,
+    /// A tab whose link was lost, attached again by itself.
+    Again,
 }
 
 impl Why {
     pub fn word(self) -> &'static str {
         match self {
-            Why::Attaching => "connecting…",
+            Why::Attaching | Why::Again => "connecting…",
             Why::Restoring => "restoring…",
         }
     }
@@ -112,6 +132,7 @@ impl Why {
         match self {
             Why::Attaching => format!("attaching to {}…", url.describe()),
             Why::Restoring => format!("restoring {}…", url.describe()),
+            Why::Again => format!("attaching to {} again…", url.describe()),
         }
     }
 }
@@ -191,6 +212,13 @@ pub struct Pool {
     wake: Wake,
     /// What the pool keeps of a tab beside what the bar shows (`More`).
     more: HashMap<TabId, More>,
+    /// When the watch last ticked, by the wall clock (a long gap is the
+    /// Mac asleep), and what the network looked like then.
+    ticked: Option<SystemTime>,
+    network: u64,
+    /// When a change of network was last acted on: one that goes on
+    /// changing is acted on once in a while, not at every change.
+    moved: Option<Instant>,
 }
 
 /// What the pool keeps of a tab that is nobody's to draw.
@@ -202,7 +230,12 @@ struct More {
     /// Another client took the lead from this tab's session while it
     /// led: it is taken back only when asked for (`Pool::stepped_aside`).
     displaced: bool,
+    /// The watch on the tab's link, whoever holds the link.
+    watch: Watch,
 }
+
+/// How often the pool's watch ticks.
+const EVERY: Duration = Duration::from_secs(1);
 
 impl Global for Pool {}
 
@@ -228,7 +261,7 @@ impl Pool {
                 Tab { id: TabId(next), url, state: State::Down("not attached".into()) }
             })
             .collect();
-        cx.set_global(Pool { tabs, parked: HashMap::new(), settled: Vec::new(), next, wake, more: HashMap::new() });
+        cx.set_global(Pool { tabs, parked: HashMap::new(), settled: Vec::new(), next, wake, more: HashMap::new(), ticked: None, network: apex_server::remote::network(), moved: None });
         cx.spawn(async move |cx| {
             use futures::StreamExt;
             while rx.next().await.is_some() {
@@ -236,6 +269,126 @@ impl Pool {
             }
         })
         .detach();
+        // the watch on every link the pool holds, and the look for a
+        // wake or a change of network, which is every tab's
+        cx.spawn(async move |cx| loop {
+            cx.background_executor().timer(EVERY).await;
+            cx.update(|cx| Pool::watch_all(cx));
+        })
+        .detach();
+    }
+
+    /// The watch's tick (`EVERY`). A wake or a change of network is
+    /// noticed here, for every tab: each link is asked at once, each try
+    /// that was waiting is made now, and the hosts the sidebar had given
+    /// up asking are asked again. Then every tab no window shows is
+    /// ticked: its link pinged, called stalled or up as it answers, and
+    /// attached again when it is given up on or its time to be tried
+    /// comes. (The tab a window shows is ticked by the window, which
+    /// holds its link: `Pool::step`.)
+    fn watch_all(cx: &mut App) {
+        if cx.try_global::<Pool>().is_none() {
+            return;
+        }
+        // which tabs are a window's to tick: every window must say, or
+        // this tick is passed over -- a tab taken for unshown while its
+        // window holds its link would be given a second one
+        let mut shown = Vec::new();
+        for h in cx.windows().into_iter().filter_map(|w| w.downcast::<crate::app::Acme>()) {
+            match h.read(cx) {
+                Ok(a) => shown.push(a.tab),
+                Err(_) => return,
+            }
+        }
+        // what the links have said is read first: a link is not judged
+        // silent with its answer waiting
+        Self::tend(cx);
+        let (now, wall, network) = (Instant::now(), SystemTime::now(), apex_server::remote::network());
+        let pool = cx.global_mut::<Pool>();
+        let slept = pool.ticked.is_some_and(|t| watch::slept(t, wall, EVERY));
+        let moved = network != pool.network && pool.moved.is_none_or(|at| now.duration_since(at) > Duration::from_secs(10));
+        pool.ticked = Some(wall);
+        if moved {
+            pool.network = network;
+            pool.moved = Some(now);
+        }
+        if slept || moved {
+            crate::shell::log_line(if slept { "the Mac woke: every link is asked, and what was down tried now" } else { "the network changed: every link is asked, and what was down tried now" });
+            for t in &pool.tabs {
+                pool.more.entry(t.id).or_default().watch.woke(now);
+            }
+            crate::sidebar::ask_all_again();
+        }
+        let mut again = Vec::new();
+        for t in pool.tabs.iter_mut().filter(|t| !shown.contains(&t.id)) {
+            let parked = pool.parked.get(&t.id);
+            let link = match (parked, &t.state) {
+                (Some(p), _) => watch::Link::Open { pong: p.link.last_pong, unconfirmed: !p.link.unconfirmed(&p.log).is_empty() },
+                (None, State::Coming(_)) => watch::Link::Coming,
+                (None, State::Down(why)) => watch::Link::Down { hopeless: crate::standing::hopeless(why) },
+                // said to be up, and nothing holds a link for it (the
+                // window left it while it was stalled, and a link that
+                // does not answer is not parked): it is down
+                (None, State::Up | State::Stalled) => {
+                    t.state = State::Down("the daemon was not answering".into());
+                    watch::Link::Down { hopeless: false }
+                }
+            };
+            let w = &mut pool.more.entry(t.id).or_default().watch;
+            let act = w.tick(now, link);
+            if let Some(p) = parked {
+                if act.ping {
+                    p.link.send(&ClientMsg::Ping { t: 0 });
+                }
+                let state = if w.stalled() { State::Stalled } else { State::Up };
+                if t.state != state {
+                    crate::shell::log_line(&format!("{} ({}): {}", t.id, t.url, if w.stalled() { "the daemon is not answering" } else { "the daemon answers again" }));
+                    t.state = state;
+                }
+            }
+            if act.attach {
+                again.push(t.id);
+            }
+        }
+        for id in again {
+            Self::again(cx, id);
+        }
+    }
+
+    /// Attach a tab no window shows again, by itself: the link it has (a
+    /// stalled one given up on) is let go, and another made -- to the
+    /// session that is there, never a new one of its name, and without
+    /// meaning to lead. One ssh for a session elsewhere (`connect`).
+    fn again(cx: &mut App, id: TabId) {
+        let pool = cx.global_mut::<Pool>();
+        let step = pool.more.get(&id).and_then(|m| m.watch.retry).map_or(1, |r| r.step);
+        if let Some(mut p) = pool.parked.remove(&id) {
+            p.link.close();
+        }
+        if let Some(t) = pool.tabs.iter_mut().find(|t| t.id == id) {
+            crate::shell::log_line(&format!("{id} ({}): attaching again by itself (try {step})", t.url));
+            if !matches!(t.state, State::Down(_)) {
+                t.state = State::Down("the daemon was not answering".into());
+            }
+        }
+        Self::start(cx, id, Why::Again, true, Vec::new());
+    }
+
+    /// The watch on a tab's link ticked by the window that shows it,
+    /// which holds the link and says how it stands: what to do, and the
+    /// watch as it is after (stalled or not, when the next try is).
+    pub fn step(cx: &mut App, id: TabId, now: Instant, link: watch::Link) -> (watch::Do, Watch) {
+        if cx.try_global::<Pool>().is_none() {
+            return (watch::Do::default(), Watch::default());
+        }
+        let w = &mut cx.global_mut::<Pool>().more.entry(id).or_default().watch;
+        let act = w.tick(now, link);
+        (act, *w)
+    }
+
+    /// The watch on a tab's link, as it stands.
+    pub fn watch_of(cx: &App, id: TabId) -> Watch {
+        cx.try_global::<Pool>().and_then(|p| p.more.get(&id)).map(|m| m.watch).unwrap_or_default()
     }
 
     /// The tab for this session: the one the app already has for it, or
@@ -394,6 +547,8 @@ impl Pool {
                 let real = crate::app::identified(&asked, &node);
                 Self::named(cx, id, &real);
                 Self::set(cx, id, State::Up);
+                // a new link: watched from the start
+                cx.global_mut::<Pool>().more.entry(id).or_default().watch.fresh();
                 match Self::waiting_on(cx, id) {
                     Some(h) => {
                         crate::shell::log_line(&format!("{id} ({real}): attached, shown"));
@@ -500,8 +655,10 @@ impl Pool {
 
     /// When a tab with no link is next attached again by itself, said
     /// ("in 4 s"): none while nothing is set to try.
-    pub fn retry_said(_cx: &App, _id: TabId) -> Option<String> {
-        None
+    pub fn retry_said(cx: &App, id: TabId) -> Option<String> {
+        let r = Self::watch_of(cx, id).retry?;
+        let left = r.at.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
+        Some(if left == 0 { "now".into() } else { format!("in {left} s") })
     }
 
     /// Let a tab go: its link closes, its place in the bar with it.
@@ -520,9 +677,17 @@ impl Pool {
         pool.save_tabs();
     }
 
+    /// The parked sessions whose replicas are how things stand: their
+    /// links up. One whose daemon is not answering holds what it last
+    /// heard, which nothing that looks across the tabs is shown as
+    /// current -- its marks, what waits there, its notifications.
+    fn current(&self) -> impl Iterator<Item = (TabId, &Parked)> {
+        self.parked.iter().filter(|(id, _)| !self.more.get(id).is_some_and(|m| m.watch.stalled())).map(|(id, p)| (*id, p))
+    }
+
     /// Whether a tab's parked session has notifications waiting.
     pub fn notified(cx: &App, id: TabId) -> bool {
-        cx.try_global::<Pool>().and_then(|pool| pool.parked.get(&id)).is_some_and(|p| p.node.notifications().next().is_some())
+        cx.try_global::<Pool>().is_some_and(|pool| pool.current().any(|(p, parked)| p == id && parked.node.notifications().next().is_some()))
     }
 
     /// Mark All Seen, in the sessions parked (not `shown`, the window's
@@ -532,7 +697,7 @@ impl Pool {
     pub fn mark_seen(cx: &App, shown: TabId) -> bool {
         let Some(pool) = cx.try_global::<Pool>() else { return false };
         let mut any = false;
-        for (_, p) in pool.parked.iter().filter(|(id, _)| **id != shown) {
+        for (_, p) in pool.current().filter(|(id, _)| *id != shown) {
             for w in crate::attention::unseen(&p.node) {
                 for x in p.node.state.layout.chain(w).into_iter().filter(|x| p.node.window_notified(*x)) {
                     p.link.send(&apex_server::proto::ClientMsg::Unnotify { window: x });
@@ -547,15 +712,17 @@ impl Pool {
     /// window each is about, and the entry that raised it.
     pub fn notifications(cx: &App) -> Vec<(TabId, Vec<(WindowId, Seq)>)> {
         cx.try_global::<Pool>()
-            .map(|pool| pool.parked.iter().map(|(id, p)| (*id, p.node.notifications().map(|n| (n.window, n.at)).collect())).collect())
+            .map(|pool| pool.current().map(|(id, p)| (id, p.node.notifications().map(|n| (n.window, n.at)).collect())).collect())
             .unwrap_or_default()
     }
 
     /// Each parked session and its replica, in the tabs' order, for what
-    /// looks across the tabs (⌘⇧O).
+    /// looks across the tabs (⌘⇧O, the sidebar's marks, the cards): those
+    /// whose links are up (`current`).
     pub fn parked_nodes(cx: &App) -> Vec<(TabId, SessionUrl, &Node)> {
         let Some(pool) = cx.try_global::<Pool>() else { return Vec::new() };
-        pool.tabs.iter().filter_map(|t| pool.parked.get(&t.id).map(|p| (t.id, p.url.clone(), &p.node))).collect()
+        let current: HashMap<TabId, &Parked> = pool.current().collect();
+        pool.tabs.iter().filter_map(|t| current.get(&t.id).map(|p| (t.id, p.url.clone(), &p.node))).collect()
     }
 
     /// The theme changed: every parked link tells its daemon the colours
@@ -669,7 +836,8 @@ impl Pool {
     /// The leader's duties for every parked session: what came in is
     /// applied (the link does that), tags refreshed, gotos opened, the
     /// rules' asks answered as far as a session nobody sees can, and what
-    /// was appended shipped. A link that ended is let go.
+    /// was appended shipped. A link that ended is let go, its tab down
+    /// and saying so until the watch has it attached again.
     fn tend(cx: &mut App) {
         let Some(pool) = cx.try_global::<Pool>() else { return };
         if pool.parked.is_empty() {

@@ -746,3 +746,30 @@ fn a_ui_that_does_not_mean_to_lead_leaves_the_one_that_does_leading() {
     assert_eq!(leader(&desk3), Some(desk3.attachment()));
     drop((desk, desk2, desk3, tool));
 }
+
+#[test]
+fn what_the_daemon_has_not_said_it_has_is_only_what_it_was_sent_since() {
+    let sock = daemon();
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    let w = c.node.new_window(&mut c.log, col, "notes", "one\n").unwrap();
+    let b = c.node.view_buffer(ViewId::Body(w)).unwrap();
+    // made here and not yet acked: unconfirmed, the buffer among it
+    c.flush();
+    assert!(c.link.unconfirmed(&c.log).iter().any(|(s, _)| *s == Shard::Buffer(b)));
+    assert!(wait(&mut c, |r| r.link.unconfirmed(&r.log).is_empty()), "left: {:?}", c.link.unconfirmed(&c.log));
+    // attached again: what the snapshot holds is the daemon's own, with
+    // no ack to say so -- a link just made has nothing in doubt, though
+    // every shard it leads has a history
+    drop(c);
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    assert!(c.log.last_seq(Shard::Buffer(b)) > 0 && c.link.acked.is_empty());
+    assert_eq!(c.link.unconfirmed(&c.log), Vec::new());
+    assert_eq!(c.link.confirmed(Shard::Buffer(b)), c.log.last_seq(Shard::Buffer(b)));
+    // an edit made and not flushed is in doubt, by its count; flushed
+    // and acked, not
+    c.node.insert_text(&mut c.log, b, 4, "two\n").unwrap();
+    assert_eq!(c.link.unconfirmed(&c.log), vec![(Shard::Buffer(b), 1)]);
+    c.flush();
+    assert!(wait(&mut c, |r| r.link.unconfirmed(&r.log).is_empty()));
+}

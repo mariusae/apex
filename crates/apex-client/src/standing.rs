@@ -22,13 +22,16 @@
 //! is attaching again, meaning to (the key or click that asked is not
 //! itself carried over).
 //!
-//! A lost link is attached again by itself,
-//! sooner and then less often, and at once after the Mac wakes; but a
-//! link that is only stalled while edits made here are not yet in the
-//! daemon is waited for, as attaching again would drop them, and the
-//! banner says which windows they are in. Typing while watching shows
-//! the banner again rather than doing nothing silently, and the carets
-//! are drawn hollow.
+//! A lost link is attached again by itself, sooner and then less often,
+//! and at once after the Mac wakes or its network changes; but a link
+//! that is only stalled while edits made here are not yet in the daemon
+//! is waited for, as attaching again would drop them, and the banner
+//! says which windows they are in. That is the watch every tab's link
+//! has, shown or parked (`watch`, kept by the pool): the window ticks
+//! it for the session it shows, whose link it holds (`link_tick`), and
+//! what the chip, the banner, the card and the Offline page say is read
+//! from it. Typing while watching shows the banner again rather than
+//! doing nothing silently, and the carets are drawn hollow.
 
 use std::time::{Duration, Instant};
 
@@ -69,30 +72,13 @@ impl Standing {
     }
 }
 
-/// When the next attach is tried, and how many have been.
-#[derive(Clone, Copy, Debug)]
-pub struct Retry {
-    pub at: Instant,
-    pub step: usize,
-}
+/// When the next attach is tried, and how many have been (the watch's).
+pub use crate::watch::Retry;
 
-/// Seconds between attaches tried by themselves: soon, then less often.
-const BACKOFF: [u64; 6] = [1, 2, 5, 10, 20, 30];
-/// A stalled link given up on, this long after the daemon last answered.
-const STALL_GIVE_UP: Duration = Duration::from_secs(15);
-/// The tick not run for this long: the Mac slept.
-const WAKE_GAP: Duration = Duration::from_secs(5);
-/// After waking, an answer this soon or the link is taken for dead.
-const WAKE_PROBE: Duration = Duration::from_secs(2);
 /// How long typing while watching shows the banner's flash.
 const FLASH: Duration = Duration::from_millis(700);
 /// How long the note of edits a reconnect dropped stays.
 const LOST_NOTE: Duration = Duration::from_secs(20);
-
-/// The next try, `step` tries in.
-pub fn backoff(step: usize) -> Duration {
-    Duration::from_secs(BACKOFF[step.min(BACKOFF.len() - 1)])
-}
 
 /// An attach that failed for a reason trying again will not mend: a
 /// daemon of another build, or a tab let go.
@@ -144,16 +130,11 @@ impl Acme {
     /// knows them.
     pub fn unconfirmed(&self) -> Vec<(String, u64)> {
         let Backend::Remote(link) = &self.backend else { return Vec::new() };
-        let me = self.node.attachment;
         let mut out = Vec::new();
-        for (shard, l) in &self.node.state.meta.leases {
-            if l.holder != me || l.released.is_some() {
-                continue;
-            }
-            let ahead = self.log.last_seq(*shard).saturating_sub(link.acked.get(shard).copied().unwrap_or(0));
-            if ahead == 0 {
-                continue;
-            }
+        // (counted from what the daemon is known to have, the snapshot
+        // this link attached with included: `Link::unconfirmed`)
+        for (shard, ahead) in &link.unconfirmed(&self.log) {
+            let ahead = *ahead;
             let name = match shard {
                 Shard::Buffer(b) => self.node.state.buffer(*b).ok().map(|b| b.name.rsplit('/').next().unwrap_or(&b.name).to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "a window".into()),
                 Shard::Window(w) => self.node.window_path(*w).rsplit('/').next().unwrap_or("a window").to_string(),
@@ -216,78 +197,79 @@ impl Acme {
         cx.notify();
     }
 
-    /// The tick's part (every 100 ms): a wake noticed, a lost link
-    /// attached again when its time comes. Whether to draw again.
-    pub fn link_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// How this window's link stands, for its watch: none for a session
+    /// in this process, which has no link to lose.
+    fn link_stands(&self, cx: &gpui::App) -> Option<crate::watch::Link> {
+        use crate::watch::Link;
         if self.wake.is_none() {
-            return false; // in process: no link to lose
+            return None;
         }
+        // a daemon being restarted is on its way, whatever the tab says
+        if self.restarting {
+            return Some(Link::Coming);
+        }
+        if self.waiting.is_some() {
+            return Some(match Pool::state(cx, self.tab) {
+                State::Down(why) => Link::Down { hopeless: hopeless(&why) },
+                _ => Link::Coming,
+            });
+        }
+        match &self.backend {
+            Backend::Remote(_) if self.link_closed => Some(Link::Down { hopeless: false }),
+            Backend::Remote(link) => Some(Link::Open { pong: link.last_pong, unconfirmed: !link.unconfirmed(&self.log).is_empty() }),
+            _ => None,
+        }
+    }
+
+    /// The tick's part (every 100 ms): this window's link watched, as
+    /// every tab's is (`watch`; the pool keeps the watch, and notices a
+    /// wake or a change of network for all of them) -- a ping sent, the
+    /// daemon found not to be answering or to be answering again, a
+    /// lost link attached again when its time comes. Whether to draw
+    /// again.
+    pub fn link_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(stands) = self.link_stands(cx) else { return false };
         let now = Instant::now();
         let mut changed = false;
-        // the tick has not run for a while: the Mac slept, and the link
-        // may be dead without saying so. Asked now, not at the next beat
-        let slept = self.last_tick.is_some_and(|t| now.duration_since(t) > WAKE_GAP);
-        self.last_tick = Some(now);
-        if slept && self.connected && self.waiting.is_none() {
-            if let Backend::Remote(link) = &mut self.backend {
+        let was = Pool::watch_of(cx, self.tab);
+        let (act, watch) = Pool::step(cx, self.tab, now, stands);
+        if let Backend::Remote(link) = &self.backend {
+            if act.ping {
                 link.send(&apex_server::proto::ClientMsg::Ping { t: 0 });
             }
-            self.last_ping = Some(now);
-            self.woke = Some(now);
         }
-        let pong = match &self.backend {
-            Backend::Remote(link) => link.last_pong,
-            _ => None,
-        };
-        if let Some(w) = self.woke {
-            if pong.is_some_and(|p| p >= w) {
-                self.woke = None;
-            } else if now.duration_since(w) > WAKE_PROBE {
-                // no answer after waking: dead; attached again at once
-                self.woke = None;
+        // stalled, or answering again: the window's own word for it
+        if matches!(stands, crate::watch::Link::Open { .. }) {
+            // (stalled already when it was shown, too: a parked session's
+            // watch comes with it)
+            if watch.stalled() && self.connected {
+                crate::shell::log_line(&format!("{}: the daemon is not answering", self.url));
                 self.connected = false;
-                if self.unconfirmed().is_empty() || self.link_closed {
-                    self.retry = Some(Retry { at: now, step: 0 });
-                }
+                changed = true;
+            } else if !watch.stalled() && was.stalled() && !self.connected {
+                crate::shell::log_line(&format!("{}: the daemon answers again", self.url));
+                self.connected = true;
                 changed = true;
             }
         }
-        let standing = self.standing(cx);
+        let ms = watch.rtt.map(|r| r.as_millis() as u64);
+        if ms.is_some() && self.ping_ms != ms {
+            self.ping_ms = ms;
+        }
+        if self.retry != watch.retry {
+            self.retry = watch.retry;
+            changed = true;
+        }
         // whether the lead was taken from this session, or it stepped
         // aside: what acting in it does while it watches
         if let (Backend::Remote(link), true) = (&self.backend, self.connected) {
             Pool::note_standing(cx, self.tab, self.fenced(), link.joined_watching);
         }
-        match &standing {
-            Standing::Leading | Standing::Watching { .. } => {
-                if self.retry.take().is_some() {
-                    changed = true;
-                }
-            }
-            Standing::Coming => {}
-            Standing::Stalled => {
-                let quiet = pong.or(self.last_ping).is_some_and(|p| now.duration_since(p) > STALL_GIVE_UP);
-                if quiet && self.retry.is_none() && self.unconfirmed().is_empty() {
-                    self.retry = Some(Retry { at: now, step: 0 });
-                }
-            }
-            Standing::Offline { why } => {
-                if why.as_deref().is_some_and(hopeless) {
-                    self.retry = None;
-                } else if self.retry.is_none() {
-                    self.retry = Some(Retry { at: now + backoff(0), step: 0 });
-                    changed = true;
-                }
-            }
-        }
-        if let Some(r) = self.retry {
-            if now >= r.at && standing != Standing::Coming {
-                let lost = if self.waiting.is_none() { self.unconfirmed_said() } else { None };
-                crate::shell::log_line(&format!("{}: attaching again by itself (try {})", self.url, r.step + 1));
-                self.reconnect_now(lost, window, cx);
-                self.retry = Some(Retry { at: now + backoff(r.step + 1), step: r.step + 1 });
-                changed = true;
-            }
+        if act.attach {
+            let lost = if self.waiting.is_none() { self.unconfirmed_said() } else { None };
+            crate::shell::log_line(&format!("{}: attaching again by itself (try {})", self.url, watch.retry.map_or(1, |r| r.step)));
+            self.reconnect_now(lost, window, cx);
+            changed = true;
         }
         // the countdown, said in seconds: drawn again as each second goes
         let said = self.retry_said();
@@ -739,13 +721,6 @@ fn spinner(ink: u32) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tries_come_soon_then_less_often() {
-        assert_eq!(backoff(0), Duration::from_secs(1));
-        assert!(backoff(1) > backoff(0) && backoff(3) > backoff(2));
-        assert_eq!(backoff(99), Duration::from_secs(30));
-    }
 
     #[test]
     fn a_daemon_of_another_build_is_not_tried_again() {

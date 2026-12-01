@@ -51,6 +51,9 @@ pub struct Link {
     sent: HashMap<Shard, Seq>,
     /// Latest `Ack` per shard.
     pub acked: HashMap<Shard, Seq>,
+    /// How far each shard went when this link attached: the daemon's own
+    /// snapshot, and so what it has without any `Ack` saying so.
+    base: HashMap<Shard, Seq>,
     /// Windows made by proposals since the last `take_made`.
     made: Vec<WindowId>,
     /// Text a program put into a buffer through a proposal since the last
@@ -449,8 +452,9 @@ impl Link {
         for shard in log.shards() {
             sent.insert(shard, log.last_seq(shard));
         }
+        let base = sent.clone();
         let joined_watching = kind == AttachmentKind::Ui && log.lease(Shard::Layout).is_some_and(|l| l.holder != attachment || l.released.is_some());
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), base, made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {
@@ -665,9 +669,24 @@ impl Link {
     fn compact_mirror(&mut self, node: &Node, log: &mut Log, shard: Shard) {
         let mut low = node.state.applied(shard);
         if self.leads(log, shard) {
-            low = low.min(self.sent.get(&shard).copied().unwrap_or(0)).min(self.acked.get(&shard).copied().unwrap_or(0));
+            low = low.min(self.sent.get(&shard).copied().unwrap_or(0)).min(self.confirmed(shard));
         }
         log.compact(shard, low);
+    }
+
+    /// How far the daemon is known to have `shard`: its last `Ack`, or
+    /// where the shard stood in the snapshot this link attached with --
+    /// that much was the daemon's before anything was sent.
+    pub fn confirmed(&self, shard: Shard) -> Seq {
+        self.acked.get(&shard).copied().unwrap_or(0).max(self.base.get(&shard).copied().unwrap_or(0))
+    }
+
+    /// The shards this link leads that hold entries the daemon has not
+    /// said it has, and how many: what a link that drops now would take
+    /// with it. Empty on a link just attached, and whenever everything
+    /// flushed has been acked.
+    pub fn unconfirmed(&self, log: &Log) -> Vec<(Shard, u64)> {
+        log.shards().filter(|s| self.leads(log, *s)).filter_map(|s| Some((s, log.last_seq(s).checked_sub(self.confirmed(s)).filter(|n| *n > 0)?))).collect()
     }
 
     fn leads(&self, log: &Log, shard: Shard) -> bool {
@@ -912,6 +931,63 @@ fn peer_pid(s: &UnixStream) -> io::Result<i32> {
         return Err(io::Error::last_os_error());
     }
     Ok(cred.pid)
+}
+
+/// What this machine's network looks like now, as one number: its
+/// interfaces that are up (the loopback aside) and their addresses. It
+/// is another number when the Mac joins another network, loses the one
+/// it had, or a VPN comes or goes -- when a link that looked fine may
+/// have died without saying so, and a host that could not be reached
+/// may be reachable. (Nothing more is meant by it: two machines' are not
+/// compared.)
+pub fn network() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    // SAFETY: getifaddrs' list is walked as it documents and freed once;
+    // each address is read only as far as its family says it goes.
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return 0;
+        }
+        let mut at = list;
+        while !at.is_null() {
+            let ifa = &*at;
+            at = ifa.ifa_next;
+            let up = ifa.ifa_flags & (libc::IFF_UP as libc::c_uint) != 0 && ifa.ifa_flags & (libc::IFF_RUNNING as libc::c_uint) != 0;
+            if !up || ifa.ifa_flags & (libc::IFF_LOOPBACK as libc::c_uint) != 0 || ifa.ifa_addr.is_null() {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().to_string();
+            let addr = match (*ifa.ifa_addr).sa_family as libc::c_int {
+                libc::AF_INET => (*(ifa.ifa_addr as *const libc::sockaddr_in)).sin_addr.s_addr.to_ne_bytes().to_vec(),
+                libc::AF_INET6 => (*(ifa.ifa_addr as *const libc::sockaddr_in6)).sin6_addr.s6_addr.to_vec(),
+                _ => continue,
+            };
+            // an address that reaches nowhere is no network: the
+            // interfaces that only ever have one (AirDrop's, say) come
+            // and go all day
+            if link_local(&addr) {
+                continue;
+            }
+            found.push((name, addr));
+        }
+        libc::freeifaddrs(list);
+    }
+    found.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    found.hash(&mut h);
+    h.finish()
+}
+
+/// Whether an address (four bytes, or sixteen) is link-local: 169.254/16,
+/// fe80::/10.
+fn link_local(addr: &[u8]) -> bool {
+    match addr {
+        [169, 254, _, _] => true,
+        [a, b, ..] if addr.len() == 16 => *a == 0xfe && b & 0xc0 == 0x80,
+        _ => false,
+    }
 }
 
 /// This machine's `~/.apex/NAME` and its name, as a script for a host.
@@ -1420,6 +1496,21 @@ mod tests {
         let _ = stdout.read_to_end(&mut rest);
         drop(stdin);
         assert!(began.elapsed() < std::time::Duration::from_secs(10), "the bridge was not ended");
+    }
+
+    #[test]
+    fn the_network_is_the_same_number_until_it_changes() {
+        // (that it changes with the network cannot be tried here)
+        assert_eq!(network(), network());
+        // an address that reaches nowhere is not counted
+        assert!(link_local(&[169, 254, 10, 2]) && !link_local(&[192, 168, 1, 2]));
+        let mut v6 = [0u8; 16];
+        v6[0] = 0xfe;
+        v6[1] = 0x80;
+        assert!(link_local(&v6));
+        v6[0] = 0x20;
+        v6[1] = 0x01;
+        assert!(!link_local(&v6));
     }
 
     #[test]

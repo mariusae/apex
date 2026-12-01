@@ -954,9 +954,8 @@ pub struct Acme {
     previews: Vec<(u64, String, Option<String>, u32)>,
     /// Remote files being previewed: subscribed, their copies kept current.
     live: std::collections::HashMap<String, Live>,
-    /// The heartbeat: when the last ping went out, and how long the last
-    /// one took to come back.
-    pub last_ping: Option<std::time::Instant>,
+    /// How long the daemon's last answer to a ping took (the link's
+    /// watch is the pool's: `watch`, `standing::link_tick`).
     pub ping_ms: Option<u64>,
     /// The link said it is gone (not just quiet): offline, not stalled.
     pub link_closed: bool,
@@ -965,10 +964,6 @@ pub struct Acme {
     /// The countdown to it as last drawn ("in 4 s"): drawn again only
     /// when that changes.
     pub retry_shown: Option<String>,
-    /// When the tick last ran (a long gap is the Mac asleep), and when a
-    /// wake's probe went out.
-    pub last_tick: Option<std::time::Instant>,
-    pub woke: Option<std::time::Instant>,
     /// Reconnect asked while edits are still on their way: the banner
     /// asks whether to drop them.
     pub confirm_drop: bool,
@@ -1536,9 +1531,7 @@ impl Acme {
         self.backend = Backend::Remote(p.link);
         self.connected = true;
         self.link_closed = false;
-        self.woke = None;
         self.waiting = None;
-        self.last_ping = None;
         self.log = p.log;
         self.node = p.node;
         self.session = p.url.session.clone();
@@ -1943,9 +1936,7 @@ impl Acme {
         self.backend = Backend::Remote(link);
         self.connected = true;
         self.link_closed = false;
-        self.woke = None;
         self.waiting = None;
-        self.last_ping = None;
         self.log = log;
         self.node = node;
         let url = &identified(url, &self.node);
@@ -2056,43 +2047,6 @@ impl Acme {
     }
 
 
-    /// Every few seconds a ping goes to the daemon; a pong that does not
-    /// come back in time means the link is dead even if the socket has
-    /// not closed (ssh gone quiet). A pong after that means it is back.
-    const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(3);
-    const HEARTBEAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
-
-    fn heartbeat(&mut self) -> bool {
-        let Backend::Remote(link) = &mut self.backend else { return false };
-        let now = std::time::Instant::now();
-        let answered = match (self.last_ping, link.last_pong) {
-            (Some(sent), Some(pong)) => pong >= sent,
-            (Some(_), None) => false,
-            (None, _) => true,
-        };
-        let overdue = self.last_ping.is_some_and(|sent| !answered && now.duration_since(sent) > Self::HEARTBEAT_TIMEOUT);
-        let mut changed = false;
-        if overdue && self.connected {
-            self.connected = false;
-            changed = true;
-        } else if answered && !self.connected && link.last_pong.is_some() {
-            self.connected = true;
-            changed = true;
-        }
-        if answered {
-            if let (Some(sent), Some(pong)) = (self.last_ping, link.last_pong) {
-                if pong >= sent {
-                    self.ping_ms = Some(pong.duration_since(sent).as_millis() as u64);
-                }
-            }
-        }
-        if answered || overdue {
-            link.send(&ClientMsg::Ping { t: now.elapsed().as_millis() as u64 });
-            self.last_ping = Some(now);
-        }
-        changed
-    }
-
     fn over(cx: &mut Context<Self>, log: Log, node: Node, backend: Backend, session: &str) -> Acme {
         // keys follow the pointer over pages too: a native view keeps the
         // pointer's moves to itself, so the system is asked -- as the
@@ -2179,22 +2133,6 @@ impl Acme {
                 }
                 crate::attention::tick(cx);
                 alive || this.upgrade().is_some()
-            });
-            if !alive {
-                break;
-            }
-        })
-        .detach();
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Self::HEARTBEAT).await;
-            let alive = cx.update(|cx| {
-                this.update(cx, |acme, cx| {
-                    if acme.heartbeat() {
-                        cx.notify();
-                    }
-                    true
-                })
-                .unwrap_or(false)
             });
             if !alive {
                 break;
@@ -2297,13 +2235,10 @@ impl Acme {
             warp_onto: None,
             title_shown: String::new(),
             connected: true,
-            last_ping: None,
             ping_ms: None,
             link_closed: false,
             retry: None,
             retry_shown: None,
-            last_tick: None,
-            woke: None,
             confirm_drop: false,
             lost_note: None,
             fence_flash: None,

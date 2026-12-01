@@ -1151,8 +1151,14 @@ mod tests {
         assert!(!asking(&h));
         asked(&h, true);
         assert!(asking(&h));
+        // ... nor after that, until the Mac wakes or its network changes
+        asked(&h, false);
+        assert!(!asking(&h));
+        ask_all_again();
+        assert!(asking(&h));
         // and a row's card says why a tab is down, not that it is not attached
-        assert_eq!(why_down(&crate::pool::State::Down("box: closed before welcome: Permission denied (publickey).".into())).as_deref(), Some("box: closed before welcome: Permission denied (publickey)."));
+        assert_eq!(why_down(&crate::pool::State::Down("box: closed before welcome: Permission denied (publickey).".into())).as_deref(), Some("Offline: box: closed before welcome: Permission denied (publickey)."));
+        assert!(why_down(&crate::pool::State::Stalled).is_some_and(|w| w.starts_with("Stalled")));
         assert_eq!(why_down(&crate::pool::State::Down("not attached".into())), None);
         assert_eq!(why_down(&crate::pool::State::Up), None);
     }
@@ -1448,12 +1454,19 @@ fn asked(h: &Host, ok: bool) {
     }
 }
 
-/// What the card beside a row says of a tab with no link under it: the
+/// Every host is asked at the next asking, whatever it last did: the
+/// Mac woke, or its network changed, and what was unreachable may not be.
+pub fn ask_all_again() {
+    ASKED.lock().unwrap().clear();
+}
+
+/// What the card beside a row says of a tab whose link is not up: the
 /// reason in full, which the row has only a word for. Nothing for one
 /// that is up, coming, or simply not attached yet.
 pub(crate) fn why_down(state: &crate::pool::State) -> Option<String> {
     match state {
-        crate::pool::State::Down(why) if why != "not attached" => Some(why.clone()),
+        crate::pool::State::Down(why) if why != "not attached" => Some(format!("Offline: {why}")),
+        crate::pool::State::Stalled => Some("Stalled: the daemon is not answering. What this session last showed is not shown until it does.".into()),
         _ => None,
     }
 }
@@ -1496,7 +1509,7 @@ impl Acme {
                 .text_size(px(12.5))
                 .child(self.overlay_mark())
                 .child(div().font_weight(crate::fonts::weight(FontWeight::SEMIBOLD)).child(tab.url.describe()))
-                .child(div().child(format!("Offline: {why}")))
+                .child(div().child(why))
                 .children(Pool::retry_said(cx, id).map(|when| div().text_color(rgb(t.panel_dim)).child(format!("attaching again {when}"))))
                 .into_any_element(),
         )
