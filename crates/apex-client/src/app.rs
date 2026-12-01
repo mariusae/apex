@@ -6837,20 +6837,13 @@ impl Acme {
         self.menu_command("View", window, cx);
     }
 
-    /// A menu item that is an acme command: `Put`, `Del`, `New`, `Edit ,`
-    /// run in the window under the pointer, as B2 there would.
+    /// A menu item that is an acme command: `Put`, `Del`, `New` run in
+    /// the window under the pointer, as B2 there would. (Select All is
+    /// not one of them: `Edit ,` is a window's body whatever the keys are
+    /// in, so ⌘A is `menu_edit`'s, with Cut, Copy and Paste.)
     pub fn menu_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // an overlay has the keyboard: no command runs under it
         if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
-            // an overlay has the keyboard: select all is its field's
-            if text == "Edit ," {
-                self.overlay_edit("select-all", cx);
-            }
-            return;
-        }
-        // a field in place (a tag's being renamed, a picker's query):
-        // select all is its field's too
-        if text == "Edit ," && self.has_field() {
-            self.overlay_edit("select-all", cx);
             return;
         }
         // ⌘W with the pointer on no window: none is closed
@@ -6861,23 +6854,6 @@ impl Acme {
         // a tag's field being typed in: what it says counts first, so a
         // Put writes to the name typed
         self.tag_edit_commit();
-        // select all in a window's input strip: the strip's text, not the
-        // window's body's (which `Edit ,` there would select)
-        if text == "Edit ," {
-            let pos = self.pointer(window);
-            if let Some((Target::View(ViewId::Input(_)), _)) = self.locate(pos) {
-                self.menu_edit("select-all", window, cx);
-                return;
-            }
-        }
-        // select all over a page: the page's, as Copy and Paste are
-        if text == "Edit ," {
-            if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) {
-                if self.webs.edit(w, "select-all") {
-                    return;
-                }
-            }
-        }
         let ctx = match self.window_at_pointer(window) {
             // ⌘W on a lens: the window it is on goes, and the lens with
             // it -- the key closes what is there, all of it; Del in the
@@ -6923,7 +6899,9 @@ impl Acme {
 
     /// What the Edit menu (and its shortcuts, which arrive as actions
     /// before any key event) does: acme's rule, the text under the
-    /// pointer, else the last selected text.
+    /// pointer, else the last selected text. Select All is all of what
+    /// the keys are in, whatever that is: a field's line, a page, a
+    /// tag's text, a body, an input strip, a terminal's screen.
     pub fn menu_edit(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
         // ⌘C in the finder with a command's section chosen (and nothing selected
         // in its field): the command and its output (`runs`)
