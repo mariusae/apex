@@ -871,6 +871,9 @@ pub struct Acme {
     pending_note: Option<WindowId>,
     /// A place in another session to go to: the next render switches.
     pub pending_switch: Option<Loc>,
+    /// What the Mac handed the app to open (`opens`), kept until this
+    /// window has a session up to open it in.
+    pub opens: crate::opens::Waiting,
     /// A page reported a cursor: apply it on the next tick.
     page_cursor_now: bool,
     /// The app's shortcuts a page passed on (`WebEvent::Key`): the next
@@ -1450,6 +1453,19 @@ impl Acme {
             self.pending_goto = Some(Loc { session: None, ..loc });
         }
         cx.notify();
+    }
+
+    /// A file's place to open in the session this window was just turned
+    /// to, once that session is up (`sync`), as an address followed from
+    /// another session is.
+    pub fn goto_once_up(&mut self, loc: Loc) {
+        self.pending_open = true;
+        self.pending_goto = Some(loc);
+    }
+
+    /// This window has a session up: there is somewhere to open things.
+    pub fn session_up(&self) -> bool {
+        self.connected && self.waiting.is_none() && !self.node.state.layout.cols.is_empty()
     }
 
     /// Show the session at `url`: its tab, which is the one the app has
@@ -2381,6 +2397,7 @@ impl Acme {
             pending_open: false,
             pending_note: None,
             pending_switch: None,
+            opens: Default::default(),
             page_cursor_now: false,
             page_keys: Vec::new(),
             finder: None,

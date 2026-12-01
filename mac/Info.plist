@@ -17,6 +17,72 @@
   <key>NSSupportsAutomaticGraphicsSwitching</key> <true/>
   <key>LSApplicationCategoryType</key> <string>public.app-category.developer-tools</string>
   <key>NSHumanReadableCopyright</key> <string>apex</string>
+	<!-- an apex://SESSION/... address (INTERFACE.md, "Addresses") in a
+	     note or a chat comes back to Apex -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>org.apex.editor.address</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>apex</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Apex can open text, source and folders: `open -a Apex`, the
+	     Finder's Open With, a file dropped on the Dock icon. Always an
+	     alternate: it takes no file's default from another app. Any other
+	     file too (public.data: a Makefile has no type of its own), as B3
+	     on its path would open it -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Text</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+				<string>public.plain-text</string>
+				<string>public.source-code</string>
+				<string>public.script</string>
+				<string>net.daringfireball.markdown</string>
+				<string>public.json</string>
+				<string>public.xml</string>
+				<string>public.yaml</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Folder</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>File</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<!-- pages on a host's own network are plain http as often as not:
 	     Apex shows what a browser would, so cleartext loads are allowed -->
 	<key>NSAppTransportSecurity</key>

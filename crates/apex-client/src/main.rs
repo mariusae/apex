@@ -64,6 +64,7 @@ mod theme;
 mod warp;
 mod web;
 mod zoom;
+mod opens;
 
 use gpui::{
     canvas, div, point, prelude::*, px, size, App, Bounds, Context, MouseButton, TitlebarOptions,
@@ -100,6 +101,9 @@ impl Render for Acme {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // the overview's card gone to has grown to the window: go there
         self.overview_tick(window, cx);
+        // what the Mac handed the app to open (`opens`), once there is a
+        // session up to open it in
+        self.open_arrived(window, cx);
         if let Some(loc) = self.pending_switch.take() {
             self.switch_for(loc, window, cx);
         }
@@ -1020,7 +1024,27 @@ fn main() {
     if std::env::var_os("APEX_DEBUG_ENV").is_some() {
         eprintln!("apex-ui: adopted from the login shell: {adopted:?}; PATH={}", std::env::var("PATH").unwrap_or_default());
     }
-    gpui_platform::application().run(move |cx: &mut App| {
+    // what the Mac hands the app to open -- an apex:// address, a file,
+    // a folder (`opens`) -- from before the launch is over: kept, and
+    // the window told to take it
+    let app = gpui_platform::application();
+    app.on_open_urls(opens::arrived);
+    let mut arrivals = opens::arrivals();
+    app.run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            use futures::StreamExt;
+            while arrivals.next().await.is_some() {
+                let _ = cx.update(|cx| {
+                    cx.activate(true);
+                    for w in cx.windows() {
+                        if let Some(h) = w.downcast::<Acme>() {
+                            let _ = h.update(cx, |_, _, cx| cx.notify());
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
         attention::dock_icon();
         notify::install();
         cursor::install();
