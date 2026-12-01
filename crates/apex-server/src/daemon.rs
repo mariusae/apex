@@ -175,10 +175,22 @@ struct Conn {
     paced_in: u64,
 }
 
+/// What a watch stream last carried, to tell a change from none: the
+/// bytes' hash (and so their length).
+fn digest(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
 /// An open stream on the I/O plane.
 enum IoStream {
     /// `GET file://` with `Watch`: every change sends the file again.
-    Watch { path: PathBuf, version: u64 },
+    /// `sent` is what the last frame carried (`digest`): the file is
+    /// sent when it is not that, so a change is one whatever said so
+    /// (an event, a rescan, both), and what says so twice sends once.
+    Watch { path: PathBuf, version: u64, sent: u64 },
     /// `PUT file://`: the body so far, written when the stream ends.
     Put { path: PathBuf, body: Vec<u8> },
     /// `CONNECT host:port`: a byte tunnel; the socket once connected,
@@ -1443,6 +1455,10 @@ impl Daemon {
         let watch = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("watch") && !v.is_empty() && v != "0");
         match method {
             "GET" if watch => {
+                // read, then watched: a change between the two is found
+                // by the first rescan, which looks at every file it has
+                // not looked at before, and sent since it is not these
+                // bytes
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
                     Err(e) => return self.io_finish(id, stream, io_status(&e), format!("{}: {e}", path.display()).into_bytes()),
@@ -1451,7 +1467,7 @@ impl Daemon {
                     s.server.subscribe(&s.view, &path);
                 }
                 if let Some(c) = self.conns.get_mut(&id) {
-                    c.streams.insert(stream, IoStream::Watch { path: path.clone(), version: 1 });
+                    c.streams.insert(stream, IoStream::Watch { path: path.clone(), version: 1, sent: digest(&bytes) });
                 }
                 self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status: 200, headers: vec![("Watch".into(), "1".into())] } });
                 let frame = FileFrame { version: 1, path: path.display().to_string(), bytes };
@@ -1768,24 +1784,28 @@ impl Daemon {
     /// A subscribed file changed: every watch stream on it, in every
     /// connection of the session, carries the file again.
     fn file_changed(&mut self, sid: u64, path: &Path) {
+        let watched = |c: &Conn| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } if p == path));
+        if !self.conns.values().any(watched) {
+            return;
+        }
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let now = digest(&bytes);
         let mut targets: Vec<(u64, u32, u64)> = Vec::new();
         for (id, c) in self.conns.iter_mut() {
             if c.session != Some(sid) {
                 continue;
             }
             for (sn, st) in c.streams.iter_mut() {
-                if let IoStream::Watch { path: p, version } = st {
-                    if p == path {
+                if let IoStream::Watch { path: p, version, sent } = st {
+                    // (a stream that has these bytes has this change)
+                    if p == path && *sent != now {
                         *version += 1;
+                        *sent = now;
                         targets.push((*id, *sn, *version));
                     }
                 }
             }
         }
-        if targets.is_empty() {
-            return;
-        }
-        let bytes = std::fs::read(path).unwrap_or_default();
         for (id, stream, version) in targets {
             let frame = FileFrame { version, path: path.display().to_string(), bytes: bytes.clone() };
             self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(frame.encode()) });

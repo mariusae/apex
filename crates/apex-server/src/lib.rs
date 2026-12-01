@@ -296,7 +296,8 @@ pub struct Server {
     /// Files clients subscribed to (`Watch`), beyond the buffers' own.
     subscribed: BTreeSet<PathBuf>,
     /// Each file behind a window (or subscribed) as `rescan` last found
-    /// it: when it was changed, and how long it was.
+    /// it: when it was changed, and how long it was. A file with none
+    /// has not been looked at since it was read.
     stamps: HashMap<PathBuf, Option<(Option<std::time::SystemTime>, u64)>>,
     /// Subscribed files that changed, for the host to report.
     changed: BTreeSet<PathBuf>,
@@ -1158,8 +1159,9 @@ impl Server {
 
     /// Every so often (`RESCAN`), whatever the watcher has said: each
     /// directory window listed again, each file behind a window (or
-    /// subscribed) looked at again when its time or length moved -- the
-    /// same as an event would have it, so nothing comes of what has not
+    /// subscribed) looked at again when its time or length moved, or
+    /// when it has not been looked at before -- the same as an event
+    /// would have it, so nothing comes of what has not
     /// changed (the content's hash says) -- and the directories asked for
     /// that were not there to watch, asked again.
     fn rescan(&mut self, view: &Node) -> Vec<Proposal> {
@@ -1176,14 +1178,15 @@ impl Server {
         self.stamps.retain(|p, _| files.contains(p));
         for p in files {
             let now = std::fs::metadata(&p).ok().map(|m| (m.modified().ok(), m.len()));
-            match self.stamps.insert(p.clone(), now) {
-                Some(was) if was != now => {
-                    if self.subscribed.contains(&p) {
-                        self.changed.insert(p.clone());
-                    }
-                    props.extend(self.path_changed(view, &p));
+            // one not looked at before is looked at as one that moved:
+            // it was read when its window was opened or its watch asked
+            // for, and what happened to it between that and now, before
+            // any watch of its directory had started, nothing else tells
+            if self.stamps.insert(p.clone(), now) != Some(now) {
+                if self.subscribed.contains(&p) {
+                    self.changed.insert(p.clone());
                 }
-                _ => {}
+                props.extend(self.path_changed(view, &p));
             }
         }
         props

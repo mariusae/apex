@@ -420,18 +420,34 @@ fn a_watched_file_streams_its_changes_until_unwatched() {
     // the bytes now, version 1
     let (stream, first) = c.watch(&p, Duration::from_secs(5)).unwrap();
     assert_eq!(first, b"one\n");
-    // and again when the file changes: version 2
-    std::thread::sleep(Duration::from_millis(300));
-    std::fs::write(&path, "two\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut got = None;
-    while Instant::now() < deadline && got.is_none() {
-        let _ = c.step(Duration::from_millis(100));
-        got = c.io_next_file(stream).filter(|f| f.bytes == b"two\n");
-    }
-    let f = got.expect("no update after the change");
-    assert_eq!(f.version, 2);
+    // and again when the file changes: version 2. At once -- a change
+    // made before the OS has started its watch is found all the same --
+    // and put in place whole, as an editor writes, so that the file is
+    // never seen half written
+    let replace = |text: &str| {
+        let tmp = dir.join("live.md.tmp");
+        std::fs::write(&tmp, text).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+    };
+    replace("two\n");
+    let next = |c: &mut Remote| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = None;
+        while Instant::now() < deadline && got.is_none() {
+            let _ = c.step(Duration::from_millis(100));
+            got = c.io_next_file(stream);
+        }
+        got
+    };
+    let f = next(&mut c).expect("no update after the change");
+    assert_eq!((f.version, f.bytes.as_slice()), (2, &b"two\n"[..]));
     assert_eq!(f.path, p);
+    // a change is sent once, however many things said the file changed
+    // (the watch's events, the look every two seconds): the next frame
+    // is the next change
+    replace("two and a half\n");
+    let f = next(&mut c).expect("no update after the second change");
+    assert_eq!((f.version, f.bytes.as_slice()), (3, &b"two and a half\n"[..]));
     // not after the stream ends (settled: the change's own events all arrived)
     c.unwatch(stream);
     let settle = Instant::now() + Duration::from_millis(500);
@@ -459,13 +475,31 @@ fn a_watched_file_streams_its_changes_until_unwatched() {
     let (success, _, err) = apex(&sock, &["io", "GET", "file:///nowhere/at/all"]);
     assert!(!success && err.contains("404"), "{err}");
     let mut watcher = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "io", "-watch", "GET", &format!("file://{p}")]).stdout(std::process::Stdio::piped()).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    std::fs::write(&path, "five\n").unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
-    watcher.kill().unwrap();
-    let out = watcher.wait_with_output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    // what it has written so far, read as it comes: the file as it is,
+    // and then, changed once that is seen, the file again
+    let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (mut pipe, into) = (watcher.stdout.take().unwrap(), said.clone());
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+            into.lock().unwrap().extend_from_slice(&chunk[..n]);
+        }
+    });
+    let says = |want: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&said.lock().unwrap()).contains(want) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        String::from_utf8_lossy(&said.lock().unwrap()).to_string()
+    };
+    let text = says("four\n");
+    assert!(text.starts_with("four\n"), "{text:?}");
+    replace("five\n");
+    let text = says("five\n");
     assert!(text.starts_with("four\n") && text.contains("five\n"), "{text:?}");
+    watcher.kill().unwrap();
+    let _ = watcher.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

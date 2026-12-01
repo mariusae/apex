@@ -5,11 +5,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 pub struct Watches {
-    watcher: Option<RecommendedWatcher>,
+    /// The watcher's thread (`watching`), told which directories to
+    /// start and stop watching; none when the OS gave no watcher.
+    watcher: Option<Sender<Ask>>,
     dirs: BTreeSet<PathBuf>,
     /// What was last asked for, before the directories were checked to
     /// exist: the same ask again is answered without touching the disk
@@ -20,6 +23,26 @@ pub struct Watches {
     canonical: HashMap<PathBuf, PathBuf>,
     /// What we last wrote to each path, so our own `Put` is not a change.
     pub written: HashMap<PathBuf, String>,
+}
+
+/// What the watcher's thread is asked to do.
+enum Ask {
+    Watch(PathBuf),
+    Unwatch(PathBuf),
+}
+
+/// The watcher, on a thread of its own: starting a watch can take the OS
+/// seconds (FSEvents, when much else is starting one), and whoever asks
+/// -- the daemon, between two messages -- is not kept for it. What
+/// changes before a watch has started is found by the server's look at
+/// each file every so often (`Server::rescan`).
+fn watching(mut w: RecommendedWatcher, asks: Receiver<Ask>) {
+    for ask in asks {
+        let _ = match ask {
+            Ask::Watch(d) => w.watch(&d, RecursiveMode::NonRecursive),
+            Ask::Unwatch(d) => w.unwatch(&d),
+        };
+    }
 }
 
 impl Watches {
@@ -39,7 +62,12 @@ impl Watches {
                 }
             }
         })
-        .ok();
+        .ok()
+        .map(|w| {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || watching(w, rx));
+            tx
+        });
         Watches { watcher, dirs: BTreeSet::new(), asked: BTreeSet::new(), canonical: HashMap::new(), written: HashMap::new() }
     }
 
@@ -52,18 +80,17 @@ impl Watches {
         }
         let want: BTreeSet<PathBuf> = asked.iter().filter(|d| d.is_dir()).cloned().collect();
         self.asked = asked;
-        let Some(w) = self.watcher.as_mut() else { return };
+        let Some(w) = self.watcher.as_ref() else { return };
         for d in self.dirs.difference(&want) {
-            let _ = w.unwatch(d);
+            let _ = w.send(Ask::Unwatch(d.clone()));
         }
         for d in want.difference(&self.dirs) {
-            let _ = w.watch(d, RecursiveMode::NonRecursive);
+            let _ = w.send(Ask::Watch(d.clone()));
         }
         self.canonical = want.iter().filter_map(|d| std::fs::canonicalize(d).ok().map(|c| (c, d.clone()))).collect();
         self.dirs = want;
     }
-
-    }
+}
 
 /// An event that may have changed a file's contents or existence: a
 /// write, a creation, a removal, a rename; not an open or a read.
