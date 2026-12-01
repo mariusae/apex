@@ -1523,6 +1523,28 @@ fn a_shells_prompt_marks_reach_the_terminal() {
     assert!(m.started.is_some_and(|s| m.ended.is_some_and(|e| e >= s)), "{m:?}");
 }
 
+/// A shell that marks where its prompt ends (OSC 133;B) and does not
+/// say the command: the command is what is after the mark, whole, not
+/// what follows the last thing on the line that looks like a prompt.
+#[test]
+fn a_command_is_read_from_where_the_prompt_was_marked_to_end() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    node.exec(&mut log, ExecCtx::Top, "Newterm").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let t = node.state.terms.keys().copied().next().expect("terminal");
+    prompt(&mut log, &mut node, &mut server, &mut rx, t);
+    let cmd = "printf '\\033]133;A\\007$ \\033]133;B\\007echo a > b\\n\\033]133;C\\007out\\n\\033]133;D;3\\007'\r";
+    for c in cmd.chars() {
+        server.term_key(&mut log, t, &apex_server::TermKey { key: c.to_string(), text: Some(c.to_string()), shift: false, control: false, alt: false });
+    }
+    let marked = |n: &Node| n.state.terms.get(&t).is_some_and(|t| t.marks.iter().any(|m| m.exit == Some(3)));
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, marked), "{:?}", node.state.terms[&t].marks);
+    let m = node.state.terms[&t].marks.iter().find(|m| m.exit == Some(3)).unwrap().clone();
+    assert_eq!(m.cmd.as_deref(), Some("echo a > b"), "{m:?}");
+    // (read by its look, with no such mark, it is what follows the `> `)
+    assert_eq!(apex_server::command_read("$ echo a > b").as_deref(), Some("b"));
+}
+
 #[test]
 fn a_command_mark_says_what_ran_and_how_it_went() {
     let (mut log, mut node, _col, mut server, mut rx) = session();

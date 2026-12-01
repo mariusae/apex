@@ -148,7 +148,7 @@ Sources: [crates/apex-cli/src/main.rs:1273-1334](crates/apex-cli/src/main.rs#L12
 | `rename-session [FROM] TO` | relabels a session | `remote::rename_session` |
 | `attach [-stdio] [[DEST/]SESSION \| URL] [FILE...]` | opens the app, or bridges stdio | see below |
 | `version` | prints `apex build ID protocol N` | `BUILD_ID`, `proto::PROTOCOL` |
-| `shell-integration zsh\|bash` | prints hooks that emit OSC 133 prompt marks and OSC 7, active only when `TERM_PROGRAM=apex` | `ZSH_INTEGRATION`, `BASH_INTEGRATION` |
+| `shell-integration zsh\|bash\|fish` | prints hooks that emit OSC 133 prompt marks and OSC 7, active only when `TERM_PROGRAM=apex`; the same lines a session's terminals are led to by default | `apex_server::shellmarks::{ZSH, BASH, FISH}` |
 
 The session commands use one-shot helpers in `remote.rs` that write a single frame and read until they get `Sessions` or `Error`, without attaching. Every one of those helpers checks `Build` as well.
 

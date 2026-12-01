@@ -23,6 +23,11 @@
 # The shell Newterm runs: the daemon's $SHELL unless a setting names one.
 # apex set Newterm.shell zsh
 
+# A terminal's shell marks its prompts (OSC 133) as it comes: the outline
+# of commands, cmd-up and cmd-down, a failed command's mark. It stands
+# down where your own prompt marks already; to have none of it:
+# apex set Newterm.marks off
+
 # The words tags begin with: the top row's, a column's, a new window's.
 # A tag you have typed in is yours and is left alone; these are apex's
 # own, which an empty value gives back.

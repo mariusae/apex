@@ -36,6 +36,9 @@ pub enum TermEvent {
     /// OSC 133: a prompt mark, the history line it was made on, the
     /// status an end gave, and the command line a `C` gave.
     Mark(u8, u64, Option<i32>, Option<String>),
+    /// OSC 133;B: where the prompt ended and what is typed begins (the
+    /// history line, the column).
+    Input(u64, u16),
     /// OSC 7501: a program's status report, read (a bad one is dropped).
     Status(apex_core::status::Report),
     /// RIS: a full reset.
@@ -279,6 +282,9 @@ pub struct TermHost {
     pub progress: Option<u8>,
     /// The commands the shell has marked (OSC 133), the latest last.
     pub marks: Vec<apex_core::PromptMark>,
+    /// Where the shell said its prompt ended (OSC 133;B), until the
+    /// command typed there is run: what the command is read from.
+    pub input_at: Option<(u16, u64)>,
     /// What its programs have said they are doing (OSC 7501); once one
     /// has, OSC 9;4 is no longer heard (until a full reset), the spec's
     /// way, as a report of that would undo one of this.
@@ -323,11 +329,13 @@ impl TermHost {
     /// `scrollback`: lines of history kept (the `Newterm.scrollback`
     /// setting; 10000 otherwise). `prelude`: what the terminal shows
     /// before the shell's first word (a restored terminal's old output).
+    /// `marks`: where apex keeps what leads a shell to mark its prompts
+    /// (`shellmarks`), when it is to.
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn(id: TermId, dir: &Path, cols: u16, rows: u16, tx: UnboundedSender<(TermId, TermEvent)>, extra: &[(String, String)], cmd: Option<&str>, shell: Option<&str>, scrollback: usize, prelude: &[u8]) -> Result<TermHost, String> {
+    pub fn spawn(id: TermId, dir: &Path, cols: u16, rows: u16, tx: UnboundedSender<(TermId, TermEvent)>, extra: &[(String, String)], cmd: Option<&str>, shell: Option<&str>, scrollback: usize, prelude: &[u8], marks: Option<&Path>) -> Result<TermHost, String> {
         pty::setup_env();
         let shell = pty::shell_path(shell);
-        let args = match cmd {
+        let mut args = match cmd {
             Some(c) => vec!["-l".to_string(), "-c".to_string(), c.to_string()],
             None => vec!["-l".to_string()],
         };
@@ -354,6 +362,9 @@ impl TermHost {
         if unsafe { libc::geteuid() } != 0 {
             env.insert(crate::resume::TOKEN_ENV.to_string(), resume_token.clone());
         }
+        if let Some(marks) = marks {
+            crate::shellmarks::arrange(&shell, marks, &mut env, &mut args, cmd.is_none());
+        }
         let opts = Options { program: shell.clone(), args, dir: dir.to_path_buf(), env };
         let pty = Pty::spawn(&opts, cols, rows).map_err(|e| e.to_string())?;
         let pid = pty.pid();
@@ -379,6 +390,7 @@ impl TermHost {
                 },
                 Report::Label(Label::Reset) => TermEvent::Reset,
                 Report::Mark(kind, line, exit, cmd) => TermEvent::Mark(kind, line, exit, cmd),
+                Report::Input(line, col) => TermEvent::Input(line, col),
                 Report::Title(t) => TermEvent::Title(t),
                 Report::Clipboard(t) => TermEvent::Clipboard(t),
                 Report::Bell => TermEvent::Bell,
@@ -394,7 +406,7 @@ impl TermHost {
         let event_loop = EventLoop::new(term.clone(), pty, report).map_err(|e| e.to_string())?;
         let notifier = event_loop.channel();
         let _ = event_loop.spawn();
-        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
+        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
     }
 
     pub fn write(&self, data: &[u8]) {
@@ -989,7 +1001,7 @@ mod scroll_tests {
     fn scrolled_back_does_not_follow_output() {
         let (tx, _rx) = futures::channel::mpsc::unbounded();
         let cmd = "i=0; while [ $i -lt 400 ]; do echo line$i; i=$((i+1)); sleep 0.005; done; sleep 3";
-        let mut h = TermHost::spawn(TermId(1), Path::new("/"), 40, 10, tx, &[], Some(cmd), Some("sh"), 1000, &[]).unwrap();
+        let mut h = TermHost::spawn(TermId(1), Path::new("/"), 40, 10, tx, &[], Some(cmd), Some("sh"), 1000, &[], None).unwrap();
         let top_of = |h: &TermHost| h.snapshot_ops().iter().find_map(|o| if let TermOp::View { top, .. } = o { Some(*top) } else { None }).unwrap();
         let first_row = |h: &TermHost| h.snapshot_ops().iter().find_map(|o| if let TermOp::Rows { rows, .. } = o { Some(rows[0].iter().map(|c| c.ch).collect::<String>().trim_end().to_string()) } else { None }).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1037,7 +1049,7 @@ mod scroll_tests {
     fn a_soft_wrapped_row_is_marked_in_the_shard() {
         let (tx, _rx) = futures::channel::mpsc::unbounded();
         let cmd = "printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nbb\\n'; sleep 3";
-        let h = TermHost::spawn(TermId(1), Path::new("/"), 40, 10, tx, &[], Some(cmd), Some("sh"), 1000, &[]).unwrap();
+        let h = TermHost::spawn(TermId(1), Path::new("/"), 40, 10, tx, &[], Some(cmd), Some("sh"), 1000, &[], None).unwrap();
         let rows = |h: &TermHost| h.snapshot_ops().into_iter().find_map(|o| if let TermOp::Rows { rows, .. } = o { Some(rows) } else { None }).unwrap();
         let text = |r: &[Cell]| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

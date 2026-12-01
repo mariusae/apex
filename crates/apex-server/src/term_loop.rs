@@ -182,6 +182,9 @@ pub enum Report {
     /// A prompt mark (OSC 133), the history line the cursor was on then,
     /// the status a `D` gave, and the command line a `C` gave.
     Mark(u8, u64, Option<i32>, Option<String>),
+    /// OSC 133;B: the prompt ended and what is typed begins, at this
+    /// history line and column.
+    Input(u64, u16),
     /// The title (OSC 0, OSC 2).
     Title(String),
     /// OSC 52: text for the snarf buffer.
@@ -390,12 +393,18 @@ impl EventLoop {
                                 t.write(&bytes[fed..at]);
                                 events.extend(t.events());
                                 let (history, _, _) = t.size();
-                                history + t.screen().cursor.1 as u64
+                                let cursor = t.screen().cursor;
+                                (history + cursor.1 as u64, cursor.0)
                             }
                             Err(_) => return false,
                         };
                         fed = at;
-                        (self.report)(Report::Mark(kind, line, exit, cmd));
+                        // `B`, the prompt's end: where what is typed begins
+                        if kind == b'B' {
+                            (self.report)(Report::Input(line.0, line.1));
+                        } else {
+                            (self.report)(Report::Mark(kind, line.0, exit, cmd));
+                        }
                     }
                     l => (self.report)(Report::Label(l)),
                 }

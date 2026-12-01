@@ -170,6 +170,7 @@ Sources: [crates/apex-core/src/state.rs:436-438](crates/apex-core/src/state.rs#L
 | `lsp.LANG.root`, then `lsp.root` | `apex tool lsp` | the same | A workspace-root marker that takes precedence over the language's built-in markers |
 | `Newterm.shell` | `Newterm`, `apex term new` | the session's only (`setting(SERVER, …)`) | The shell a terminal runs; otherwise the daemon's `$SHELL`, otherwise `/bin/sh` |
 | `Newterm.scrollback` | new terminals | the session's only | Lines of history kept; `DEFAULT_SCROLLBACK` is 10000; a value that does not parse as a number is ignored |
+| `Newterm.marks` | new terminals (`shellmarks::on`) | the session's only | `off` (or `no`, `false`, `0`): a terminal's shell is not led to mark its prompts. On otherwise. See [Terminals](terminals.md) |
 | `Tag.top`, `Tag.column`, `Tag.window` | `Node::tag_words`, when a session's top row, a column or a window is made | the session's only | The words that tag begins with. Unset or empty, apex's own: `Newcol Newterm Win Web Kill Putall`, `New Cut Paste Snarf Sort Zerox Delcol`, `Look` |
 
 ### The words tags begin with

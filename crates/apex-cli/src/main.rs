@@ -169,18 +169,34 @@ the command works there." },
 Stop asks the daemon to exit. Every session ends with it: unsaved text
 is lost, terminals are closed. Use it to let a daemon of an old build go
 before attaching with a new one (see apex help sessions)." },
-    Cmd { name: "shell-integration", usage: "apex shell-integration zsh|bash", short: "print what a shell's startup file sources for prompt marks", flags: &[], run: shell_integration, long: "\
-Shell-integration prints a few lines for a shell's startup file (zsh's
-~/.zshrc, bash's ~/.bashrc), to be sourced there:
+    Cmd { name: "shell-integration", usage: "apex shell-integration zsh|bash|fish", short: "print the lines by which a shell marks its prompts", flags: &[], run: shell_integration, long: "\
+In an apex terminal a shell marks each command (OSC 133, the semantic
+prompts): where its prompt begins, where its output begins and what was
+run, where it ends and how it exited; and says its directory (OSC 7).
+The terminal's outline of commands is these, and so are the keys that
+go from prompt to prompt (cmd-up, cmd-down), the mark beside a command
+that failed, and the last command's output copied (cmd-shift-C).
+
+A session's terminals do this as they come, with nothing in the user's
+files: zsh through $ZDOTDIR (a .zshenv of apex's, in ~/.apex/marks,
+that reads the user's own from where it was and then marks), bash
+through $PROMPT_COMMAND, fish before 4.0 through a command given at
+its start (fish marks its own from 4.0 on), rc by its rcmain. Each
+waits for the first prompt and stands down where something marks
+prompts already -- a prompt or a hook that says 133;A, powerlevel10k
+told to, in an old bash a DEBUG trap that is not apex's -- so no
+command is marked twice. A bash startup file that sets PROMPT_COMMAND
+anew loses it. To turn it off for a session:
+
+    apex set Newterm.marks off
+
+Shell-integration prints the same lines, for a shell the session does
+not start: one on another machine, reached by ssh from a terminal. In
+its startup file there:
 
     eval \"$(apex shell-integration zsh)\"
 
-In an apex terminal the shell then marks each command (OSC 133, its
-semantic prompts): where its prompt begins, where its output begins,
-and where it ends and how it exited, and says its directory (OSC 7). The
-terminal jumps from prompt to prompt (cmd-up, cmd-down), marks a command
-that failed beside its prompt, and copies the last command's output
-(cmd-shift-C). Anywhere else the lines do nothing." },
+Anywhere but an apex terminal the lines do nothing." },
     Cmd { name: "new-session", usage: "apex new-session NAME [DIR]", short: "make a session", flags: &[], run: new_session, long: "\
 New-session makes a session labelled NAME on the daemon, starting a
 daemon if none answers, and prints its id. A label starts with a
@@ -472,6 +488,8 @@ owner. Settings in use:
 	lsp.LANG.root MARKER overrides it for one language
 	Newterm.shell SH  the shell Newterm runs (a path, or a name on the
 	                  daemon's PATH); the daemon's $SHELL otherwise
+	Newterm.marks off a terminal's shell is not led to mark its prompts
+	                  (apex help shell-integration)
 	Tag.top WORDS     the words the top row begins with; Tag.column
 	Tag.column WORDS  and Tag.window, a column's tag and a new window's.
 	Tag.window WORDS  A tag still as it was made takes them (so a profile
@@ -1026,65 +1044,20 @@ fn ls(ctx: &Ctx, _: &Parsed) -> R {
     Ok(())
 }
 
-/// What `eval "$(apex shell-integration zsh)"` sources: OSC 133 marks
-/// round each command, and OSC 7, in apex terminals only.
+/// What `eval "$(apex shell-integration zsh)"` sources: the marks a
+/// session's shells are led to by default (`apex_server::shellmarks`),
+/// for a shell that is not: one on another machine, reached by ssh.
 fn shell_integration(_: &Ctx, p: &Parsed) -> R {
+    use apex_server::shellmarks;
     let script = match p.args.first().map(String::as_str) {
-        Some("zsh") => ZSH_INTEGRATION,
-        Some("bash") => BASH_INTEGRATION,
-        _ => return Err("usage: apex shell-integration zsh|bash".into()),
+        Some("zsh") => shellmarks::ZSH,
+        Some("bash") => shellmarks::BASH,
+        Some("fish") => shellmarks::FISH,
+        _ => return Err("usage: apex shell-integration zsh|bash|fish".into()),
     };
     print!("{script}");
     Ok(())
 }
-
-const ZSH_INTEGRATION: &str = r#"# apex: prompt marks (OSC 133) and the directory (OSC 7), in apex terminals
-if [[ "$TERM_PROGRAM" == apex ]]; then
-  _apex_precmd() {
-    local s=$?
-    [[ -n "$_apex_ran" ]] && printf '\e]133;D;%s' "$s"
-    _apex_ran=
-    printf '\e]7;file://%s%s' "$HOST" "$PWD"
-    printf '\e]133;A'
-  }
-  # what is run, with it (percent-encoded: what would end the mark)
-  _apex_preexec() {
-    _apex_ran=1
-    local c=$1
-    c=${c//\%/%25}; c=${c//;/%3B}; c=${c//$'\n'/%0A}; c=${c//$'\a'/%07}; c=${c//$'\e'/%1B}
-    printf '\e]133;C;cmdline_url=%s' "$c"
-  }
-  autoload -Uz add-zsh-hook
-  add-zsh-hook precmd _apex_precmd
-  add-zsh-hook preexec _apex_preexec
-fi
-"#;
-
-const BASH_INTEGRATION: &str = r#"# apex: prompt marks (OSC 133) and the directory (OSC 7), in apex terminals
-if [ "$TERM_PROGRAM" = apex ]; then
-  _apex_prompt() {
-    local s=$?
-    [ -n "$_apex_ran" ] && printf '\e]133;D;%s' "$s"
-    _apex_ran=
-    printf '\e]7;file://%s%s' "$HOSTNAME" "$PWD"
-    printf '\e]133;A'
-  }
-  _apex_preexec() {
-    [ -n "$COMP_LINE" ] && return
-    [ "$BASH_COMMAND" = _apex_prompt ] && return
-    [ -n "$_apex_ran" ] && return
-    _apex_ran=1
-    # what is run, with it: the line history has, its number left off
-    local c
-    c=$(HISTTIMEFORMAT= builtin history 1)
-    c=${c#"${c%%[![:space:]]*}"}; c=${c#*[[:space:]]}; c=${c#"${c%%[![:space:]]*}"}
-    c=${c//%/%25}; c=${c//;/%3B}; c=${c//$'\n'/%0A}; c=${c//$'\a'/%07}; c=${c//$'\e'/%1B}
-    printf '\e]133;C;cmdline_url=%s' "$c"
-  }
-  PROMPT_COMMAND="_apex_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-  trap _apex_preexec DEBUG
-fi
-"#;
 
 /// `apex resume TICKET` (`Cmd` "resume"): the restored program started
 /// again in place of this process, as its ticket says.

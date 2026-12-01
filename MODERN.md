@@ -550,9 +550,17 @@ windows put away out of the tiling, which is the core's
   else with its handle's dot; a note that failed or waits on the user
   keeps its icon by it (the triangle, the hand, the question, the
   lock) as well as its ink.
-- **Prompt marks** (OSC 133): with `eval "$(apex shell-integration zsh)"`
-  (or `bash`) in the shell's startup file, the shell marks each
-  command's prompt, output and end, and the terminal carries the marks
+- **Prompt marks** (OSC 133): a terminal's shell marks each command's
+  prompt, output and end as it comes, with nothing set up and nothing
+  of the user's written (`shellmarks.rs`): zsh by a `ZDOTDIR` of apex's
+  whose `.zshenv` reads the user's own first, bash by `PROMPT_COMMAND`,
+  fish before 4.0 by a command at its start (4.0 marks its own), rc by
+  its rcmain. Each stands down, at its first prompt, where something
+  marks prompts already, so nothing is marked twice; `apex set
+  Newterm.marks off` turns it off; `eval "$(apex shell-integration
+  zsh)"` is the same lines for a shell on another machine. A shell
+  that marks its prompt's end (`B`) and does not say the command has
+  it read from there, whole. The terminal carries the marks
   (`TermOp::Marks`, protocol 33): ⌘↑ ⌘↓ go from prompt to prompt, a
   command that failed has a mark in the gutter by its prompt, in the
   terminal's red, and ⌘⇧C copies the last command's output.

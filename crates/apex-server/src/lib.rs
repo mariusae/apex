@@ -27,6 +27,7 @@ pub mod proto;
 pub mod providers;
 pub mod remote;
 pub mod resume;
+pub mod shellmarks;
 pub mod term;
 pub mod term_loop;
 pub mod watch;
@@ -653,7 +654,9 @@ impl Server {
             let Some(p) = self.pending_terms.remove(&id) else { continue };
             let mut env = self.spawn_env();
             env.push(("winid".into(), w.0.to_string()));
-            match TermHost::spawn(id, &p.dir, p.cols, p.rows, self.term_tx.clone(), &env, p.cmd.as_deref(), p.shell.as_deref(), p.scrollback, &p.prelude) {
+            // its prompts marked, unless the session says not
+            let marks = shellmarks::dir().filter(|_| shellmarks::on(view.state.meta.setting(SERVER, shellmarks::SETTING)));
+            match TermHost::spawn(id, &p.dir, p.cols, p.rows, self.term_tx.clone(), &env, p.cmd.as_deref(), p.shell.as_deref(), p.scrollback, &p.prelude, marks.as_deref()) {
                 Ok(mut host) => {
                     host.set_colors(&self.term_colors);
                     // restored with a program to resume: it is this
@@ -1005,6 +1008,7 @@ impl Server {
                     TermEvent::Name(t) => h.title = Some(t),
                     // OSC 133: a command marked -- its prompt, its output,
                     // its end and how it went -- for the terminal to carry
+                    TermEvent::Input(line, col) => h.input_at = Some((col, line)),
                     TermEvent::Mark(kind, line, exit, cmd) => {
                         let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
                         let before = h.marks.clone();
@@ -1024,6 +1028,7 @@ impl Server {
                                     self.resume_gen += 1;
                                     let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: None }));
                                 }
+                                h.input_at = None;
                                 if h.marks.last().is_none_or(|m| m.prompt != line) {
                                     h.marks.push(apex_core::PromptMark { prompt: line, output: None, end: None, exit: None, cmd: None, started: None, ended: None });
                                 }
@@ -1034,10 +1039,16 @@ impl Server {
                                 }
                             }
                             b'C' => {
-                                // what was run: as the shell said it, else
-                                // as its prompt's line reads, the prompt
-                                // left off
-                                let read = h.marks.last().filter(|m| m.cmd.is_none() && cmd.is_none()).map(|m| command_read(&h.text((0, m.prompt), (0, line))));
+                                // what was run: as the shell said it; else
+                                // what is after the prompt's end, where
+                                // the shell marked that (`B`); else as the
+                                // prompt's line reads, the prompt left
+                                // off by its look
+                                let typed = h.input_at.take();
+                                let read = h.marks.last().filter(|m| m.cmd.is_none() && cmd.is_none()).map(|m| match typed {
+                                    Some(at) if at.1 >= m.prompt => Some(h.text(at, (0, line))),
+                                    _ => command_read(&h.text((0, m.prompt), (0, line))),
+                                });
                                 if let Some(m) = h.marks.last_mut() {
                                     m.output = Some(line);
                                     m.started = Some(now_ms);

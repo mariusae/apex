@@ -176,11 +176,26 @@ plan9port's `win` watches its shell's output for `ESC ] ; label BEL`, which is w
 
 Every other OSC passes through untouched. An OSC ends at BEL or `ESC \`, and an ESC followed by anything else aborts it. An unterminated OSC of up to `MAX_LABEL` (4096) bytes is held in `carry`, so a label split across reads is still one label. A lone trailing ESC is also carried. Each label records the offset where it fell in the output.
 
-`read` uses those offsets for OSC 133. It writes bytes into the terminal only up to each mark, then records the cursor's history line at that moment (`scrollback + cursor.y`) in `Report::Mark`. That way a mark refers to the line where the prompt actually is. Parser events are collected; `WritePty` answers are written back to the pty, and the rest become reports. A `Wakeup` follows any read that returned data.
+`read` uses those offsets for OSC 133. It writes bytes into the terminal only up to each mark, then records the cursor's history line at that moment (`scrollback + cursor.y`) in `Report::Mark`. A `B` mark, the prompt's end, is reported with the cursor's column as well, as `Report::Input`. That way a mark refers to the line where the prompt actually is. Parser events are collected; `WritePty` answers are written back to the pty, and the rest become reports. A `Wakeup` follows any read that returned data.
 
 OSC 7501 has a query form (`?`). When `read` sees a `Status` label that `apex_core::status::is_query` accepts, it adds `ESC ] 7501 ; ? ESC \` to the answers. It does so in the order the program asked, ahead of the terminal's own answers, so a device-attributes query sent after it tells the program, by coming first, that the protocol is there. Other `Status` labels, and `Name`, `Cwd` and `Reset`, are reported as `Report::Label`.
 
 Sources: [crates/apex-server/src/term_loop.rs:20-128](crates/apex-server/src/term_loop.rs#L20-L128), [crates/apex-server/src/term_loop.rs:131-161](crates/apex-server/src/term_loop.rs#L131-L161), [crates/apex-server/src/term_loop.rs:250-392](crates/apex-server/src/term_loop.rs#L250-L392)
+
+## Prompt marks by default (`shellmarks.rs`)
+
+The outline of a terminal's commands, ⌘↑/⌘↓, copying a command's output, the "last command" on a window's card, running a command again and the mark beside one that failed all come from OSC 133 marks, which a shell does not emit on its own (fish from 4.0 does, and apex's rc). `TermHost::spawn` therefore calls `shellmarks::arrange` for the shell it is about to start, unless the session's `Newterm.marks` setting is `off`. Nothing of the user's is written; apex's files live in `~/.apex/marks`, rewritten only when their text differs.
+
+| Shell | How it is reached | What stays the user's |
+|---|---|---|
+| zsh | `ZDOTDIR` is `~/.apex/marks/zsh`, whose `.zshenv` puts `ZDOTDIR` back as it was (`APEX_ZDOTDIR` carries it, or it is unset), sources the user's `.zshenv`, then installs the marks | every startup file, read from where it always was |
+| bash | `PROMPT_COMMAND` is `${__apex_prompt:-. ~/.apex/marks/marks.bash}`, then what it was, then `${__apex_armed:-:}`: the file is sourced at the first prompt and sets the two variables to its functions | a startup file that sets `PROMPT_COMMAND` anew loses the marks; one that adds to it keeps them |
+| fish | started with `-C 'test -r FILE; and source FILE'`, run after its configuration; the file does nothing from fish 4.0 on | everything |
+| rc | nothing: its `rcmain` marks | |
+
+Each snippet acts only in an apex terminal (`TERM_PROGRAM`), once (`__apex_marks`), and decides at the first prompt, when the user's files have been read. It stands down where something marks prompts already, so no command is marked twice: in zsh a `PS1` or a `precmd` function whose text has `133;A`, or `POWERLEVEL9K_TERM_SHELL_INTEGRATION=true`; in bash a `PS1`, `PROMPT_COMMAND` or any function with `133;A`; in fish a prompt function or an event handler with it. bash marks a command through `PS0` from 4.4 on. An older bash has only a `DEBUG` trap for that, armed by the last word of `PROMPT_COMMAND` so that the prompt's own commands are not taken for the one typed, and stands down if a `DEBUG` trap is already set.
+
+The marks carry the command (`C;cmdline_url=`, percent-encoded) and the directory (OSC 7). `apex shell-integration zsh|bash|fish` prints the same snippets for a shell the session does not start, such as one reached by ssh. The module's tests run real zsh and bash where they are installed: marks for each command, the user's `.zshenv` read and `ZDOTDIR` restored, and the stand-down cases.
 
 ## `TermHost`: one hosted terminal (`term.rs`)
 
@@ -259,7 +274,7 @@ Sources: [crates/apex-server/src/lib.rs:364-442](crates/apex-server/src/lib.rs#L
 | `Working(on, at)` (OSC 9;4) | Only while no OSC 7501 report has been heard (`!status_heard`). On change: append `TermOp::Progress`, and propose `SetStatus` on the window: a `Working` status with that progress, or, when work stops, none (taken away only if it is the server's own) |
 | `Status(report)` (OSC 7501) | Sets `status_heard`, applies the report to the host's `Records`, and if anything changed publishes the records and updates the window (below) |
 | `Reset` (RIS) | Clears `status_heard`, so OSC 9;4 is heard again, and empties the records |
-| `Mark(kind, line, exit)` (OSC 133) | `A` settles the records (working and blocked ones go) and starts a mark (the list is capped at the latest 1000), `C` sets its output line, `D` sets its end and exit once; append `Marks` when the list changed |
+| `Mark(kind, line, exit)` (OSC 133) | `A` settles the records (working and blocked ones go) and starts a mark (the list is capped at the latest 1000), `C` sets its output line and the command: what the shell said (`cmdline_url=`, `cmdline=`), else the text from where a `B` mark (`Input`, kept in `input_at`) said the prompt ended, else the prompt's line with the prompt cut off by its look (`command_read`, which titles `$ echo a > b` as `b`); `D` sets its end and exit once; append `Marks` when the list changed |
 | `Exit(status)` | Settle the records, queue the process exit for `ps`, clear any working state (and the window's status if it was the server's), append `TermOp::Exit` |
 
 OSC 7501 takes over from OSC 9;4. Once a program in the terminal has spoken the Program Status Protocol, the terminal stops listening to progress reports, because the spec says a report of that kind would undo one of this. A full reset puts that back. The protocol's records, limits and life rules are in `crates/apex-core/src/status.rs` and described on [Program Status Protocol (OSC 7501)](program-status.md).
