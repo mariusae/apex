@@ -10,7 +10,7 @@ use std::path::Path;
 
 use apex_tool::Tool;
 
-use crate::transcript::Show;
+use crate::transcript::{Show, Step};
 
 /// The exchange as markdown: the prompt quoted, then the answer.
 pub fn markdown(asked: &str, said: &str) -> String {
@@ -29,10 +29,12 @@ pub fn markdown(asked: &str, said: &str) -> String {
 }
 
 /// A turn: what was asked, and what came of it, in order (a call; the
-/// agent's words).
+/// agent's words); and its plan, as the turn last set it.
+#[derive(Default)]
 struct Turn<'a> {
     asked: Option<&'a str>,
     parts: Vec<Part<'a>>,
+    plan: Option<&'a [(Step, String)]>,
 }
 
 enum Part<'a> {
@@ -84,14 +86,17 @@ pub fn told(items: &[crate::transcript::Item]) -> Doc {
     let mut turns: Vec<Turn> = Vec::new();
     for it in items {
         match it {
-            Item::User(t) => turns.push(Turn { asked: Some(t), parts: Vec::new() }),
+            Item::User(t) => turns.push(Turn { asked: Some(t), ..Turn::default() }),
             Item::Agent(t) | Item::Call { title: t, .. } | Item::Note(t) if turns.is_empty() => {
                 let _ = t;
-                turns.push(Turn { asked: None, parts: Vec::new() });
+                turns.push(Turn::default());
             }
             _ => {}
         }
         let Some(turn) = turns.last_mut() else { continue };
+        if let Item::Call { show: Show::Plan(steps), .. } = it {
+            turn.plan = Some(steps);
+        }
         match it {
             Item::Agent(t) => turn.parts.push(Part::Said(t)),
             Item::Call { id, title, show, .. } => turn.parts.push(Part::Call(Call { title, show, at: ats.get(id.as_str()).copied(), failed: failed.get(id.as_str()).copied() })),
@@ -105,10 +110,10 @@ pub fn told(items: &[crate::transcript::Item]) -> Doc {
 /// An agent's conversation as its hooks told it (no transcript to read):
 /// what was asked and its last word, a turn each.
 pub fn conversation(a: &crate::agent::Agent) -> Doc {
-    let mut turns: Vec<Turn> = a.exchanges.iter().map(|x| Turn { asked: Some(&x.asked), parts: vec![Part::Said(&x.said)] }).collect();
+    let mut turns: Vec<Turn> = a.exchanges.iter().map(|x| Turn { asked: Some(&x.asked), parts: vec![Part::Said(&x.said)], plan: None }).collect();
     let finished = a.exchanges.last().map(|x| x.asked.trim()) == a.prompt.as_deref().map(str::trim);
     if let Some(p) = a.prompt.as_deref().filter(|_| !finished && going(a)) {
-        turns.push(Turn { asked: Some(p), parts: Vec::new() });
+        turns.push(Turn { asked: Some(p), ..Turn::default() });
     }
     doc(&turns)
 }
@@ -148,6 +153,9 @@ fn doc(turns: &[Turn]) -> Doc {
         // what it did on the way (up to its last call), and its answer
         let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call(_))).map_or(0, |i| i + 1);
         along(&t.parts[..cut], &mut md);
+        if let Some(steps) = t.plan {
+            block(&mut md, "aside", &checklist(steps));
+        }
         for p in &t.parts[cut..] {
             match p {
                 Part::Said(s) if !s.trim().is_empty() => {
@@ -208,6 +216,34 @@ fn along(parts: &[Part], md: &mut String) {
     flush(&mut run, md);
 }
 
+/// A turn's plan, a list of tasks: a step done ticked, the one in hand
+/// in bold. One a turn, as the turn last set it, after what the turn
+/// did and before its answer: while the turn goes it is the last thing
+/// in the document, over the agent's status, a step ticked in place
+/// and what the agent does next written above it -- each a few runes
+/// written and no more (`change`). A plan is a line a step, the first
+/// `PLAN_STEPS` of them.
+fn checklist(steps: &[(Step, String)]) -> String {
+    let mut lines: Vec<String> = steps
+        .iter()
+        .take(PLAN_STEPS)
+        .map(|(step, what)| {
+            let what = plain_line(what.lines().next().unwrap_or("").trim());
+            match step {
+                Step::Done => format!("- [x] {what}"),
+                Step::Doing if !what.is_empty() => format!("- [ ] **{what}**"),
+                _ => format!("- [ ] {what}"),
+            }
+        })
+        .collect();
+    if steps.len() > PLAN_STEPS {
+        lines.push(format!("- … {} more steps", steps.len() - PLAN_STEPS));
+    }
+    lines.join("\n")
+}
+
+const PLAN_STEPS: usize = 20;
+
 /// How much of what its calls were a conversation's document says: the
 /// lines of one call's command or diff, of what a failed one answered,
 /// of all of them in one fold, and the runes of a line. A conversation
@@ -240,7 +276,8 @@ fn item(c: &Call, room: &mut usize, md: &mut String) -> bool {
     // the line that says what was cut
     let mut blocks: Vec<(&str, Vec<String>)> = Vec::new();
     match c.show {
-        Show::Nothing => {}
+        // (a plan is the turn's, once: `checklist`)
+        Show::Nothing | Show::Plan(_) => {}
         Show::Command(cmd) => {
             let lines: Vec<&str> = cmd.trim_end().lines().collect();
             let said = c.title.split_once(':').map_or("", |(_, w)| w.trim());
@@ -761,6 +798,40 @@ mod tests {
         let eleven = format!("{ten}line 11\n");
         let d = fold((0..6).map(|i| ran(&i.to_string(), &format!("Bash: Part {i}"), &eleven)).chain([ran("s", "Bash: Short", "true")]).collect());
         assert!(d.ends_with("  line 11\n  ```\n- Bash: Part 5\n- Bash: Short\n  ```sh\n  true\n  ```\n- … what more they did is in its Transcript\n:::\n"), "{d}");
+    }
+
+    fn plan(id: &str, steps: &[(Step, &str)]) -> Item {
+        Item::Call { id: id.into(), title: "TodoWrite: plan".into(), detail: Vec::new(), show: Show::Plan(steps.iter().map(|(s, t)| (*s, t.to_string())).collect()) }
+    }
+
+    #[test]
+    fn a_turns_plan_is_a_list_of_tasks_after_what_it_did_as_it_last_set_it() {
+        use Step::*;
+        // set, and the turn going: the last thing there is
+        let mut items = vec![user("fix the build"), plan("1", &[(Doing, "Read the *Makefile*"), (Todo, "Fix it"), (Todo, "Test")]), call("2", "Read: Makefile")];
+        let a = told(&items).md;
+        assert_eq!(a, ":::prompt\nfix the build\n:::\n\n:::fold Kept its to-do list · read a file\n- TodoWrite: plan\n- Read: Makefile\n:::\n\n:::aside\n- [ ] **Read the \\*Makefile\\***\n- [ ] Fix it\n- [ ] Test\n:::\n");
+        // set again: the one list, as it stands now, where it was -- a
+        // step ticked is a few runes written, and a call is its line (and
+        // its fold's summary) written above the list
+        items.push(plan("3", &[(Done, "Read the *Makefile*"), (Doing, "Fix it"), (Todo, "Test")]));
+        let b = told(&items).md;
+        assert_eq!(b.matches("- [").count(), 3, "{b}");
+        assert!(b.ends_with(":::aside\n- [x] Read the \\*Makefile\\*\n- [ ] **Fix it**\n- [ ] Test\n:::\n"), "{b}");
+        items.push(call("4", "Edit: Makefile"));
+        let c = told(&items).md;
+        let (_, q1, text) = change(&b, &c).unwrap();
+        let list = b[..b.rfind(":::aside").unwrap()].chars().count();
+        assert!(q1 < list && text.ends_with("- Edit: Makefile") && !text.contains("- ["), "the list is not written again: {q1} {list} {text:?}");
+        // the turn over: before its answer; and the next turn's is its own
+        items.extend([plan("5", &[(Done, "Read the *Makefile*"), (Done, "Fix it"), (Done, "Test")]), said("Fixed."), user("and the docs"), plan("6", &[(Todo, "Write them")])]);
+        let d = told(&items).md;
+        assert!(d.contains(":::aside\n- [x] Read the \\*Makefile\\*\n- [x] Fix it\n- [x] Test\n:::\n\nFixed.\n\n:::prompt\nand the docs\n:::\n"), "{d}");
+        assert!(d.ends_with(":::fold Kept its to-do list\n- TodoWrite: plan\n:::\n\n:::aside\n- [ ] Write them\n:::\n"), "{d}");
+        // a long one is its first steps, and how many more
+        let long: Vec<(Step, String)> = (0..25).map(|i| (Todo, format!("step {i}"))).collect();
+        let l = checklist(&long);
+        assert!(l.lines().count() == PLAN_STEPS + 1 && l.ends_with("- [ ] step 19\n- … 5 more steps"), "{l}");
     }
 
     #[test]

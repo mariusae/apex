@@ -50,6 +50,16 @@ pub enum Show {
     /// An edit: what went and what came (`hunk`), or a patch's own
     /// lines, and how many lines more there were.
     Diff { lines: Vec<String>, more: usize },
+    /// The agent's plan as this call set it: its steps, in order.
+    Plan(Vec<(Step, String)>),
+}
+
+/// How a step of a plan stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Todo,
+    Doing,
+    Done,
 }
 
 // ---- words for a tool call ---------------------------------------------------
@@ -270,6 +280,25 @@ pub fn call_show(tool: &str, input: &Value) -> Show {
         "apply_patch" => {
             let patch = s("patch").or_else(|| s("input")).unwrap_or("");
             diff((patch.lines().filter(|l| !l.starts_with("*** Begin Patch") && !l.starts_with("*** End Patch")).map(String::from).collect(), 0))
+        }
+        // Claude's and Antigravity's to-do list, Codex's plan
+        "TodoWrite" | "write_todos" | "update_plan" => {
+            let (list, what) = if tool == "update_plan" { ("plan", ["step", "step"]) } else { ("todos", ["content", "text"]) };
+            let steps: Vec<(Step, String)> = input
+                .get(list)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|t| {
+                    let step = match t.get("status").and_then(Value::as_str) {
+                        Some("completed") => Step::Done,
+                        Some("in_progress") => Step::Doing,
+                        _ => Step::Todo,
+                    };
+                    (step, what.iter().find_map(|k| t.get(k).and_then(Value::as_str)).unwrap_or("").to_string())
+                })
+                .collect();
+            if steps.is_empty() { Show::Nothing } else { Show::Plan(steps) }
         }
         "run_command" => s("CommandLine").map(|c| Show::Command(c.to_string())).unwrap_or_default(),
         "Bash" | "bash" | "shell" | "shell_command" | "exec_command" | "local_shell" | "container.exec" => command_of(input).map(Show::Command).unwrap_or_default(),
@@ -1118,6 +1147,10 @@ mod tests {
         assert_eq!(call_show("apply_patch", &json!({"patch": "*** Begin Patch\n*** Update File: a.rs\n-x\n+y\n*** End Patch"})), Show::Diff { lines: vec!["*** Update File: a.rs".into(), "-x".into(), "+y".into()], more: 0 });
         let old: String = (0..20).map(|i| format!("o{i}\n")).collect();
         assert!(matches!(call_show("Edit", &json!({"old_string": old, "new_string": "n"})), Show::Diff { lines, more: 8 } if lines.len() == 13));
+        // a plan, its steps as they stand
+        assert_eq!(call_show("TodoWrite", &json!({"todos": [{"content": "read", "status": "completed"}, {"content": "fix", "status": "in_progress"}, {"text": "test", "status": "pending"}]})), Show::Plan(vec![(Step::Done, "read".into()), (Step::Doing, "fix".into()), (Step::Todo, "test".into())]));
+        assert_eq!(call_show("update_plan", &json!({"plan": [{"step": "read", "status": "completed"}, {"step": "fix"}]})), Show::Plan(vec![(Step::Done, "read".into()), (Step::Todo, "fix".into())]));
+        assert_eq!(call_show("TodoWrite", &json!({"todos": []})), Show::Nothing);
         // the rest is said by its title
         assert_eq!(call_show("Read", &json!({"file_path": "/etc/hosts"})), Show::Nothing);
         assert_eq!(call_show("Write", &json!({"file_path": "a", "content": "x"})), Show::Nothing);
