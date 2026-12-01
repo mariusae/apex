@@ -5,41 +5,12 @@
 //! by), front matter left out, mermaid fences drawn, headings with
 //! GitHub's ids, and the editor's own stylesheet.
 
-/// The length of a front matter block at the top of `text`: a line of
-/// `---` (YAML) or `+++` (TOML), the block, and the same line closing
-/// it, newline included; 0 when there is none (an unclosed one is text).
-pub fn front_matter_len(text: &str) -> usize {
-    let fence = if text.starts_with("---") { "---" } else if text.starts_with("+++") { "+++" } else { return 0 };
-    let Some(first_nl) = text.find('\n') else { return 0 };
-    if text[fence.len()..first_nl].trim().is_empty() == false {
-        return 0;
-    }
-    let mut at = first_nl + 1;
-    while at <= text.len() {
-        let end = text[at..].find('\n').map(|i| at + i).unwrap_or(text.len());
-        let line = text[at..end].trim_end_matches('\r');
-        if line.trim_end() == fence {
-            return (end + 1).min(text.len());
-        }
-        if end >= text.len() {
-            break;
-        }
-        at = end + 1;
-    }
-    0
-}
+pub use apex_html::markdown::front_matter_len;
 
 /// Does `text` want a page: something in it a document does not draw
-/// (DESIGN.md "Documents") and the page does -- a mermaid fence the
-/// document cannot draw itself (`apex_mermaid::supported`: a kind it does
-/// not read, or one that does not read; the page's script draws them
-/// all), a block of HTML with anything in it but the little a document
-/// draws (`apex_html::drawn`: an image, a centred paragraph, a fold, a
-/// comment are a document's; a table, a script, a style, a frame, any
-/// other tag are a page's), display mathematics. Read as the page reads
-/// it, not looked for: the word mermaid, `$$` in code are none of them.
-/// HTML in a line never wants a page: a tag there that a document does
-/// not draw is shown as the text it is, as it always was.
+/// (DESIGN.md "Documents") and the page does. What that is is said
+/// where the document's reading is (`apex_html::markdown::needs_page`);
+/// here, only what draws a mermaid fence: `apex_mermaid::supported`.
 pub fn needs_page(text: &str) -> bool {
     needs_page_by(text, &apex_mermaid::supported)
 }
@@ -47,65 +18,15 @@ pub fn needs_page(text: &str) -> bool {
 /// `needs_page`, `drawn` saying of a mermaid fence's source whether a
 /// document draws it: one that it does not is what wants the page.
 fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
-    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-    let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_FOOTNOTES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_TASKLISTS);
-    opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
-    // only to find `$$`: the page's own reading has no mathematics
-    opts.insert(Options::ENABLE_MATH);
-    // the mermaid fence being read: its source so far, as the markdown
-    // has it (a list's indent, a quote's `>` taken off)
-    let mut diagram: Option<String> = None;
-    // the block of HTML being read: all of it, as the markdown has it
-    let mut html: Option<String> = None;
-    Parser::new_ext(&text[front_matter_len(text)..], opts).any(|ev| match ev {
-        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-            if info.split_whitespace().next() == Some("mermaid") {
-                diagram = Some(String::new());
-            }
-            false
-        }
-        Event::Text(t) => {
-            if let Some(d) = diagram.as_mut() {
-                d.push_str(&t);
-            }
-            if let Some(h) = html.as_mut() {
-                h.push_str(&t);
-            }
-            false
-        }
-        // (asked as the document asks: `apex-client`'s `doc`)
-        Event::End(TagEnd::CodeBlock) => diagram.take().is_some_and(|d| !drawn(&d.replace('\r', ""))),
-        // (asked of the block whole, as the document asks: a tag may
-        // run over its lines)
-        Event::Start(Tag::HtmlBlock) => {
-            html = Some(String::new());
-            false
-        }
-        Event::Html(t) | Event::InlineHtml(t) => {
-            if let Some(h) = html.as_mut() {
-                h.push_str(&t);
-            }
-            false
-        }
-        Event::End(TagEnd::HtmlBlock) => html.take().is_some_and(|h| !apex_html::drawn(&h)),
-        Event::DisplayMath(_) => true,
-        _ => false,
-    })
+    apex_html::markdown::needs_page(text, drawn)
 }
 
 /// Markdown as a whole page, with the stylesheet Preview pages get.
 pub fn markdown_page(text: &str) -> String {
     use pulldown_cmark::{html, Options, Parser};
-    let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_FOOTNOTES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_TASKLISTS);
-    opts.insert(Options::ENABLE_HEADING_ATTRIBUTES);
+    // read as a document is, and footnotes besides, which a document
+    // does not draw yet
+    let opts = apex_html::markdown::options() | Options::ENABLE_FOOTNOTES;
     // a marker before every block with the source line it starts on, so
     // a preview can follow dot (WEB.md §3.3)
     let line_starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
@@ -219,10 +140,6 @@ mod front_matter_tests {
         assert!(page.contains("<h1 id=\"head\">"), "{page}");
         // the heading is on line 5 of the file: the markers count from 1
         assert!(page.contains("data-line=\"5\""), "{page}");
-        assert_eq!(front_matter_len("+++\na = 1\n+++\nrest"), 14);
-        assert_eq!(front_matter_len("--- not front matter\n---\n"), 0);
-        assert_eq!(front_matter_len("---\nunclosed\n"), 0);
-        assert_eq!(front_matter_len("# plain\n"), 0);
     }
 
     #[test]

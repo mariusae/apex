@@ -6,7 +6,10 @@
 //! is drawn knows which rune it is. Nothing here draws: `text_element`
 //! does, from this.
 //!
-//! CommonMark is `pulldown-cmark`'s to read. The three containers a
+//! CommonMark is `pulldown-cmark`'s to read, with the extensions said
+//! where Preview reads them too (`apex_html::markdown`: what a document
+//! is read with, and what makes a file a page, are one decision). The
+//! three containers a
 //! conversation has that markdown has not -- `:::prompt`, `:::aside`,
 //! `:::fold SUMMARY`, each to a line of `:::` -- are read here, line by
 //! line, first: their fences cut the text into pieces, each read as
@@ -18,7 +21,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 
 /// How some runes are set. Any of them together: strong in emphasis in
 /// a link.
@@ -154,6 +157,9 @@ pub struct Heading {
     pub line: usize,
     pub level: u8,
     pub title: (usize, usize),
+    /// The name it gives itself (`# Title {#name}`), which a link to
+    /// `#name` goes to in place of its words' (`Doc::slugs`).
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -493,7 +499,7 @@ impl Build<'_> {
         if text.trim().is_empty() {
             return;
         }
-        let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+        let opts = apex_html::markdown::options();
         let (mut strong, mut emph, mut strike) = (0u32, 0u32, 0u32);
         let mut links: Vec<u32> = Vec::new();
         let mut quote = 0u8;
@@ -509,7 +515,7 @@ impl Build<'_> {
         // whether it is the source's own text (it always is)
         let mut block: Option<(String, Vec<Seg>, (usize, usize), bool)> = None;
         let mut h = Html::default();
-        let mut heading: Option<(usize, usize, u8)> = None;
+        let mut heading: Option<(usize, usize, u8, Option<String>)> = None;
         // the cell being read: its line, the spans the line had before
         // it, and where it starts
         let mut cell: Option<(usize, usize, usize)> = None;
@@ -521,14 +527,14 @@ impl Build<'_> {
             }
             match ev {
                 Event::Start(tag) => match tag {
-                    Tag::Heading { level, .. } => {
+                    Tag::Heading { level, id, .. } => {
                         self.touch(&r);
                         let (a, z) = self.lines_of(&r);
                         let level = level as u8;
                         for l in &mut self.doc.lines[a..=z] {
                             l.block = Block::Heading(level);
                         }
-                        heading = Some((a, z, level));
+                        heading = Some((a, z, level, id.map(|i| i.to_string())));
                     }
                     Tag::BlockQuote(_) => {
                         self.touch(&r);
@@ -625,7 +631,7 @@ impl Build<'_> {
                 },
                 Event::End(tag) => match tag {
                     TagEnd::Heading(_) => {
-                        if let Some((a, z, level)) = heading.take() {
+                        if let Some((a, z, level, name)) = heading.take() {
                             // a setext heading's underline
                             for l in &mut self.doc.lines[a + 1..=z] {
                                 if l.spans.is_empty() {
@@ -634,7 +640,7 @@ impl Build<'_> {
                             }
                             let spans = self.doc.lines[a..=z].iter().flat_map(|l| l.spans.iter());
                             let title = spans.fold(None, |t: Option<(usize, usize)>, s| Some(t.map_or((s.start, s.end), |t| (t.0, s.end)))).unwrap_or((self.doc.lines[a].start, self.doc.lines[a].start));
-                            self.doc.headings.push(Heading { line: a, level, title });
+                            self.doc.headings.push(Heading { line: a, level, title, name });
                         }
                     }
                     TagEnd::BlockQuote(_) => quote = quote.saturating_sub(1),
@@ -1311,12 +1317,19 @@ impl Doc {
     }
 
     /// The name each heading is linked to by (`#name`), in their order:
-    /// its slug (`slug`), the second of a name with `-1` after it, the
-    /// third `-2`, as GitHub has them.
+    /// the one it gives itself (`{#name}`), as written but in lower
+    /// case; else its slug (`slug`), the second of a name with `-1`
+    /// after it, the third `-2`, as GitHub has them.
     pub fn slugs(&self, src: &str) -> Vec<String> {
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut out = Vec::with_capacity(self.headings.len());
         for h in &self.headings {
+            if let Some(name) = &h.name {
+                let name = name.to_lowercase();
+                seen.entry(name.clone()).or_insert(0);
+                out.push(name);
+                continue;
+            }
             let base = slug(&self.title(src, h));
             let mut name = base.clone();
             // (a name already had, by a heading or by another's suffix)
@@ -2943,5 +2956,20 @@ mod tests {
         assert_eq!(line("The-Plan"), Some(2), "in whatever case");
         assert_eq!(line("nothing-here"), None);
         assert_eq!(line(""), None);
+    }
+
+    #[test]
+    fn a_heading_that_names_itself_is_gone_to_by_that_name_and_the_name_is_not_drawn() {
+        let src = "# The Plan {#plan}
+
+## Step One {#S1 .wide}
+
+## The Plan
+";
+        let d = Doc::parse(src);
+        assert_eq!((drawn(src, &d, 0), drawn(src, &d, 2)), ("The Plan".to_string(), "Step One".to_string()));
+        assert_eq!(d.slugs(src), vec!["plan", "s1", "the-plan"]);
+        let line = |f: &str| d.heading_named(src, f).map(|h| d.headings[h].line);
+        assert_eq!((line("plan"), line("s1"), line("the-plan"), line("step-one")), (Some(0), Some(2), Some(4), None));
     }
 }

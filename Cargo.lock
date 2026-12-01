@@ -303,6 +303,9 @@ dependencies = [
 [[package]]
 name = "apex-html"
 version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+]
 
 [[package]]
 name = "apex-mermaid"

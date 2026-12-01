@@ -15,6 +15,8 @@
 
 use std::ops::Range;
 
+pub mod markdown;
+
 /// The tags of the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
