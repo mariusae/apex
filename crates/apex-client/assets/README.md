@@ -59,8 +59,10 @@
   arrow with `IconArrowDownLeft`'s head, its tail turned back under
   it), `Ellipsis` (`IconCircleEllipsis`'s three dots without the
   bubble), `ChevronRight` (`IconChevron`, turned a quarter),
-  `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it) and
-  `DelToPage` (`IconFileArrow`, its arrow turned to point left).
+  `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it),
+  `DelToPage` (`IconFileArrow`, its arrow turned to point left) and
+  `Get` (one arc round to its own head, a reload: Pierre's two arrows
+  run straight and read as a swap).
 
   To update: copy the files again from `beta/svg/IconNAME/` of the
   library, and for one more icon add its two sizes here and a line to

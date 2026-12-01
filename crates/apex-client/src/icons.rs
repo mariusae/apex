@@ -82,7 +82,9 @@ pub const ICONS: &[Icon] = &[
     drawn!("Redo", "apex/Redo"),
     // into the tray: written down
     drawn!("Put", "IconArrowTrayDown"),
-    drawn!("Get", "IconArrowsClockwise"),
+    // again, from where it came: one arc round to its own head. Pierre's
+    // two arrows have straight runs and read as a swap; apex's own
+    drawn!("Get", "apex/Get"),
     drawn!("Send", "IconArrowUp"),
     drawn!("Back", "IconArrowLeft"),
     drawn!("Fwd", "IconArrowRight"),
