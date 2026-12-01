@@ -40,3 +40,28 @@
 
   They go to gpui at launch and to pages from
   `apexfile://localhost/.apex-font/FILE`, answered from the binary.
+
+- `icons/`: [Pierre Computer's icons](https://github.com/pierrecomputer/icons),
+  its v2 set (`beta/svg` there), the icons apex draws and no others,
+  unchanged and under its names: each `IconNAME/outline-12px.svg` and
+  `outline-16px.svg` -- a drawing made for 12 points and one made for
+  16, not one scaled -- and `IconFolder`'s `fill-` pair, the one icon
+  apex draws solid (the session's directory, at the head of a path).
+  Apache License 2.0 (`icons/LICENSE`). Every icon the client draws is
+  one of these (`icons.rs`, which says which stands for what): a tag's
+  verbs, a window's kind, a status's state, the chevrons, the ×, the
+  plus.
+
+  `icons/apex/` holds apex's own, drawn after Pierre's where it has
+  none for what apex means -- on its grid, a line of 1 at 12 points and
+  1.25 at 16, its round ends and corners -- and made of its parts where
+  they serve, so under the same licence: `Undo` and `Redo` (a short
+  arrow with `IconArrowDownLeft`'s head, its tail turned back under
+  it), `Ellipsis` (`IconCircleEllipsis`'s three dots without the
+  bubble), `ChevronRight` (`IconChevron`, turned a quarter),
+  `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it) and
+  `DelToPage` (`IconFileArrow`, its arrow turned to point left).
+
+  To update: copy the files again from `beta/svg/IconNAME/` of the
+  library, and for one more icon add its two sizes here and a line to
+  `icons::ICONS`.
