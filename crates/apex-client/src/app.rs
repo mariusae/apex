@@ -5046,8 +5046,14 @@ impl Acme {
                         let reverse = self.mouse.b3_reverse;
                         let ctx = self.ctx_of(d.view);
                         if self.mouse.b3_cmd && reverse {
-                            // shift-cmd-B3: Back, as cmd-[ issues it
-                            self.execute(ctx, "Back", cx);
+                            // shift-cmd-B3: Back, as cmd-[ issues it --
+                            // and with nowhere to go back to a beep, as
+                            // the key's, not a word run to fail
+                            if self.idle_here(ctx, "Back") {
+                                crate::attention::beep();
+                            } else {
+                                self.execute(ctx, "Back", cx);
+                            }
                         } else if self.mouse.b3_cmd {
                             // cmd-B3: Def at the pointer (the lsp's rule)
                             self.look_at(ctx, &text, at, sel, alt, false, Some("Def"));
@@ -6914,20 +6920,28 @@ impl Acme {
                 return;
             }
         };
-        let l = &self.node.state.layout;
-        let subject = KeySubject {
-            claimed: self.node.claimed(ctx, text),
-            // a page nobody owns keeps its own history (`page_nav`)
-            own_page: matches!(ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none())),
-            back: l.nav_back.len(),
-            fwd: l.nav_forward.len(),
-        };
-        if key_idle(text, subject) {
+        if self.idle_here(ctx, text) {
             crate::attention::beep();
             return;
         }
         self.execute(ctx, text, cx);
         cx.notify();
+    }
+
+    /// Has the key (or the button) that says `word` nothing to do in
+    /// `ctx` (`key_idle`)? What it finds there: a tool that has claimed
+    /// the word, a page with a history of its own, the session's places
+    /// to go back and forward to.
+    fn idle_here(&self, ctx: ExecCtx, word: &str) -> bool {
+        let l = &self.node.state.layout;
+        let found = KeySubject {
+            claimed: self.node.claimed(ctx, word),
+            // a page nobody owns keeps its own history (`page_nav`)
+            own_page: matches!(ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none())),
+            back: l.nav_back.len(),
+            fwd: l.nav_forward.len(),
+        };
+        key_idle(word, found)
     }
 
     /// The window became active or inactive: the terminal under the
