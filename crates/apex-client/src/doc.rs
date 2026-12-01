@@ -189,6 +189,18 @@ pub struct Table {
     /// Its lines, the delimiter row among them.
     pub lines: (usize, usize),
     pub cols: usize,
+    /// How each column's cells are set in it, as its delimiter row says
+    /// (`:--`, `:--:`, `--:`; one that says nothing is at the left).
+    pub align: Vec<Align>,
+}
+
+/// Where in its column a table's cell is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -675,11 +687,16 @@ impl Build<'_> {
                             _ => Marker::Bullet,
                         });
                     }
-                    Tag::Table(_) => {
+                    Tag::Table(align) => {
                         self.touch(&r);
                         let (a, z) = self.lines_of(&r);
                         let table = self.doc.tables.len() as u32;
-                        self.doc.tables.push(Table { lines: (a, z + 1), cols: 0 });
+                        let align = align.iter().map(|a| match a {
+                            pulldown_cmark::Alignment::Center => Align::Center,
+                            pulldown_cmark::Alignment::Right => Align::Right,
+                            _ => Align::Left,
+                        });
+                        self.doc.tables.push(Table { lines: (a, z + 1), cols: 0, align: align.collect() });
                         for (i, l) in self.doc.lines[a..=z].iter_mut().enumerate() {
                             l.block = if i == 1 { Block::Hidden } else { Block::Row { table, head: i == 0, cells: Vec::new() } };
                         }
@@ -1739,6 +1756,17 @@ pub fn column_widths(rows: &[Vec<f32>]) -> Vec<f32> {
     (0..n).map(|k| rows.iter().filter_map(|r| r.get(k)).fold(0f32, |a, b| a.max(*b))).collect()
 }
 
+/// Where a cell `wide` starts in its column, which starts at `x` and is
+/// `col` wide: at its left, in its middle, or its end at the column's.
+pub fn cell_start(x: f32, col: f32, wide: f32, align: Align) -> f32 {
+    let spare = (col - wide).max(0.);
+    x + match align {
+        Align::Left => 0.,
+        Align::Center => spare / 2.,
+        Align::Right => spare,
+    }
+}
+
 /// Where what is said of a list's entry starts, from the entry's left:
 /// at the row's right (`room` wide, the detail `detail` wide), or, the
 /// title reaching there, after it and a gap.
@@ -2169,7 +2197,7 @@ mod tests {
         assert_eq!(d.lines[1].block, Block::Hidden);
         assert_eq!(cells(2), (false, vec!["one".to_string(), "two `x".to_string()]));
         assert_eq!(cells(3), (false, vec!["".to_string(), "z".to_string()]));
-        assert_eq!(d.tables, vec![Table { lines: (0, 4), cols: 2 }]);
+        assert_eq!(d.tables, vec![Table { lines: (0, 4), cols: 2, align: vec![Align::Left, Align::Left] }]);
         assert_eq!(d.lines[5].block, Block::Paragraph);
         // as it is shaped: the cells, a space between, pipes and marks out
         let row = shaped(src, &d, 2);
@@ -2617,6 +2645,21 @@ mod tests {
         assert_eq!(w, vec![30., 40., 7.]);
         assert_eq!(column_starts(&w, 12.), vec![0., 42., 94.]);
         assert!(column_widths(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_tables_columns_are_set_as_its_delimiter_row_says() {
+        let src = "| name | n | mid | plain |\n|:--|--:|:-:|---|\n| a | 1 | x | y |";
+        let d = Doc::parse(src);
+        assert_eq!(d.tables[0].align, vec![Align::Left, Align::Right, Align::Center, Align::Left]);
+        // a cell in a column from 100, 60 wide
+        assert_eq!(cell_start(100., 60., 20., Align::Left), 100.);
+        assert_eq!(cell_start(100., 60., 20., Align::Right), 140.);
+        assert_eq!(cell_start(100., 60., 20., Align::Center), 120.);
+        // the column's widest cell is where it is, however it is set
+        for a in [Align::Left, Align::Center, Align::Right] {
+            assert_eq!(cell_start(100., 60., 60., a), 100.);
+        }
     }
 
     #[test]

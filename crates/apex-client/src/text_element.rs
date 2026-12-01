@@ -2610,10 +2610,14 @@ impl<'a> DocSet<'a> {
         }
         if let (Block::Row { table, head, .. }, true) = (&dl.block, columns) {
             let widths = self.columns(window, *table);
-            let xs = crate::doc::column_starts(&widths, COL_GAP);
+            let starts = crate::doc::column_starts(&widths, COL_GAP);
+            // each cell where its column sets it: at its left, in its
+            // middle, at its right
+            let align = d.tables.get(*table as usize).map_or(&[][..], |t| &t.align[..]);
+            let xs = cell_starts(&shaped, &disp.cells, &starts, &widths, align);
             to_columns(&mut shaped, &disp.cells, &xs);
             if *head {
-                let wide = xs.last().copied().unwrap_or(0.) + widths.last().copied().unwrap_or(0.);
+                let wide = starts.last().copied().unwrap_or(0.) + widths.last().copied().unwrap_or(0.);
                 deco.rule = Some((x, x + px(wide), true));
             }
         }
@@ -2890,6 +2894,16 @@ fn measured(dl: &crate::doc::Line, avail: f32, em: f32) -> f32 {
     use crate::doc::{Block, Container};
     let running = matches!(dl.block, Block::Paragraph | Block::Heading(_)) && !matches!(dl.container, Container::Prompt(_) | Container::List(_));
     if running { crate::doc::measure(avail, em) } else { avail }
+}
+
+/// Where each cell of a table's row `line` (its display bytes `cells`)
+/// starts, its columns starting at `starts` and `widths` wide: set in
+/// its column as the table's delimiter row says (`doc::cell_start`), a
+/// column that says nothing at its left.
+fn cell_starts(line: &WrappedLine, cells: &[(usize, usize)], starts: &[f32], widths: &[f32], align: &[crate::doc::Align]) -> Vec<f32> {
+    let lay = &line.unwrapped_layout;
+    let wide = |&(ds, de): &(usize, usize)| f32::from(lay.x_for_index(de) - lay.x_for_index(ds));
+    cells.iter().zip(starts).enumerate().map(|(k, (c, &x))| crate::doc::cell_start(x, widths.get(k).copied().unwrap_or(0.), wide(c), align.get(k).copied().unwrap_or_default())).collect()
 }
 
 /// A table's row laid out again with each of its cells (display bytes)
@@ -4132,6 +4146,54 @@ mod doc_tests {
         assert_eq!(l.offset_at(point(px(5.), px(75.))), 32);
         assert_eq!(l.row_from(22, -1), 10);
         assert_eq!(l.row_from(22, 1), 32);
+    }
+
+    /// A line shaped as if every byte of `text` were a glyph ten wide.
+    fn tens(text: &str) -> WrappedLine {
+        let glyphs = (0..text.len()).map(|i| gpui::ShapedGlyph { id: GlyphId(0), position: point(px(10. * i as f32), px(0.)), index: i, is_emoji: false }).collect();
+        let lay = LineLayout { font_size: px(10.), width: px(10. * text.len() as f32), ascent: px(8.), descent: px(2.), runs: vec![gpui::ShapedRun { font_id: FontId(0), glyphs }], len: text.len() };
+        let mut line = WrappedLine::default();
+        let slot: &mut Arc<WrappedLineLayout> = &mut line;
+        *slot = Arc::new(WrappedLineLayout { unwrapped_layout: Arc::new(lay), wrap_boundaries: Default::default(), wrap_width: None });
+        line
+    }
+
+    #[test]
+    fn a_cell_set_at_its_columns_right_or_middle_is_clicked_where_it_is_drawn() {
+        // a column at the left, one at the right, one in the middle
+        let src = "| name | count | mid |\n|:--|--:|:-:|\n| ab | 7 | x |\n";
+        let d = crate::doc::Doc::parse(src);
+        let dl = &d.lines[2];
+        let disp = crate::doc::display(&src[dl.start..dl.end], &d, 2);
+        assert_eq!((disp.text.as_str(), &disp.cells[..]), ("ab 7 x", &[(0, 2), (3, 4), (5, 6)][..]));
+        // the columns as wide as the head's cells, a gap of 20 between
+        let (widths, starts) = ([40., 50., 30.], [0., 60., 130.]);
+        let mut shaped = tens(&disp.text);
+        let xs = cell_starts(&shaped, &disp.cells, &starts, &widths, &d.tables[0].align);
+        assert_eq!(xs, vec![0., 100., 140.], "at the left; its end at the column's; in its middle");
+        to_columns(&mut shaped, &disp.cells, &xs);
+        let x = |i: usize| f32::from(shaped.unwrapped_layout.x_for_index(i));
+        assert_eq!((x(0), x(1), x(3), x(5)), (0., 10., 100., 140.));
+        assert_eq!(f32::from(shaped.unwrapped_layout.width), 150., "the row ends where its last cell does");
+        // as a line of a document, set in 30 from the text's left at (100, 50)
+        let mut li = line(dl.start, 1, 20., 0., 0.);
+        (li.end, li.disp, li.map, li.subs, li.layout, li.indent) = (dl.end, disp.text.clone().into(), disp.map.clone(), vec![(0, disp.text.len())], shaped, px(30.));
+        let l = TextLayout { bounds: Bounds::new(point(px(90.), px(50.)), size(px(400.), px(300.))), text_origin: point(px(100.), px(50.)), line_height: px(20.), lines: vec![li], rows: vec![dl.start], rows_end: true, text_len: src.len(), total_lines: 1, first_line: 2, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20.], top_row: 0, foot: px(0.), span: None };
+        let rune = |word: &str| src.rfind(word).unwrap();
+        let at = |x: f32| l.offset_at(point(px(100. + 30. + x), px(60.)));
+        // on the 7, at its column's right: the 7's own rune, before it and after
+        assert_eq!((at(101.), at(108.)), (rune("7"), rune("7") + 1));
+        // where it would be were it at its column's left, nothing of it
+        // is: the room before it is the end of the cell before, or the
+        // 7's start, whichever is nearer
+        assert_eq!((at(40.), at(90.)), (rune("ab") + 2, rune("7")));
+        // the x in the middle of its column, and the first cell where it was
+        assert_eq!((at(138.), at(148.), at(2.), at(12.)), (rune("x"), rune("x") + 1, rune("ab"), rune("ab") + 1));
+        // and a rune is drawn where a click on it lands
+        assert_eq!(l.point_of(rune("7")), Some(point(px(100. + 30. + 100.), px(50.))));
+        assert_eq!(l.point_of(rune("x")), Some(point(px(100. + 30. + 140.), px(50.))));
+        // swept across the 7: the source's runes, which are what is copied
+        assert_eq!(&src[at(101.)..at(108.)], "7");
     }
 
     /// A diagram's line, `high` in all, with nothing laid out in it.
