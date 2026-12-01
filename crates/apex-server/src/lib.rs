@@ -1505,18 +1505,22 @@ impl Server {
             return Ok(Some(vec![Proposal::Builtin { ctx, text: text.to_string() }]));
         }
         let mut props = Vec::new();
-        match cmd {
-            "Edit" => {
+        // the server's words (`ServerWord`, of the table of apex's words),
+        // every one: a word the table gives the server has an arm here,
+        // or this does not compile
+        use apex_core::words::ServerWord as W;
+        match W::of(cmd) {
+            Some(W::Edit) => {
                 // one with file or shell commands (`Node::edit_is_servers`)
                 let w = win.ok_or("Edit needs a window")?;
                 self.run_edit(view, w, seq, text[cmd.len()..].trim(), dir)?;
                 return Ok(None);
             }
-            "Put" => {
+            Some(W::Put) => {
                 let w = win.ok_or("Put needs a window")?;
                 props.append(&mut self.put(view, w, arg)?);
             }
-            "Putall" => {
+            Some(W::Putall) => {
                 let mut failures = Vec::new();
                 for (w, x) in &view.state.windows {
                     let dirty = x
@@ -1538,11 +1542,11 @@ impl Server {
                     self.failed = Some(format!("Putall: {} not written", if failures.len() == 1 { "1 file".to_string() } else { format!("{} files", failures.len()) }));
                 }
             }
-            "Get" => {
+            Some(W::Get) => {
                 let w = win.ok_or("Get needs a window")?;
                 props.push(self.get(view, w)?);
             }
-            "New" => {
+            Some(W::New) => {
                 let name = arg.ok_or("New needs a name here")?;
                 let path = resolve(&dir, name);
                 if path.exists() {
@@ -1551,13 +1555,13 @@ impl Server {
                     props.push(Proposal::NewWindow { col, name: path.to_string_lossy().to_string(), label: None, scratch: false, diagnostic: false });
                 }
             }
-            "Newterm" => {
+            Some(W::Newterm) => {
                 // `Newterm cmd args`: the terminal runs that instead of a shell
                 let rest = text[cmd.len()..].trim();
                 let shell = view.state.meta.setting(SERVER, "Newterm.shell").map(String::from);
                 props.push(self.new_term(log, col, &dir, if rest.is_empty() { None } else { Some(rest) }, shell.as_deref(), scrollback_setting(view))?);
             }
-            "Win" => {
+            Some(W::Win) => {
                 // acme's win: the tool, run as a command named Win (so Kill
                 // Win ends it), with $acmeshell or the command given
                 let rest = text[cmd.len()..].trim();
@@ -1567,20 +1571,20 @@ impl Server {
                 self.spawn_shell_as("Win".into(), ctx, Some(seq), command, dir, None, ShellMode::Errors { dir: errdir }, env);
                 return Ok(None);
             }
-            "Kill" => {
+            Some(W::Kill) => {
                 // acme's xkill: every running command whose name is given
                 for name in words {
                     self.kill(name);
                 }
             }
-            "Dump" => {
+            Some(W::Dump) => {
                 // acme's Dump: the session written down, to be had back
                 // by Load (the daemon keeps its own as it goes)
                 let path = arg.map(|a| resolve(&dir, a)).unwrap_or_else(default_dump);
                 let text = serde_json::to_vec_pretty(&self.dump(view)).map_err(|e| e.to_string())?;
                 files::write(&path, &text).map_err(|e| format!("Dump: {}: {e}", path.display()))?;
             }
-            "Load" => {
+            Some(W::Load) => {
                 // acme's Load: here, a session of its own made from the
                 // dump, which the UI goes to (`take_loads`)
                 let path = arg.map(|a| resolve(&dir, a)).unwrap_or_else(default_dump);
@@ -1591,7 +1595,7 @@ impl Server {
                 }
                 self.loads.push(d);
             }
-            "Send" => {
+            Some(W::Send) => {
                 // acme's sendx for a terminal: the snarf buffer, with a
                 // newline, typed into the shell
                 let w = win.ok_or("Send needs a window")?;
@@ -1602,7 +1606,7 @@ impl Server {
                 }
                 self.term_type(log, t, &text);
             }
-            _ => {
+            None => {
                 // a rule's verb offered in this window: the rules take it,
                 // unless they had it and declined
                 if let Some(req) = self.verb_request(view, ctx, seq, text, from).filter(|_| !plainly) {

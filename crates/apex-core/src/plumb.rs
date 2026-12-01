@@ -227,15 +227,11 @@ pub const PLUMB: &str = "plumb";
 /// line types it to the shell. Never a word in the menu.
 pub const EXEC: &str = "exec";
 
-/// The words apex performs itself: the leader's built-ins and the
-/// server's, in one list. A rule bound to a window may take one of these
-/// for that window (§6.2); everything else about them is apex's.
-pub const BUILTINS: &[&str] = &[
-    // the leader's (`Node::builtin`)
-    "Cut", "Paste", "Snarf", "Undo", "Redo", "Look", "Edit", "Newcol", "Delcol", "Del", "Delete", "Zerox", "Stash", "Font", "Sort", "Exit", "Tab", "Indent", "ID", "Send", "View", "Back", "Fwd",
-    // the server's (`Server::perform`)
-    "Put", "Putall", "Get", "New", "Newterm", "Win", "Kill", "Dump", "Load",
-];
+/// The words the session performs itself: the leader's built-ins and the
+/// server's, which are the rows of the table of apex's words that are
+/// theirs (`words::WORDS`). A rule bound to a window may take one of
+/// these for that window (§6.2); everything else about them is apex's.
+pub use crate::words::BUILTINS;
 
 /// Does apex have a meaning of its own for this word?
 pub fn is_builtin(word: &str) -> bool {
@@ -272,6 +268,25 @@ pub fn verbs_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: O
         }
     }
     out
+}
+
+/// What a rule's verb does, as far as its rule says: who answers it, or
+/// what it runs. A tool's verb has no line of its own to say what it is
+/// for (the table of apex's words has one for the bundled tools' few:
+/// `words::WORDS`), so a list that offers it says this.
+pub fn says(rule: &PlumbRule) -> String {
+    match &rule.action {
+        crate::entry::RuleAction::Tool(tool) => format!("the {tool} tool's"),
+        crate::entry::RuleAction::Run(command) => format!("runs {command}"),
+        crate::entry::RuleAction::Edit(path) => format!("opens {path}"),
+        crate::entry::RuleAction::Client { verb, .. } => format!("apex's own: {verb}"),
+    }
+}
+
+/// The rule that offers `verb` in a window: the first that applies, in
+/// the order the server tries them.
+pub fn rule_of<'a>(rules: &'a BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> Option<&'a PlumbRule> {
+    ordered(rules).into_iter().map(|(_, r)| &r.rule).find(|r| r.verb == verb && r.applies_to(name, kind, w, owner))
 }
 
 /// The words a window's tag always has after apex's own: every `tag`
@@ -313,6 +328,19 @@ mod tests {
         assert!(r.match_text("main.go:12 extra").is_none());
         assert_eq!(rule(None, None).match_text("anything").unwrap(), vec!["anything"]);
         assert!(rule(Some("("), None).match_text("x").is_none());
+    }
+
+    #[test]
+    fn a_rule_says_who_answers_its_verb_or_what_it_runs() {
+        let mut r = rule(None, None);
+        r.verb = "Shout".into();
+        r.action = RuleAction::Tool("agent".into());
+        assert_eq!(says(&r), "the agent tool's");
+        r.action = RuleAction::Run("make test".into());
+        assert_eq!(says(&r), "runs make test");
+        r.action = RuleAction::Client { verb: "snarfout".into(), args: "$win".into() };
+        assert_eq!(says(&r), "apex's own: snarfout");
+        assert_eq!(says(&rule(None, None)), "opens $0");
     }
 
     #[test]

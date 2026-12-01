@@ -13,6 +13,7 @@ use crate::log::{Log, LogError};
 use crate::state::{Applied, ApplyError, Layout, State};
 use crate::text::Text;
 use crate::tiling::{self, Rect, Warp};
+use crate::words::LeaderWord;
 
 /// What a new window's tag holds: the user's words alone. Its path,
 /// label and apex's own words (Del, Snarf, Put...) are no text in it but
@@ -1271,6 +1272,19 @@ impl Node {
         self.notifications().any(|n| n.window == w)
     }
 
+    /// What kind of window `window` is, as the table of apex's words
+    /// tells them apart (`words::Kind`): what a word may be for.
+    pub fn window_sort(&self, window: WindowId) -> crate::words::Kind {
+        use crate::words::Kind;
+        match self.state.window(window).map(|w| w.body) {
+            Ok(Body::Term(_)) => Kind::Term,
+            Ok(Body::Page(Source::Url)) => Kind::Web,
+            Ok(Body::Page(Source::Buffer(_))) => Kind::Page,
+            _ if self.window_kind(window) == WinKind::Dir => Kind::Dir,
+            _ => Kind::Text,
+        }
+    }
+
     /// What window this is: its text's kind (a file, a directory,
     /// errors, a preview), or a terminal, or a page. Said when it was
     /// made; for plumbing rules too.
@@ -2376,11 +2390,13 @@ impl Node {
         if verb == "Edit" && Node::edit_is_servers(&t[verb.len()..]) {
             return Handler::Server;
         }
-        match verb {
-            "Cut" | "Paste" | "Snarf" | "Undo" | "Redo" | "Look" | "Edit" | "Newcol" | "Delcol" | "Del" | "Delete" | "Zerox"
-            | "Stash" | "Font" | "Sort" | "Exit" | "Tab" | "Indent" | "ID" | "Send" | "View" | "Back" | "Fwd" => Handler::Leader,
-            "New" if t.split_whitespace().nth(1).is_none() => Handler::Leader,
-            _ => Handler::Server,
+        // the leader's are the words `builtin` performs (`LeaderWord`,
+        // of the table of apex's words): but New with a name, which is a
+        // file to open, and that is the server's
+        match LeaderWord::of(verb) {
+            Some(LeaderWord::New) if t.split_whitespace().nth(1).is_some() => Handler::Server,
+            Some(_) => Handler::Leader,
+            None => Handler::Server,
         }
     }
 
@@ -2487,7 +2503,9 @@ impl Node {
         Ok(())
     }
 
-    /// Returns `Ok(true)` for Exit.
+    /// Returns `Ok(true)` for Exit. The words are `LeaderWord`'s, and
+    /// the match is over them all: a word the table of apex's words
+    /// gives the leader has an arm here, or this does not compile.
     fn builtin(&mut self, log: &mut Log, ctx: ExecCtx, text: &str) -> Result<bool> {
         let text = &*look_spaced(text);
         let mut words = text.split_whitespace();
@@ -2498,20 +2516,22 @@ impl Node {
             ExecCtx::Window(w) => Some(w),
             _ => None,
         };
-        match cmd {
-            "Cut" | "Paste" | "Snarf" | "Undo" | "Redo" => {
+        use LeaderWord as W;
+        let Some(word) = W::of(cmd) else { return Err(CoreError::Missing(format!("{cmd}: not a built-in"))) };
+        match word {
+            W::Cut | W::Paste | W::Snarf | W::Undo | W::Redo => {
                 let Some(target) = self.edit_target(ctx) else { return Ok(false) };
-                match cmd {
-                    "Cut" => {
+                match word {
+                    W::Cut => {
                         self.mark(log, target)?;
                         self.cut(log, target)?
                     }
-                    "Paste" => {
+                    W::Paste => {
                         self.mark(log, target)?;
                         self.paste(log, target)?
                     }
-                    "Snarf" => self.snarf(log, target)?,
-                    "Undo" => {
+                    W::Snarf => self.snarf(log, target)?,
+                    W::Undo => {
                         self.undo(log, target)?;
                     }
                     _ => {
@@ -2519,7 +2539,7 @@ impl Node {
                     }
                 }
             }
-            "Look" => {
+            W::Look => {
                 let w = win.ok_or_else(|| CoreError::Missing("Look needs a window".into()))?;
                 // in a page or a terminal: found in what the user sees, by
                 // the client
@@ -2530,7 +2550,7 @@ impl Node {
                 let needle = if rest.is_empty() { self.selected_text(ViewId::Body(w))? } else { rest.to_string() };
                 self.look(log, ViewId::Body(w), &needle)?;
             }
-            "Edit" => {
+            W::Edit => {
                 let w = win.ok_or_else(|| CoreError::Missing("Edit needs a window".into()))?;
                 let run = self.run_edit(log, w, rest)?;
                 let dir = self.error_dir(Some(w));
@@ -2544,7 +2564,7 @@ impl Node {
                     return Err(CoreError::Missing("Edit: B and D are not supported here".into()));
                 }
             }
-            "New" => {
+            W::New => {
                 let col = match self.column_ctx(ctx) {
                     Ok(c) => c,
                     Err(_) if self.state.layout.cols.is_empty() => self.new_column(log, None)?,
@@ -2554,13 +2574,13 @@ impl Node {
                 let w = self.make_window(log, win, col, body)?;
                 self.seltext = Some(ViewId::Body(w));
             }
-            "Newcol" => {
+            W::Newcol => {
                 // acme's newcol: a column with one empty window in it
                 let col = self.new_column(log, None)?;
                 let body = self.create_buffer(log, "", "", None)?;
                 self.open_window(log, col, body)?;
             }
-            "Delcol" => {
+            W::Delcol => {
                 // acme's delcol: colclean warns for each dirty window and
                 // refuses; the second Delcol goes through
                 let col = self.column_ctx(ctx)?;
@@ -2573,15 +2593,15 @@ impl Node {
                 }
                 self.delete_column(log, col)?;
             }
-            "Del" | "Delete" => {
+            W::Del | W::Delete => {
                 // acme's del: Delete forces; another view on the file, or a
                 // clean window, goes at once; a dirty one warns first
                 let w = win.ok_or_else(|| CoreError::Missing("Del needs a window".into()))?;
-                if cmd == "Delete" || !self.window_last_view(w) || self.winclean(log, w, false)? {
+                if word == W::Delete || !self.window_last_view(w) || self.winclean(log, w, false)? {
                     self.delete_window(log, w)?;
                 }
             }
-            "Stash" => {
+            W::Stash => {
                 let w = win.ok_or_else(|| CoreError::Missing("Stash needs a window".into()))?;
                 self.stash_window(log, w)?;
             }
@@ -2589,19 +2609,19 @@ impl Node {
             // an agent's conversation. apex has none of its own: the tools
             // that make one claim the word where they do (DESIGN.md
             // "Lenses"), and where none does, nothing happens
-            "View" => {}
+            W::View => {}
             // the session's stack of places, which every Goto pushes: the
             // top of it, from the window asked in. With nowhere to go
             // nothing happens, and that is no failure to write down -- a
             // key pressed once too often is not an error
-            "Back" | "Fwd" => {
-                let back = cmd == "Back";
+            W::Back | W::Fwd => {
+                let back = word == W::Back;
                 let l = &self.state.layout;
                 if !(if back { &l.nav_back } else { &l.nav_forward }).is_empty() {
                     self.nav(log, back, win)?;
                 }
             }
-            "Tab" => {
+            W::Tab => {
                 let w = win.ok_or_else(|| CoreError::Missing("Tab needs a window".into()))?;
                 match arg.and_then(|a| a.parse::<u32>().ok()) {
                     Some(n) if n > 0 => {
@@ -2614,7 +2634,7 @@ impl Node {
                     }
                 }
             }
-            "Indent" => {
+            W::Indent => {
                 let w = win.ok_or_else(|| CoreError::Missing("Indent needs a window".into()))?;
                 let on = match arg {
                     Some("on") | Some("ON") => true,
@@ -2623,12 +2643,12 @@ impl Node {
                 };
                 self.append(log, Shard::Window(w), Op::Window(WindowOp::Indent { on }))?;
             }
-            "ID" => {
+            W::ID => {
                 let w = win.ok_or_else(|| CoreError::Missing("ID needs a window".into()))?;
                 let dir = self.error_dir(Some(w));
                 self.errors(log, dir.as_deref(), &format!("{}\n", w.0))?;
             }
-            "Zerox" => {
+            W::Zerox => {
                 let w = win.ok_or_else(|| CoreError::Missing("Zerox needs a window".into()))?;
                 let name = self.window_path(w);
                 if self.window_kind(w) == WinKind::Dir {
@@ -2638,7 +2658,7 @@ impl Node {
                     self.zerox(log, w)?;
                 }
             }
-            "Send" => {
+            W::Send => {
                 // acme's sendx on a text window: the selection, else the
                 // snarf buffer, appended to the body with a newline
                 let w = win.ok_or_else(|| CoreError::Missing("Send needs a window".into()))?;
@@ -2660,17 +2680,16 @@ impl Node {
                 let end = self.state.buffer(b)?.text.len();
                 self.select(log, v, end, end)?;
             }
-            "Font" => {
+            W::Font => {
                 let w = win.ok_or_else(|| CoreError::Missing("Font needs a window".into()))?;
                 let mono = !self.state.window(w)?.mono;
                 self.append(log, Shard::Window(w), Op::Window(WindowOp::Font { mono }))?;
             }
-            "Sort" => {
+            W::Sort => {
                 let col = self.column_ctx(ctx)?;
                 self.sort_column(log, col)?;
             }
-            "Exit" => return Ok(true),
-            _ => return Err(CoreError::Missing(format!("{cmd}: not a built-in"))),
+            W::Exit => return Ok(true),
         }
         Ok(false)
     }
