@@ -5,7 +5,7 @@
 //! box -- B1 brings it back where it stood, B2 back and maximized, a drag
 //! moves it. The pointer on it brings out a slice of the column, live,
 //! as wide as it would come back, beside the strip; a click there brings
-//! it back. Minimized (B2 on another's box, a drag, a neighbour's growth)
+//! it back. Folded (B2 on another's box, a drag, a neighbour's growth)
 //! it stands where it is, among the others in their order, as a folded
 //! window keeps its tag: a slim card on its side, its outline rounded,
 //! the column's grip at its top where the column's tag would be (it is
@@ -29,7 +29,7 @@ impl Acme {
     pub fn strip_tick(&mut self, p: Point<Pixels>, held: bool) -> bool {
         let (x, y) = self.row_pt(p);
         let l = &self.node.state.layout;
-        // stashed ones only: a minimized one shows its handles
+        // stashed ones only: a folded one shows its handles
         let on_strip = (0..l.cols.len()).find(|&ci| l.shows(ci) && l.cols[ci].stashed && tiling::is_strip(l.cols[ci].r) && l.cols[ci].r.contains(x, y)).map(|ci| l.cols[ci].id);
         if let Some(open) = self.strip_open {
             let over_slice = self.strip_slice_rect(open).is_some_and(|r| r.contains(x, y));
@@ -123,9 +123,9 @@ impl Acme {
         dot_in(&self.node, w, self.note_age(w))
     }
 
-    /// Minimized column `ci`'s drawing: a slim card on its side, where it
+    /// Folded column `ci`'s drawing: a slim card on its side, where it
     /// stands, each window's handle down it where the window is.
-    pub fn minimized_element(&self, ci: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub fn folded_element(&self, ci: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
         let col = &self.node.state.layout.cols[ci];
         let c = col.id;
@@ -151,7 +151,7 @@ impl Acme {
         .size_full();
         let press = |b: MouseButton| cx.listener(move |this: &mut Acme, e: &gpui::MouseDownEvent, _, cx| this.press_col_box(c, b, e.position, e.modifiers.shift, cx));
         let mut el = div()
-            .id(("minimized", ci))
+            .id(("folded", ci))
             .relative()
             .size_full()
             .cursor(gpui::CursorStyle::OpenHand)
@@ -164,7 +164,7 @@ impl Acme {
             let hit = |b: MouseButton| cx.listener(move |this: &mut Acme, e: &gpui::MouseDownEvent, _, cx| this.press_handle(w, b, e.position, e.modifiers.shift, cx));
             el = el.child(
                 div()
-                    .id(("minimized-handle", ci * 1000 + k))
+                    .id(("folded-handle", ci * 1000 + k))
                     .absolute()
                     .left(px(0.))
                     .top(px(y))

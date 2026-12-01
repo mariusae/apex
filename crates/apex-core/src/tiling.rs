@@ -21,7 +21,7 @@ use crate::state::{Column, Full, Layout, Lens, Slot, Stashed};
 pub const BORDER: i32 = 2;
 /// acme's `Scrollwid`: the layout box and scrollbar width.
 pub const SCROLLWID: i32 = 12;
-/// A column squeezed as far as it goes (minimized by B2 on another
+/// A column squeezed as far as it goes (folded by B2 on another
 /// column's box, or stashed by B3 on its own): its box, and its windows'
 /// boxes down it, with no room for any text. The
 /// width acme's windows squeezed to their tags have, turned on its side.
@@ -678,12 +678,12 @@ pub fn unlens(l: &mut Layout, lens: WindowId, info: &dyn Info) {
     l.lenses.retain(|c| c.lens != lens);
 }
 
-/// Shift-B1 on a window's box: minimized -- down to its tag, where it
+/// Shift-B1 on a window's box: folded -- down to its tag, where it
 /// stands in the column, as B2 on another's box leaves it -- its body's
 /// room to the window under it (over it, the last). A window alone in
 /// its column, or down to its tag already, stays as it is. B1 on its box
 /// grows it again (`colgrow`).
-pub fn colminimize(l: &mut Layout, ci: usize, wi: usize, info: &dyn Info) {
+pub fn colfold(l: &mut Layout, ci: usize, wi: usize, info: &dyn Info) {
     unfull(l, ci, info);
     let n = l.cols[ci].wins.len();
     if n < 2 || wi >= n || l.cols[ci].wins[wi].body.dy() <= 0 {
@@ -1310,8 +1310,8 @@ pub fn rowgrow(l: &mut Layout, mut ci: usize, but: i32, info: &dyn Info) {
     }
     // as a window's box does. B1 on a strip brings it back where it
     // stands (one an older apex put away at the right, where it stood),
-    // and on the column B2 maximized, every minimized one; B2 maximizes
-    // it, the others minimized; B3 gives it the whole row, the others
+    // and on the column B2 maximized, every folded one; B2 maximizes
+    // it, the others folded; B3 gives it the whole row, the others
     // hidden. B4 has nothing to do on a column
     if but == 4 {
         return;
@@ -1374,7 +1374,7 @@ pub fn rowgrow(l: &mut Layout, mut ci: usize, but: i32, info: &dyn Info) {
 /// right of, when that one has room; right of where that one would come
 /// back, when it is put away too; at the left when it stood there.
 fn back_at(l: &Layout, c: &Column) -> usize {
-    // the columns in their order (with room or minimized) are those
+    // the columns in their order (with room or folded) are those
     // before the stashed ones
     let open = |j: usize| !l.cols[j].stashed;
     let wide_end = (0..l.cols.len()).find(|&j| !open(j)).unwrap_or(l.cols.len());
@@ -1401,7 +1401,7 @@ pub fn rowbringback(l: &mut Layout, ci: usize, info: &dyn Info) {
     if ci >= l.cols.len() || !is_strip(l.cols[ci].r) {
         return;
     }
-    // minimized (or left where it stood by an older apex): back where
+    // folded (or left where it stood by an older apex): back where
     // it stands
     if !l.cols[ci].stashed {
         restore_one(l, ci, info);
@@ -1420,7 +1420,7 @@ pub fn rowbringback(l: &mut Layout, ci: usize, info: &dyn Info) {
     l.cols[at].stashed = false;
 }
 
-/// Every minimized strip back at the width it had at once (a fifth of
+/// Every folded strip back at the width it had at once (a fifth of
 /// the row when it has none), column `ci` keeping the rest, the stashed
 /// left as they are: B1 on the column B2 maximized.
 fn rowrestore_all(l: &mut Layout, ci: usize, info: &dyn Info) {
@@ -1451,13 +1451,13 @@ fn rowrestore_all(l: &mut Layout, ci: usize, info: &dyn Info) {
 }
 
 /// Is column `ci` the one B2 maximized: the only one with room, the
-/// others minimized (the stashed apart).
+/// others folded (the stashed apart).
 pub fn is_maximized_col(l: &Layout, ci: usize) -> bool {
     !is_strip(l.cols[ci].r) && (0..l.cols.len()).any(|j| j != ci && !l.cols[j].stashed) && (0..l.cols.len()).all(|j| j == ci || l.cols[j].stashed || is_strip(l.cols[j].r))
 }
 
 /// B2 on a column's box: maximized -- as wide as it can be, the others
-/// minimized where they stand, as a window's B2 leaves the others their
+/// folded where they stand, as a window's B2 leaves the others their
 /// tags -- and not stashed. Each keeps the width it had (the maximized
 /// one too) for B1 on its box to give back. A strip is brought back
 /// first.
@@ -1493,12 +1493,12 @@ pub fn rowmaximize(l: &mut Layout, ci: usize, info: &dyn Info) {
     rowpack(l, &w, info);
 }
 
-/// Shift-B1 on a column's box: minimized where it stands -- a strip, as
+/// Shift-B1 on a column's box: folded where it stands -- a strip, as
 /// B2 on another's box leaves it -- its width to the nearest column with
 /// room, right of it first, and kept for B1 on the strip to give back.
 /// Not the last column with room. A column given the whole row (B3) is
 /// laid out as it was first.
-pub fn rowminimize(l: &mut Layout, ci: usize, info: &dyn Info) {
+pub fn rowfold(l: &mut Layout, ci: usize, info: &dyn Info) {
     if ci >= l.cols.len() {
         return;
     }
@@ -1518,7 +1518,7 @@ pub fn rowminimize(l: &mut Layout, ci: usize, info: &dyn Info) {
     rowpack(l, &w, info);
 }
 
-/// B1 on the box of the column B2 maximized: the minimized ones back at
+/// B1 on the box of the column B2 maximized: the folded ones back at
 /// the widths they had, it at the rest.
 pub fn rowunmaximize(l: &mut Layout, ci: usize, info: &dyn Info) {
     rowrestore_all(l, ci, info);
@@ -1751,7 +1751,7 @@ pub fn rowmovecol(l: &mut Layout, ci: usize, x: i32, info: &dyn Info) {
     let d = l.cols[ci - 1].r;
     let mut x = x;
     // each side at least the least a column may be; taken past half of
-    // that, a column is minimized (a strip where it stands, remembering
+    // that, a column is folded (a strip where it stands, remembering
     // its width), as a window dragged over goes down to its tag
     if x < d.x0 + MINCOL {
         x = if x < d.x0 + MINCOL / 2 {

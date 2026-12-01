@@ -254,7 +254,7 @@ pub struct Column {
     /// `safe` is false while it is).
     #[serde(default)]
     pub full: Option<Full>,
-    /// The width it had when it last became a strip (minimized by B2 on
+    /// The width it had when it last became a strip (folded by B2 on
     /// another's box or by a drag, stashed by B3), as a share of the row
     /// in parts per million: what bringing it back gives it. For a
     /// column with room, the width it had before it took a strip's (or
@@ -262,7 +262,7 @@ pub struct Column {
     #[serde(default)]
     pub restore: i32,
     /// Stashed (B3 on its box): a strip at the row's right, after those
-    /// already there. A strip that is not stashed is minimized: where it
+    /// already there. A strip that is not stashed is folded: where it
     /// stands, among the others in their order.
     #[serde(default)]
     pub stashed: bool,

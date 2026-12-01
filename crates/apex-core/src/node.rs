@@ -933,24 +933,24 @@ impl Node {
         Ok(())
     }
 
-    /// Window `w` minimized where it stands (shift-B1 on its box): down to
-    /// its tag, as `tiling::colminimize` has it.
-    pub fn minimize_window(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
+    /// Window `w` folded where it stands (shift-B1 on its box): down to
+    /// its tag, as `tiling::colfold` has it.
+    pub fn fold_window(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
         let (ci, wi) = self.place_of(w)?;
         let mut l = self.state.layout.clone();
-        tiling::colminimize(&mut l, ci, wi, &*self.tiling);
+        tiling::colfold(&mut l, ci, wi, &*self.tiling);
         if l != self.state.layout {
             self.arrange(log, &l)?;
         }
         Ok(())
     }
 
-    /// Column `col` minimized where it stands (shift-B1 on its box), a
-    /// strip, as `tiling::rowminimize` has it.
-    pub fn minimize_column(&mut self, log: &mut Log, col: ColumnId) -> Result<()> {
+    /// Column `col` folded where it stands (shift-B1 on its box), a
+    /// strip, as `tiling::rowfold` has it.
+    pub fn fold_column(&mut self, log: &mut Log, col: ColumnId) -> Result<()> {
         let ci = self.column_index(col)?;
         let mut l = self.state.layout.clone();
-        tiling::rowminimize(&mut l, ci, &*self.tiling);
+        tiling::rowfold(&mut l, ci, &*self.tiling);
         if l != self.state.layout {
             self.arrange(log, &l)?;
         }

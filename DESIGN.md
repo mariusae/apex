@@ -257,7 +257,7 @@ handle): as the notification comes, a ring ripples out of the handle,
 the disc it leaves behind a pale halo of the accent round it, there
 until the notification goes. Dirty, live or working still shows in the
 handle itself, and a halo is a shape apart from any of their colours.
-Every handle shows it: a tag's, a minimized column's, a stash card's.
+Every handle shows it: a tag's, a folded column's, a stash card's.
 (The sidebar's row for a window draws none: its glyph is the icon of
 the status that waits, and its session's row carries the mark.)
 
@@ -1811,7 +1811,7 @@ left of the connection mark, the heartbeat's round trip and the log's
   what progress is said of, and the handle says both -- its arc turning
   while the work does not say how far, the circle round it filled
   clockwise from the top as far as it does, over a faint whole one,
-  wherever the handle is drawn (a tag, a stash card, a minimized
+  wherever the handle is drawn (a tag, a stash card, a folded
   column, the sidebar). A terminal's program saying it (OSC 9;4) fills
   its window's handle so too, and still has the bar across the
   terminal's top that other terminals draw, the terminal's own state;
@@ -2849,7 +2849,7 @@ lens does beyond that is its tool's.
 - **It goes with its owner.** A lens is its maker's attachment's, and
   goes when that detaches, as a status does: a tool that dies leaves
   no face over the window it was showing.
-- **The place is the chain's.** Stash, move, grow, minimize act on the
+- **The place is the chain's.** Stash, move, grow, fold act on the
   place and take the chain with them. Keys and clicks are the top's.
   A jump to any window in the chain (B3, Goto, a notification) shows
   the place as it is, top lens and all. *Not built:* telling the lens's

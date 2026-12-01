@@ -421,7 +421,7 @@ impl Render for Acme {
             if !l.shows(ci) {
                 continue;
             }
-            // a strip (minimized, or stashed at the right): its box and
+            // a strip (folded, or stashed at the right): its box and
             // its windows' boxes down it, tags without text, bodies without
             // anything in them -- no text to wrap into a strip's width, no
             // terminal to shrink to one column, no page to squeeze
@@ -430,10 +430,10 @@ impl Render for Acme {
             // ground showing between them where acme drew black borders
             area = area.child(fill(col.r.x0 as f32, col.r.y0 as f32, col.r.dx() as f32, col.r.dy() as f32, ground));
             // a strip (`strips.rs`): stashed, the edges of sheets on their
-            // sides, the whole of it the column's box; minimized, a slim
+            // sides, the whole of it the column's box; folded, a slim
             // card where it stands, its windows' handles down it
             if strip {
-                let el = if col.stashed { self.strip_element(ci, cx) } else { self.minimized_element(ci, cx) };
+                let el = if col.stashed { self.strip_element(ci, cx) } else { self.folded_element(ci, cx) };
                 area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), col.r.dy(), el));
                 continue;
             }

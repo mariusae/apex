@@ -1,6 +1,6 @@
 # Tiling and Layout
 
-apex lays out its windows the way acme does. A row holds columns, and each column holds windows stacked top to bottom. Each window is a tag line (or several) above a body. A new window takes the lower half of the last window in its column, and clicking or dragging a window's layout box grows or moves it. `crates/apex-core/src/tiling.rs` is a port of the geometry in plan9port's `cols.c`, `rows.c` and the `winresize` half of `wind.c`, with the drawing taken out. Its functions and variables keep acme's names (`coladd`, `colgrow`, `rowdragcol`, `nl`, `onl`, `buggered`), so you can read the two side by side. apex also adds features acme lacks: columns that grow the way windows do, strips, minimizing, a session-wide stash, covered windows, and dropping a window near a column's edge to split off a new column.
+apex lays out its windows the way acme does. A row holds columns, and each column holds windows stacked top to bottom. Each window is a tag line (or several) above a body. A new window takes the lower half of the last window in its column, and clicking or dragging a window's layout box grows or moves it. `crates/apex-core/src/tiling.rs` is a port of the geometry in plan9port's `cols.c`, `rows.c` and the `winresize` half of `wind.c`, with the drawing taken out. Its functions and variables keep acme's names (`coladd`, `colgrow`, `rowdragcol`, `nl`, `onl`, `buggered`), so you can read the two side by side. apex also adds features acme lacks: columns that grow the way windows do, strips, folding, a session-wide stash, covered windows, and dropping a window near a column's edge to split off a new column.
 
 The tiling is part of the replicated state. Whichever node leads the layout shard runs these algorithms on a copy of the `Layout` and appends the result as a single `LayoutOp::Arrange` entry. Replicas apply the rectangles they receive and never recompute them. This page covers the data model, the algorithms, the `Info` trait that supplies font metrics, and the open question of whether pixels should be replicated at all. Shards and leadership are explained in [Sessions, Shards and Leadership](sessions-and-replication.md), entry application in [Entries, State and Apply](core-state.md), and the node methods that call into the tiling in [The Node](node.md). How the client draws and animates the layout is covered on [The UI Client](client.md), [Mouse, Keyboard and Look](client-input.md) and [Sessions, Tabs and Window Chrome](client-chrome.md).
 
@@ -69,7 +69,7 @@ classDiagram
 | `Slot::premax` | The share the window had before B2 maximized a window in its column. B1 restores it. |
 | `Column::full` | The window grown to the whole column with B3, with its previous rectangle, share and the column's rectangle at that time. |
 | `Column::restore` | The width the column had when it last became a strip, kept as a share of the row so it survives a window resize. |
-| `Column::stashed`, `after` | A column put away as a strip at the row's right, with `after` naming the column it stood beside. Nothing in the crates sets `stashed` to true any more (`tiling.rs` only clears it, when a strip comes back), but `rowbringback`, `rowrestore_all` and `back_at` still handle it, and the client still branches on it: `main.rs` draws a stashed strip with `strip_element` and a minimized one with `minimized_element`, and `strips.rs` hit-tests only stashed strips. |
+| `Column::stashed`, `after` | A column put away as a strip at the row's right, with `after` naming the column it stood beside. Nothing in the crates sets `stashed` to true any more (`tiling.rs` only clears it, when a strip comes back), but `rowbringback`, `rowrestore_all` and `back_at` still handle it, and the client still branches on it: `main.rs` draws a stashed strip with `strip_element` and a folded one with `folded_element`, and `strips.rs` hit-tests only stashed strips. |
 | `Layout::full` | The column given the whole row with B3. The other columns' rectangles go stale while it is set. |
 | `Layout::stash` | Windows put away (⌘M, `Stash`), in the order they went. |
 | `Layout::covers` | Window stacks: a window opened over another (for example, `apex editor` from a terminal). |
@@ -171,7 +171,7 @@ A click on a window's box dispatches the same way in `coldragwin` and in `Node::
 - **B2** calls `colmaximize`. It records every window's share in `premax` and then runs `colgrow(…,2)`, which reduces the other windows to their tags.
 - **B3** calls `colfull`. The window takes the whole column below its tag, keeping its place in the order. The other windows get `frmax = 0` and their rectangles go stale. `Full` records enough to put everything back exactly.
 - **B1** undoes the previous action when there is one: `unfull` if a window is full, `colunmaximize` if this is the maximized window (it restores the `premax` shares). Otherwise it calls `colgrow(…,1)`.
-- **Shift-B1** reaches `colminimize` through `Node::minimize_window`. The window shrinks to its tag where it stands. The window below takes its body space, or, if it was the last window, its tag moves to the column's foot and the window above extends down to it.
+- **Shift-B1** reaches `colfold` through `Node::fold_window`. The window shrinks to its tag where it stands. The window below takes its body space, or, if it was the last window, its tag moves to the column's foot and the window above extends down to it.
 
 `Node::grow_window` on a stashed window brings it back instead (`unstash_window`). Any operation that changes the column first calls `unfull`, so no algorithm ever works on stale rectangles. If the column was resized while one window was full, `unfull` rebuilds the shares with `whole_shares` and runs `colresize`. Otherwise every window returns to exactly the rectangle it had.
 
@@ -185,10 +185,10 @@ Sources: [crates/apex-core/src/tiling.rs:267-734](crates/apex-core/src/tiling.rs
 | `rowresize` | acme's `rowresize`. Columns keep their proportions. If some columns are strips, the strips keep `STRIP` width and the columns with room share the rest in their previous proportions. If a column is full, it simply takes the new row. |
 | `rowclose` | acme's `rowclose`. Removes a column and gives its width to the next column, or to the previous one if it was last. |
 | `rowdragcol` | acme's `rowdragcol`. A click calls `rowgrow`. A drag past a neighbour shuffles the column with `rowclose` and `rowadd`. Otherwise it calls `rowmovecol`. |
-| `rowmovecol` | Moves the line between column `ci` and its left neighbour. Each side keeps at least `MINCOL` (80 + `SCROLLWID`) pixels. A drag past half of that minimizes the side to a strip and remembers its width. |
+| `rowmovecol` | Moves the line between column `ci` and its left neighbour. Each side keeps at least `MINCOL` (80 + `SCROLLWID`) pixels. A drag past half of that folds the side to a strip and remembers its width. |
 | `rowgrow` | `colgrow` turned on its side; acme has no equivalent. Button 1 widens the column by a fifth of its width or a twelfth of the row, whichever is more, with each neighbour giving at most a third of what it has beyond a strip. On a strip, button 1 brings the column back instead. Button 2 calls `rowmaximize`, button 3 calls `rowfull`, and button 4 does nothing. |
 | `rowmaximize` / `rowunmaximize` | Make every other column a strip while remembering widths, and restore them (`rowrestore_all`). |
-| `rowminimize` | Shift-B1 on a column's box (`Node::minimize_column`). The column becomes a strip where it stands, and its width goes to the nearest column with room, looking right first. The last column with room cannot be minimized. |
+| `rowfold` | Shift-B1 on a column's box (`Node::fold_column`). The column becomes a strip where it stands, and its width goes to the nearest column with room, looking right first. The last column with room cannot be folded. |
 | `rowfull` / `reveal` | B3 gives one column the whole row by setting `Layout::full`. `reveal` lays the row out again with each column where it stood. Every other row operation calls it first. |
 | `rowbringback`, `restore_one` | Return a strip to its remembered width (`natural`, or a fifth of the row if none), taking width from the nearest columns with room. Columns that are holding a strip's width give theirs back first. |
 | `uncover` | Makes column `ci` visible because the user is being taken to a window in it: reveals a hidden row and brings back a strip. `Node::uncover` calls it, after `unfull` if the window is hidden behind a full window. |
@@ -197,12 +197,12 @@ A **strip** is a column `STRIP = SCROLLWID + BORDER = 14` pixels wide (`is_strip
 
 `rowpack` is the shared final step for most row operations. It lays columns out left to right at given widths and gives any leftover to the last column with room. `settle` clears `restore` on the columns with room after a manual change, so they no longer hold width for a strip.
 
-The current code differs from DESIGN.md's account in one place. DESIGN.md describes B4 on a column's box collapsing it into its side, but `rowgrow` returns without doing anything for button 4, and the test `button_4_on_a_columns_box_does_nothing` checks that. Minimizing is now shift-B1 (`rowminimize`).
+The current code differs from DESIGN.md's account in one place. DESIGN.md describes B4 on a column's box collapsing it into its side, but `rowgrow` returns without doing anything for button 4, and the test `button_4_on_a_columns_box_does_nothing` checks that. Folding is now shift-B1 (`rowfold`).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Open
-    Open --> Strip: "shift-B1 (rowminimize), B2 on another, drag past MINCOL/2"
+    Open --> Strip: "shift-B1 (rowfold), B2 on another, drag past MINCOL/2"
     Strip --> Open: "B1 on strip (rowbringback), uncover"
     Open --> FullRow: "B3 (rowfull)"
     FullRow --> Open: "B1/B3 on its box, any row change (reveal)"

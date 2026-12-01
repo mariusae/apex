@@ -847,12 +847,12 @@ windows put away out of the tiling, which is the core's
   the label edits it. B3 on a folder or the name plumbs the path to
   there.
 - **Columns answer as windows do.** B1 on a column's box grows it a
-  little. B2 maximizes it: the others minimized where they stand, as a
+  little. B2 maximizes it: the others folded where they stand, as a
   maximized window leaves the others their tags, each remembering its
   width; B1 on the maximized column's box brings them all back. A column
-  is minimized too when a drag on the line beside it takes it past half
+  is folded too when a drag on the line beside it takes it past half
   the least a column may be, as a window dragged over goes down to its
-  tag, or when a neighbour's B1 squeezes it. A minimized column is a
+  tag, or when a neighbour's B1 squeezes it. A folded column is a
   slim card on its side where it stands, among the others in their
   order, its outline rounded as a folded window's tag is, the column's
   grip at its top (it is the column's box, and says it is a column),
@@ -1208,13 +1208,13 @@ windows put away out of the tiling, which is the core's
   takes its notification and a Done with it; a pill still blocked
   stays and wants the user still, one failed stays said plainly and
   is seen.
-- **B4 on a box minimizes** -- shift-B1 on a laptop, which is B4
-  everywhere (`tiling::colminimize`, `rowminimize`): on a
+- **B4 on a box folds** -- shift-B1 on a laptop, which is B4
+  everywhere (`tiling::colfold`, `rowfold`): on a
   window's box (or handle), the window down to its tag where it stands,
   its room to the window under it (over it, the last); on a column's
   box, the column a strip where it stands, its width to the nearest
   column with room, right of it first, and remembered for B1 on the
-  strip to give back. B1 on a minimized window's box grows it again. A
+  strip to give back. B1 on a folded window's box grows it again. A
   window alone in its column, or the last column with room, stays.
 - **Menus.** The B4 tools menu (`menu.rs`, `Menu::place`) has
   menuhit's ways: up while the button is held, run on release over an

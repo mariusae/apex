@@ -19,7 +19,7 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 | `card.rs` | `Summary`: a window in a few lines by its kind (a terminal's last command and how it ended, a `win` transcript's the same from its outline, a file's lines, an agent's last prompt), from the replica alone |
 | `miniature.rs` | `Mini`: a session, window or column drawn small and live from a replica |
 | `shelf.rs` | The stash as a fan of cards in the title bar, with a live preview |
-| `strips.rs` | Stashed columns (sheet edges) and minimized columns (slim cards with handles); `dot_in`, the handle's dot for any replica |
+| `strips.rs` | Stashed columns (sheet edges) and folded columns (slim cards with handles); `dot_in`, the handle's dot for any replica |
 | `glide.rs` | Animating windows and columns between layout positions |
 | `attention.rs` | The one set of what wants the user across sessions (`wanting`), what ⌘J walks; the Dock's mark and bounce; `NSBeep` |
 | `notify.rs` | The Mac's notifications (UNUserNotificationCenter) for what comes to want the user out of sight |
@@ -308,7 +308,7 @@ Sources: [shelf.rs:24-163](crates/apex-client/src/shelf.rs#L24-L163), [shelf.rs:
 A column can be shown as a strip in two ways:
 
 - **Stashed** (B3 on its box). `strip_element` draws three sheet edges at the right of the row; at its head is the mark of the most pressing look among the column's windows (`activity::strongest`: a dot in its tone, or the ring for work going on), and the edges are tinted toward the accent while anything there wants the user or is notified. Hovering it (`strip_tick`, also driven from the 100 ms tick through `native_mouse`) opens `strip_slice`: a live `snapshot_column_at` miniature at the width the column would come back to, from `restore` as a millionth of the row (default a third, clamped to 240 px up to half the row), placed on the side with more room. Clicking the slice calls `bring_back_column`. The slice closes 150 ms after the pointer leaves, and stays while a button is held.
-- **Minimized.** `minimized_element` draws a slim card with the column grip at the top and each window's handle dot where the window stands (`window_dot`). Clicking a dot calls `press_handle` for that window; clicking anywhere else is the column box (`press_col_box`).
+- **Folded.** `folded_element` draws a slim card with the column grip at the top and each window's handle dot where the window stands (`window_dot`). Clicking a dot calls `press_handle` for that window; clicking anywhere else is the column box (`press_col_box`).
 
 `window_dot` is a thin wrapper over `dot_in(node, w, note)`, which builds a handle's `Dot` from any replica: unsaved, live (a live window or a page from a URL), working, and progress. The sidebar uses `dot_in` for a row's glyph when its window is working or modified, and for the card of a row the pointer rests on.
 

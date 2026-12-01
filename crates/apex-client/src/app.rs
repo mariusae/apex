@@ -2997,7 +2997,7 @@ impl Acme {
     /// A strip pressed: its column's box, as the column tag's box is.
     pub fn press_col_box(&mut self, c: ColumnId, button: MouseButton, pos: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.minimize_box(BoxTarget::Col(c), button, shift, cx) {
+        if self.fold_box(BoxTarget::Col(c), button, shift, cx) {
             return;
         }
         if self.mouse.b1.is_none() {
@@ -3717,7 +3717,7 @@ impl Acme {
             }
             None => 0.,
         };
-        // a tag in a strip (a column minimized or stashed) is its
+        // a tag in a strip (a column folded or stashed) is its
         // box alone: no text laid out in no width, and nothing it would
         // scroll to is taken, so it is still wanted when the column is wide
         let layout = &self.node.state.layout;
@@ -4380,14 +4380,14 @@ impl Acme {
         if matches!(self.logical_button_peek(e), MouseButton::Navigate(_)) {
             let button = self.logical_button(e);
             // B4 on a layout box (shift-B1 on a laptop): the window down to
-            // its tag, the column a strip -- minimized where they stand
+            // its tag, the column a strip -- folded where they stand
             let boxed = match self.locate(e.position) {
                 Some((Target::View(ViewId::Tag(w)), Region::LayoutBox)) => Some(BoxTarget::Win(w)),
                 Some((Target::View(ViewId::ColTag(c)), Region::LayoutBox)) => Some(BoxTarget::Col(c)),
                 _ => None,
             };
             if let Some(bt) = boxed {
-                self.minimize_box(bt, button, false, cx);
+                self.fold_box(bt, button, false, cx);
                 return;
             }
             let at = match self.locate(e.position) {
@@ -5782,17 +5782,17 @@ impl Acme {
     /// A web window's handle pressed (its header draws it, not a tag):
     /// acme's box, as any window's.
     /// B4 on a layout box -- shift-B1 on a laptop, as everywhere -- the
-    /// window minimized, down to its tag where it stands, or the column, a
+    /// window folded, down to its tag where it stands, or the column, a
     /// strip where it stands. True when it was. (`shift`: a press heard
     /// by its own element, as B1, before the mapping to B4.)
-    fn minimize_box(&mut self, bt: BoxTarget, button: MouseButton, shift: bool, cx: &mut Context<Self>) -> bool {
+    fn fold_box(&mut self, bt: BoxTarget, button: MouseButton, shift: bool, cx: &mut Context<Self>) -> bool {
         let b4 = matches!(button, MouseButton::Navigate(_)) || (shift && button == MouseButton::Left);
         if !b4 || self.mouse.b1.is_some() {
             return false;
         }
         let r = match bt {
-            BoxTarget::Win(w) => self.node.minimize_window(&mut self.log, w),
-            BoxTarget::Col(c) => self.node.minimize_column(&mut self.log, c),
+            BoxTarget::Win(w) => self.node.fold_window(&mut self.log, w),
+            BoxTarget::Col(c) => self.node.fold_column(&mut self.log, c),
             BoxTarget::Edge(_) | BoxTarget::WinEdge(_) => return false,
         };
         if let Err(err) = r {
@@ -5804,7 +5804,7 @@ impl Acme {
     }
 
     pub fn press_handle(&mut self, w: WindowId, button: MouseButton, pos: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
-        if self.minimize_box(BoxTarget::Win(w), button, shift, cx) {
+        if self.fold_box(BoxTarget::Win(w), button, shift, cx) {
             cx.stop_propagation();
             return;
         }

@@ -376,7 +376,7 @@ column explicit inputs.
 - `grow_window(but)`, `drag_window(but, op, p)`, `drag_column` and
   `move_column_edge` take button numbers and press/release points.
 - The `*_preview` functions have 5-pixel click thresholds.
-- `minimize_*` is documented as "shift-B1" (`node.rs:775-959`).
+- `fold_*` is documented as "shift-B1" (`node.rs:775-959`).
 
 Expose intent-named operations (grow, maximize, fill column, move to
 column and y). Move the button mapping and the previews to the client.

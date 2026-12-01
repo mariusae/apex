@@ -317,7 +317,7 @@ pub fn paint_dot(window: &mut Window, d: &Dot, c: Point<Pixels>) {
         window.paint_quad(fill(circle(1.75), rgb(core)).corner_radii(round(1.75)));
     }
     if let Some(ink) = d.spin {
-        // (turning wherever it is drawn, a minimized column's handles
+        // (turning wherever it is drawn, a folded column's handles
         // too: `paint_spinner` asks for its own next frame)
         paint_work(window, c, SPIN_R, 1.5, rgb(ink), d.at);
     }

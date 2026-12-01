@@ -13,7 +13,7 @@ Before any of this runs, the client has to know what is under the pointer. `loca
 ```mermaid
 flowchart TD
     EV["gpui event (main.rs listeners)"] --> LB["logical_button: alt=B2, cmd=B3, shift=B4"]
-    LB -->|B4| MENU["menu_open (menu.rs), or minimize_box on a layout box"]
+    LB -->|B4| MENU["menu_open (menu.rs), or fold_box on a layout box"]
     LB --> CH{"B1 or terminal drag held?"}
     CH -->|"B2 or B3"| CHORD["chord: cut / paste (terminal: copy / paste clipboard)"]
     CH -->|no| LOC["locate(pos): Target and Region"]
@@ -42,7 +42,7 @@ There are two more ways in:
 
 ### What each press records
 
-`mouse_down` starts by clearing transient state. It first calls `flash_watching` (when another client holds the lease, the standing banner flashes) and drops the standing card, then makes the caret solid, ends any live look and gives keyboard focus back from a web view. A click away from a page's address field, the session name, the dropped-down sessions, a tag's field, the path or cwd picker, ^F's list or the command palette puts that thing away. A click outside the finder, quick-open or session selector closes that overlay and does nothing else, and so does the one that closes the palette. While the B4 menu is up, every other press is ignored. A B4 press is then handled before anything else: on a layout box it minimizes at once, elsewhere in a window it opens the menu. After that, the press is dispatched on `(target, button, region)` ([app.rs:3339-3570](crates/apex-client/src/app.rs#L3339-L3570)):
+`mouse_down` starts by clearing transient state. It first calls `flash_watching` (when another client holds the lease, the standing banner flashes) and drops the standing card, then makes the caret solid, ends any live look and gives keyboard focus back from a web view. A click away from a page's address field, the session name, the dropped-down sessions, a tag's field, the path or cwd picker, ^F's list or the command palette puts that thing away. A click outside the finder, quick-open or session selector closes that overlay and does nothing else, and so does the one that closes the palette. While the B4 menu is up, every other press is ignored. A B4 press is then handled before anything else: on a layout box it folds at once, elsewhere in a window it opens the menu. After that, the press is dispatched on `(target, button, region)` ([app.rs:3339-3570](crates/apex-client/src/app.rs#L3339-L3570)):
 
 | Press | Region | Effect |
 |---|---|---|
@@ -50,7 +50,7 @@ There are two more ways in:
 | B1 while B2 held | text | Set `chord_arg`, so the B2 command takes the last selection as its argument (acme's `textselect2`). |
 | B2 / B3 | text | Record `mouse.b2` / `mouse.b3`. B3 also records `b3_reverse` (shift) and `b3_cmd`. |
 | any | layout box | Record `box_drag`. The tiling op runs on release (acme's `coldragwin` / `rowdragcol`). |
-| B4 | layout box | `minimize_box` at once: the window down to its tag, the column to a strip. |
+| B4 | layout box | `fold_box` at once: the window down to its tag, the column to a strip. |
 | any | scrollbar | `start_scrolling` (acme's `textscroll`). |
 | any | tag head atom | `press_atom`: the path, label and verbs of the tag's head. |
 | any | process pill in the session's tag (the top row's atoms) | `press_proc`. |
@@ -123,7 +123,7 @@ The ⌘ hint asks about the same destination: `hint_ask` sends the dry plumb wit
 
 ## The B4 tools menu
 
-B4 (a real fourth button, or shift-click) on a window opens the verbs that the plumbing rules offer that window. `menu_open` gets them from `apex_core::plumb::verbs_for(rules, path, kind, window, owner)` and opens nothing if the list is empty. B4 on a layout box does something else: it minimizes the window or column (`minimize_box`, [app.rs:4439](crates/apex-client/src/app.rs#L4439)).
+B4 (a real fourth button, or shift-click) on a window opens the verbs that the plumbing rules offer that window. `menu_open` gets them from `apex_core::plumb::verbs_for(rules, path, kind, window, owner)` and opens nothing if the list is empty. B4 on a layout box does something else: it folds the window or column (`fold_box`, [app.rs:4439](crates/apex-client/src/app.rs#L4439)).
 
 `menu.rs` ports libdraw's `menuhit` as the mariusae/plan9port acme uses it. `Menu::place` positions the menu so that the item chosen last is under the pointer. The client remembers that item by text in `menu_last`. The menu is centred across the pointer and kept inside acme's area. It has 26 px rows (`ROW_H`) and a minimum width of 120. Past `MAXUNSCROLL` (25) items, or more than fit on screen, it shows `NSCROLL` (20) items at a time with a scroll lane down the right. `menu_open` then warps the pointer onto the centre of that item, as menuhit's `moveto` does, so a plain B4 click repeats the last choice ([menu.rs:19-32](crates/apex-client/src/menu.rs#L19-L32), [menu.rs:64-91](crates/apex-client/src/menu.rs#L64-L91), [app.rs:4772-4793](crates/apex-client/src/app.rs#L4772-L4793)).
 

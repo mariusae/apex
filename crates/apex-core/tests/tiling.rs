@@ -499,7 +499,7 @@ fn dragging_a_column_box_resizes_against_its_left_neighbour() {
     // never narrower than 80 + Scrollwid, short of half that
     rowdragcol(&mut l, 1, 1, (302, 30), (60, 30), &info());
     assert_eq!(l.cols[0].r.x1, 80 + SCROLLWID);
-    // past it: the neighbour minimized where it stands
+    // past it: the neighbour folded where it stands
     rowdragcol(&mut l, 1, 1, (94, 30), (10, 30), &info());
     assert!(is_strip(l.cols[0].r) && !l.cols[0].stashed);
 }
@@ -686,18 +686,18 @@ fn button_1_on_a_columns_box_widens_it_at_its_neighbours_expense() {
 }
 
 #[test]
-fn button_2_maximizes_a_column_and_minimizes_the_others_where_they_stand() {
+fn button_2_maximizes_a_column_and_folds_the_others_where_they_stand() {
     let mut l = three();
     rowgrow(&mut l, 1, 2, &info());
     tiles(&l);
-    // the others minimized in place, in their order: not stashed
+    // the others folded in place, in their order: not stashed
     assert_eq!(ids(&l), vec![1, 2, 3]);
     assert_eq!(widths(&l), vec![STRIP, 1000 - 2 * STRIP - 2 * BORDER, STRIP]);
     assert!(l.cols.iter().all(|c| !c.stashed));
     assert!(is_maximized_col(&l, 1));
     // a strip is its box: its windows' tags are a line each
     assert!(l.cols[0].wins.iter().all(|s| s.taglines == 1));
-    // a click on a minimized one brings it back where it stands
+    // a click on a folded one brings it back where it stands
     rowgrow(&mut l, 0, 1, &info());
     tiles(&l);
     assert_eq!(ids(&l), vec![1, 2, 3]);
@@ -790,7 +790,7 @@ fn near(a: i32, b: i32) -> bool {
 
 #[test]
 fn strips_left_by_button_2_come_back_at_the_widths_they_had() {
-    // minimized by B2 on another: back where it stands
+    // folded by B2 on another: back where it stands
     let (mut l, before) = four();
     rowgrow(&mut l, 2, 2, &info());
     assert_eq!(ids(&l), vec![1, 2, 3, 4]);
@@ -813,7 +813,7 @@ fn button_4_on_a_columns_box_does_nothing() {
 #[test]
 fn a_click_on_a_windows_box_in_a_strip_brings_the_column_back_and_the_next_grows_the_window() {
     let (mut l, before) = four();
-    // a second window in the first column, then the column minimized
+    // a second window in the first column, then the column folded
     // (B2 on its neighbour)
     add(&mut l, 0, 20, None);
     assert_eq!(l.cols[0].wins.len(), 2);
@@ -875,7 +875,7 @@ fn the_line_between_columns_moves_only_the_widths() {
     assert_eq!(l.cols[1].r.x1, b.x1);
     assert_eq!(l.cols[0].r.x0, a.x0);
     // never narrower than acme allows short of half that; past it, the
-    // column is minimized where it stands, as a window dragged over goes
+    // column is folded where it stands, as a window dragged over goes
     // down to its tag
     rowmovecol(&mut l, 1, 80 + SCROLLWID - 10, &info());
     assert_eq!(l.cols[0].r.x1, 80 + SCROLLWID);
@@ -956,7 +956,7 @@ fn a_columns_box_answers_as_a_windows_does() {
     for j in 0..4 {
         assert!(near(widths(&l)[j], before[j]), "{before:?} -> {:?}", widths(&l));
     }
-    // B2: maximized, the others minimized where they stand; B2 again
+    // B2: maximized, the others folded where they stand; B2 again
     // changes nothing; B1 on it: all back
     let (mut l, before) = four();
     rowgrow(&mut l, 2, 2, &info());
@@ -982,7 +982,7 @@ fn a_columns_box_answers_as_a_windows_does() {
 }
 #[test]
 fn resizing_the_row_keeps_strips_strips() {
-    // two minimized (B2 on another), the others sharing the rest
+    // two folded (B2 on another), the others sharing the rest
     let (mut l, _) = four();
     rowgrow(&mut l, 2, 2, &info());
     rowgrow(&mut l, 3, 1, &info());
@@ -1157,7 +1157,7 @@ fn a_tags_pad_is_the_tags_once_not_each_lines() {
 }
 
 #[test]
-fn shift_b1_minimizes_a_window_to_its_tag_and_a_column_to_a_strip() {
+fn shift_b1_folds_a_window_to_its_tag_and_a_column_to_a_strip() {
     // a window: down to its tag where it stands, its room to the one
     // under it -- or, the last, to the one over it, its tag at the foot
     let mut l = row();
@@ -1165,19 +1165,19 @@ fn shift_b1_minimizes_a_window_to_its_tag_and_a_column_to_a_strip() {
     add(&mut l, 0, 2, None);
     add(&mut l, 0, 3, None);
     let foot = l.cols[0].r.y1;
-    colminimize(&mut l, 0, 0, &info());
+    colfold(&mut l, 0, 0, &info());
     let w = wins(&l, 0);
     assert_eq!(w[0].2 - w[0].1, FONT, "the first, a tag: {w:?}");
     assert_eq!(w[1].1, w[0].2 + BORDER, "the next up to it: {w:?}");
     assert_eq!(w[2].2, foot);
-    colminimize(&mut l, 0, 2, &info());
+    colfold(&mut l, 0, 2, &info());
     let w = wins(&l, 0);
     assert_eq!((w[2].1, w[2].2), (foot - FONT, foot), "the last, a tag at the foot: {w:?}");
     assert_eq!(w[1].2 + BORDER, w[2].1, "the one over it down to it: {w:?}");
     assert!(l.cols[0].wins[1].body.dy() > 0);
     // a tag already, or alone in its column: as it was
     let before = l.clone();
-    colminimize(&mut l, 0, 0, &info());
+    colfold(&mut l, 0, 0, &info());
     assert_eq!(l, before);
     // and B1 on its box grows it again
     colgrow(&mut l, 0, 0, 1, &info());
@@ -1187,7 +1187,7 @@ fn shift_b1_minimizes_a_window_to_its_tag_and_a_column_to_a_strip() {
     // it, and back at that width with B1 on the strip
     let mut l = three();
     let had = widths(&l);
-    rowminimize(&mut l, 1, &info());
+    rowfold(&mut l, 1, &info());
     tiles(&l);
     assert_eq!(ids(&l), vec![1, 2, 3]);
     assert!(is_strip(l.cols[1].r) && !l.cols[1].stashed);
@@ -1195,10 +1195,10 @@ fn shift_b1_minimizes_a_window_to_its_tag_and_a_column_to_a_strip() {
     rowgrow(&mut l, 1, 1, &info());
     tiles(&l);
     assert!((wid(&l, 2) - had[1]).abs() <= 1, "back at its width: {:?} vs {had:?}", widths(&l));
-    // the last with room is not minimized
-    rowminimize(&mut l, 0, &info());
-    rowminimize(&mut l, 2, &info());
+    // the last with room is not folded
+    rowfold(&mut l, 0, &info());
+    rowfold(&mut l, 2, &info());
     let before = l.clone();
-    rowminimize(&mut l, 1, &info());
+    rowfold(&mut l, 1, &info());
     assert_eq!(l, before, "the last with room: {:?}", widths(&l));
 }

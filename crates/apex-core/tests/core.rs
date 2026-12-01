@@ -883,7 +883,7 @@ fn col_at(node: &Node, c: ColumnId) -> (usize, bool) {
 }
 
 #[test]
-fn a_column_minimized_or_given_the_row_is_replicated_and_new_windows_land_where_they_show() {
+fn a_column_folded_or_given_the_row_is_replicated_and_new_windows_land_where_they_show() {
     let (mut log, mut node, _) = session();
     let cols: Vec<ColumnId> = node.state.layout.cols.iter().map(|c| c.id).collect();
     let n = cols.len();
@@ -891,7 +891,7 @@ fn a_column_minimized_or_given_the_row_is_replicated_and_new_windows_land_where_
     let (first, second) = (cols[0], cols[1]);
     let r = node.state.layout.cols[1].r;
     let at = (r.x0 + 3, r.y0 + 3);
-    // B2 on the second column's box: it maximized, the first minimized
+    // B2 on the second column's box: it maximized, the first folded
     // where it stands; a follower agrees
     node.drag_column(&mut log, second, 2, at, at).unwrap();
     assert_eq!(col_at(&node, first), (0, true));
@@ -925,11 +925,11 @@ fn a_column_minimized_or_given_the_row_is_replicated_and_new_windows_land_where_
 }
 
 #[test]
-fn going_to_a_window_in_a_hidden_or_minimized_column_brings_the_column_back() {
+fn going_to_a_window_in_a_hidden_or_folded_column_brings_the_column_back() {
     let (mut log, mut node, _) = session();
     let cols: Vec<ColumnId> = node.state.layout.cols.iter().map(|c| c.id).collect();
     let w = node.new_window(&mut log, cols[0], "/tmp/in-a-collapsed-column", "").unwrap();
-    // minimized by B2 on its neighbour
+    // folded by B2 on its neighbour
     let r = node.state.layout.cols[1].r;
     let at = (r.x0 + 3, r.y0 + 3);
     node.drag_column(&mut log, cols[1], 2, at, at).unwrap();
@@ -951,7 +951,7 @@ fn going_to_a_window_in_a_hidden_or_minimized_column_brings_the_column_back() {
 }
 
 #[test]
-fn a_new_window_meant_for_a_minimized_column_lands_in_an_open_one() {
+fn a_new_window_meant_for_a_folded_column_lands_in_an_open_one() {
     for which in [0usize, 1] {
         let (mut log, mut node, _) = session();
         let cols: Vec<ColumnId> = node.state.layout.cols.iter().map(|c| c.id).collect();
