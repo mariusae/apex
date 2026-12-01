@@ -50,6 +50,9 @@ pub fn spawn_server(exe: &Path, socket: &Path, session: &str) -> io::Result<()> 
             crate::default_signals()
         });
     }
+    // what the log held before this daemon: what comes after is its own
+    let log = log_path(socket);
+    let before = log.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
     cmd.spawn()?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
@@ -58,7 +61,29 @@ pub fn spawn_server(exe: &Path, socket: &Path, session: &str) -> io::Result<()> 
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    Err(io::Error::other("the daemon did not start"))
+    let said = log.as_ref().and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b[(before as usize).min(b.len())..]).to_string()).unwrap_or_default();
+    Err(io::Error::other(did_not_start(log.as_deref(), &said)))
+}
+
+/// The daemon's log: `apexd.log` beside its socket, where what it says
+/// (its stderr) is appended.
+pub fn log_path(socket: &Path) -> Option<std::path::PathBuf> {
+    Some(socket.parent()?.join("apexd.log"))
+}
+
+/// What is said of a daemon that was started and did not answer: the
+/// last thing it wrote, when it wrote anything, and where its log is --
+/// the one place that says why.
+fn did_not_start(log: Option<&Path>, said: &str) -> String {
+    let mut why = "the daemon did not start".to_string();
+    if let Some(last) = said.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+        let last: String = last.chars().take(200).collect();
+        why.push_str(&format!(": {last}"));
+    }
+    if let Some(log) = log {
+        why.push_str(&format!(" (its log is {})", log.display()));
+    }
+    why
 }
 
 /// Where `apexd` listens by default: `$TMPDIR/apex-$USER/main.sock`,
@@ -2109,7 +2134,6 @@ impl Daemon {
     }
 }
 
-/// The daemon's log, `apexd.log` beside its socket, appended to.
 /// A daemon's hold on its socket path: an exclusive `flock` on
 /// `PATH.lock` beside it, held for the daemon's life, so that of two
 /// daemons started on one path only one gets past `take`; and, once
@@ -2181,9 +2205,9 @@ impl Claim {
     }
 }
 
+/// The daemon's log (`log_path`), open to be appended to.
 fn daemon_log(socket: &Path) -> Option<std::fs::File> {
-    let dir = socket.parent()?;
-    std::fs::OpenOptions::new().create(true).append(true).open(dir.join("apexd.log")).ok()
+    std::fs::OpenOptions::new().create(true).append(true).open(log_path(socket)?).ok()
 }
 
 /// What `$EDITOR` is in a session: one word, since `$EDITOR file` at a
@@ -2222,5 +2246,20 @@ fn io_status(e: &std::io::Error) -> u16 {
         std::io::ErrorKind::NotFound => 404,
         std::io::ErrorKind::PermissionDenied => 403,
         _ => 500,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_daemon_that_did_not_start_names_its_log_and_its_last_word() {
+        let log = Path::new("/tmp/apex-me/apexd.log");
+        assert_eq!(did_not_start(Some(log), ""), "the daemon did not start (its log is /tmp/apex-me/apexd.log)");
+        // what it wrote on the way down: the last line of it
+        let said = did_not_start(Some(log), "starting\napex: /tmp/apex-me/main.sock: in use by another daemon\n\n");
+        assert_eq!(said, "the daemon did not start: apex: /tmp/apex-me/main.sock: in use by another daemon (its log is /tmp/apex-me/apexd.log)");
+        assert_eq!(log_path(Path::new("/tmp/apex-me/main.sock")).as_deref(), Some(log));
     }
 }

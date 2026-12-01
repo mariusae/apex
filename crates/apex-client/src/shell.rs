@@ -538,14 +538,18 @@ pub fn ensure_daemon(socket: &Path) -> std::io::Result<()> {
         candidates.push(exe.with_file_name("apex"));
     }
     candidates.push(PathBuf::from("apex"));
-    let mut last = std::io::Error::other("no apex command");
+    // of the tries that failed, the one to report is a daemon that was
+    // started and did not come up (it names its log), not the command
+    // that was not there to start
+    let mut why: Option<std::io::Error> = None;
     for apex in candidates {
         match apex_server::daemon::spawn_server(&apex, socket, apex_server::providers::DEFAULT_SESSION) {
             Ok(()) => return Ok(()),
-            Err(e) => last = e,
+            Err(e) if why.as_ref().is_none_or(|w| w.kind() == std::io::ErrorKind::NotFound) => why = Some(e),
+            Err(_) => {}
         }
     }
-    Err(last)
+    Err(why.unwrap_or_else(|| std::io::Error::other("no apex command")))
 }
 
 // ---- the apex command ---------------------------------------------------------------
