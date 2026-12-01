@@ -187,9 +187,10 @@ pub enum ClientMsg {
     /// Lower a window's notification: from a tool, one it raised; from a
     /// UI, any -- the user taking it, or using the window.
     Unnotify { window: WindowId },
-    /// End commands by name or pid (acme's Kill). Nothing comes back:
-    /// what is running is in the replicated record (`Meta::procs`), which
-    /// says when they have gone.
+    /// End commands by name or pid (acme's Kill). What is running is in
+    /// the replicated record (`Meta::procs`), which says when they have
+    /// gone; an `Error` comes back only for a target that named nothing
+    /// running, so nothing was signalled for it.
     Kill { targets: Vec<String> },
     /// Change the session's current directory (`apex cd`, the title bar's
     /// crumbs): `dir` absolute, or relative to the session's. A directory

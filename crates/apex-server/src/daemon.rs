@@ -1214,9 +1214,11 @@ impl Daemon {
             },
             ClientMsg::Kill { targets } => {
                 // signalled, and no more: their going is the record's
-                // to say (ProcExit), not a reply after a wait here
-                for t in &targets {
-                    s.server.kill(t);
+                // to say (ProcExit), not a reply after a wait here. But
+                // a name that reached nothing is said, to whoever asked
+                let missed: Vec<&str> = targets.iter().filter(|t| s.server.kill(t) == 0).map(String::as_str).collect();
+                if !missed.is_empty() {
+                    self.send(id, ServerMsg::Error { text: format!("Kill: nothing running is {}", missed.join(" or ")) });
                 }
                 return;
             }

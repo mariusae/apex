@@ -487,12 +487,9 @@ fn ps_lists_running_commands_and_kill_ends_them() {
     // an unknown name is an error; the right one ends it
     let (success, _, err) = apex(&sock, &["kill", "nothing-runs-here"]);
     assert!(!success && err.contains("no such command"), "{err}");
+    // (kill returns once it has gone: no waiting here for the record)
     let left = ok(&sock, &["kill", "sleep"]);
     assert!(!left.contains("\tsleep\t"), "{left}");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ok(&sock, &["ps"]).contains("\tsleep\t") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
     assert!(!ok(&sock, &["ps"]).contains("\tsleep\t"));
     // a terminal's shell is listed too, named after what runs in it
     let t = ok(&sock, &["term", "new", "sleep", "60"]);
@@ -556,11 +553,36 @@ fn programs_say_what_they_are_called() {
     // Kill by the announced name ends the tool
     let left = ok(&sock, &["kill", "lsp"]);
     assert!(!left.contains("\tlsp\t"), "{left}");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ok(&sock, &["ps"]).contains("\tlsp\t") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
     assert!(!ok(&sock, &["ps"]).contains("\tlsp\t"));
+}
+
+/// A command that takes the signal and stays is not a kill that worked:
+/// `apex kill` waits for it, lists it as left, and fails.
+#[test]
+fn kill_fails_when_what_it_named_is_still_running() {
+    let sock = daemon();
+    // (exec: the program is the group's leader, which the record follows)
+    ok(&sock, &["exec", "exec perl -e '$SIG{TERM} = \"IGNORE\"; sleep 60'"]);
+    let mut ui = Remote::connect_as(&sock, "main", "ui", AttachmentKind::Ui).unwrap();
+    let running = |n: &Node| n.state.meta.procs.iter().find(|p| p.cmd.contains("perl") && p.running()).cloned();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running(&ui.node).is_none() && Instant::now() < deadline {
+        let _ = ui.step(Duration::from_millis(20));
+    }
+    let p = running(&ui.node).expect("it runs");
+    // (a moment for the program to have said it ignores the signal)
+    std::thread::sleep(Duration::from_millis(500));
+    let (success, out, err) = apex(&sock, &["kill", &p.pid.to_string()]);
+    assert!(!success, "{out}");
+    assert!(err.contains(&format!("still running: {} ({})", p.name, p.pid)), "{err}");
+    assert!(out.lines().any(|l| l.starts_with(&format!("{}\t", p.pid))), "listed as left: {out}");
+    // and one that nothing can refuse ends it
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", p.pid)]).status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running(&ui.node).is_some() && Instant::now() < deadline {
+        let _ = ui.step(Duration::from_millis(20));
+    }
+    assert!(running(&ui.node).is_none());
 }
 
 #[test]
@@ -1421,10 +1443,6 @@ fn a_script_is_over_when_it_exits_and_what_it_left_behind_is_its_own() {
     assert!(ps.contains("\tlsp\t") && !ps.contains("\tprofile\t") && !ps.contains("\tapex\t"), "{ps}");
     // and it can be ended by that name
     ok(&sock, &["kill", "lsp"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ok(&sock, &["ps"]).contains("\tlsp\t") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
     assert!(!ok(&sock, &["ps"]).contains("\tlsp\t"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1636,12 +1654,22 @@ fn a_ui_kills_a_process_by_its_pid() {
         let _ = ui.step(Duration::from_millis(20));
     }
     let p = running(&ui.node).expect("sleep runs");
+    // (sent as soon as the record has it: a command the record names
+    // is one the daemon can signal)
     ui.send(&apex_server::proto::ClientMsg::Kill { targets: vec![p.pid.to_string()] });
     let deadline = Instant::now() + Duration::from_secs(5);
     while running(&ui.node).is_some() && Instant::now() < deadline {
         let _ = ui.step(Duration::from_millis(20));
     }
     assert!(running(&ui.node).is_none(), "still running: {:?}", ok(&sock, &["ps", "-a"]));
+    assert!(ui.link.error.is_none(), "{:?}", ui.link.error);
+    // a pid nothing has is said, to whoever asked
+    ui.send(&apex_server::proto::ClientMsg::Kill { targets: vec!["4000002".into()] });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.link.error.is_none() && Instant::now() < deadline {
+        let _ = ui.step(Duration::from_millis(20));
+    }
+    assert!(ui.link.error.as_deref().is_some_and(|e| e.contains("nothing running is 4000002")), "{:?}", ui.link.error);
     // not a command of the session's: nothing was exec'd for it
     assert!(!ui.node.state.layout.execs.values().any(|(_, e)| e.text.starts_with("Kill")));
 }

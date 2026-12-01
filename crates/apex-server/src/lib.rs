@@ -1327,17 +1327,43 @@ impl Server {
     /// `target`, with its process group (rc and what it started). How
     /// many were signalled.
     pub fn kill(&self, target: &str) -> usize {
-        let running = self.running.lock().unwrap().clone();
+        // signalled with the list held: a command is taken off it before
+        // it is reaped (`shell_in_started`), so a group signalled here is
+        // one whose number is still its own
+        let running = self.running.lock().unwrap();
         let mut n = 0;
-        for r in running {
+        let mut again = Vec::new();
+        for r in running.iter() {
             if r.name == target || r.pid.to_string() == target {
                 // SAFETY: a plain signal to a group we made, or to a
                 // program that announced itself
                 unsafe {
                     libc::kill(if r.adopted { r.pid as i32 } else { -(r.pid as i32) }, libc::SIGTERM);
                 }
+                if !r.adopted {
+                    again.push((r.pid, r.started));
+                }
                 n += 1;
             }
+        }
+        drop(running);
+        // and once more, a moment on, to a command still there: a shell
+        // signalled as it starts may note the signal and run its command
+        // all the same (rc does, in its first few milliseconds), and the
+        // command, started after, never had it. A Kill that comes as a
+        // command starts would end nothing
+        if !again.is_empty() {
+            let running = self.running.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(KILL_AGAIN);
+                let running = running.lock().unwrap();
+                for r in running.iter().filter(|r| again.contains(&(r.pid, r.started))) {
+                    // SAFETY: as above; on the list, so not yet reaped
+                    unsafe {
+                        libc::kill(-(r.pid as i32), libc::SIGTERM);
+                    }
+                }
+            });
         }
         // a terminal's shell: hung up, as closing its window would
         for h in self.terms.values() {
@@ -3069,13 +3095,15 @@ pub fn shell_in_started(name: &str, ctx: ExecCtx, cmd: &str, dir: &Path, input: 
         Err(e) => return (String::new(), format!("{cmd}: {e}\n"), String::new(), name.to_string(), None),
     };
     let pid = child.id();
-    if let Some(f) = started {
-        f(pid);
-    }
+    // on the list, then announced: whoever hears of the command can kill
+    // it, and a Kill that comes with the news finds it
     if let Some(r) = &running {
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let script = matches!(name, "profile" | "attach");
         r.lock().unwrap().push(Running { pid, name: name.to_string(), cmd: cmd.to_string(), dir: dir.display().to_string(), ctx, started, adopted: false, script });
+    }
+    if let Some(f) = started {
+        f(pid);
     }
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
@@ -3107,6 +3135,18 @@ pub fn shell_in_started(name: &str, ctx: ExecCtx, cmd: &str, dir: &Path, input: 
             }
         }
     }
+    // off the list once it has ended and before it is reaped: until the
+    // wait below its number is its own, and after it the number may be
+    // another program's, which a Kill must not reach
+    let mut final_name = name.to_string();
+    await_exit(pid);
+    if let Some(r) = &running {
+        let mut r = r.lock().unwrap();
+        if let Some(x) = r.iter().find(|x| x.pid == pid) {
+            final_name = x.name.clone();
+        }
+        r.retain(|x| x.pid != pid);
+    }
     let out = match child.wait() {
         Ok(status) => {
             // a moment for the last of the output to be read
@@ -3127,15 +3167,27 @@ pub fn shell_in_started(name: &str, ctx: ExecCtx, cmd: &str, dir: &Path, input: 
         }
         Err(e) => (String::new(), format!("{cmd}: {e}\n"), String::new()),
     };
-    let mut final_name = name.to_string();
-    if let Some(r) = &running {
-        let mut r = r.lock().unwrap();
-        if let Some(x) = r.iter().find(|x| x.pid == pid) {
-            final_name = x.name.clone();
-        }
-        r.retain(|x| x.pid != pid);
-    }
     (out.0, out.1, out.2, final_name, Some(pid))
+}
+
+/// How long after a Kill a command still running is signalled again
+/// (`Server::kill`).
+const KILL_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Wait until child `pid` has ended, leaving it to be reaped: its number
+/// stays its own until then.
+fn await_exit(pid: u32) {
+    loop {
+        // SAFETY: waitid fills the siginfo we give it; WNOWAIT leaves the
+        // child as it is
+        let r = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if r == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return;
+        }
+    }
 }
 
 impl Drop for Server {

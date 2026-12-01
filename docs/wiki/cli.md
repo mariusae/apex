@@ -192,7 +192,7 @@ Sources: [crates/apex-cli/src/main.rs:219-288](crates/apex-cli/src/main.rs#L219-
 | `term read TERM` | prints the replicated grid (`state.terms[t].grid`), each row trimmed on the right |
 | `term clear TERM` | `TermClear`, which drops the scrollback |
 | `ps [-a]` | lists `meta.procs`: pid, name, origin (window id, `col N` or `top`), start time, directory and command. With `-a` it includes the recently ended ones and how each ended |
-| `kill NAME\|PID...` | checks every target against the running records, sends `ClientMsg::Kill`, waits up to 2 s for those records to stop running, then prints what is still running |
+| `kill NAME\|PID...` | checks every target against the running records, sends `ClientMsg::Kill`, waits up to 10 s for those records to stop running, then prints what is still running, and fails if one of those named is |
 | `cd [DIR]` | prints or changes `meta.cwd`. The path is normalised as a shell would, with a trailing `/`. Sends `ClientMsg::Cd` and waits for the replica to show it, or for `link.error` |
 | `label TEXT`, `awd [LABEL]` | write escape sequences to `/dev/tty` (stdout if that fails): `ESC ] ; text BEL` for the label, and for awd an OSC 7 `file://host/pwd` followed by the label (the host name by default) |
 | `status [-id=ID] STATE [kind=K] [progress=N] [MSG]` / `status clear` | writes an OSC 7501 report to the terminal it runs in, as a program speaking the Program Status Protocol would |

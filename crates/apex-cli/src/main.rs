@@ -323,8 +323,10 @@ prints it." },
     Cmd { name: "kill", usage: "apex kill NAME|PID...", short: "end running commands", flags: &[], run: kill, long: "\
 Kill ends every running command named NAME, or the one with pid PID, as
 Kill in the top row does: the command's process group is sent SIGTERM,
-so what a shell started goes with it. The commands left running are
-listed afterwards, as ps lists them." },
+so what a shell started goes with it. Kill waits for them to end (ten
+seconds at most); the commands left running are listed afterwards, as
+ps lists them, and if one of those named is among them kill says so
+and fails." },
     Cmd { name: "resume", usage: "apex resume TICKET", short: "start a program again where it was (program resume)", flags: &[], run: resume, long: "\
 Resume is what a restored terminal types at its shell's first prompt
 when a program in it said how to start it again (OSC 7577, the program
@@ -1160,17 +1162,21 @@ fn kill(ctx: &Ctx, p: &Parsed) -> R {
     }
     let targets: Vec<&apex_core::state::Proc> = before.iter().filter(|r| p.args.iter().any(|t| r.name == *t || r.pid.to_string() == *t)).collect();
     let ids: Vec<Seq> = targets.iter().map(|r| r.id).collect();
+    c.link.error = None;
     c.kill(p.args.clone());
-    // their going is in the record: a moment for it, then what is left
-    let gone = |r: &Remote| ids.iter().all(|id| r.node.state.meta.procs.iter().find(|x| x.id == *id).is_none_or(|x| !x.running()));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !gone(&c) && Instant::now() < deadline {
-        let _ = c.step(Duration::from_millis(20));
-    }
+    // their going is in the record: waited for as anything else here is,
+    // then what is left is listed, and one of those asked for still
+    // there is a failure (it took the signal and stayed, or the daemon
+    // found nothing to signal)
+    let left = |r: &Remote| -> Vec<String> { ids.iter().filter_map(|id| r.node.state.meta.procs.iter().find(|x| x.id == *id).filter(|x| x.running()).map(|x| format!("{} ({})", x.name, x.pid))).collect() };
+    let _ = wait(&mut c, |r| left(r).is_empty());
     for r in c.node.state.meta.procs.iter().filter(|r| r.running()) {
         print_proc(r.pid, &r.name, r.origin, r.started, &r.dir, &r.cmd, None);
     }
-    Ok(())
+    match left(&c) {
+        l if l.is_empty() => Ok(()),
+        l => Err(format!("still running: {}{}", l.join(", "), c.link.error.take().map(|e| format!(" ({e})")).unwrap_or_default())),
+    }
 }
 
 /// `apex cd [DIR]`: the session's current directory, changed or said.
