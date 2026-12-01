@@ -51,8 +51,8 @@ macro_rules! drawn {
     };
 }
 
-/// The session's directory at the head of a path, a small solid folder:
-/// filled, as only it and a modified window's kind in the sidebar are.
+/// The session's directory at the head of a path: a small folder in
+/// outline, apex's own drawing.
 pub const HERE: &str = "here";
 /// The tick of a copy handle that has copied.
 pub const COPIED: &str = "doc:copied";
@@ -92,7 +92,12 @@ pub const ICONS: &[Icon] = &[
     // terminal's squircle or on the page that is under it
     drawn!(DEL_TO_TERM, "apex/DelToTerm"),
     drawn!(DEL_TO_PAGE, "apex/DelToPage"),
-    drawn!(HERE, "IconFolder", "fill"),
+    // apex's own: a folder drawn for where it stands, at the head of a
+    // path among letters -- a plain outline of one line, its weight the
+    // handle's ring's and the icons' beside it, with nothing inside it
+    // to blur at 10 points (Pierre's solid folder, with its stripe, was
+    // the heaviest thing in a tag)
+    drawn!(HERE, "apex/Here"),
     // not verbs: a window's status's state (`status_icon`) -- the dots of
     // one at work, the tick in its circle of one done, the shield of one
     // that asks leave, the question, the lock, the warning
@@ -354,10 +359,11 @@ mod tests {
             let at = inked(ICONS[index(name)].small.svg, 2.);
             assert_eq!(at(x, y), 0, "{name}: bare inside at 12");
         }
-        // the session's directory's mark: the same folder, solid
+        // the session's directory's mark: a folder in outline, bare
+        // inside, its line on its left edge and along its foot
         let here = &ICONS[index(HERE)];
-        assert_eq!((inked(here.big.svg, 2.)(8., 10.), inked(here.small.svg, 2.)(6., 7.5)), (255, 255));
-        assert!(here.small.key.contains("fill"));
+        assert_eq!((inked(here.big.svg, 2.)(8., 10.), inked(here.small.svg, 2.)(6., 7.5)), (0, 0));
+        assert!(inked(here.small.svg, 2.)(0.6, 6.) > 200 && inked(here.small.svg, 2.)(6., 10.2) > 200);
         // a modified window's kind, in the sidebar: its outline's drawing
         // made solid -- inked where the outline is bare
         for (name, x, y) in [("kind:text", 4., 12.), ("kind:term", 11., 5.)] {
@@ -365,7 +371,7 @@ mod tests {
             assert_eq!(inked(solid.big.svg, 2.)(x, y), 255, "{name}: solid at 16");
         }
         // and no other icon is filled
-        assert!(ICONS.iter().filter(|i| i.small.key.contains("/fill-")).all(|i| i.name == HERE || i.name.ends_with("/fill")));
+        assert!(ICONS.iter().filter(|i| i.small.key.contains("/fill-")).all(|i| i.name.ends_with("/fill")));
         // a line of the 12 is a point wide: a row of whole pixels at 1x,
         // the X's arms aside (the folder's top edge, from 1 to 2)
         let at = inked(ICONS[index("kind:dir")].small.svg, 1.);

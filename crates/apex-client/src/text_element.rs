@@ -1266,7 +1266,7 @@ impl Head {
     }
 
     /// The session's directory as a part of a path: its mark alone, a
-    /// small solid folder on a cell (`HERE`, in the middle of the line's
+    /// small folder in outline on a cell (`HERE`, in the middle of the line's
     /// height: `here_box`) -- no slash after it, the folder being one:
     /// [mark]README.md, [mark]src/main.rs, [mark] for the directory.
     /// `atom` is what it is in this path: the folder a path inside it
@@ -1278,6 +1278,9 @@ impl Head {
         let a = self.text.len();
         self.glyphs.push((a, icon_index(HERE)));
         self.text.push(ICON_CELL);
+        // (a hair of room more before the path: the mark is a box, and
+        // a letter set against a box's edge looks to touch it)
+        self.text.push('\u{200a}');
         self.atoms.push((a, self.text.len(), atom));
     }
 
@@ -4582,7 +4585,7 @@ mod head_tests {
     /// A head's path in its parts, the session's directory's mark as `^/`.
     fn parts(path: &str, base: &str) -> Vec<(String, Atom)> {
         let h = Head::build_in(path, None, None, &["Del"], true, true, base);
-        let here = ICON_CELL.to_string();
+        let here = format!("{ICON_CELL}{}", '\u{200a}');
         let marks: Vec<usize> = h.glyphs.iter().filter(|g| g.1 == icon_index(HERE)).map(|g| g.0).collect();
         h.atoms
             .iter()
@@ -4652,7 +4655,7 @@ mod head_tests {
         let b = super::here_box(px(40.), px(100.), px(13.));
         assert_eq!((b.origin.x, b.size.width, b.size.height), (px(40.), px(10.), px(10.)));
         assert!((f32::from(b.origin.y) + 5. - 100.).abs() <= 0.5, "{b:?}");
-        assert!(crate::icons::drawing(icon_index(HERE), 10.).key.contains("fill-12"));
+        assert!(crate::icons::drawing(icon_index(HERE), 10.).key.contains("apex/Here/outline-12"));
         // larger text, a larger mark, always well under the text's size
         for (text, side) in [(11., 8.), (12., 9.), (14., 11.), (16., 12.), (20., 15.)] {
             let b = super::here_box(px(0.), px(50.), px(text));

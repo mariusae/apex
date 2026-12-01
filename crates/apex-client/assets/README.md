@@ -45,9 +45,8 @@
   its v2 set (`beta/svg` there), the icons apex draws and no others,
   unchanged and under its names: each `IconNAME/outline-12px.svg` and
   `outline-16px.svg` -- a drawing made for 12 points and one made for
-  16, not one scaled -- and the `fill-` pairs of `IconFolder` (the
-  session's directory, at the head of a path) and of the icons of a
-  window's kind (`IconFileText`, `IconSquircleTerminal`,
+  16, not one scaled -- and the `fill-` pairs of the icons of a window's kind
+  (`IconFolder`, `IconFileText`, `IconSquircleTerminal`,
   `IconTriangleBang`, `IconComment`: a window with changes not written,
   in the sidebar's rows).
   Apache License 2.0 (`icons/LICENSE`). Every icon the client draws is
@@ -65,7 +64,9 @@
   `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it),
   `DelToPage` (`IconFileArrow`, its arrow turned to point left) and
   `Get` (one arc round to its own head, a reload: Pierre's two arrows
-  run straight and read as a swap).
+  run straight and read as a swap), and `Here` (the session's
+  directory at the head of a path: a folder in outline with nothing
+  in it, to stand at 10 points among letters).
 
   To update: copy the files again from `beta/svg/IconNAME/` of the
   library, and for one more icon add its two sizes here and a line to

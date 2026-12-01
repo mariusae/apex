@@ -2724,8 +2724,9 @@ The rules are the library's, which were agreed with:
   its back sheet at half strength; that is the library's.)
 - *Outlines, without states.* No icon is filled to say something is
   on, or open, or chosen: the handle's dot and the marks of how work
-  stands say states. The one solid drawing is the session's
-  directory's folder, which is a mark and says none.
+  stands say states. The one exception is in the sidebar's rows, where
+  the kind of a window with changes not written is its icon made solid,
+  so a row says what its window is, modified or not.
 
 Not icons, and as they were: those marks (`activity.rs`: the dots,
 the hollow ring, the wave), the pointer's badges and the Dock's
@@ -2791,7 +2792,7 @@ only), typed after the crumbs to narrow them; `./` first, the folder
 itself: return cds there, → goes into a folder, ← up out of one.
 
 A window's tag draws a path inside the directory from there on, after
-the directory's mark: a small solid folder, and no slash after it --
+the directory's mark: a small folder in outline, and no slash after it --
 the folder is one -- so [folder]src/main.rs, and [folder]README.md for
 a file in the directory itself. Any other path is whole, from `/`, so the two cannot
 be taken for each other. The mark is a folder of the path as `src/` is
@@ -2802,9 +2803,14 @@ press; a file in the session's directory used to show its name alone,
 with no way from its tag to the directory. The directory itself is the
 mark alone, the window's name.
 
-The mark is `IconFolder`'s solid drawing from the icons' set
-(*Icons*, above), filled as only it and a modified window's kind in
-the sidebar are. It is at the left of its cell, its middle the
+The mark is apex's own drawing (`icons/apex/Here`): a folder in
+outline, one line of the weight of the handle's ring and the icons
+beside it, with nothing inside it -- drawn for 10 points on whole
+points. (Pierre's solid folder was tried first: the heaviest thing in
+a tag, its stripe a smudge at 10.) A hair of room follows it. In the
+sidebar the directory's own window is named by its last part
+(`apex/`), not by the mark: alone in a row there was no path for it
+to head. It is at the left of its cell, its middle the
 middle of the capitals beside it -- half a capital over the baseline,
 which is higher than the line's middle, where it looked to sit on the
 baseline with the letters -- and two steps under the text's size (10
