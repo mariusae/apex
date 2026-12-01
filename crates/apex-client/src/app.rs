@@ -4675,13 +4675,15 @@ impl Acme {
     }
 
     /// B5, a mouse's forward button (the fifth, past B4's back): `Back`
-    /// in the window under the pointer, what ⌘[ and ⇧⌘-B3 issue, on the
-    /// press. Nothing while the tools menu is up, which B4 holds.
-    pub fn b5_down(&mut self, _e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// in the subject's window, what ⌘[ and ⇧⌘-B3 issue, on the press;
+    /// with shift, `Fwd`, what ⌘] issues -- a mouse has no sixth button
+    /// gpui hears, and its fourth is the tools menu's. Nothing while
+    /// that menu is up, which B4 holds.
+    pub fn b5_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             return;
         }
-        self.menu_command("Back", window, cx);
+        self.menu_command(b5_word(e.modifiers.shift), window, cx);
     }
 
     /// A button pressed off the window (AppKit sends it here while another
@@ -8131,6 +8133,15 @@ mod trackpad_tests {
     }
 }
 
+/// The word B5 runs: `Back`, and with shift held the other way.
+fn b5_word(shift: bool) -> &'static str {
+    if shift {
+        "Fwd"
+    } else {
+        "Back"
+    }
+}
+
 /// What a key that is a command finds where it is pressed
 /// (`menu_command`): whether a tool has claimed its word there, whether
 /// the window is a page with a history of its own, and how many places
@@ -8184,6 +8195,12 @@ mod key_idle_tests {
         for word in ["Put", "Get", "Del", "New", "Win", "Newterm", "New ~/.apex/profile"] {
             assert!(!key_idle(word, none), "{word}");
         }
+    }
+
+    #[test]
+    fn the_fifth_button_goes_back_and_shifted_forward() {
+        assert_eq!(super::b5_word(false), "Back");
+        assert_eq!(super::b5_word(true), "Fwd");
     }
 }
 
