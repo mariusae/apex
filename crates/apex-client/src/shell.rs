@@ -1823,7 +1823,9 @@ impl Acme {
                     self.choose(row, window, cx);
                 }
             }
-            _ => match Move::of(key, mods.control, mods.platform, mods.shift) {
+            // (a new name being typed has no list to go through: Home
+            // and End are its field's)
+            _ => match Move::of(key, mods.control, mods.platform, mods.shift).filter(|_| sel.renaming.is_none()) {
                 Some(m) => {
                     sel.go(m);
                     cx.notify();
