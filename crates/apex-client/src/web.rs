@@ -58,6 +58,14 @@ pub enum WebEvent {
     Open(String, Option<usize>),
     /// The page started (true) or finished loading.
     Loading(bool),
+    /// The page asked for a window of its own on an address (a link
+    /// with `target=_blank`, `window.open`), and whether a press in the
+    /// page came just before: the app opens one beside (`asked`).
+    Wants(String, bool),
+    /// The page went for an address no view loads (`mailto:`, `tel:`,
+    /// an app's own scheme), and whether a press came just before: the
+    /// Mac's to open.
+    Outside(String, bool),
     /// The page did not come: what was asked for, and why (`fail`).
     Failed(Failure),
     /// A button went down in the page (a click there, which gpui does not
@@ -516,6 +524,59 @@ pub struct WebHost {
     /// view's place until it is asked for again, or goes elsewhere.
     failed: Option<Failure>,
 }
+
+/// What becomes of a page's asking for a window of its own (`asked`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// A web window beside the page's, on this address (as the session
+    /// names one).
+    Window(String),
+    /// Not a page's address: the Mac's to open, as a plumbed address of
+    /// that scheme is.
+    Mac(String),
+    /// A window with nothing in it, for the page's script to fill: apex
+    /// has no window a page can write into, and says so.
+    Blank,
+}
+
+/// What a page's asking for a new window on `url` comes to. wry (0.56)
+/// with no handler for it has WebKit open nothing at all, and with one
+/// that allows it a bare native window of its own; apex's handler
+/// refuses the window and opens one of the session's instead.
+pub fn asked(url: &str) -> Asked {
+    let u = url.trim();
+    if u.is_empty() || u.starts_with("about:") || u.starts_with("javascript:") || u.starts_with("data:") || u.starts_with("blob:") {
+        Asked::Blank
+    } else if page_scheme(u) {
+        Asked::Window(apex_url(u))
+    } else {
+        Asked::Mac(u.to_string())
+    }
+}
+
+/// An address's scheme, when it has one: `mailto` of `mailto:me@x.org`.
+fn scheme(url: &str) -> Option<&str> {
+    let (s, _) = url.split_once(':')?;
+    let mut cs = s.chars();
+    (cs.next().is_some_and(|c| c.is_ascii_alphabetic()) && cs.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))).then_some(s)
+}
+
+/// Whether `url` is of a kind a view loads itself: the web's, a file's,
+/// apex's own schemes, and WebKit's steps of its own (`about:`, `data:`,
+/// `blob:`). Anything else with a scheme (`mailto:`, `tel:`, `zoommtg:`)
+/// is another program's.
+pub fn page_scheme(url: &str) -> bool {
+    match scheme(url) {
+        Some(s) => ["http", "https", "file", "apexfile", "apextool", "tool", "about", "data", "blob", "javascript"].iter().any(|k| s.eq_ignore_ascii_case(k)),
+        None => true,
+    }
+}
+
+/// How long after a press in a page what the page asks for is taken to
+/// be what the press asked for. A page may open a window, or another
+/// program, only on the user's say: a frame's advertisement that goes
+/// for an app's scheme by itself opens nothing.
+const PRESSED: Duration = Duration::from_secs(5);
 
 /// A page that did not load: WebKit's word that a navigation failed
 /// before any of it came (`fail`).
@@ -1533,6 +1594,11 @@ impl Webs {
         let (tx1, tx2, tx3, tx4) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.tx.clone());
         let (wake1, wake2, wake3, wake4) = (self.wake.clone(), self.wake.clone(), self.wake.clone(), self.wake.clone());
         let said = self.said.clone();
+        // when a button last went down in the page (`PRESSED`)
+        let pressed: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
+        let (pressed1, pressed2, pressed3) = (pressed.clone(), pressed.clone(), pressed);
+        let asked_for = move |p: &Arc<Mutex<Option<std::time::Instant>>>| p.lock().unwrap().is_some_and(|t| t.elapsed() < PRESSED);
+        let (tx5, wake5) = (self.tx.clone(), self.wake.clone());
         let from_buffer = matches!(page, Page::Html { .. });
         // fetched by this machine: not through the host's proxy (a page
         // from a buffer still has the host's files by apexfile://)
@@ -1568,6 +1634,7 @@ impl Webs {
                         k();
                     }
                 } else if req.body() == "down:" {
+                    *pressed1.lock().unwrap() = Some(std::time::Instant::now());
                     let _ = tx4.send((w, WebEvent::Down));
                     if let Some(k) = &wake4 {
                         k();
@@ -1669,6 +1736,16 @@ impl Webs {
                     }
                     return false;
                 }
+                // an address no view loads (mailto:, an app's scheme):
+                // the Mac's -- WebKit itself would do nothing with it,
+                // and say nothing
+                if !page_scheme(&u) {
+                    let _ = tx1.send((w, WebEvent::Outside(u, asked_for(&pressed2))));
+                    if let Some(k) = &wake1 {
+                        k();
+                    }
+                    return false;
+                }
                 if alias_loopback_url(&u) != u {
                     // a bare loopback link: the host's, through the proxy
                     let _ = tx1.send((w, WebEvent::Reroute(u)));
@@ -1680,6 +1757,16 @@ impl Webs {
                 // any other navigation, the page's or a frame's, goes ahead;
                 // the window's name follows the page from the load handler
                 true
+            })
+            // a link that wants a window of its own (target=_blank,
+            // window.open): never a native one, and never nothing --
+            // refused here, and the app opens a web window beside
+            .with_new_window_req_handler(move |u, _| {
+                let _ = tx5.send((w, WebEvent::Wants(u, asked_for(&pressed3))));
+                if let Some(k) = &wake5 {
+                    k();
+                }
+                wry::NewWindowResponse::Deny
             })
             .with_document_title_changed_handler(move |t| {
                 let _ = tx2.send((w, WebEvent::Title(t)));
@@ -2878,6 +2965,35 @@ mod tests {
         }
         assert!(crate::shell::app_shortcut(&keystroke('W', ctrl_shift)));
         assert!(!crate::shell::app_shortcut(&keystroke('c', gpui::Modifiers::control())));
+    }
+
+    #[test]
+    fn a_link_that_wants_a_window_gets_one_of_the_sessions() {
+        // the web, and the host's loopback under the view's alias, as the
+        // session names them
+        assert_eq!(asked("https://docs.rs/gpui"), Asked::Window("https://docs.rs/gpui".into()));
+        assert_eq!(asked(&webkit_url("http://localhost:3000/a")), Asked::Window("http://localhost:3000/a".into()));
+        // a host file and a tool's page, back from the view's schemes
+        assert_eq!(asked("apexfile://localhost/tmp/x.html"), Asked::Window("apexfile:///tmp/x.html".into()));
+        assert_eq!(asked("file:///tmp/x.html"), Asked::Window("apexfile:///tmp/x.html".into()));
+        assert_eq!(asked("apextool://agent/run/3"), Asked::Window("tool://agent/run/3".into()));
+        // another program's address: the Mac's
+        assert_eq!(asked("mailto:me@x.org?subject=hi"), Asked::Mac("mailto:me@x.org?subject=hi".into()));
+        assert_eq!(asked("zoommtg://zoom.us/join?confno=1"), Asked::Mac("zoommtg://zoom.us/join?confno=1".into()));
+        // and a window with nothing in it, for a script to write into
+        for blank in ["", "about:blank", "javascript:void(0)", "data:text/html,<p>x", "blob:https://x.org/1"] {
+            assert_eq!(asked(blank), Asked::Blank, "{blank}");
+        }
+    }
+
+    #[test]
+    fn an_address_no_view_loads_is_another_programs() {
+        for page in ["https://x.org/", "HTTP://x.org/", "about:blank", "data:text/html,x", "blob:https://x.org/1", "apexfile://localhost/a", "apextool://web/", "file:///a", "javascript:void(0)", "/a/b", "a/b?c=d:e"] {
+            assert!(page_scheme(page), "{page}");
+        }
+        for other in ["mailto:me@x.org", "tel:+15551234", "sms:1", "itms-apps://apple.com/app/x", "x-custom:thing", "vscode://file/a"] {
+            assert!(!page_scheme(other), "{other}");
+        }
     }
 
     #[test]

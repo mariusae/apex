@@ -5927,6 +5927,8 @@ impl Acme {
                 WebEvent::Link(url) => self.follow_link(url),
                 // a file link with a line: the file, at that line
                 WebEvent::Open(path, line) => self.goto(Loc { session: None, name: path, pos: line.map(Pos::Line).unwrap_or(Pos::Keep) }),
+                WebEvent::Wants(url, pressed) => self.page_wants(w, &url, pressed),
+                WebEvent::Outside(url, pressed) => self.page_outside(w, &url, pressed),
                 // the page did not come: its window says so where the
                 // page would be (`web_failure`), and pulses no more
                 WebEvent::Failed(f) => {
@@ -5993,6 +5995,13 @@ impl Acme {
         // (source, text): the file in a text window, there
         if let Some((path, line)) = apex_server::plane::host_file(&url).filter(|(p, line)| line.is_some() || !crate::web::shown_as_page(p)) {
             self.goto(Loc { session: None, name: path, pos: line.map(Pos::Line).unwrap_or(Pos::Keep) });
+            return;
+        }
+        // another program's address (mailto:, an app's scheme): the Mac's
+        if !crate::web::page_scheme(&url) {
+            if let Err(e) = client_do("open", &url) {
+                self.notice(&format!("open {url}: {e}\n"));
+            }
             return;
         }
         if (url.starts_with("http://") || url.starts_with("https://")) && apex_server::plane::alias_loopback_url(&url) == url {

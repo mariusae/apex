@@ -556,6 +556,55 @@ impl Acme {
             .into_any_element()
     }
 
+    /// Window `w`'s page asked for a window of its own on `url` (a link
+    /// with `target=_blank`, `window.open`): a web window beside it, in
+    /// its column, fetched as the page is -- the proposal a plumbed
+    /// address opens one by. Another program's address goes to the Mac.
+    /// What is not done is said in +Errors: a window nobody pressed for,
+    /// and a blank one for the page to write into, which apex has not.
+    pub fn page_wants(&mut self, w: WindowId, url: &str, pressed: bool) {
+        use crate::web::Asked;
+        let from = self.node.window_path(w);
+        let asked = crate::web::asked(url);
+        if !pressed {
+            self.notice(&format!("{from}: asked for a window on {url} by itself; not opened\n"));
+            return;
+        }
+        match asked {
+            Asked::Window(to) => {
+                let l = &self.node.state.layout;
+                let col = l.cols.iter().find(|c| c.wins.iter().any(|s| s.window == w)).or(l.cols.first()).map(|c| c.id);
+                let via = self.node.state.window(w).map(|x| x.via.clone()).unwrap_or(apex_core::Via::Host);
+                // (a tool's page's link out is no tool's page)
+                let via = if matches!(via, apex_core::Via::Tool(_)) && !to.starts_with("tool://") { apex_core::Via::Host } else { via };
+                let Some(col) = col else { return };
+                crate::shell::log_line(&format!("{from}: a window on {to}"));
+                let page = apex_core::NewPage { content: apex_core::NewContent::Url(to), via, base: String::new(), label: None };
+                if let Some(new) = apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::OpenPage { col, page }]) {
+                    self.want_visible.insert(apex_core::ViewId::Body(new));
+                }
+                self.after();
+            }
+            Asked::Mac(to) => self.page_outside(w, &to, pressed),
+            Asked::Blank => self.notice(&format!("{from}: asked for an empty window to write into; apex has none to give\n")),
+        }
+    }
+
+    /// Window `w`'s page went for an address no view loads (`mailto:`,
+    /// an app's scheme): the Mac's to open, as a plumbed address of that
+    /// scheme is -- when a press in the page asked for it.
+    pub fn page_outside(&mut self, w: WindowId, url: &str, pressed: bool) {
+        let from = self.node.window_path(w);
+        if !pressed {
+            self.notice(&format!("{from}: went for {url} by itself; not opened\n"));
+            return;
+        }
+        crate::shell::log_line(&format!("{from}: {url}: the Mac's"));
+        if let Err(e) = crate::app::client_do("open", url) {
+            self.notice(&format!("open {url}: {e}\n"));
+        }
+    }
+
     /// A page that did not come (`web::Failure`), said where the page
     /// would be: the address asked for, what went wrong in a line, and
     /// Get to ask again -- B1 or B2 on it, as on the word anywhere.
