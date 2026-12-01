@@ -1264,9 +1264,10 @@ impl Head {
         self.push(" ", None);
     }
 
-    /// The session's directory as a part of a path: its mark, a small
-    /// solid folder on a cell (`HERE`, drawn standing on the text's
-    /// baseline as a letter does: `here_box`), and a slash of the text's.
+    /// The session's directory as a part of a path: its mark alone, a
+    /// small solid folder on a cell (`HERE`, in the middle of the line's
+    /// height: `here_box`) -- no slash after it, the folder being one:
+    /// [mark]README.md, [mark]src/main.rs, [mark] for the directory.
     /// `atom` is what it is in this path: the folder a path inside it
     /// starts from (`Atom::Dir`, of the directory's length), or the name,
     /// the path being the directory itself. The mark is a drawing only:
@@ -1276,7 +1277,6 @@ impl Head {
         let a = self.text.len();
         self.glyphs.push((a, icon_index(HERE)));
         self.text.push(ICON_CELL);
-        self.text.push('/');
         self.atoms.push((a, self.text.len(), atom));
     }
 
@@ -1842,14 +1842,14 @@ pub fn here_in(text: &str) -> Option<&str> {
 
 /// Words that may say the session's directory (`sidebar::shown`: a
 /// row's name, a card's place), drawn `size` high: the directory as a
-/// tag draws it, its mark and a slash, where the words have `./`; any
+/// tag draws it, its mark, where the words have `./`; any
 /// other words as they are. Only the drawing: what is matched, cut to
 /// fit or sent to a notification is the words.
 pub fn said(text: impl Into<SharedString>, size: f32) -> gpui::AnyElement {
     use gpui::{ParentElement, Styled};
     let text: SharedString = text.into();
     match here_in(&text) {
-        Some(before) => gpui::div().flex().items_center().child(before.to_string()).child(here_mark(size)).child("/").into_any_element(),
+        Some(before) => gpui::div().flex().items_center().child(before.to_string()).child(here_mark(size)).into_any_element(),
         None => text.into_any_element(),
     }
 }
@@ -1867,15 +1867,14 @@ fn elide_from(head: &Head) -> usize {
 }
 
 /// Where the session's directory's mark is drawn in its cell, whose left
-/// is `x`, beside text `text` high whose baseline is at `baseline`: a
-/// box a little under the text's size (12 points beside text of 13: the
-/// 12 drawing as drawn), on whole points, its folder standing on the
-/// baseline as a capital does -- the drawing keeps one of its units
-/// clear under the folder, which goes below the line.
-fn here_box(x: Pixels, baseline: Pixels, text: Pixels) -> Bounds<Pixels> {
-    let side = (f32::from(text) * 12. / 13.).round().max(6.);
-    let unit = side / if side >= crate::icons::BIG { 16. } else { 12. };
-    Bounds::new(point(x, baseline - px(side - unit)), size(px(side), px(side)))
+/// is `x`, in a line whose middle is at `middle`, beside text `text`
+/// high: a box a step under the text's size (11 points beside text of
+/// 13 -- a folder as tall as the letters reads larger than they do), on
+/// whole points, in the middle of the line's height as a verb's icon is.
+fn here_box(x: Pixels, middle: Pixels, text: Pixels) -> Bounds<Pixels> {
+    let side = (f32::from(text) * 11. / 13.).round().max(6.);
+    let top = (f32::from(middle) - side / 2.).round();
+    Bounds::new(point(x, px(top)), size(px(side), px(side)))
 }
 
 fn shape(
@@ -3889,11 +3888,9 @@ impl Element for TextElement {
                         let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
                         let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
                         if i == here {
-                            // the session's directory's mark: a letter of
-                            // the path, on its baseline (`paint_glyphs`')
-                            let lay = &line.layout.unwrapped_layout;
-                            let baseline = ly + lh * sub as f32 + (lh - lay.ascent - lay.descent) / 2. + lay.ascent - lift;
-                            crate::icons::paint(window, i, here_box(x0, baseline, pp.fontspec.size), ink, cx);
+                            // the session's directory's mark: at the
+                            // left of its cell, in the line's middle
+                            crate::icons::paint(window, i, here_box(x0, c.y, pp.fontspec.size), ink, cx);
                             continue;
                         }
                         crate::icons::paint_at(window, i, c, side, ink, cx);
@@ -4561,7 +4558,7 @@ mod head_tests {
     /// A head's path in its parts, the session's directory's mark as `^/`.
     fn parts(path: &str, base: &str) -> Vec<(String, Atom)> {
         let h = Head::build_in(path, None, None, &["Del"], true, true, base);
-        let here = format!("{ICON_CELL}/");
+        let here = ICON_CELL.to_string();
         let marks: Vec<usize> = h.glyphs.iter().filter(|g| g.1 == icon_index(HERE)).map(|g| g.0).collect();
         h.atoms
             .iter()
@@ -4624,20 +4621,19 @@ mod head_tests {
     }
 
     #[test]
-    fn the_mark_stands_on_the_baseline_and_is_not_put_away_alone() {
+    fn the_mark_is_in_the_lines_middle_and_is_not_put_away_alone() {
         use gpui::px;
-        // beside text of 13: the 12 drawing in 12 points, whose folder
-        // ends a unit above the box's foot -- on the baseline
+        // beside text of 13: 11 points, on whole points, as much of the
+        // line over it as under
         let b = super::here_box(px(40.), px(100.), px(13.));
-        assert_eq!((b.origin.x, b.size.width, b.size.height), (px(40.), px(12.), px(12.)));
-        assert_eq!(b.bottom() - px(1.), px(100.), "the folder's foot");
-        assert!(crate::icons::drawing(icon_index(HERE), 12.).key.contains("fill-12"));
-        // larger text, a larger mark, never wider than its em; whole points
-        for (text, side) in [(11., 10.), (12., 11.), (14., 13.), (16., 15.), (17., 16.), (20., 18.)] {
+        assert_eq!((b.origin.x, b.size.width, b.size.height), (px(40.), px(11.), px(11.)));
+        assert!((f32::from(b.origin.y) + 5.5 - 100.).abs() <= 0.5, "{b:?}");
+        assert!(crate::icons::drawing(icon_index(HERE), 11.).key.contains("fill-12"));
+        // larger text, a larger mark, always under the text's size
+        for (text, side) in [(11., 9.), (12., 10.), (14., 12.), (16., 14.), (20., 17.)] {
             let b = super::here_box(px(0.), px(50.), px(text));
             assert_eq!(f32::from(b.size.width), side, "{text}");
-            let unit = side / if side >= 14. { 16. } else { 12. };
-            assert!((f32::from(b.bottom()) - unit - 50.).abs() < 1e-3, "{text}");
+            assert!(side < text && (f32::from(b.origin.y) + side / 2. - 50.).abs() <= 0.5, "{text}");
         }
         // shortened to fit: the mark alone is not what is put away -- it
         // is no wider than the `⋯/` that would stand for it
