@@ -134,6 +134,9 @@ windows put away out of the tiling, which is the core's
   where the text in view starts to where it ends as acme's scrollbar
   says it, never shorter than 14 points. Both are always there -- the
   lane is a tool the mouse aims at, and nothing in it fades in or out.
+  With the pointer in the lane the track is darker, the bar's resting
+  ink (darker and no wider: still a hairline): the whole lane takes a
+  press there, not the bar alone, and the track says so.
   The bar is in the secondary ink, four fifths of it at rest and all of
   it in use: while the pointer is in the lane, a button scrolls there,
   or the text moves, and 0.4 s after (`Acme::scroller`,

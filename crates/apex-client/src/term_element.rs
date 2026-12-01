@@ -377,7 +377,7 @@ impl Element for TermElement {
             }
             // the scrollbar
             let (s0, s1) = (top.min(total) as f32 / total as f32, (top + shown).min(total) as f32 / total as f32);
-            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, stops: &pp.stops, ticks: &[], here: pp.here });
+            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, stops: &pp.stops, ticks: &[], here: pp.here });
             let layout = TermLayout {
                 bounds,
                 text_origin: origin,

@@ -591,7 +591,8 @@ impl Theme {
     /// A scrollbar's inks on its lane's `ground` (`lane`): its track,
     /// the secondary ink a quarter of the way out of the ground -- a
     /// hairline that is seen and no more; its bar at rest, four fifths
-    /// of the way; and its bar in use, the secondary ink itself.
+    /// of the way (the track's too, while the pointer is in the lane);
+    /// and its bar in use, the secondary ink itself.
     pub fn lane_inks(&self, ground: u32) -> (u32, u32, u32) {
         (mix(ground, self.text_dim, 0.25), mix(ground, self.text_dim, 0.8), self.text_dim)
     }

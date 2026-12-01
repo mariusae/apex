@@ -180,6 +180,9 @@ pub struct Lane<'a> {
     pub s0: f32,
     pub s1: f32,
     pub used: bool,
+    /// The pointer is in the lane (or its outline is out): a press here
+    /// scrolls, and the track says so, darker.
+    pub aimed: bool,
     pub stops: &'a [(f32, f32, u32, f32)],
     pub ticks: &'a [(f32, f32)],
     pub here: Option<f32>,
@@ -196,6 +199,10 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     let scale = window.scale_factor();
     let (left, top, height) = (f32::from(bounds.left()), whole(f32::from(bounds.top()), scale), f32::from(bounds.size.height));
     let (track_ink, rest, full) = th.lane_inks(l.ground);
+    // the pointer in the lane: the track comes up to the bar's resting
+    // ink -- darker, not wider, so it stays a hairline on its pixels --
+    // which says the whole lane takes a press, not the bar alone
+    let track_ink = if l.aimed { rest } else { track_ink };
     let quad = |window: &mut Window, wide: f32, y: f32, high: f32, ink: u32| {
         let (x, w) = across(left, wide, scale);
         window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(high))), rgb(ink)));

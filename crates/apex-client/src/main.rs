@@ -647,11 +647,11 @@ impl Render for Acme {
                                         let stops = if open { acme.webs.toc(w).map(|(toc, current)| outline::stops(toc, scroll, current)).unwrap_or_default() } else { Vec::new() };
                                         // the places its Look's word is, as it said them
                                         let (ticks, here) = acme.webs.look_ticks(w, f32::from(bounds.size.height), window.scale_factor());
-                                        (t0, t1, used || open, again, stops, ticks, here)
+                                        (t0, t1, used || open, open, again, stops, ticks, here)
                                     })
                                 },
-                                move |bounds, (t0, t1, used, again, stops, ticks, here), window, _| {
-                                    lane::paint_lane(window, bounds, lane::Lane { ground: paper, s0: t0, s1: t1, used, stops: &stops, ticks: &ticks, here });
+                                move |bounds, (t0, t1, used, aimed, again, stops, ticks, here), window, _| {
+                                    lane::paint_lane(window, bounds, lane::Lane { ground: paper, s0: t0, s1: t1, used, aimed, stops: &stops, ticks: &ticks, here });
                                     if let Some(at) = again {
                                         text_element::draw_again_at(window, at);
                                     }

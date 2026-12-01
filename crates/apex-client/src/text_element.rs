@@ -4000,7 +4000,7 @@ impl Element for TextElement {
 
             // a body's scrollbar
             if let Some((s0, s1, used)) = overlay {
-                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, stops: &pp.stops, ticks: &pp.ticks, here: pp.here });
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, stops: &pp.stops, ticks: &pp.ticks, here: pp.here });
             }
             let layout = TextLayout {
                 bounds,
