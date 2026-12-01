@@ -207,6 +207,7 @@ impl Render for Acme {
             .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
             .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
             .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
+            .on_action(cx.listener(|this, _: &shell::WholeOutline, window, cx| this.outline_recall(window, cx)))
             .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
             .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
             .on_action(cx.listener(|this, _: &shell::FindPrevious, window, cx| this.find_next(true, window, cx)))

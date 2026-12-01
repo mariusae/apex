@@ -26,7 +26,13 @@
 //! away, as do escape and a press elsewhere. The whole outline has a
 //! picker's search field at its top, the keys its from the moment it
 //! is out: what is typed narrows the rows (`narrow`), in the outline's
-//! order, a deep row that matches under its headings.
+//! order, a deep row that matches under its headings. ⌘K brings the
+//! whole outline of the window the keys are in, with no pointer in its
+//! lane (`recall`), and puts it away again. What was typed in the
+//! field is remembered, a window's own for as long as the window is
+//! (`Remembered`): the list comes back narrowed by it, the text
+//! selected to be typed over, however it is brought; emptying the
+//! field (its ×, its keys) forgets it, and escape does not.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -264,6 +270,9 @@ pub struct Outline {
     /// made from (`Kept::what`), to be made again when it is another.
     pub rows: Vec<(usize, bool)>,
     rows_of: u64,
+    /// What was typed in each window's field, for the next time
+    /// (`Remembered`).
+    pub remembered: Remembered,
     /// Which side of the lane the lists go, and how wide they may be
     /// there (`side`): the same side for both, so the whole outline
     /// opens where the scrub list was.
@@ -377,6 +386,74 @@ pub fn narrow<'a>(heads: impl IntoIterator<Item = (u8, &'a str)>, query: &str) -
         over.push((level, i, score.is_some()));
     }
     (rows, best.map(|b| b.0))
+}
+
+/// What ⌘K does: the whole outline of the window the keys are in,
+/// pinned; away with it, when it is that window's that is out; nothing
+/// (a beep) where no window has the keys or the one that has has no
+/// outline.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Recall {
+    Open,
+    Close,
+    Nothing,
+}
+
+/// `subject`: the window the keys act on (`subject::decide`), if one;
+/// `outlined`: it has an outline in its lane; `pinned`: the window
+/// whose whole outline is out now. A picker's own key again closes it,
+/// as the pickers' keys do (`list::closes`); another window's outline
+/// out gives way to this one's.
+pub fn recall(subject: Option<WindowId>, outlined: bool, pinned: Option<WindowId>) -> Recall {
+    match subject {
+        Some(w) if pinned == Some(w) => Recall::Close,
+        Some(_) if outlined => Recall::Open,
+        _ => Recall::Nothing,
+    }
+}
+
+/// What was last typed in each window's whole outline's field: kept
+/// here in the client while the window is, for the next time its
+/// outline is brought out, by B1 on the scrub list or by ⌘K.
+#[derive(Default, Debug, PartialEq)]
+pub struct Remembered(std::collections::HashMap<WindowId, String>);
+
+impl Remembered {
+    /// Window `w`'s field holds `text` now: remembered, or, emptied (by
+    /// its ×, by a key, by a cut), forgotten.
+    pub fn note(&mut self, w: WindowId, text: &str) {
+        if text.is_empty() {
+            self.0.remove(&w);
+        } else {
+            self.0.insert(w, text.to_string());
+        }
+    }
+
+    pub fn of(&self, w: WindowId) -> Option<&str> {
+        self.0.get(&w).map(String::as_str)
+    }
+
+    /// Those of windows that are no more, dropped.
+    pub fn keep(&mut self, mut is: impl FnMut(WindowId) -> bool) {
+        self.0.retain(|w, _| is(*w));
+    }
+}
+
+/// The field as the whole outline opens with it: what was remembered,
+/// all of it selected -- typing replaces it, → or End keeps it, as ⌘F
+/// has the old Look word -- or empty.
+pub fn recalled(text: Option<&str>) -> crate::field::LineEdit {
+    let mut field = crate::field::LineEdit::new();
+    if let Some(text) = text {
+        field.set(text);
+        field.select_all();
+    }
+    field
+}
+
+/// Whether the field has its ×: only while it holds something to clear.
+pub fn clearable(field: &str) -> bool {
+    !field.is_empty()
 }
 
 /// What a key is to the whole outline, pinned: the keys are all its,
@@ -752,10 +829,72 @@ impl Acme {
         self.outline.scroll.set_offset(point(px(0.), -off));
         (self.outline.whole, self.outline.near, self.outline.hold, self.outline.hover) = (true, Some(i), Hold::Gone, None);
         self.outline.panel_at.set(None);
-        self.outline.filter.clear();
+        // what was typed here last, selected, and the rows narrowed by
+        // it: the row chosen stays if it is among them, else the best is
+        let before = self.outline.open.and_then(|w| self.outline.remembered.of(w));
+        let narrowed = before.is_some();
+        self.outline.filter = recalled(before);
         self.outline.caret_since = Some(Instant::now());
         self.outline_narrow(false);
+        if narrowed {
+            self.outline.scroll.set_offset(point(px(0.), px(0.)));
+            self.outline_show_chosen();
+        }
         self.outline_blink(cx);
+    }
+
+    /// The lane of window `w`, if it has an outline in it (one its lane
+    /// has drawn): what its lists stand beside, the pointer there or not.
+    fn outline_bar_of(&self, w: WindowId) -> Option<Bounds<Pixels>> {
+        self.outline_kept.get(&w)?.toc.as_ref()?;
+        if let Some(b) = self.web_bars.get(&w) {
+            return Some(*b);
+        }
+        if let Some(l) = self.term_layouts.get(&w) {
+            return Some(Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)));
+        }
+        let l = self.layouts.get(&apex_core::ViewId::Body(w))?;
+        Some(Bounds::new(l.bounds.origin, gpui::size(px(crate::text_element::LANE), l.bounds.size.height)))
+    }
+
+    /// ⌘K (`recall`): the whole outline of the window the keys are in,
+    /// pinned, as B1 on the scrub list opens it -- beside that window's
+    /// lane, the stop the view is at chosen and level with its place
+    /// there, the field with the keys. The pointer is not asked where it
+    /// is, nor moved. Again, it is put away. No window, or one with no
+    /// outline: a beep.
+    pub fn outline_recall(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let subject = self.subject(window, cx).window;
+        let bar = subject.and_then(|w| self.outline_bar_of(w));
+        match (recall(subject, bar.is_some(), self.outline.open.filter(|_| self.outline.whole)), subject.zip(bar)) {
+            (Recall::Open, Some((w, bar))) => {
+                // one list at a time: a picker that is up gives way
+                (self.selector, self.commands, self.finder) = (None, None, None);
+                self.close_quick(cx);
+                self.outline_close();
+                let size = window.viewport_size();
+                let Some(kept) = self.outline_kept.get(&w) else { return };
+                let Some(toc) = kept.toc.clone() else { return };
+                let i = toc.current(self.outline_scroll(w)).unwrap_or(0);
+                let y = bar.top() + px(kept.last.places.get(i).map_or(0., |p| p.0));
+                (self.outline.left, self.outline.room) = side(bar, size.width, widest(&toc));
+                (self.outline.open, self.outline.bar, self.outline.window_h) = (Some(w), Some(bar), size.height);
+                self.outline_expand(i, y, cx);
+            }
+            (Recall::Close, _) => self.outline_close(),
+            _ => crate::attention::beep(),
+        }
+        cx.notify();
+    }
+
+    /// The field's × : the field emptied, what was remembered of it
+    /// forgotten, and the list left up, whole again.
+    fn outline_clear(&mut self, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.outline.filter.clear();
+        self.outline.caret_since = Some(Instant::now());
+        self.outline_narrow(true);
+        cx.notify();
     }
 
     /// The outline that is out, as its lane keeps it (`lane_marks`):
@@ -775,6 +914,11 @@ impl Acme {
         self.outline.rows_of = self.outline.open.and_then(|w| self.outline_kept.get(&w)).map_or(0, |k| k.what);
         self.outline.rows = rows;
         if typed {
+            // what the field holds now is what is remembered: emptied,
+            // by whatever means, nothing is
+            if let Some(w) = self.outline.open {
+                self.outline.remembered.note(w, &self.outline.filter);
+            }
             self.outline.near = best.or(self.outline.near.filter(|_| self.outline.filter.trim().is_empty()));
             self.outline.scroll.set_offset(point(px(0.), px(0.)));
             self.outline_show_chosen();
@@ -891,6 +1035,9 @@ impl Acme {
         if self.outline.open.is_some_and(|w| self.node.state.window(w).is_err()) {
             self.outline_close();
         }
+        // what was typed in a window that has gone, gone with it
+        let node = &self.node;
+        self.outline.remembered.keep(|w| node.state.window(w).is_ok());
         // an outline that is no more (its tool gone) takes its lists
         if self.outline.open.is_some() && self.outline_toc().is_none() {
             self.outline_close();
@@ -1022,7 +1169,7 @@ impl Acme {
         // when there is something under it: a flat list (an agent's
         // turns, a terminal's commands) is all of a kind, none bold
         let nested = toc.heads.iter().any(|h| h.level > 1);
-        let rows = self.outline.rows.iter().filter_map(|&(i, matches)| {
+        let rows: Vec<_> = self.outline.rows.iter().filter_map(|&(i, matches)| {
             let h = toc.heads.get(i)?;
             let here = current == Some(i);
             let row = div()
@@ -1064,9 +1211,28 @@ impl Acme {
             // the stop the view is at: the accent's circle, as in the lane,
             // beside where a chosen row's bar is
             Some(row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent)))))
-        });
+        }).collect();
         // the field: a picker's, the keys its while the list is out
-        let field = crate::shell::palette_field(crate::field::field_view(&self.outline.filter, self.outline.caret_since.is_none_or(crate::tagedit::caret_on), HINT, true));
+        let field = crate::shell::palette_field(crate::field::field_view(&self.outline.filter, self.outline.caret_since.is_none_or(crate::tagedit::caret_on), HINT, true))
+            // its ×, while it holds something: quiet until the pointer
+            // comes, as a tag's verbs are; B1 empties the field
+            .when(clearable(&self.outline.filter), |d| {
+                d.child(
+                    div()
+                        .id("toc-clear")
+                        .flex_none()
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.))
+                        .cursor_default()
+                        .text_color(rgb(t.panel_dim))
+                        .hover(|s| s.bg(rgb(t.panel_hover)).text_color(rgb(t.panel_text)))
+                        .child(crate::icons::glyph("Del", 12.))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|acme, _, _, cx| acme.outline_clear(cx))),
+                )
+            });
         let n = self.outline.rows.len();
         // the list scrolls in the panel; what marks where the panel is
         // (its hole in the page, `panel_at`) is the panel's, and stays
@@ -1559,6 +1725,93 @@ mod tests {
         assert_eq!(step(&all, Some(2), Move::Last, 3), Some(7));
         // nothing matching: nothing to choose
         assert_eq!(step(&[], Some(2), Move::Down, 3), None);
+    }
+
+    #[test]
+    fn the_key_brings_the_subjects_whole_outline_and_again_puts_it_away() {
+        let (w, other) = (WindowId(7), WindowId(3));
+        // the window the keys are in has an outline: out it comes
+        assert_eq!(recall(Some(w), true, None), Recall::Open);
+        // it is that window's that is out: the key again puts it away,
+        // as a picker's own key does
+        assert_eq!(recall(Some(w), true, Some(w)), Recall::Close);
+        // another window's is out: this one's in its place
+        assert_eq!(recall(Some(w), true, Some(other)), Recall::Open);
+        // no outline in that window, or no window with the keys: nothing
+        // to do, which the client says with its beep
+        assert_eq!(recall(Some(w), false, None), Recall::Nothing);
+        assert_eq!(recall(Some(w), false, Some(other)), Recall::Nothing);
+        assert_eq!(recall(None, false, None), Recall::Nothing);
+        assert_eq!(recall(None, true, Some(other)), Recall::Nothing);
+    }
+
+    #[test]
+    fn what_was_typed_is_remembered_a_windows_own_until_it_is_emptied_or_the_window_goes() {
+        let (w, other) = (WindowId(7), WindowId(3));
+        let mut r = Remembered::default();
+        assert_eq!(r.of(w), None);
+        // typed, a letter at a time: the last of it is what is kept
+        for text in ["c", "ca", "cargo"] {
+            r.note(w, text);
+        }
+        // the list put away and brought back, by B1 on the scrub list or
+        // by ⌘K -- one way in (`outline_expand`), which asks only this
+        assert_eq!(r.of(w), Some("cargo"));
+        assert_eq!(r.of(w), Some("cargo"), "asking does not use it up");
+        // each window its own
+        assert_eq!(r.of(other), None);
+        r.note(other, "git");
+        assert_eq!((r.of(w), r.of(other)), (Some("cargo"), Some("git")));
+        // emptied -- the ×, ⌘⌫, a cut, the last letter deleted: forgotten
+        r.note(w, "");
+        assert_eq!(r.of(w), None);
+        // a window gone takes its own with it
+        r.note(w, "cargo");
+        r.keep(|x| x != other);
+        assert_eq!((r.of(w), r.of(other)), (Some("cargo"), None));
+    }
+
+    #[test]
+    fn the_field_comes_back_with_what_was_remembered_selected_and_the_rows_narrowed() {
+        let plain = gpui::Modifiers::default();
+        // nothing remembered: an empty field, the whole outline
+        let field = recalled(None);
+        assert!(field.is_empty() && field.selection().is_none());
+        assert_eq!(narrow(TURNS, &field).0.len(), TURNS.len());
+        // remembered: there, all of it selected, and the rows narrowed by it
+        let field = recalled(Some("cargo"));
+        assert_eq!((&*field, field.selection()), ("cargo", Some((0, 5))));
+        assert_eq!(narrow(TURNS, &field).0, vec![(0, false), (3, true), (4, false), (6, true)]);
+        // the outline another since (a command more): narrowed afresh by
+        // the same text
+        let grown: Vec<(u8, &str)> = TURNS.iter().copied().chain([(2, "Bash cargo clippy")]).collect();
+        assert_eq!(narrow(grown, &field).0.last(), Some(&(8, true)));
+        // a letter typed replaces it
+        let mut typed = field.clone();
+        typed.key("g", Some("g"), &plain);
+        assert_eq!(&*typed, "g");
+        // → or End keeps it, the caret at its end
+        for k in ["right", "end"] {
+            let mut kept = field.clone();
+            kept.key(k, None, &plain);
+            assert_eq!((&*kept, kept.selection(), kept.cursor), ("cargo", None, 5), "{k}");
+        }
+        // ⌫ on it selected empties it: and what is noted then is forgotten
+        let mut gone = field.clone();
+        gone.key("backspace", None, &plain);
+        let mut r = Remembered::default();
+        r.note(WindowId(7), "cargo");
+        r.note(WindowId(7), &gone);
+        assert_eq!(r.of(WindowId(7)), None);
+    }
+
+    #[test]
+    fn the_field_has_its_x_only_while_it_holds_something() {
+        assert!(!clearable(&recalled(None)));
+        assert!(clearable(&recalled(Some("cargo"))));
+        let mut field = recalled(Some("c"));
+        field.clear();
+        assert!(!clearable(&field));
     }
 
     #[test]

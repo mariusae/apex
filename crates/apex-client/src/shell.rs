@@ -26,7 +26,7 @@ use crate::list::{List, Move, Which, ROWS};
 actions!(
     apex,
     [
-        Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, Commands, NextNotification, FindNext, FindPrevious,
+        Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, WholeOutline, Commands, NextNotification, FindNext, FindPrevious,
         SelectAll, ToggleSidebar, ShowOverview, FontBigger, FontSmaller, FontActual, ToggleFullScreen, Minimize, Zoom, Guide, Keys, Logs, Note
     ]
 );
@@ -255,6 +255,7 @@ pub fn menus() -> Vec<Menu> {
             items: vec![
                 act("Windows…", Act::Windows),
                 act("All Sessions' Windows…", Act::GotoAll),
+                act("Outline…", Act::Outline),
                 sep(),
                 word("Back", "Back"),
                 word("Forward", "Fwd"),
@@ -1704,6 +1705,10 @@ impl Acme {
     /// same key again closes every one.
     pub fn again(&mut self, which: Which, cx: &mut Context<Self>) -> bool {
         let closes = crate::list::closes(self.list_up(), which);
+        // (a window's whole outline, pinned by its lane, goes too)
+        if self.outline.whole {
+            self.outline_close();
+        }
         self.selector = None;
         self.commands = None;
         self.finder = None;

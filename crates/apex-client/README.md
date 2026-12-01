@@ -16,7 +16,7 @@ apex-ui --local [files]              server in-process
 bundles the `apex` command and starts the daemon through it. Double-click
 it, or `open target/Apex.app`.
 
-In the window: the session name in the title bar (or ⌘K) opens the session
+In the window: the session name in the title bar (or ⌘T) opens the session
 selector; type to filter, or type a new name and press return to create
 it. ⌘N opens another window on the same session. Opt-click is B2,
 cmd-click is B3.

@@ -505,7 +505,7 @@ Sources: [restart.rs:1-172](crates/apex-client/src/restart.rs#L1-L172), [pool.rs
 |---|---|---|
 | `Word(w)` | runs word `w` in the subject's window | ⌘S `Put`, ⌘R `Get`, ⌘W `Del`, ⌘N `New`, ⌥⌘N `Newterm`, ⌘⇧N `Win`, ⌘Z `Undo`, ⌘⇧Z `Redo`, ⌘X `Cut`, ⌘C `Snarf`, ⌘V `Paste`, ⌘F `Look`, ⌘E `View`, ⌘[ `Back`, ⌘] `Fwd`, ⌘M `Stash`, ⌘⇧T `Reopen` |
 | `WordOr(w, strip)` | `w`, or `strip` where an input strip has the keys and something is typed | ⌘↩: `View`, or `Send` |
-| `Act(act)` | something of the app's that is no word | ⌘O, ⌘A, ⌘G, ⌘⇧G, ⌃⌘S, ⌘⇧\, ⌘= ⌘- ⌘0, ⌃⌘F, ⌘⇧A, ⌘⇧O, ⌘P, ⌘J, ⌘T, ⌘⇧W, ⌘⇧R, ⌘,, ⌘<, ⌘H, ⌘Q |
+| `Act(act)` | something of the app's that is no word | ⌘O, ⌘A, ⌘G, ⌘⇧G, ⌃⌘S, ⌘⇧\, ⌘= ⌘- ⌘0, ⌃⌘F, ⌘⇧A, ⌘⇧O, ⌘K, ⌘P, ⌘J, ⌘T, ⌘⇧W, ⌘⇧R, ⌘,, ⌘<, ⌘H, ⌘Q |
 | `Heard(says)` | not a binding: heard in `key_down` or the modifiers' handler | ⌃Tab, ⌃⇧Tab, ⌃⌥, ^F, a terminal's ⌘↑ ⌘↓ ⌘⇧C |
 
 A word's key is bound to the action `keys::Run { word, strip }`, and `Acme::run_word` is the one handler (see [Input](client-input.md) for where it sends each word). `Key::action` gives a key's action, `keys::bindings` (called by `shell::bindings`) makes a `KeyBinding` for every keystroke that has one, and `keys::text` writes the list out for Help ▸ Keys, with the words no key runs under it. Tests check that every word a key names is a row of `apex_core::words::WORDS`, that no keystroke is bound twice, that the removed keys (⌘P, ⌘⇧J, ⌘1 to ⌘9, ⌘⇧K, ⌘⇧[ and ⌘⇧]) stay removed, and that docs/userguide.html has every key and every word.
@@ -522,7 +522,7 @@ Nothing reads the list from a file. A settings file for keys would replace `KEYS
 | File | New ⌘N (`New`), New Terminal ⌥⌘N (`Newterm`), New Win ⌘⇧N (`Win`), New Web Page (`Web`), Open… ⌘O, Put ⌘S, Putall, Get ⌘R, Reopen Closed Window ⌘⇧T (`Reopen`), Close Window ⌘W (`Del`) |
 | Edit | Undo ⌘Z, Redo ⌘⇧Z, Cut ⌘X, Copy ⌘C (`Snarf`), Paste ⌘V, Select All ⌘A, Copy Address (`Addr`), Find… ⌘F (`Look`), Find Next ⌘G, Find Previous ⌘⇧G, Run a Command… ⌘P |
 | View | View Another Way ⌘E (`View`), Send What Is Typed, or View ⌘↩, Outline (`Outline`), Show/Hide Sidebar ⌃⌘S, Show All Sessions ⌘⇧\, Bigger Text ⌘=, Smaller Text ⌘-, Actual Size ⌘0, a grey note that these zoom a web page under the pointer, Enter Full Screen ⌃⌘F |
-| Go | Windows… ⌘⇧A, All Sessions' Windows… ⌘⇧O, Back ⌘[ (`Back`), Forward ⌘] (`Fwd`), Next Notification ⌘J, Mark All Seen (`Seen`) |
+| Go | Windows… ⌘⇧A, All Sessions' Windows… ⌘⇧O, Outline… ⌘K (the window's outline by its scrollbar, pinned), Back ⌘[ (`Back`), Forward ⌘] (`Fwd`), Next Notification ⌘J, Mark All Seen (`Seen`) |
 | Session | New Session… ⌘T, Rename Session… (`session_edit_start`), Reconnect ⌘⇧R, Close Session (It Stays on Its Host) ⌘⇧W, End Session… (`ask_end_session`) |
 | Window | Stash Window ⌘M (`Stash`), Minimize to Dock (`Window::minimize_window`), Zoom (`Window::zoom_window`), Exit (`Exit`) |
 | Help | Apex User's Guide (`show_guide`), Keys (`show_keys`), Show Logs (`show_logs`) |

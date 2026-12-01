@@ -751,7 +751,25 @@ windows put away out of the tiling, which is the core's
   away at once, whatever is typed, as the windows' menu goes. The
   panel keeps its top and its width as the rows narrow, and is shorter
   by those that are gone. It narrows the outline as its lane already
-  keeps it: a key gathers nothing. The scrub list has no field. The
+  keeps it: a key gathers nothing. The scrub list has no field.
+  ⌘K (Go ▸ Outline…, `shell::WholeOutline`; not the word `Outline`,
+  which is the lens) brings the whole outline from the keyboard: that
+  of the window the keys are in (`subject`), pinned beside its lane as
+  B1 on the scrub list pins it, the stop the view is at chosen and
+  level with its place in the lane, the field with the keys -- the
+  pointer neither asked where it is nor moved. ⌘K again puts it away,
+  as a picker's own key does; a window with no outline, or no window,
+  beeps. What is typed in the field is remembered, each window's own,
+  for as long as the window is (in the client: not across a restart):
+  however the list is brought back, by B1 or by ⌘K, the text is in the
+  field again, selected -- typing replaces it, → or End keeps it, as
+  ⌘F has the old Look word -- and the rows are narrowed by it, afresh
+  if the outline has changed. Escape, a press elsewhere and going to a
+  row put the list away and keep what was typed. Emptying the field
+  forgets it, by whatever means: the × at the field's right, there
+  while it holds something (B1; the list stays up, whole again), ⌘⌫,
+  a cut, the last letter deleted. The scrub list is not narrowed and
+  shows nothing of it. The
   lane's own buttons are acme's as ever, on a stop as off
   one. Nothing of it is drawn in the page.
   A page may say what its outline is instead: its elements marked
