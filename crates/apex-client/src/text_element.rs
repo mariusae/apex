@@ -2388,11 +2388,30 @@ impl<'a> DocSet<'a> {
         })
     }
 
+    /// Is table `t` wider than the room its row `dl` has of `avail`: its
+    /// columns and the gaps between them more than what is left of the
+    /// room after what the row is set in by. Such a table's rows are not
+    /// set at its columns, where they would be cut at the window's edge
+    /// with nothing to scroll them by: each is drawn as its source -- its
+    /// pipes and its marks with it, in the fixed face, wrapping as code
+    /// does -- so that all of every row is there to read. (Its cells
+    /// are not wrapped in their columns: a line's rows are runs of its
+    /// runes, one after another, and a row of wrapped cells is not.)
+    /// The delimiter row stays undrawn. Asked for every row of the
+    /// table alike, so it is all one or all the other.
+    fn cramped(&self, window: &Window, t: u32, dl: &crate::doc::Line, avail: Pixels) -> bool {
+        let em = f32::from(self.prose.size);
+        let step = (em * 1.7).round();
+        let lead = QUOTE_IN * f32::from(dl.quote) + if dl.fold.is_some() { FOLD_IN } else { 0. } + step * f32::from(dl.list) + if dl.note.is_some() { step } else { 0. };
+        crate::doc::columns_wide(&self.columns(window, t), COL_GAP) > f32::from(avail) - lead
+    }
+
     /// A line that is drawn, set in the room from `left`, `avail` wide:
     /// its markup left out, in its block's face and size, its styles'
     /// faces and inks, indented as what it is in asks. `columns`: a
     /// table's row with its cells at their columns (not while those are
-    /// being measured).
+    /// being measured), or as its source where the table has not the
+    /// room.
     #[allow(clippy::too_many_arguments)]
     fn set(&self, window: &Window, dl: &crate::doc::Line, left: Pixels, avail: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32, columns: bool) -> LineInfo {
         use crate::doc::{Block, Container, Marker};
@@ -2402,7 +2421,9 @@ impl<'a> DocSet<'a> {
         // into it)
         let end = d.lines.get(dl.last).map_or(dl.end, |l| l.end.max(dl.end));
         let (s, e) = (dl.start, end.min(self.text_len));
-        let disp = crate::doc::display(&self.text.slice(s.min(e), e), d, dl.owner);
+        // a table wider than its room is drawn as its source (`cramped`)
+        let source = columns && matches!(dl.block, Block::Row { table, .. } if self.cramped(window, table, dl, avail));
+        let disp = if source { crate::doc::display_source(&self.text.slice(s.min(e), e), s) } else { crate::doc::display(&self.text.slice(s.min(e), e), d, dl.owner) };
         let prompt = matches!(dl.container, Container::Prompt(_));
         // what the user wrote in the interface's sans, and a list's
         // entries; the rest in prose
@@ -2425,6 +2446,8 @@ impl<'a> DocSet<'a> {
             Block::Summary(_) => (face, size) = (self.mono.font.clone(), self.mono.size - px(0.5)),
             // front matter: the fixed face, its lines as close as code's
             Block::Matter => (face, size, lh) = (self.mono.font.clone(), self.mono.size, self.mono.line_height + px(1.)),
+            // a row as its source: the fixed face, as code is set
+            Block::Row { .. } if source => (face, size, lh) = (self.mono.font.clone(), self.mono.size, self.mono.line_height + px(1.)),
             Block::Row { head, .. } => {
                 lh += px(4.);
                 if *head {
@@ -2595,8 +2618,9 @@ impl<'a> DocSet<'a> {
             runs.push(TextRun { len: 0, font: face.clone(), color: ink_, background_color: None, underline: None, strikethrough: None });
             colors.push((0, 0, ink_));
         }
-        // a table's row does not wrap: cut at the window's edge
-        let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. });
+        // a table's row does not wrap (one that would be cut at the
+        // window's edge is its source, which does)
+        let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. }) && !source;
         let wrap = (!row).then_some(wrap);
         let text: SharedString = disp.text.into();
         let mut shaped = window
@@ -2608,7 +2632,7 @@ impl<'a> DocSet<'a> {
         if !disp.tabs.is_empty() {
             retab(&mut shaped, &disp.tabs, tab_width(window, &fs), wrap);
         }
-        if let (Block::Row { table, head, .. }, true) = (&dl.block, columns) {
+        if let (Block::Row { table, head, .. }, true) = (&dl.block, columns && !source) {
             let widths = self.columns(window, *table);
             let starts = crate::doc::column_starts(&widths, COL_GAP);
             // each cell where its column sets it: at its left, in its

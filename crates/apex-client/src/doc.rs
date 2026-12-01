@@ -1749,6 +1749,29 @@ pub fn measure(room: f32, em: f32) -> f32 {
     room.min(em * MEASURE)
 }
 
+/// A line as it is written (`src` its text, its first rune `start`):
+/// every rune of it drawn and none of it markup, a tab a space, a CR
+/// that ends it left out. What a row of a table too wide for its room
+/// is shaped as: its source.
+pub fn display_source(src: &str, start: usize) -> Display {
+    let mut d = Display::default();
+    let text = src.trim_end_matches(['\n', '\r']);
+    for (i, c) in text.chars().enumerate() {
+        d.put(if c == '\t' { ' ' } else { c }, start + i, Style::default());
+        if c == '\t' {
+            d.tabs.push(d.text.len() - 1);
+        }
+    }
+    d.map.push(start + text.chars().count());
+    d
+}
+
+/// How wide a table is whose columns are `widths` wide with `gap`
+/// between each two.
+pub fn columns_wide(widths: &[f32], gap: f32) -> f32 {
+    widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32
+}
+
 /// A table's columns, each as wide as its widest cell: `rows`, each its
 /// cells' widths.
 pub fn column_widths(rows: &[Vec<f32>]) -> Vec<f32> {
@@ -2645,6 +2668,37 @@ mod tests {
         assert_eq!(w, vec![30., 40., 7.]);
         assert_eq!(column_starts(&w, 12.), vec![0., 42., 94.]);
         assert!(column_widths(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_table_is_as_wide_as_its_columns_and_the_gaps_between_them() {
+        assert_eq!(columns_wide(&[30., 40., 7.], 12.), 101.);
+        assert_eq!(columns_wide(&[30.], 12.), 30.);
+        assert_eq!(columns_wide(&[], 12.), 0.);
+        // where its last column ends, as its rows are set
+        let w = [30., 40., 7.];
+        assert_eq!(columns_wide(&w, 12.), column_starts(&w, 12.)[2] + w[2]);
+    }
+
+    #[test]
+    fn a_row_drawn_as_its_source_is_every_rune_of_it_each_its_own() {
+        let src = "| a | b |\n|---|--:|\n| `one`\t| **żółw** |\r\nafter";
+        let d = Doc::parse(src);
+        let l = &d.lines[2];
+        let row = display_source(&runes(src, l.start, l.end), l.start);
+        // its pipes and its marks with it, a tab a space, its CR not
+        assert_eq!(row.text, "| `one` | **żółw** |");
+        assert_eq!(row.tabs, vec![7]);
+        assert_eq!(row.runs, vec![(0, row.text.len(), Style::default())]);
+        // each byte the rune it is of, and last where the line's text ends
+        let at = |word: &str| l.start + runes(src, l.start, l.end).chars().position(|c| word.starts_with(c)).unwrap();
+        assert_eq!(row.map[0], l.start);
+        assert_eq!(row.map[row.text.find('ż').unwrap()], at("ż"));
+        assert_eq!(row.map[row.text.find("ół").unwrap()], at("ż") + 1);
+        assert_eq!(*row.map.last().unwrap(), l.end - 1, "before its CR");
+        assert_eq!(row.map.len(), row.text.len() + 1);
+        assert!(row.map.windows(2).all(|w| w[0] <= w[1]));
+        assert!(row.cells.is_empty(), "no cell is set at a column");
     }
 
     #[test]
