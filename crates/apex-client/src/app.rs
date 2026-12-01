@@ -6760,6 +6760,17 @@ impl Acme {
                         return;
                     }
                 }
+                // escape in a body on what a look found (⌘G's, B3's): done
+                // looking, the selection a caret there -- not acme's cut of
+                // it, which every other selection still gets
+                if let ViewId::Body(w) = v {
+                    if ks.key == "escape" && !(m.platform || m.control || m.alt || m.shift) && self.look_found(w) {
+                        self.look_done(w);
+                        self.completion_follow(cx);
+                        cx.notify();
+                        return;
+                    }
+                }
                 self.text_key(v, ks, cx);
                 // in a tag: its Look's argument, looked for as it is typed;
                 // in a body: any look there is over

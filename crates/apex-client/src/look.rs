@@ -16,7 +16,10 @@
 //! washed faintly while a look goes on there -- while the argument is
 //! live, or the selection is one of them (after ⌘G, or B3, which puts
 //! its word in the argument too); once the selection is elsewhere, the
-//! marks are gone.
+//! marks are gone. Escape in the body while the selection is one of them
+//! ends the look as Escape in the argument does, the selection a caret
+//! at its end: what a look found is not cut by the key that says the
+//! looking is over. (Any other selection Escape cuts, as acme's does.)
 //!
 //! A page and a terminal have no buffer to look in: a page is looked in
 //! by its view, as the browser finds (its places marked there), and a
@@ -285,11 +288,19 @@ impl Acme {
         };
         let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
         let live = self.looking.as_ref().is_some_and(|l| l.window == w);
-        if live || marks.binary_search(&sel).is_ok() {
+        if live || on_mark(&marks, sel) {
             marks
         } else {
             none
         }
+    }
+
+    /// Is window `w`'s body's selection what its look found -- one of the
+    /// places its Look's word is (`look_marks`)? Escape there ends the
+    /// look and cuts nothing.
+    pub fn look_found(&mut self, w: WindowId) -> bool {
+        let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
+        on_mark(&self.look_marks(w), sel)
     }
 
     /// Window `w`'s Look's argument, struck through: a live look that
@@ -297,5 +308,38 @@ impl Acme {
     pub fn look_strike(&self, w: WindowId) -> Option<(usize, usize)> {
         self.looking.as_ref().filter(|l| l.window == w && l.failed && !l.arg.is_empty())?;
         self.node.look_arg(w).map(|a| (a.start, a.end))
+    }
+}
+
+/// Is the selection `sel` exactly one of `marks` (in order, as `find_all`
+/// gives them)? A caret is none of them, nor is a selection that only
+/// overlaps one.
+fn on_mark(marks: &[(usize, usize)], sel: (usize, usize)) -> bool {
+    sel.0 < sel.1 && marks.binary_search(&sel).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_mark;
+    use apex_core::text::find_all;
+
+    #[test]
+    fn escape_ends_a_look_only_where_the_selection_is_what_it_found() {
+        let text = "let word = word(words);";
+        let marks = find_all(text, "word");
+        assert_eq!(marks, vec![(4, 8), (11, 15), (16, 20)]);
+        // what ⌘G or B3 selected: each place the word is
+        for m in &marks {
+            assert!(on_mark(&marks, *m), "{m:?}");
+        }
+        // a selection of the user's own is acme's to cut: more than the
+        // word, less than it, the same length somewhere else
+        assert!(!on_mark(&marks, (4, 9)), "the word and a blank");
+        assert!(!on_mark(&marks, (5, 8)), "part of it");
+        assert!(!on_mark(&marks, (0, 4)), "another four runes");
+        // a caret is no selection, though it sits at a mark's start
+        assert!(!on_mark(&marks, (4, 4)));
+        // no look, no marks: nothing is what it found
+        assert!(!on_mark(&[], (4, 8)));
     }
 }

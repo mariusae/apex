@@ -149,7 +149,7 @@ Sources: [menu.rs:1-164](crates/apex-client/src/menu.rs#L1-L164), [app.rs:3388-3
 
 If none of them took it, the key goes to the text under the pointer, as in acme. A key whose pointer is over a page's native view (and which is not a ⌘ key) is the page's, and returns. Otherwise `self.pointer(window)` is either where a warp last put the pointer or the real pointer position. `locate` turns that point into a target. Over an overlay, the key goes to `kept_target`, wherever keys went before. Over a page's scrollbar, it goes to the last selected text (`node.seltext`). Over no window at all, it goes nowhere. A key in a window also attends to that window, which dismisses its notification ([app.rs:4961-5115](crates/apex-client/src/app.rs#L4961-L5115)).
 
-A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy the last command's output), ⌘V (paste), and every un-⌘'d key encoded through `term_key`. A text target makes its column active for any key except the arrows and paging keys. Escape in a tag with a live look ends it through `look_done`. Anything else goes to `text_key`, and afterwards `live_look` for a tag. A key in a body ends any live look in that window.
+A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy the last command's output), ⌘V (paste), and every un-⌘'d key encoded through `term_key`. A text target makes its column active for any key except the arrows and paging keys. Escape in a tag with a live look ends it through `look_done`. Escape in a body whose selection is one of the look's marks (`look_found`) ends it the same way, where `text_key` would have cut the selection. Anything else goes to `text_key`, and afterwards `live_look` for a tag. A key in a body ends any live look in that window.
 
 ### `text_key`
 

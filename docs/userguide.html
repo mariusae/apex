@@ -261,8 +261,9 @@ it contain spaces: <code>Look/two words/</code>. Each keystroke searches
 again from where you began; when nothing is found, the argument is struck
 through. Escape leaves the caret at the end of the match. ⌘F does all of
 this for you: it puts the caret in the window's Look argument, ready to
-type. ⌘G and ⌘⇧G find the next and previous matches. While a search is
-going on, every match in the window is faintly highlighted.</p>
+type. ⌘G and ⌘⇧G find the next and previous matches, and Escape on a
+match they selected ends the search there too, cutting nothing. While a
+search is going on, every match in the window is faintly highlighted.</p>
 
 <figure><img src="guide-look.png" alt="A window whose tag reads Look/acme/ with the caret in the argument. In the body the first acme is selected, and the later ones are faintly highlighted." width="665" height="472"><figcaption>Typing <code>Look/acme/</code>: the match is selected, and the others are marked.</figcaption></figure>
 
@@ -304,7 +305,7 @@ colour and blinks; other carets are plain.</p>
 <tr><td>^U ^W ^H</td><td>erase the line, word, or character before the caret</td></tr>
 <tr><td>^A ^E</td><td>start or end of line</td></tr>
 <tr><td>^F</td><td>complete the file name before the caret</td></tr>
-<tr><td>Escape</td><td>select what was just typed</td></tr>
+<tr><td>Escape</td><td>select what was just typed; on a selection, cut it (on a match Look found, end the search instead)</td></tr>
 <tr><td>↑ ↓</td><td>scroll the body; in a tag, expand or collapse it</td></tr>
 <tr><td>Home End</td><td>return to where you were typing, or go to the top or end</td></tr>
 <tr><td>⌘Z ⌘⇧Z</td><td>undo, redo</td></tr>
