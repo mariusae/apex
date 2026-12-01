@@ -162,6 +162,13 @@ impl Shelf {
     }
 }
 
+/// Is stashed window `w`'s card out of the bunch: its look anything to
+/// show (`activity::look`), or, `notified`, a notification on it shown
+/// here?
+fn pulls_out(node: &apex_core::Node, w: WindowId, notified: bool) -> bool {
+    crate::activity::look(node, w).is_some_and(|l| l.shown()) || notified
+}
+
 impl Acme {
     /// The stashed windows as the bar shows them, the latest first.
     fn shelved(&self) -> Vec<WindowId> {
@@ -288,15 +295,17 @@ impl Acme {
         }
     }
 
-    /// Each stashed window's card out of the bunch or not -- working, or
-    /// notified -- and since when, kept as that changes (each frame), so
-    /// it slides out as the work or the notification comes and back as
-    /// it goes.
+    /// Each stashed window's card out of the bunch or not -- its look
+    /// anything to show (`activity::look`: at work, or wanting the user,
+    /// which what is blocked does though it has been looked at), or a
+    /// tool's bare notification on it -- and since when, kept as that
+    /// changes (each frame), so it slides out as the work or the want
+    /// comes and back as it goes.
     pub fn sync_pulls(&mut self) {
         let stashed: Vec<WindowId> = self.shelved();
         self.pulled.retain(|w, _| stashed.contains(w));
         for w in stashed {
-            let out = self.node.place_working(w) || self.window_notified(w);
+            let out = pulls_out(&self.node, w, self.window_notified(w));
             match self.pulled.get(&w) {
                 Some(&(was, _)) if was == out => {}
                 // first seen in, as it always was: nothing to slide
@@ -627,5 +636,43 @@ impl Acme {
         )
         .with_priority(2)
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apex_core::state::WindowStatus;
+    use apex_core::status::State;
+    use apex_core::{AttachmentKind, Log, Node, Rect, SERVER};
+
+    #[test]
+    fn a_stashed_card_is_out_while_its_look_has_anything_to_show() {
+        let mut log = Log::new();
+        let (a, _) = log.attach(AttachmentKind::Ui, "ui");
+        let mut node = Node::new(a);
+        node.catch_up(&log).unwrap();
+        let col = node.init_session(&mut log).unwrap();
+        node.resize_layout(&mut log, Rect::new(0, 0, 1000, 600)).unwrap();
+        let w = node.new_window(&mut log, col, "/tmp/proj/a", "").unwrap();
+        node.new_window(&mut log, col, "/tmp/proj/b", "").unwrap();
+        node.stash_window(&mut log, w).unwrap();
+        let mut say = |node: &mut Node, state| node.set_window_status(&mut log, w, Some(WindowStatus { state, kind: None, progress: None, msg: None, by: SERVER, since: 0 })).unwrap();
+        // at rest: in; at work: out
+        assert!(!pulls_out(&node, w, false));
+        say(&mut node, State::Working);
+        assert!(pulls_out(&node, w, false));
+        // blocked: out, its notification standing or taken -- looking at
+        // it clears nothing
+        say(&mut node, State::Blocked);
+        assert!(pulls_out(&node, w, true) && pulls_out(&node, w, false));
+        // done, or failed, and seen (no notification stands): in again
+        for state in [State::Done, State::Error] {
+            say(&mut node, state);
+            assert!(!pulls_out(&node, w, false));
+        }
+        // a tool's bare notification: out
+        say(&mut node, State::Idle);
+        assert!(pulls_out(&node, w, true));
     }
 }
