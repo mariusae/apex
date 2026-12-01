@@ -239,7 +239,7 @@ With -stdio, attach instead copies bytes between the daemon's socket and
 its own stdin and stdout, starting the daemon if none answers. That is
 what runs on a host: `ssh host apex -session=NAME attach -stdio` is the
 whole remote story." },
-    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch] [-label=LABEL] [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), flag("label", "the window's label, beside its path")], run: new, long: "\
+    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path")], run: new, long: "\
 New makes a new, empty window in the session and prints its id. When
 stdin is not a terminal, its content goes into the window:
 
@@ -260,7 +260,16 @@ at PATH (a name for it: /man/cat(1)); a window at PATH already open is
 used again, what it shows replaced, and shown. Output to read, as
 acme's plumber shows a manual page:
 
-	man 1 cat | col -b | apex new -scratch '/man/cat(1)'" },
+	man 1 cat | col -b | apex new -scratch '/man/cat(1)'
+
+With -view as well, the window is shown as its View, as ⌘E or View in
+its tag would: Markdown at a PATH ending .md drawn as a document (its
+headings, lists, tables, code and diagrams), HTML and SVG as pages.
+The same command again at the same PATH replaces what is shown, and
+it stays a View. For a script or an agent to show the user something
+to read:
+
+	printf '# Plan\\n\\n1. one\\n2. two\\n' | apex new -scratch -view plan.md" },
     Cmd { name: "open", usage: "apex open FILE...", short: "open files", flags: &[], run: open, long: "\
 Open opens each FILE (relative to the current directory) in the first
 column, as B2 on `New FILE` would, and prints the id and name of each
@@ -1538,8 +1547,17 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         let (version, len) = (buf.version, buf.text.len());
         c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 0, q1: len, text }, TIMEOUT)?;
         c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at: 0 }, TIMEOUT)?;
+        // -view: its View, where a rule makes one of it (Preview's: a
+        // document for Markdown, a page for HTML) -- unless it is one
+        // already (the window used again: View there would take it away)
+        if p.is("view") && c.node.state.layout.lens_of(w).is_none() {
+            c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, TIMEOUT)?;
+        }
         println!("{}", w.0);
         return Ok(());
+    }
+    if p.is("view") {
+        return Err("new: -view goes with -scratch".into());
     }
     if p.get("label").is_some() {
         return Err("new: -label goes with -diagnostic or -scratch".into());
