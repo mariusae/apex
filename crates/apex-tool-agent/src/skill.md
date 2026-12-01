@@ -1,0 +1,71 @@
+---
+name: apex
+description: Use when running in an apex terminal (the environment has apexsession set) and the user asks to show, render or open something in a window ("show this in a new window", "put the plan beside me", "open that file at the error"), refers to what is on their screen ("this file", "what I selected", "the other terminal"), or wants something run, typed or flagged in the editor. The apex command reads and drives the apex session you are in.
+---
+
+# apex: the apex command
+
+You are in an apex terminal when `apexsession` is set (`winid` is this
+terminal's window). apex is a text editor of tiled windows -- files,
+directories, terminals, web pages -- and the `apex` command reads and drives
+the session it runs in. Every command takes a window as WIN: its id, its
+path, its label, or a unique part of either. `apex help` lists the commands;
+`apex help COMMAND` says the rest.
+
+## Showing the user something
+
+To show text you have written -- a plan, a summary, a report, an explanation --
+write it as Markdown and pipe it to a new window drawn as a document:
+
+    apex new -scratch -view NAME.md <<'EOF'
+    # The plan
+
+    1. First ...
+    EOF
+
+- NAME.md is a name for it, not a file: nothing is written to disk. Choose a
+  short one that says what it is (`plan.md`, `review-auth.md`). It is taken
+  from the current directory.
+- It prints the window's id. The window is scratch: never saved, never dirty.
+- **To change what is shown, run it again with the same NAME.md**: the window
+  is used again and what it shows is replaced. Use a new name for a new thing.
+- The document draws headings, lists and task lists, tables, block quotes,
+  fenced code (name the language: it is shown, and a block has a copy handle),
+  `diff` fences with their added and removed lines tinted, footnotes, links
+  (to files by path, relative to the current directory, with `:LINE`), images
+  that are files on this host, and `mermaid` fences of the kinds flowchart,
+  sequenceDiagram, stateDiagram-v2 and classDiagram, drawn as diagrams. Math
+  is shown as its TeX. Images at web addresses are not fetched.
+- Leave out `-view` to show the text as plain text to edit; leave out
+  `-scratch` and give a real path to make a file's window (`Put` writes it).
+
+Other things to show:
+
+    apex B FILE:LINE              # open a file at a line (several are fine)
+    apex B FILE && apex exec FILE View    # an existing .md file, drawn
+    git diff | apex diff          # a diff, side by side, its lines links
+    apex web open URL             # a web page, in a window
+    apex web -label NAME <page.html       # HTML you wrote, as a page
+
+In what you say to the user, write places as `path:LINE`: in apex they can
+open any such text with the mouse's right button.
+
+## Seeing what the user sees
+
+    apex win list                 # every window: id, kind, marks, path, label, status
+    apex win list -json           # the same, a JSON object a line
+    apex text read WIN            # a window's text;  -addr=2,5 or -addr=/re/ for part
+    apex sel WIN                  # its selection, as two character offsets
+    apex term read TERM           # a terminal's screen
+
+A `*` among a window's marks is unsaved text: what `apex text read` prints
+is what the user sees, which may be newer than the file.
+
+## Doing things in the session
+
+    apex exec WIN Put             # run a word in a window as the user would: Put, Get, Del, Undo ...
+    apex term new CMD...          # a terminal running CMD;  apex term send TERM 'text\n' types into one
+    apex notify                   # ask for the user's attention on this terminal's window, and wait
+    apex status working "msg"     # say how your work stands (working, blocked, done, error, idle)
+
+Do not close or overwrite the user's windows unless asked; make your own.

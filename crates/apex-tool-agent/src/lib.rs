@@ -7,8 +7,9 @@
 //!
 //! ```text
 //! apex tool agent [-cwd DIR] [-a] [-all] [-thoughts]
-//! apex tool agent install [claude|codex|muse|pi|agy]...  put the hooks in (all, by default)
+//! apex tool agent install [claude|codex|muse|pi|agy]...  put the hooks in (all, by default), and Claude Code's skill
 //! apex tool agent uninstall [claude|codex|muse|pi|agy]...
+//! apex tool agent skill                         the skill, as it is installed: what an agent is told of `apex`
 //! apex tool agent ls                            every agent, as text
 //! apex tool agent wait ID                       until the agent's turn ends; the exit status is its state
 //! apex tool agent events [-all]                 the events as they come, a line each

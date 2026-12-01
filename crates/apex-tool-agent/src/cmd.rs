@@ -11,7 +11,7 @@ use crate::{hook, install, win};
 fn usage() -> ! {
     eprintln!("usage: apex tool agent [-cwd DIR] [-a] [-all] [-thoughts]");
     eprintln!("       apex tool agent install|uninstall [claude|codex|muse|pi|agy]...");
-    eprintln!("       apex tool agent ls | wait ID | events [-all]");
+    eprintln!("       apex tool agent ls | wait ID | events [-all] | skill");
     eprintln!("       apex tool agent hook claude|codex|muse|pi|agy");
     std::process::exit(2);
 }
@@ -49,6 +49,9 @@ pub fn run(socket: &Path, session: &str, args: &[String]) -> Result<(), String> 
                 println!("{l}");
             }
         }
+        // the skill as it is installed, for an agent that reads skills
+        // from somewhere install does not know
+        Some("skill") => print!("{}", install::SKILL),
         Some("ls") => {
             let agents = read_all(&event::dir());
             let home = std::env::var("HOME").ok();

@@ -1,4 +1,7 @@
-//! `apex tool agent install`: the hooks put where the agents read them.
+//! `apex tool agent install`: the hooks put where the agents read them,
+//! and with Claude Code's its skill (`SKILL`, `~/.claude/skills/apex/`):
+//! what an agent in an apex terminal is told of the `apex` command, so
+//! that "show this in a new window" is one command it knows.
 //! Claude Code reads `~/.claude/settings.json`; Codex reads
 //! `~/.codex/hooks.json`; Muse reads `~/.config/muse/settings.json`;
 //! all in the same shape. Antigravity reads `~/.gemini/config/hooks.json`,
@@ -400,6 +403,49 @@ fn settle_agy(file: &Path, cmd: Option<&str>) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The skill: what an agent in an apex terminal is told of the `apex`
+/// command -- above all how to show the user something (Markdown into a
+/// new window, drawn as a document) -- in the form Claude Code reads
+/// skills in, a `SKILL.md` whose head says when it applies.
+pub const SKILL: &str = include_str!("skill.md");
+
+/// Where an agent reads the skill from, for those that read skills.
+pub fn skill_file(home: &Path, agent: &str) -> Option<PathBuf> {
+    (agent == "claude").then(|| home.join(".claude").join("skills").join("apex").join("SKILL.md"))
+}
+
+/// Is the skill at `file` ours to replace or take away: one named apex,
+/// as ours is. (A skill of another name there is someone's own.)
+fn skill_is_ours(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| t.lines().take(4).any(|l| l.trim() == "name: apex"))
+}
+
+/// The skill put at `file` (`Some`), or taken away: whether anything
+/// changed. Written whole; one there that is not ours is left alone.
+fn settle_skill(file: &Path, text: Option<&str>) -> Result<bool, String> {
+    let there = std::fs::read_to_string(file).ok();
+    match text {
+        Some(t) if there.as_deref() == Some(t) => Ok(false),
+        Some(_) if there.is_some() && !skill_is_ours(file) => Ok(false),
+        Some(t) => {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            let tmp = file.with_extension("md.apex-tool-agent");
+            std::fs::write(&tmp, t).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, file).map_err(|e| format!("{}: {e}", file.display()))?;
+            Ok(true)
+        }
+        None if there.is_some() && skill_is_ours(file) => {
+            std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            // (its directory too, when nothing else is in it)
+            let _ = file.parent().map(std::fs::remove_dir);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
 /// Install for each agent named; what was done, a line each.
 pub fn install(home: &Path, exe: &Path, agents: &[&str]) -> Result<Vec<String>, String> {
     let mut said = Vec::new();
@@ -412,6 +458,10 @@ pub fn install(home: &Path, exe: &Path, agents: &[&str]) -> Result<Vec<String>, 
             _ => settle(&file, events_of(a), Some(&command(exe, a)))?,
         };
         said.push(format!("{a}: {} {}", if changed { "hooks written to" } else { "hooks already in" }, file.display()));
+        if let Some(skill) = skill_file(home, a) {
+            let changed = settle_skill(&skill, Some(SKILL))?;
+            said.push(format!("{a}: {} {}", if changed { "skill written to" } else if skill_is_ours(&skill) { "skill already in" } else { "a skill of another's is at" }, skill.display()));
+        }
         if a == "codex" {
             said.push("codex: hooks are on by default in current versions; an older one wants `[features]` `codex_hooks = true` in ~/.codex/config.toml".to_string());
         }
@@ -430,6 +480,11 @@ pub fn uninstall(home: &Path, agents: &[&str]) -> Result<Vec<String>, String> {
             _ => settle(&file, events_of(a), None)?,
         };
         said.push(format!("{a}: {} {}", if changed { "hooks taken out of" } else { "no hooks of ours in" }, file.display()));
+        if let Some(skill) = skill_file(home, a) {
+            if settle_skill(&skill, None)? {
+                said.push(format!("{a}: skill taken away from {}", skill.display()));
+            }
+        }
     }
     Ok(said)
 }
@@ -450,6 +505,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_skill_goes_in_with_the_hooks_and_out_with_them_and_anothers_is_left() {
+        let home = home();
+        let exe = Path::new("/opt/apex/apex");
+        let file = skill_file(&home, "claude").unwrap();
+        assert!(skill_file(&home, "codex").is_none());
+        let said = install(&home, exe, &["claude"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SKILL);
+        assert!(said.iter().any(|l| l.contains("skill written to")), "{said:?}");
+        // again: nothing more; an older one of ours is replaced
+        assert!(install(&home, exe, &["claude"]).unwrap().iter().any(|l| l.contains("skill already in")));
+        std::fs::write(&file, "---\nname: apex\n---\nold\n").unwrap();
+        install(&home, exe, &["claude"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SKILL);
+        // out with the hooks
+        assert!(uninstall(&home, &["claude"]).unwrap().iter().any(|l| l.contains("skill taken away")));
+        assert!(!file.exists());
+        // a skill of that directory that is not ours: neither replaced nor removed
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "---\nname: mine\n---\n").unwrap();
+        install(&home, exe, &["claude"]).unwrap();
+        uninstall(&home, &["claude"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "---\nname: mine\n---\n");
+    }
+
+    #[test]
+    fn the_skill_says_when_it_applies_and_how_to_show_markdown() {
+        // the head Claude Code reads: a name, and when to use it
+        let mut lines = SKILL.lines();
+        assert_eq!((lines.next(), lines.next()), (Some("---"), Some("name: apex")));
+        assert!(lines.next().is_some_and(|l| l.starts_with("description: ") && l.contains("apexsession") && l.contains("show")));
+        // the one command for "show this in a new window", as the CLI has it
+        assert!(SKILL.contains("apex new -scratch -view NAME.md"));
     }
 
     #[test]

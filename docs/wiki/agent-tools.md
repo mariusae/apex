@@ -65,6 +65,10 @@ The command is written as `APEX tool agent hook AGENT`, with apex named **as it 
 
 Sources: [crates/apex-tool-agent/src/install.rs:14-212](crates/apex-tool-agent/src/install.rs#L14-L212), [crates/apex-tool-agent/src/cmd.rs:27-45](crates/apex-tool-agent/src/cmd.rs#L27-L45), [crates/apex-tool-agent/README.md:25-35](crates/apex-tool-agent/README.md#L25-L35)
 
+### The skill
+
+For Claude Code, `install` also writes a skill to `~/.claude/skills/apex/SKILL.md` (the text is `crates/apex-tool-agent/src/skill.md`, embedded as `install::SKILL`; `apex tool agent skill` prints it). It tells an agent running in an apex terminal (`apexsession` is set) what the `apex` command is for: showing the user something, seeing what they see, and doing things in the session. The first is the reason it exists: "show this in a new window" is `apex new -scratch -view NAME.md` with Markdown on stdin, which makes a scratch window at that name and shows it as its View, a document drawn by apex; the same command again replaces what is shown. The skill is recognised as ours by its `name: apex`, so an install replaces an older copy, `uninstall` removes it, and a different skill at that path is left untouched (`settle_skill`).
+
 ## The hook and the event log
 
 ### What a line holds

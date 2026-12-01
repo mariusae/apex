@@ -9,7 +9,7 @@ those agents offer and written against the public tool API
 
 ## Running it
 
-    apex tool agent install           # the hooks, for every agent
+    apex tool agent install           # the hooks, for every agent; and Claude Code's skill
     apex tool agent install claude    # or one of them
     apex tool agent                   # this session's agents; no window of its own
     apex tool agent -a                # and the overview window, DIR/-agent
@@ -18,6 +18,7 @@ those agents offer and written against the public tool API
     apex tool agent uninstall
 
     apex tool agent ls                # every agent, as text
+    apex tool agent skill             # the skill, as it is installed
     apex tool agent wait ID           # until the agent's turn ends; exits with its state
     apex tool agent events [-all]     # the events as they come, a line each
 
@@ -282,3 +283,22 @@ to the pane -- the question the pane answers is the agent's own, and
 waiting on one it will never answer would hold the agent up for
 nothing. Where a Muse agent was started is read from the agent's own
 environment, which on Linux is exact and elsewhere best-effort.
+
+## The skill
+
+With Claude Code's hooks, `install` puts a skill at
+`~/.claude/skills/apex/SKILL.md` (`src/skill.md`): what an agent in an
+apex terminal is told of the `apex` command -- how to see what the
+user sees, how to run things in the session, and above all how to show
+the user something. "Show this in a new window" is one command:
+
+    apex new -scratch -view plan.md <<'EOF'
+    # The plan
+    ...
+    EOF
+
+a scratch window at that name, drawn as a document; the same command
+again replaces what it shows. The skill is ours by its name (`apex`):
+installing again replaces an older one, `uninstall` takes it away, and
+a skill of another name in its place is left alone. `apex tool agent
+skill` prints it, for an agent that reads skills from elsewhere.
