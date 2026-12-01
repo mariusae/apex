@@ -733,6 +733,14 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     assert!(matches!(lw.body, Body::Text(_)) && lw.doc && lw.live.is_some() && lw.owner.is_some(), "a document, the tool's");
     assert_eq!(name_of(&c, lens), format!("{}/ (claude 0b1c1425)", proj.display()));
     assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n");
+    // its words: the terminal's Changes among them, in its tag to be
+    // B2'd, which is the agent's changes in a window of their own
+    let words = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(lens), c.node.window_kind(lens), Some(lens), c.node.window_owner(lens));
+    assert!(["View", "Send", "Changes", "Stop"].iter().all(|x| words.iter().any(|y| y == x)), "{words:?}");
+    assert!(!words.iter().any(|x| x == "Allow"), "nothing is asked: {words:?}");
+    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Changes".into() }, Duration::from_secs(5)).unwrap();
+    let diff = format!("{}/ (claude 0b1c1425 diff)", proj.display());
+    wait_text(&mut c, &diff, |t| t.starts_with("–"));
     // its outline its turns, each at what was asked
     let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
     let deadline = Instant::now() + Duration::from_secs(5);

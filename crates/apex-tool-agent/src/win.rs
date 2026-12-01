@@ -109,16 +109,14 @@ struct Detail {
 /// was asked and answered, a document (markdown in a text of the tool's,
 /// which apex draws: DESIGN.md "Documents"), kept up as it goes, an
 /// input strip under it for the next prompt; `View` again, the terminal
-/// back. It shows the agent running in the terminal now: after a
+/// back; `Changes`, as in the terminal, what the agent has changed. It shows the agent running in the terminal now: after a
 /// `/resume`, the session resumed, from the start of its transcript.
 struct Lens {
     session: String,
     /// The terminal it is a lens on.
     base: WindowId,
-    /// The words offered on it: View, Send, Stop.
-    view: RuleId,
-    send: RuleId,
-    stop: RuleId,
+    /// The words offered on it (`LENS_VERBS`), each with its rule.
+    rules: Vec<(RuleId, &'static str)>,
     /// The markdown it last wrote, so that only a change is written,
     /// and the outline it last gave (a turn each).
     md: String,
@@ -135,6 +133,13 @@ struct Told {
     tail: Tail,
     parser: Box<dyn Parser>,
     items: Vec<crate::transcript::Item>,
+}
+
+impl Lens {
+    /// The word rule `r` of this lens is for.
+    fn word(&self, r: RuleId) -> Option<&'static str> {
+        self.rules.iter().find(|(x, _)| *x == r).map(|(_, v)| *v)
+    }
 }
 
 /// An agent's open preview and the exchange it is showing.
@@ -290,6 +295,9 @@ fn current_in_windows<'a>(agents: &'a Agents, session: &str, windows: &[WindowId
 /// apex-acp names its own; the page; the changes.
 const TARGET_VERBS: [&str; 4] = ["Transcript", "Preview", "Changes", "View"];
 const ASKING_VERBS: [&str; 3] = ["Allow", "Deny", "Ask"];
+/// The words on an agent's conversation: the terminal back, what is in
+/// the strip sent, the agent's changes, its turn interrupted.
+const LENS_VERBS: [&str; 4] = ["View", "Send", "Changes", "Stop"];
 
 impl Pane {
     /// The tool, attached to session `session` of the daemon at `socket`.
@@ -397,7 +405,7 @@ impl Pane {
                 Some(Event::Deleted { window }) if Some(window) == self.w => return Ok(()),
                 Some(Event::Deleted { window }) => {
                     if let Some(l) = self.lenses.remove(&window) {
-                        for r in [l.view, l.send, l.stop] {
+                        for (r, _) in l.rules {
                             self.t.withdraw(r);
                         }
                         if let Some(dir) = l.told.as_ref().and_then(|t| t.tail.path.parent()).map(Path::to_path_buf) {
@@ -445,10 +453,13 @@ impl Pane {
                     });
                     // in an agent's own window, the verb means that agent
                     let target = p.window.and_then(|w| self.targets.get(&w).map(|t| t.session.clone()));
-                    // a word in a conversation lens: View, Send or Stop
-                    let lens = p.window.filter(|w| self.lenses.get(w).is_some_and(|l| [l.view, l.send, l.stop].contains(&p.rule)));
+                    // a word in a conversation lens
+                    let lens = p.window.and_then(|w| self.lenses.get(&w).and_then(|l| l.word(p.rule)).map(|v| (w, v)));
                     let taken = match (page_nav, self.verbs.get(&p.rule).copied(), target) {
-                        _ if lens.is_some() => self.lens_verb(lens.unwrap(), p.rule, &p.text)?,
+                        _ if lens.is_some() => {
+                            let (w, v) = lens.unwrap();
+                            self.lens_verb(w, v, &p.text)?
+                        }
                         (None, Some("View"), Some(key)) => self.view_for(p.window.unwrap(), &key)?,
                         (Some((w, nav)), _, _) => self.navigate_page(w, nav)?,
                         (None, Some(v), Some(key)) => self.verb_for(v, &key)?,
@@ -1251,19 +1262,20 @@ impl Pane {
         let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
-        let _ = self.t.set_tag(w, "Look Stop");
+        let _ = self.t.set_tag(w, "Look Changes Stop");
         let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
         let _ = self.t.set_clean(w);
-        let view = self.t.offer(Rule::verb("View").window(w))?;
-        let send = self.t.offer(Rule::verb("Send").window(w))?;
-        let stop = self.t.offer(Rule::verb("Stop").window(w))?;
+        let mut rules = Vec::new();
+        for v in LENS_VERBS {
+            rules.push((self.t.offer(Rule::verb(v).window(w))?, v));
+        }
         let draft = self.drafts.remove(key).unwrap_or_default();
         self.t.set_input(w, Some(&draft))?;
         // where it was left, asked before the lens is looked at below:
         // that look takes where the lens is now, its top, for where it is
         let spot = self.spots.get(key).copied();
         // written again from the transcript, once it is read
-        self.lenses.insert(w, Lens { session: key.to_string(), base, view, send, stop, md: doc.md, outline: doc.turns, told: None });
+        self.lenses.insert(w, Lens { session: key.to_string(), base, rules, md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
         // where it was left: showing what it showed then, which at its
         // end is its end still (and what has come since is under it, the
@@ -1320,11 +1332,14 @@ impl Pane {
     /// for the next), Send gives the agent what is in the strip -- or,
     /// `Send TEXT`, the text, the strip's draft left as it is (what B2
     /// on a turn in its outline runs, with what was asked then, which
-    /// the client reads out of the document) -- Stop interrupts its turn.
-    fn lens_verb(&mut self, w: WindowId, rule: RuleId, args: &str) -> apex_tool::Result<bool> {
+    /// the client reads out of the document) -- Changes is what the
+    /// agent's repository says has changed since its session began, in
+    /// a window of its own, as the word in its terminal has it; Stop
+    /// interrupts its turn.
+    fn lens_verb(&mut self, w: WindowId, verb: &str, args: &str) -> apex_tool::Result<bool> {
         let Some(l) = self.lenses.get(&w) else { return Ok(false) };
         let (base, key) = (l.base, l.session.clone());
-        if rule == l.view {
+        if verb == "View" {
             // where it is scrolled to, for the next time
             self.note_spot(w);
             // what is in the strip now, and only that, kept for the next
@@ -1335,7 +1350,7 @@ impl Pane {
                 self.drafts.insert(key, draft);
             }
             self.t.delete(w)?;
-        } else if rule == l.send {
+        } else if verb == "Send" {
             let text = if args.trim().is_empty() {
                 let text = self.t.take_input(w)?;
                 // sent: no draft left of it
@@ -1351,7 +1366,9 @@ impl Pane {
                 // what comes of it is at the end
                 self.show_end(w);
             }
-        } else if rule == l.stop {
+        } else if verb == "Changes" {
+            return self.changes_for(&key);
+        } else if verb == "Stop" {
             // the agents' interrupt: Escape
             self.t.term_key(base, "escape", Some("\x1b"))?;
         }
