@@ -52,7 +52,8 @@ windows put away out of the tiling, which is the core's
   that is installed). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
   Settings) take the text a pixel bigger or smaller a step, the mono
   faces in proportion, line heights to whole pixels; ⌘0 back to the
-  set's own size. Kept, as the set is.
+  set's own size. Kept, as the set is. (Over a page at an address the
+  three keys are the page's zoom: "A web window's basic set".)
 - **Full screen, apex's own** (`fullscreen.rs`; ⌃⌘F, View ▸ Enter
   Full Screen): the window over the whole of its screen where it is --
   gpui's simple full screen, borderless, in no Space of its own -- the
@@ -398,6 +399,47 @@ windows put away out of the tiling, which is the core's
   dark; a page that is dark only stays dark in a light theme. A page
   with a background of its own is as it is anywhere. Nothing of a
   page's styles is changed, and none is made dark that did not ask.
+- **A web window's basic set** (`web.rs`, `webbar.rs`, `zoom.rs`): what
+  a page needs to be worked with, and no more -- no tabs, bookmarks,
+  passwords, extensions, reader or downloads; a page that wants a
+  browser is sent to one.
+  *Zoom.* ⌘+ ⌘− ⌘0 with the pointer over a page at an address are that
+  page's (WebKit's page zoom, a browser's steps from 50% to 300%), and
+  the text's anywhere else; a page from a buffer is set in the editor's
+  faces and follows the text. A site's zoom -- its host and port -- is
+  remembered for every page of it and across launches (`pagezoom`). The
+  header says the size, dim, for a moment after it changes.
+  *Open.* The page in the Mac's browser: an icon in the header after
+  back and forward, and a command in the palette. Not offered for a
+  page that browser could not reach (another host's loopback, which
+  only apex reaches through the session's proxy; a file on another
+  host; a tool's page), and the word run all the same says why in
+  +Errors.
+  *A page that does not come* says so where it would be: its address,
+  what went wrong in a line (cannot connect, no such host, timed out,
+  a certificate not trusted; else as the system says it), and Get to
+  try again. Drawn by apex in the view's place -- not a page, and not
+  in the history. Its handle stops pulsing at once. Back from a link
+  that failed is the page the link was on.
+  *A link that wants a window of its own* (`target=_blank`,
+  `window.open`) opens a web window beside, in the page's column; an
+  address of another program's (`mailto:`, `tel:`, an app's scheme)
+  goes to the Mac. Both only on a press in the page: what a page asks
+  for by itself is refused, and said in +Errors.
+  *Inspect* (the palette, or typed and run; no icon) opens WebKit's
+  Web Inspector on the page, in a window of its own. Nothing of it is
+  on in any view until it is asked for there.
+- **The app as the Mac's handler** (`opens.rs`, `mac/Info.plist`): the
+  `apex` scheme is apex's, so an `apex://SESSION/…` address in a note
+  or a chat comes back to where B3 on it would go; and apex is among
+  the apps that open text, source, folders and any other file -- an
+  alternate, never by itself a file's default -- so `open -a Apex
+  path`, the Finder's Open With and a drop on the Dock icon open the
+  file in the session shown, as B3 on its path would, a folder as its
+  directory window. A path is this Mac's: with a session on another
+  host shown, the window turns to the session on this Mac used last;
+  with none open, +Errors says why not. What arrives before a session
+  is up -- the launch it caused included -- waits and is opened then.
 - **Letting a session go.** The pointer on a session's row in the
   sidebar shows an ×, as the
   tabs had: the tab goes, the session stays on its host.

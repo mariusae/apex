@@ -182,8 +182,12 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   Small.
 - **B3 to a tool that is slow or dead**: one second, then nothing. No
   mark that it is pending. Small.
-- **A page that will not load** stops pulsing after 30 s; there is no
-  error page (`web.rs`). Small.
+- ~~**A page that will not load** stops pulsing after 30 s; there is no
+  error page (`web.rs`). Small.~~ Done: WebKit's word that a load
+  failed is heard (`web.rs`, `fail`), the pulse stops at once, and the
+  window says in the page's place what was asked for, why it did not
+  come, and Get to try again. Only a load that hangs with nothing said
+  still waits the 30 s, and WebKit's own minute to be called timed out.
 - **A settings or profile file that will not parse** is defaults,
   silently. Small.
 - **Keys typed into an exited terminal** are dropped. Small.

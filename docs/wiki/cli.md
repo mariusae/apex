@@ -257,6 +257,12 @@ The daemon creates these links. For every new session, `editor_command` and `lin
 
 Sources: [crates/apex-cli/src/main.rs:754-770](crates/apex-cli/src/main.rs#L754-L770), [crates/apex-server/src/daemon.rs:357-369](crates/apex-server/src/daemon.rs#L357-L369), [crates/apex-server/src/daemon.rs:1606-1634](crates/apex-server/src/daemon.rs#L1606-L1634), [crates/apex-cli/tests/cli.rs:551-684](crates/apex-cli/tests/cli.rs#L551-L684)
 
+### From outside a session: the app as a handler
+
+Outside a session there is no `xdg-open` of apex's on the `PATH`, but the app itself is registered with macOS (`mac/Info.plist`, `apex-client/src/opens.rs`): `open -a Apex PATH` opens a file or a folder in the session the app shows, and `open apex://SESSION/…` follows an address. The CLI does not use this yet: `apex attach` runs `apex-ui` directly and so starts a second app when one is running.
+
+Sapling's web UI is an example of both routes, with no code of apex's for it. Inside an apex session, `sl config --user isl.open-file-cmd xdg-open` makes its file links run apex's `xdg-open`, which plumbs the path into the session. Outside one, `sl config --user isl.open-file-cmd "open -a Apex"` hands the path to the app.
+
 ## Error handling and timing
 
 Most waits are bounded by `TIMEOUT` (10 s). `Remote::propose` reports `timed out waiting for the leader`, `wait` reports `timed out`, and a closed connection gives `connection closed`. A few commands do not wait for an acknowledgement. `term send`, `term clear`, `set` and `rule rm` send their message and give the daemon 50 ms (`c.step`) before the process exits and the link closes. Code that needs certainty should check the result afterwards, for example with `apex set` alone.

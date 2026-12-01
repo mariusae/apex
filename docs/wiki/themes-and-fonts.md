@@ -31,6 +31,7 @@ flowchart TD
 | `theme` | `light`, `dark`, `system` | system (anything else reads as system) | `theme.rs` |
 | `fonts` | a set's word (`system`, `classic`, `go`, `hco`, …) | Classic (`DEFAULT_SET` = 1) | `fonts.rs` |
 | `fontsize` | the ⌘+/⌘− step, clamped to −5..14 | 0 | `fonts.rs` |
+| `pagezoom` | web pages' zoom by site, a line each (`SITE FACTOR`); over a page ⌘+/⌘− are the page's | none | `zoom.rs` |
 | `contrast` | `on`/`off`: View ▸ Correct Terminal Contrast | on | `theme.rs` |
 | `blink`, `smoothcaret`, `layoutanim`, `sidebar` | other View toggles kept beside these | on, off, off, hidden | `theme.rs` |
 

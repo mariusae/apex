@@ -669,6 +669,26 @@ shards
   web (pinned to the server)              WebOp::Navigate{url, title} · Title{title}
 ```
 
+### 2.6 The basic set, and what a web window is not
+
+A web window is for a dev server's page, documentation, and a tool's
+own page. It is not a browser: no tabs, bookmarks, passwords,
+extensions, reader or downloads, and none wanted. What it has besides
+the address, the history and Get (`web.rs`, `webbar.rs`):
+
+- **Zoom**, the client's, by site: ⌘+ ⌘− ⌘0 over the page (`zoom.rs`).
+- **Open**: the page handed to the Mac's browser, where that browser
+  could reach it -- not the host's loopback from another machine,
+  which exists only through §2.3's proxy.
+- **A failed load said**, in the view's place, with Get to try again:
+  `wry` reports none, so WebKit's two delegate methods for it are
+  added to wry's delegate (`fail`).
+- **A new window asked for** (`target=_blank`, `window.open`) is a web
+  window beside, never a native one; another program's scheme goes to
+  the Mac. Only on a press in the page.
+- **Inspect**: WebKit's inspector, enabled for a view when it is first
+  asked for there.
+
 ## 5. Open questions
 
 - Linux: WebKitGTK's proxy configuration and child-view placement under

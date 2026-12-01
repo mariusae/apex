@@ -225,6 +225,8 @@ to <code>cmd</code>, its output to <code>+Errors</code>.</p>
 <tr><td>View</td><td>show the window another way, where a tool offers one; on a lens, take it away</td></tr>
 <tr><td>Addr</td><td>copy the address of this place: the window's file and line, or the window, in this session</td></tr>
 <tr><td>Reopen</td><td>open again the window closed last</td></tr>
+<tr><td>Open</td><td>in a web page: open the page in the Mac's browser</td></tr>
+<tr><td>Inspect</td><td>in a page: open the Web Inspector on it</td></tr>
 <tr><td>Stash</td><td>put the window away (see <a href="#layout">Arranging windows</a>)</td></tr>
 <tr><td>Newterm [cmd]</td><td>a new terminal, running a shell or cmd</td></tr>
 <tr><td>Win [cmd]</td><td>acme's win: a shell in a text window</td></tr>
@@ -366,7 +368,7 @@ colour and blinks; other carets are plain.</p>
 <tr><td>⌘⇧\ ⌘'</td><td>show all sessions</td></tr>
 <tr><td>⌃⌘S</td><td>show or hide the sidebar</td></tr>
 <tr><td>⌃⌘F</td><td>full screen</td></tr>
-<tr><td>⌘+ ⌘− ⌘0</td><td>bigger, smaller, actual size</td></tr>
+<tr><td>⌘+ ⌘− ⌘0</td><td>bigger, smaller, actual size; with the pointer over a web page, that page's zoom</td></tr>
 <tr><td>⌘,</td><td>Settings</td></tr>
 <tr><td>⌘⇧,</td><td>edit your profile</td></tr>
 <tr><td>⌘⇧R</td><td>reconnect</td></tr>
@@ -482,6 +484,21 @@ and an address field in place of the tag. <code>apex diff</code> reads a
 unified diff and shows it side by side, each line a link into its
 file:</p>
 <pre>git diff | apex diff</pre>
+
+<p>A web window is not a browser. ⌘+, ⌘− and ⌘0 over a page zoom that
+page, and the zoom is remembered for its site. The arrow at the end of
+the header (<code>Open</code>) hands the page to the Mac's browser; a
+page only the session's host can reach, such as a remote host's
+localhost, has no arrow. A page that fails to load says why and offers
+<code>Get</code> to try again. A link that asks for a new window opens
+a web window beside, and a <code>mailto:</code> link goes to the Mac.
+<code>Inspect</code>, from ⌘⇧P, opens the Web Inspector.</p>
+
+<p>Apex also opens what the Mac hands it: <code>open -a Apex file</code>,
+Open With in the Finder, a file or folder dropped on the Dock icon, and
+an <code>apex://</code> address clicked in another app. Files open in
+the session shown; if that session is on another host, in the local
+session used last.</p>
 
 <h2 id="sessions">Sessions</h2>
 

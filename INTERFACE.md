@@ -318,9 +318,16 @@ real machine. The parser gets tests.
   listed, and a file not open in the session come to is opened there.
 - `Addr` is the client's own command; ⌘⇧P finds it by "address" and
   "link".
-- Not built: the app registered with macOS for the `apex` scheme, so
-  that an address in another app opens apex. `apex B ADDRESS` from a
-  shell in any session does follow one.
+- The app is registered with macOS for the `apex` scheme
+  (`mac/Info.plist`), and takes what it is handed by gpui's open-URLs
+  hook (`apex-client/src/opens.rs`): an address in another app goes
+  where B3 on it goes, the session attached first when it is known
+  and not open; one that arrives while the app is starting waits for a
+  session to be up. Files and folders handed over the same way
+  (`open -a Apex path`, Open With, the Dock) open in the session shown.
+  `apex B ADDRESS` from a shell in any session follows one as before.
+- Not built: `apex attach` handing over to an app already running. It
+  starts `apex-ui` itself, a second app.
 
 ---
 
