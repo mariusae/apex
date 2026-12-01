@@ -11,7 +11,11 @@
 //! siblings), listed by the host as ^F's names are, so a remote one's
 //! too, and narrowed as a query is typed in the tag itself (the path
 //! shows the folder, then what is typed, with its caret: `Head::picking`),
-//! the names below in the tag's face, under it; first, the windows open on the
+//! the names below in the tag's face, under it; first, the folder listed
+//! itself, said as a tag says it (the session's directory as its mark),
+//! to open in a window of its own -- so a file's name clicked has its
+//! directory one row away, and no row in a directory's own window for
+//! the directory it already shows; then the windows open on the
 //! folder or on a file in it that are not its own (its errors, a file's
 //! preview, a terminal or a tool's pane there), to go to. Return (or a
 //! click) opens the
@@ -101,11 +105,12 @@ pub struct TagEdit {
     pub collapse: bool,
 }
 
-/// A row of the picker: a window open on the folder or a file in it
-/// (its id, what it is called, its kind), or one of the folder's entries
-/// (a folder's with `true`).
+/// A row of the picker: the folder listed itself; a window open on the
+/// folder or a file in it (its id, what it is called, its kind); or one
+/// of the folder's entries (a folder's with `true`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
+    Folder,
     Window(WindowId, String, &'static str),
     Entry(String, bool),
 }
@@ -116,6 +121,9 @@ pub struct Picker {
     pub windows: Vec<(WindowId, String, &'static str)>,
     /// The folder listed, with its slash.
     pub dir: String,
+    /// The folder listed has a row of its own, the first: not when the
+    /// window is that folder's own, which is already open on it.
+    pub folder: bool,
     pub filter: LineEdit,
     /// The folder's entries (a folder's with `true`), once the host said.
     pub names: Option<Result<Vec<(String, bool)>, String>>,
@@ -142,14 +150,15 @@ pub(crate) fn caret_on(since: Instant) -> bool {
 }
 
 impl Picker {
-    /// The rows for what is typed: the windows first, then the entries --
-    /// all of them, folders first, with nothing typed; else the ones
-    /// matching, best first.
+    /// The rows for what is typed: with nothing typed the folder listed
+    /// first (`folder`), then the windows, then the entries, all of them,
+    /// folders first; else the windows and the entries matching, best
+    /// first -- what is typed is a name in the folder, not the folder.
     pub fn picks(&self) -> Vec<Choice> {
         let q = self.filter.trim();
         let best = |a: &(f64, Choice), b: &(f64, Choice)| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal);
         let mut out: Vec<Choice> = if q.is_empty() {
-            self.windows.iter().map(|(w, t, k)| Choice::Window(*w, t.clone(), k)).collect()
+            self.folder.then_some(Choice::Folder).into_iter().chain(self.windows.iter().map(|(w, t, k)| Choice::Window(*w, t.clone(), k))).collect()
         } else {
             let mut v: Vec<(f64, Choice)> = self.windows.iter().filter_map(|(w, t, k)| crate::finder::score(q, t).map(|s| (s, Choice::Window(*w, t.clone(), k)))).collect();
             v.sort_by(best);
@@ -166,6 +175,48 @@ impl Picker {
             out.extend(v.into_iter().map(|x| x.1));
         }
         out
+    }
+
+    /// The row the keys start on when the path goes through none of
+    /// them: the first after the folder's own, which is there to be
+    /// reached for -- return on a folder just gone into opens what it
+    /// did before that row was there.
+    pub fn home(&self) -> usize {
+        let picks = self.picks();
+        usize::from(picks.first() == Some(&Choice::Folder) && picks.len() > 1)
+    }
+}
+
+/// How the picker's first row says the folder it lists, `dir`: as a tag
+/// draws it -- whether from the session's directory's mark (`cwd`, with
+/// its slash), and the path after it (none for the directory itself);
+/// else whole.
+pub fn folder_said<'a>(dir: &'a str, cwd: &str) -> (bool, &'a str) {
+    match dir.strip_prefix(cwd).filter(|_| cwd.ends_with('/')) {
+        Some(rest) => (true, rest),
+        None => (false, dir),
+    }
+}
+
+/// What a part of a window's path stands for, as B3 on it plumbs it and
+/// the 1-2 chord snarfs it: the path as far as a folder, with its slash
+/// (the session's directory, from its mark); all of it from the name.
+pub fn path_to(path: &str, atom: Atom) -> String {
+    match atom {
+        Atom::Dir(k) => path[..k.min(path.len())].to_string(),
+        _ => path.to_string(),
+    }
+}
+
+/// A window's path as its field holds it, and the folder it is shown
+/// from: from the session's directory `cwd` on (with its slash) when it
+/// is in it, as the tag draws it after the directory's mark -- the mark
+/// is no part of the text, which is what is typed; else whole.
+pub fn field_path<'a>(full: &'a str, cwd: &str) -> (Option<String>, &'a str) {
+    if cwd.ends_with('/') && full.len() > cwd.len() && full.starts_with(cwd) {
+        (Some(cwd.to_string()), &full[cwd.len()..])
+    } else {
+        (None, full)
     }
 }
 
@@ -216,13 +267,9 @@ impl Acme {
             // it (`release_head`)
             (MouseButton::Middle, Atom::Dir(_) | Atom::Name) => self.head_b2 = Some((w, atom)),
             // B3 on the path: plumbed, as far as the part
-            (MouseButton::Right, Atom::Dir(k)) => {
-                let path = self.node.window_path(w);
-                self.look(ExecCtx::Window(w), &path[..k.min(path.len())]);
-            }
-            (MouseButton::Right, Atom::Name) => {
-                let path = self.node.window_path(w);
-                self.look(ExecCtx::Window(w), &path);
+            (MouseButton::Right, Atom::Dir(_) | Atom::Name) => {
+                let to = path_to(&self.node.window_path(w), atom);
+                self.look(ExecCtx::Window(w), &to);
             }
             _ => {}
         }
@@ -238,11 +285,7 @@ impl Acme {
     pub fn snarf_head(&mut self, w: WindowId, atom: Atom, cx: &mut Context<Self>) {
         self.picker = None;
         self.picker_opened = None;
-        let path = self.node.window_path(w);
-        let text = match atom {
-            Atom::Dir(k) => path[..k.min(path.len())].to_string(),
-            _ => path,
-        };
+        let text = path_to(&self.node.window_path(w), atom);
         if text.is_empty() {
             return;
         }
@@ -308,7 +351,7 @@ impl Acme {
             Part::Path => layout.and_then(|l| l.path_bounds()),
             Part::Label => layout.and_then(|l| l.atom_bounds(Atom::Label)),
         };
-        let Some(at) = at.or_else(|| layout.map(|l| Bounds::new(l.text_origin, gpui::size(px(200.), l.line_height)))) else { return };
+        let Some(mut at) = at.or_else(|| layout.map(|l| Bounds::new(l.text_origin, gpui::size(px(200.), l.line_height)))) else { return };
         let right = layout.map_or(at.right() + px(420.), |l| l.bounds.right());
         let mut field = LineEdit::new();
         let mut base = None;
@@ -319,10 +362,18 @@ impl Acme {
                 // when it is in it (`Head::build_in`), so what was
                 // clicked stays put
                 let cwd = &self.node.state.meta.cwd;
-                if !self.node.is_url_page(w) && cwd.ends_with('/') && full.len() > cwd.len() && full.starts_with(cwd.as_str()) {
-                    base = Some(cwd.clone());
+                let path = if self.node.is_url_page(w) {
+                    full.as_str()
+                } else {
+                    let (from, path) = field_path(&full, cwd);
+                    base = from;
+                    path
+                };
+                // (after the directory's mark, which stays in sight: the
+                // field is the text, and the mark is not text)
+                if let Some(mark) = base.as_ref().and_then(|b| layout.and_then(|l| l.atom_bounds(Atom::Dir(b.len())))).filter(|m| m.right() < at.right() && m.top() == at.top()) {
+                    at = Bounds::from_corners(point(mark.right(), at.top()), at.bottom_right());
                 }
-                let path = base.as_ref().map_or(full.as_str(), |b| &full[b.len()..]);
                 field.set(path);
                 // the name chosen, its extension left: what a rename
                 // changes most
@@ -528,7 +579,11 @@ impl Acme {
         // was -- so the panel is in its place as it comes
         let typed_x = Some(f32::from(if matches!(atom, Atom::Name) && !path.ends_with('/') { b.left() } else { b.right() }));
         let at = point(px(left), px(top));
-        self.picker = Some(Picker { window: w, windows, dir: dir.clone(), filter: LineEdit::new(), names: None, cursor: 0, at, rows, typed_x, caret_since: Instant::now(), current, warned: false });
+        let folder = !self.lists_itself(w, &dir);
+        self.picker = Some(Picker { window: w, windows, dir: dir.clone(), folder, filter: LineEdit::new(), names: None, cursor: 0, at, rows, typed_x, caret_since: Instant::now(), current, warned: false });
+        if let Some(p) = self.picker.as_mut() {
+            p.cursor = p.home();
+        }
         self.list_folder(w, &dir);
         // blinking while it is up
         cx.spawn(async move |this, cx| loop {
@@ -546,6 +601,12 @@ impl Acme {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Whether window `w` is folder `dir`'s own: a directory's window,
+    /// on that directory. Its picker has no row for the folder it shows.
+    fn lists_itself(&self, w: WindowId, dir: &str) -> bool {
+        self.node.window_kind(w) == WinKind::Dir && self.node.window_path(w) == dir
     }
 
     /// Ask the host for a folder's entries, as ^F asks (`Acme::complete`).
@@ -574,7 +635,7 @@ impl Acme {
         }
         p.names = Some(c.names);
         let picks = p.picks();
-        p.cursor = p.current.as_ref().and_then(|n| picks.iter().position(|x| matches!(x, Choice::Entry(e, _) if e == n))).unwrap_or(0);
+        p.cursor = p.current.as_ref().and_then(|n| picks.iter().position(|x| matches!(x, Choice::Entry(e, _) if e == n))).unwrap_or_else(|| p.home());
     }
 
     pub fn picker_key(&mut self, key: &str, ch: Option<&str>, mods: &gpui::Modifiers, cx: &mut Context<Self>) {
@@ -602,7 +663,7 @@ impl Acme {
                 if p.filter.key(key, ch, mods) == Edited::No {
                     return;
                 }
-                p.cursor = 0;
+                p.cursor = p.home();
                 p.warned = false;
             }
         }
@@ -623,11 +684,14 @@ impl Acme {
                 cx.notify();
                 return;
             }
+            // an entry by its name in the folder listed; the folder
+            // itself, which has its slash, by none
             Choice::Entry(name, is_dir) => (name, is_dir),
+            Choice::Folder => (String::new(), true),
         };
         let Some(p) = self.picker.as_mut() else { return };
         // a folder by its path with its slash, as its window is named
-        let path = format!("{}{name}{}", p.dir, if is_dir { "/" } else { "" });
+        let path = format!("{}{name}{}", p.dir, if is_dir && !name.is_empty() { "/" } else { "" });
         let w = p.window;
         // here: in place of what this window shows, when it shows the
         // same kind of thing and is a file's or a folder's own
@@ -691,14 +755,16 @@ impl Acme {
         let Some(p) = self.picker.as_ref() else { return };
         let dir = format!("{}{name}/", p.dir);
         let windows = self.associated(&dir, p.window);
+        let folder = !self.lists_itself(p.window, &dir);
         let Some(p) = self.picker.as_mut() else { return };
         p.windows = windows;
         p.dir = dir.clone();
+        p.folder = folder;
         p.names = None;
         p.current = None;
-        p.cursor = 0;
-        p.warned = false;
         p.filter.clear();
+        p.cursor = p.home();
+        p.warned = false;
         let w = p.window;
         self.list_folder(w, &dir);
         cx.notify();
@@ -709,13 +775,15 @@ impl Acme {
         let Some(p) = self.picker.as_ref() else { return };
         let Some(up) = p.dir.trim_end_matches('/').rfind('/').map(|i| p.dir[..=i].to_string()) else { return };
         let windows = self.associated(&up, p.window);
+        let folder = !self.lists_itself(p.window, &up);
         let Some(p) = self.picker.as_mut() else { return };
         p.windows = windows;
         let (w, from) = (p.window, p.dir.trim_end_matches('/').rsplit('/').next().map(String::from));
         p.dir = up.clone();
+        p.folder = folder;
         p.names = None;
         p.current = from;
-        p.cursor = 0;
+        p.cursor = p.home();
         p.warned = false;
         self.list_folder(w, &up);
     }
@@ -801,7 +869,8 @@ impl Acme {
             let rows = p.rows;
             let first = cursor.saturating_sub(rows - 1).min(picks.len().saturating_sub(rows));
             let mut list = div().flex().flex_col();
-            let windows = picks.iter().filter(|c| matches!(c, Choice::Window(..))).count();
+            // (the folder's own row and the windows: what is before the entries)
+            let windows = picks.iter().filter(|c| matches!(c, Choice::Folder | Choice::Window(..))).count();
             for (i, choice) in picks.iter().enumerate().skip(first).take(rows) {
                 let picked = i == cursor;
                 // a line between the windows and the entries
@@ -812,6 +881,15 @@ impl Acme {
                 // a tag's line high: its names line up with the path's
                 let mut row = crate::shell::popover_row(div().id(("pick", i)), picked, crate::shell::Act::Look).h(px(row_h()));
                 match choice {
+                    // the folder listed, as a tag draws it: from the
+                    // session's directory's mark when it is in it
+                    Choice::Folder => {
+                        let (here, rest) = folder_said(&p.dir, &self.node.state.meta.cwd);
+                        if here {
+                            row = row.child(dim(div().id(("here", i)).flex_none().flex().items_center()).child(crate::text_element::here_mark(f32::from(fs.size))).child("/"));
+                        }
+                        row = row.child(div().flex_shrink(1.).min_w_0().truncate().child(rest.to_string())).child(div().flex_1()).child(dim(div().id(("kind", i)).flex_none().pl(px(8.)).text_size(px(11.))).child("this folder"));
+                    }
                     Choice::Window(_, title, kind) => {
                         row = row.child(div().flex_1().min_w_0().truncate().child(title.clone())).child(dim(div().id(("kind", i)).flex_none().pl(px(8.)).text_size(px(11.))).child(*kind));
                     }
@@ -898,7 +976,7 @@ fn field_line(text: &str, window: &mut Window) -> gpui::ShapedLine {
 
 #[cfg(test)]
 mod tests {
-    use super::{folder_of, Choice, Picker};
+    use super::{field_path, folder_of, folder_said, path_to, Choice, Picker};
     use crate::text_element::Atom;
     use apex_core::WindowId;
 
@@ -908,6 +986,7 @@ mod tests {
             window: WindowId(1),
             windows: vec![(WindowId(7), "Errors".into(), "errors"), (WindowId(8), "notes.md · Preview".into(), "preview")],
             dir: "/a/".into(),
+            folder: false,
             filter: crate::field::LineEdit::new(),
             names: Some(Ok(vec![("notes.md".into(), false), ("src".into(), true)])),
             cursor: 0,
@@ -926,6 +1005,76 @@ mod tests {
         // typed: the windows matching still first
         p.filter.set("note");
         assert_eq!(p.picks(), vec![Choice::Window(WindowId(8), "notes.md · Preview".into(), "preview"), Choice::Entry("notes.md".into(), false)]);
+    }
+
+    #[test]
+    fn the_folder_listed_is_the_lists_first_row_but_in_its_own_window() {
+        let mut p = Picker {
+            window: WindowId(1),
+            windows: vec![(WindowId(7), "Errors".into(), "errors")],
+            dir: "/a/b/".into(),
+            folder: true,
+            filter: crate::field::LineEdit::new(),
+            names: Some(Ok(vec![("notes.md".into(), false), ("src".into(), true)])),
+            cursor: 0,
+            at: gpui::point(gpui::px(0.), gpui::px(0.)),
+            rows: super::ROWS,
+            typed_x: None,
+            caret_since: std::time::Instant::now(),
+            current: None,
+            warned: false,
+        };
+        // a file's name clicked: the directory it is in first, then the
+        // windows there, then its entries
+        assert_eq!(p.picks(), vec![Choice::Folder, Choice::Window(WindowId(7), "Errors".into(), "errors"), Choice::Entry("src".into(), true), Choice::Entry("notes.md".into(), false)]);
+        // the keys start past it: return opens what it opened before the
+        // row was there
+        assert_eq!(p.home(), 1);
+        // what is typed is a name in the folder: no row for the folder
+        p.filter.set("no");
+        assert_eq!(p.picks(), vec![Choice::Entry("notes.md".into(), false)]);
+        assert_eq!(p.home(), 0);
+        // a directory's own window: no row for itself
+        p.filter.set("");
+        p.folder = false;
+        assert_eq!(p.picks()[0], Choice::Window(WindowId(7), "Errors".into(), "errors"));
+        assert_eq!(p.home(), 0);
+        // nothing but the folder: it is the row
+        p.folder = true;
+        p.windows.clear();
+        p.names = None;
+        assert_eq!((p.picks(), p.home()), (vec![Choice::Folder], 0));
+        // it is said as a tag draws it: the session's directory as its
+        // mark, a folder in it from the mark on, one elsewhere whole
+        assert_eq!(folder_said("/a/b/", "/a/b/"), (true, ""));
+        assert_eq!(folder_said("/a/b/src/", "/a/b/"), (true, "src/"));
+        assert_eq!(folder_said("/etc/", "/a/b/"), (false, "/etc/"));
+        assert_eq!(folder_said("/a/b/", ""), (false, "/a/b/"));
+    }
+
+    #[test]
+    fn the_mark_is_drawn_and_the_path_is_the_text() {
+        use crate::text_element::Head;
+        let (cwd, path) = ("/a/b/", "/a/b/README.md");
+        let h = Head::build_in(path, None, None, &["Del"], true, true, cwd);
+        // B3 on the mark plumbs the session's directory, as B3 on `src/`
+        // of `src/main.rs` plumbs that folder: the same kind of part
+        let (_, _, mark) = h.atoms[0];
+        assert_eq!(mark, Atom::Dir(cwd.len()));
+        assert_eq!(path_to(path, mark), cwd);
+        let deep = Head::build_in("/a/b/src/main.rs", None, None, &[], true, true, cwd);
+        assert_eq!((path_to("/a/b/src/main.rs", deep.atoms[0].2), path_to("/a/b/src/main.rs", deep.atoms[1].2)), (cwd.to_string(), "/a/b/src/".to_string()));
+        // and B1 lists it, the file the path goes through chosen
+        assert_eq!(folder_of(path, mark), Some((cwd.into(), Some("README.md".into()))));
+        // the name is the whole path still, to B3, to B2 and to the chord
+        assert_eq!(path_to(path, Atom::Name), path);
+        // the field holds the path from the directory on, with no mark
+        // in it: what is typed, and what a relative name is taken in
+        assert_eq!(field_path(path, cwd), (Some(cwd.to_string()), "README.md"));
+        assert_eq!(field_path("/a/b/src/main.rs", cwd), (Some(cwd.to_string()), "src/main.rs"));
+        assert_eq!(field_path("/etc/hosts", cwd), (None, "/etc/hosts"));
+        // (the directory itself is typed whole: there is nothing after it)
+        assert_eq!(field_path(cwd, cwd), (None, cwd));
     }
 
     #[test]

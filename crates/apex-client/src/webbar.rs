@@ -422,8 +422,10 @@ impl Acme {
                     })
                 })
         };
-        // the mark of an address, where a path has `·/` or `~/`: two
-        // slashes drawn as one, what is left of it with its scheme gone
+        // the mark of an address, where a path in the session's directory
+        // has its folder: two slashes drawn as one, what is left of it
+        // with its scheme gone (apex's own, and no icon of the set: it is
+        // the address's own letters, drawn close)
         let mark = |ink: u32| gpui::svg().data(SLASHES).flex_none().w(face.size * 0.62).h(face.size * 1.05).mr(px(1.)).text_color(rgb(ink));
         let shown = shown(&name);
         let address: AnyElement = match editing {

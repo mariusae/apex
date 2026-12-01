@@ -527,7 +527,7 @@ impl Acme {
             .cursor_default()
             .child(crate::sidebar::dot_element(&d))
             .child(div().flex_none().max_w(px(150.)).truncate().child(label))
-            .child(div().flex_1().min_w_0().truncate().text_color(rgb(t.text_dim)).child(dir))
+            .child(div().flex_1().min_w_0().truncate().text_color(rgb(t.text_dim)).child(crate::text_element::said(dir, CARD_TEXT)))
             .children(close)
             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                 if *on {

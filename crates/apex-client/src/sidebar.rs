@@ -753,7 +753,7 @@ impl Acme {
                 )
         });
         let waits = r.waits.is_some();
-        let name = div().truncate().text_size(px(13.)).line_height(px(16.)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL })).text_color(rgb(if r.away { t.text_dim } else { t.text })).child(r.name);
+        let name = div().truncate().text_size(px(13.)).line_height(px(16.)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL })).text_color(rgb(if r.away { t.text_dim } else { t.text })).child(crate::text_element::said(r.name, 13.));
         let since = r.since;
         let second = r.waits.map(|s| {
             div()

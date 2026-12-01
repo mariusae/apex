@@ -1589,9 +1589,9 @@ impl Acme {
                     row(picked, i)
                         .id(("goto", i))
                         .child(crate::icons::element(icon.icon(), 16., ink))
-                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .child(div().flex_1().min_w_0().truncate().child(crate::text_element::said(name, 13.)))
                         .children(says.map(|h| div().flex_none().text_size(px(11.5)).italic().text_color(dim).child(h)))
-                        .when(!was.is_empty(), |d| d.child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(was)))
+                        .when(!was.is_empty(), |d| d.child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(crate::text_element::said(was, 11.5))))
                         .on_mouse_down(MouseButton::Left, go(pick.clone())),
                 );
                 continue;
@@ -1629,7 +1629,7 @@ impl Acme {
                             .child(l),
                     )
                 })
-                .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12.)).text_color(dim).child(dir))
+                .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(12.)).text_color(dim).child(crate::text_element::said(dir, 12.)))
                 .when(!open, |d| d.child(div().flex_none().whitespace_nowrap().text_size(px(11.)).text_color(dim).child("closed")))
                 // the tab it is in: this one's marked so, the others named
                 .when_some(e.tab.clone(), |d, (id, label)| {

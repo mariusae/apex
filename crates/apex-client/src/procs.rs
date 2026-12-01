@@ -52,7 +52,7 @@ impl Acme {
             .child(self.overlay_mark())
             // the command as the shell got it, in the fixed face
             .child(div().font_family(crate::text_element::font_for(true).font.family.clone()).child(p.cmd.clone()))
-            .child(dim(format!("pid {}  ·  {}", p.pid, crate::sidebar::shown(&p.dir, &self.node.state.meta.cwd))))
+            .child(div().text_color(rgb(t.panel_dim)).child(crate::text_element::said(format!("pid {}  ·  {}", p.pid, crate::sidebar::shown(&p.dir, &self.node.state.meta.cwd)), 12.)))
             .child(dim(format!("started {}  ·  {from}", apex_server::when(p.started))));
         Some(deferred(anchored().position(point(at.left(), at.bottom() + px(4.))).child(crate::shell::fade_in("proc-card", card))).with_priority(3).into_any_element())
     }

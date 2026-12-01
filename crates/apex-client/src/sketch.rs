@@ -204,11 +204,11 @@ impl Sketch {
                 // (at 11, the least that is read; a bar squeezed under that goes without)
                 if tw > 56. && bar >= 11. {
                     let place = s.place.clone().filter(|_| tw > 150.);
-                    let name = div().truncate().text_size(px(11.)).line_height(px(bar)).text_color(rgb(t.text)).child(s.title.clone());
+                    let name = div().truncate().text_size(px(11.)).line_height(px(bar)).text_color(rgb(t.text)).child(crate::text_element::said(s.title.clone(), 11.));
                     head = match place {
                         Some(p) => head
                             .child(name.flex_none().max_w(px(tw * 0.55)))
-                            .child(div().flex_1().min_w_0().truncate().text_size(px(TYPE)).line_height(px(bar)).text_color(rgb(t.text_dim)).child(p)),
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(TYPE)).line_height(px(bar)).text_color(rgb(t.text_dim)).child(crate::text_element::said(p, TYPE))),
                         None => head.child(name.flex_1().min_w_0()),
                     };
                 }
