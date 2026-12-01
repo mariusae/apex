@@ -516,10 +516,13 @@ pub fn plan(socket: &Path) -> std::io::Result<(SessionUrl, Option<WindowBounds>)
     Ok((SessionUrl::local(apex_server::providers::DEFAULT_SESSION), None))
 }
 
-/// Make sure a daemon answers on `socket`: start one with the `apex`
-/// command next to this executable (the app bundle) or on the PATH; as a
-/// last resort run one inside this process, which then lives only as
-/// long as the app.
+/// Make sure a daemon answers on `socket`: one that does is left as it
+/// is; else one is started with the `apex` command next to this
+/// executable (the app bundle), or failing that the one on the PATH.
+/// There is no other resort: with neither, or with a daemon that does
+/// not come up, the attach fails and the tab's page says why. (The
+/// session a window runs in its own process is `--local`'s, asked for,
+/// never fallen back to.)
 pub fn ensure_daemon(socket: &Path) -> std::io::Result<()> {
     match list_sessions(socket) {
         Ok(_) => return Ok(()),
