@@ -23,12 +23,33 @@ pub enum Item {
     /// Its thinking, when shown.
     Thought(String),
     /// A tool call: its id (what the result names), its title in one
-    /// line, and what more there is to say of it, a line each.
-    Call { id: String, title: String, detail: Vec<String> },
+    /// line, what more there is to say of it, a line each, and what it
+    /// was, for a document to set under its title.
+    Call { id: String, title: String, detail: Vec<String>, show: Show },
+    /// Where in its file a call's edit landed: the line, once the agent
+    /// has said (Claude Code does, with the edit's result).
+    At { id: String, line: usize },
     /// The tool's answer.
     Result { id: String, ok: bool, text: String },
     /// Apex's own remark.
     Note(String),
+}
+
+/// What a call was, said as what it is and not in lines for a window of
+/// text: a conversation's document sets it under the call's title
+/// (`page::told`), a command as code to be copied or run again, an edit
+/// as its diff.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Show {
+    /// Its title says all there is.
+    #[default]
+    Nothing,
+    /// The command it ran, whole: the title of one may be the agent's
+    /// description of it and not the command.
+    Command(String),
+    /// An edit: what went and what came (`hunk`), or a patch's own
+    /// lines, and how many lines more there were.
+    Diff { lines: Vec<String>, more: usize },
 }
 
 // ---- words for a tool call ---------------------------------------------------
@@ -225,6 +246,48 @@ pub fn call_detail(tool: &str, input: &Value, cwd: &str) -> Vec<String> {
     out
 }
 
+/// What a call was, for a document (`Show`).
+pub fn call_show(tool: &str, input: &Value) -> Show {
+    let s = |k: &str| input.get(k).and_then(Value::as_str);
+    let diff = |(lines, more): (Vec<String>, usize)| if lines.is_empty() { Show::Nothing } else { Show::Diff { lines, more } };
+    match tool {
+        "Edit" | "edit_file" | "replace_file_content" => diff(hunk(
+            s("old_string").or_else(|| s("find")).or_else(|| s("Target")).or_else(|| s("TargetContent")).unwrap_or(""),
+            s("new_string").or_else(|| s("replace")).or_else(|| s("Replacement")).or_else(|| s("ReplacementContent")).unwrap_or(""),
+        )),
+        // pi's: a list of them, one file
+        "edit" => {
+            let edits = input.get("edits").and_then(Value::as_array).cloned().unwrap_or_else(|| vec![input.clone()]);
+            let (mut lines, mut more) = (Vec::new(), 0);
+            for e in &edits {
+                let t = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("");
+                let (l, c) = hunk(t("oldText"), t("newText"));
+                lines.extend(l);
+                more += c;
+            }
+            diff((lines, more))
+        }
+        "apply_patch" => {
+            let patch = s("patch").or_else(|| s("input")).unwrap_or("");
+            diff((patch.lines().filter(|l| !l.starts_with("*** Begin Patch") && !l.starts_with("*** End Patch")).map(String::from).collect(), 0))
+        }
+        "run_command" => s("CommandLine").map(|c| Show::Command(c.to_string())).unwrap_or_default(),
+        "Bash" | "bash" | "shell" | "shell_command" | "exec_command" | "local_shell" | "container.exec" => command_of(input).map(Show::Command).unwrap_or_default(),
+        _ => Show::Nothing,
+    }
+    // (a command of nothing is none)
+    .keep()
+}
+
+impl Show {
+    fn keep(self) -> Show {
+        match self {
+            Show::Command(c) if c.trim().is_empty() => Show::Nothing,
+            s => s,
+        }
+    }
+}
+
 /// A change as lines: what went and what came, the unchanged head and
 /// tail of each trimmed off, cut at a dozen lines a side.
 pub fn hunk(old: &str, new: &str) -> (Vec<String>, usize) {
@@ -361,7 +424,7 @@ impl Writer {
                 self.prefixed("  · ", t.trim(), &mut ops);
                 self.put("\n", &mut ops);
             }
-            Item::Call { id, title, detail } => {
+            Item::Call { id, title, detail, .. } => {
                 self.line_start(&mut ops);
                 let glyph = self.pending.remove(id).unwrap_or("⋯");
                 self.anchors.insert(id.clone(), self.len);
@@ -390,6 +453,8 @@ impl Writer {
                 self.line_start(&mut ops);
                 self.put(&format!("– {t}\n"), &mut ops);
             }
+            // (a document's: this window says an edit by its diff alone)
+            Item::At { .. } => {}
         }
         ops
     }
@@ -495,6 +560,14 @@ impl Parser for Claude {
                                 Some("tool_result") => {
                                     let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("").to_string();
                                     let ok = b.get("is_error").and_then(Value::as_bool) != Some(true);
+                                    // an edit's result says where it landed: the
+                                    // first line of its patch that is not context
+                                    if let Some(h) = v.get("toolUseResult").and_then(|r| r.get("structuredPatch")).and_then(|p| p.get(0)) {
+                                        let lead = h.get("lines").and_then(Value::as_array).map_or(0, |l| l.iter().take_while(|x| x.as_str().is_some_and(|x| x.starts_with(' '))).count());
+                                        if let Some(start) = h.get("newStart").and_then(Value::as_u64) {
+                                            out.push(Item::At { id: id.clone(), line: start as usize + lead });
+                                        }
+                                    }
                                     out.push(Item::Result { id, ok, text: blocks_text(b.get("content")) });
                                 }
                                 _ => {}
@@ -521,7 +594,7 @@ impl Parser for Claude {
                         Some("tool_use") => {
                             let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
                             let input = b.get("input").cloned().unwrap_or(Value::Null);
-                            out.push(Item::Call { id: b.get("id").and_then(Value::as_str).unwrap_or("").to_string(), title: call_title(name, &input, &self.cwd), detail: call_detail(name, &input, &self.cwd) });
+                            out.push(Item::Call { id: b.get("id").and_then(Value::as_str).unwrap_or("").to_string(), title: call_title(name, &input, &self.cwd), detail: call_detail(name, &input, &self.cwd), show: call_show(name, &input) });
                         }
                         _ => {}
                     }
@@ -653,17 +726,17 @@ impl Parser for Codex {
             Some("function_call") => {
                 let name = s("name").unwrap_or("tool");
                 let args: Value = s("arguments").and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
-                out.push(Item::Call { id: s("call_id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd) });
+                out.push(Item::Call { id: s("call_id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd), show: call_show(name, &args) });
             }
             Some("custom_tool_call") => {
                 let name = s("name").unwrap_or("tool");
                 let args = serde_json::json!({ "input": s("input").unwrap_or("") });
-                out.push(Item::Call { id: s("call_id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd) });
+                out.push(Item::Call { id: s("call_id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd), show: call_show(name, &args) });
             }
             Some("local_shell_call") => {
                 let args = p.get("action").cloned().unwrap_or(Value::Null);
                 let id = s("call_id").or_else(|| s("id")).unwrap_or("").to_string();
-                out.push(Item::Call { id, title: call_title("shell", &args, &self.cwd), detail: call_detail("shell", &args, &self.cwd) });
+                out.push(Item::Call { id, title: call_title("shell", &args, &self.cwd), detail: call_detail("shell", &args, &self.cwd), show: call_show("shell", &args) });
             }
             Some("function_call_output") | Some("custom_tool_call_output") => {
                 let raw = s("output").unwrap_or("");
@@ -761,7 +834,7 @@ impl Parser for Muse {
                         Some(a) => a.clone(),
                         None => Value::Null,
                     };
-                    out.push(Item::Call { id: tc.get("call_id").and_then(Value::as_str).unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd) });
+                    out.push(Item::Call { id: tc.get("call_id").and_then(Value::as_str).unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd), show: call_show(name, &args) });
                 }
             }
             Some("tool_result_batch_committed") => {
@@ -825,7 +898,7 @@ impl Parser for Pi {
                         Some("toolCall") => {
                             let name = bs("name").unwrap_or("tool");
                             let args = b.get("arguments").cloned().unwrap_or(Value::Null);
-                            out.push(Item::Call { id: bs("id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd) });
+                            out.push(Item::Call { id: bs("id").unwrap_or("").to_string(), title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd), show: call_show(name, &args) });
                         }
                         _ => {}
                     }
@@ -843,7 +916,7 @@ impl Parser for Pi {
                 let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 let cmd = s("command").unwrap_or("");
                 let args = serde_json::json!({ "command": cmd });
-                out.push(Item::Call { id: id.clone(), title: format!("! {}", cmd.lines().next().unwrap_or("").trim()), detail: call_detail("bash", &args, &self.cwd) });
+                out.push(Item::Call { id: id.clone(), title: format!("! {}", cmd.lines().next().unwrap_or("").trim()), detail: call_detail("bash", &args, &self.cwd), show: call_show("bash", &args) });
                 let ok = m.get("exitCode").and_then(Value::as_i64).map_or(true, |c| c == 0) && m.get("cancelled").and_then(Value::as_bool) != Some(true);
                 out.push(Item::Result { id, ok, text: s("output").unwrap_or("").to_string() });
             }
@@ -899,7 +972,7 @@ impl Parser for Agy {
                         Some(idx) => format!("step-{}", idx + 1 + k as u64),
                         None => tc.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
                     };
-                    out.push(Item::Call { id, title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd) });
+                    out.push(Item::Call { id, title: call_title(name, &args, &self.cwd), detail: call_detail(name, &args, &self.cwd), show: call_show(name, &args) });
                 }
                 if s("status") == Some("ERROR") || s("error").is_some_and(|e| !e.trim().is_empty()) {
                     let what = s("error").filter(|e| !e.trim().is_empty()).unwrap_or("error");
@@ -1032,6 +1105,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_a_call_was_is_its_command_whole_or_its_diff() {
+        use serde_json::json;
+        // the command, whatever the title says of it
+        assert_eq!(call_show("Bash", &json!({"command": "ls\npwd", "description": "List"})), Show::Command("ls\npwd".into()));
+        assert_eq!(call_show("shell", &json!({"command": ["bash", "-lc", "cargo test"]})), Show::Command("bash -lc cargo test".into()));
+        assert_eq!(call_show("run_command", &json!({"CommandLine": "make", "toolSummary": "Build"})), Show::Command("make".into()));
+        assert_eq!(call_show("Bash", &json!({"command": " "})), Show::Nothing);
+        // an edit, what went and what came; a patch, its lines
+        assert_eq!(call_show("Edit", &json!({"old_string": "a\nb\nc", "new_string": "a\nB\nc"})), Show::Diff { lines: vec!["-b".into(), "+B".into()], more: 0 });
+        assert_eq!(call_show("edit", &json!({"edits": [{"oldText": "x", "newText": "y"}, {"oldText": "p", "newText": "q"}]})), Show::Diff { lines: vec!["-x".into(), "+y".into(), "-p".into(), "+q".into()], more: 0 });
+        assert_eq!(call_show("apply_patch", &json!({"patch": "*** Begin Patch\n*** Update File: a.rs\n-x\n+y\n*** End Patch"})), Show::Diff { lines: vec!["*** Update File: a.rs".into(), "-x".into(), "+y".into()], more: 0 });
+        let old: String = (0..20).map(|i| format!("o{i}\n")).collect();
+        assert!(matches!(call_show("Edit", &json!({"old_string": old, "new_string": "n"})), Show::Diff { lines, more: 8 } if lines.len() == 13));
+        // the rest is said by its title
+        assert_eq!(call_show("Read", &json!({"file_path": "/etc/hosts"})), Show::Nothing);
+        assert_eq!(call_show("Write", &json!({"file_path": "a", "content": "x"})), Show::Nothing);
+    }
+
+    #[test]
+    fn claudes_edit_says_where_it_landed_with_its_result() {
+        let mut p = Claude { cwd: "/p".into(), thoughts: false };
+        let call = p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/p/a.rs","old_string":"x","new_string":"y"}}]}}"#);
+        assert_eq!(call, vec![Item::Call { id: "t1".into(), title: "Edit: a.rs".into(), detail: vec!["+1 -1".into(), "-x".into(), "+y".into()], show: Show::Diff { lines: vec!["-x".into(), "+y".into()], more: 0 } }]);
+        // the first line of its patch that is not context
+        let done = p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"toolUseResult":{"filePath":"/p/a.rs","structuredPatch":[{"oldStart":40,"oldLines":7,"newStart":40,"newLines":7,"lines":[" a"," b"," c","-x","+y"," d"]}]}}"#);
+        assert_eq!(done, vec![Item::At { id: "t1".into(), line: 43 }, Item::Result { id: "t1".into(), ok: true, text: "ok".into() }]);
+        // a result that is no edit's says none
+        let read = p.line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]},"toolUseResult":{"file":{}}}"#);
+        assert_eq!(read, vec![Item::Result { id: "t2".into(), ok: true, text: "ok".into() }]);
+    }
+
+    #[test]
     fn a_call_is_titled_in_the_agents_words_or_by_the_thing_itself() {
         let cwd = "/home/me/proj";
         assert_eq!(call_title("Bash", &serde_json::json!({"command": "ls\npwd", "description": "List"}), cwd), "Bash: List");
@@ -1121,7 +1226,7 @@ mod tests {
     fn a_glyph_for_a_call_not_yet_written_waits_for_it() {
         let mut w = Writer::new();
         assert_eq!(w.glyph("t1", "▶"), None);
-        let ops = w.item(&Item::Call { id: "t1".into(), title: "Bash: ls".into(), detail: vec![] });
+        let ops = w.item(&Item::Call { id: "t1".into(), title: "Bash: ls".into(), detail: vec![], show: Show::Nothing });
         assert_eq!(ops, vec![Op::Append { at: 0, text: "▶ Bash: ls\n".into() }]);
         assert_eq!(w.glyph("t1", "?"), Some(Op::Glyph { at: 0, glyph: "?" }));
         assert_eq!(w.text, "? Bash: ls\n");

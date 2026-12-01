@@ -10,6 +10,8 @@ use std::path::Path;
 
 use apex_tool::Tool;
 
+use crate::transcript::Show;
+
 /// The exchange as markdown: the prompt quoted, then the answer.
 pub fn markdown(asked: &str, said: &str) -> String {
     let mut md = String::new();
@@ -26,8 +28,8 @@ pub fn markdown(asked: &str, said: &str) -> String {
     md
 }
 
-/// A turn: what was asked, and what came of it, in order (a call's
-/// title, its tool's name first, and whether it failed; the agent's words).
+/// A turn: what was asked, and what came of it, in order (a call; the
+/// agent's words).
 struct Turn<'a> {
     asked: Option<&'a str>,
     parts: Vec<Part<'a>>,
@@ -35,14 +37,26 @@ struct Turn<'a> {
 
 enum Part<'a> {
     Said(&'a str),
-    Call { title: &'a str, failed: bool },
+    Call(Call<'a>),
     Note(&'a str),
+}
+
+/// A call: its title, its tool's name first; what it was (the command,
+/// the diff); the line its edit landed at, when the agent said; and,
+/// of one that failed, what it answered.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    title: &'a str,
+    show: &'a Show,
+    at: Option<usize>,
+    failed: Option<&'a str>,
 }
 
 /// An agent's conversation as a document (DESIGN.md "Documents"):
 /// markdown and its three containers, nothing else -- what was asked a
 /// `:::prompt`, what the agent did on the way a `:::fold` under a line
-/// that says it, what it said in between an `:::aside`, its answer the
+/// that says it (a call an item of its list, what the call was under
+/// it: `item`), what it said in between an `:::aside`, its answer the
 /// markdown it wrote. How it stands is not here: its window's status
 /// says that, and the client draws it at the document's foot.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -57,8 +71,14 @@ pub struct Doc {
 /// for its lens: a turn after a turn, the latest last.
 pub fn told(items: &[crate::transcript::Item]) -> Doc {
     use crate::transcript::Item;
-    let failed: std::collections::HashSet<&str> = items.iter().filter_map(|i| match i {
-        Item::Result { id, ok: false, .. } => Some(id.as_str()),
+    use std::collections::HashMap;
+    // what a call failed with, and where an edit landed: said after it
+    let failed: HashMap<&str, &str> = items.iter().filter_map(|i| match i {
+        Item::Result { id, ok: false, text } => Some((id.as_str(), text.as_str())),
+        _ => None,
+    }).collect();
+    let ats: HashMap<&str, usize> = items.iter().filter_map(|i| match i {
+        Item::At { id, line } => Some((id.as_str(), *line)),
         _ => None,
     }).collect();
     let mut turns: Vec<Turn> = Vec::new();
@@ -74,7 +94,7 @@ pub fn told(items: &[crate::transcript::Item]) -> Doc {
         let Some(turn) = turns.last_mut() else { continue };
         match it {
             Item::Agent(t) => turn.parts.push(Part::Said(t)),
-            Item::Call { id, title, .. } => turn.parts.push(Part::Call { title, failed: failed.contains(id.as_str()) }),
+            Item::Call { id, title, show, .. } => turn.parts.push(Part::Call(Call { title, show, at: ats.get(id.as_str()).copied(), failed: failed.get(id.as_str()).copied() })),
             Item::Note(t) => turn.parts.push(Part::Note(t)),
             _ => {}
         }
@@ -126,7 +146,7 @@ fn doc(turns: &[Turn]) -> Doc {
             }
         }
         // what it did on the way (up to its last call), and its answer
-        let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call { .. })).map_or(0, |i| i + 1);
+        let cut = t.parts.iter().rposition(|p| matches!(p, Part::Call(_))).map_or(0, |i| i + 1);
         along(&t.parts[..cut], &mut md);
         for p in &t.parts[cut..] {
             match p {
@@ -149,26 +169,30 @@ fn doc(turns: &[Turn]) -> Doc {
 
 /// What a turn did on the way: what it said as it went, an aside, and
 /// each run of calls between a fold under a line that says what they
-/// did, a call an item of its list (one that failed struck through).
+/// did, a call an item of its list (`item`).
 fn along(parts: &[Part], md: &mut String) {
-    let mut run: Vec<(&str, bool)> = Vec::new();
-    let flush = |run: &mut Vec<(&str, bool)>, md: &mut String| {
+    let mut run: Vec<Call> = Vec::new();
+    let flush = |run: &mut Vec<Call>, md: &mut String| {
         if run.is_empty() {
             return;
         }
-        let items: Vec<String> = run
-            .iter()
-            .map(|(title, failed)| {
-                let t = plain_line(title.replace('\n', " ").trim());
-                if *failed && !t.is_empty() { format!("- ~~{t}~~") } else { format!("- {t}") }
-            })
-            .collect();
-        block(md, &format!("fold {}", summary(run)), &items.join("\n"));
+        // what the calls were, as far as the fold has room: after that
+        // their titles, and where the rest is
+        let mut room = FOLD_LINES;
+        let mut over = false;
+        let mut body = String::new();
+        for c in run.iter() {
+            over |= !item(c, &mut room, &mut body);
+        }
+        if over {
+            body.push_str("- … what more they did is in its Transcript\n");
+        }
+        block(md, &format!("fold {}", summary(run)), body.trim_end_matches('\n'));
         run.clear();
     };
     for p in parts {
         match p {
-            Part::Call { title, failed } => run.push((title, *failed)),
+            Part::Call(c) => run.push(*c),
             Part::Said(s) => {
                 flush(&mut run, md);
                 if !s.trim().is_empty() {
@@ -182,6 +206,107 @@ fn along(parts: &[Part], md: &mut String) {
         }
     }
     flush(&mut run, md);
+}
+
+/// How much of what its calls were a conversation's document says: the
+/// lines of one call's command or diff, of what a failed one answered,
+/// of all of them in one fold, and the runes of a line. A conversation
+/// is forty turns of these, written again as it grows; the whole of
+/// every call is in the agent's transcript (`Transcript`).
+const CALL_LINES: usize = 16;
+const FAILED_LINES: usize = 8;
+const FOLD_LINES: usize = 60;
+const LINE_RUNES: usize = 240;
+
+/// A call as an item of its fold's list: its title, struck through if
+/// it failed, and under it what the call was -- the command it ran, a
+/// block of `sh` (so it is copied by the block's handle and run again
+/// by B2, which its title, the agent's description of it, could not
+/// be), unless the title is the command; an edit's diff, a block of
+/// `diff`, the line it landed at after its file's name in the title
+/// for B3 to open it there; of a call that failed, the first lines of
+/// what it answered. A read's or a search's title is its path already.
+/// Each cut at so many lines (`CALL_LINES`, `FAILED_LINES`), saying how
+/// many more; and nothing under the title once the fold has had
+/// `room`'s worth, which is said by the answer: whether all of it is
+/// here.
+fn item(c: &Call, room: &mut usize, md: &mut String) -> bool {
+    let mut t = plain_line(c.title.replace('\n', " ").trim());
+    if let (Some(line), Show::Diff { .. }) = (c.at, c.show) {
+        t.push_str(&format!(":{line}"));
+    }
+    md.push_str(&if c.failed.is_some() && !t.is_empty() { format!("- ~~{t}~~\n") } else { format!("- {t}\n") });
+    // what is under it, a block each: what it is called, its lines, and
+    // the line that says what was cut
+    let mut blocks: Vec<(&str, Vec<String>)> = Vec::new();
+    match c.show {
+        Show::Nothing => {}
+        Show::Command(cmd) => {
+            let lines: Vec<&str> = cmd.trim_end().lines().collect();
+            let said = c.title.split_once(':').map_or("", |(_, w)| w.trim());
+            if !(lines.len() == 1 && lines[0].trim() == said) {
+                let mut out: Vec<String> = lines.iter().take(CALL_LINES).map(|l| short(l)).collect();
+                if lines.len() > CALL_LINES {
+                    // (a comment, to a shell)
+                    out.push(format!("# … {} more lines", lines.len() - CALL_LINES));
+                }
+                blocks.push(("sh", out));
+            }
+        }
+        Show::Diff { lines, more } => {
+            // as much of what came as of what went, when both are there
+            let gone = lines.iter().take_while(|l| l.starts_with('-')).count();
+            let hunk = lines[gone..].iter().all(|l| l.starts_with('+'));
+            let mut out: Vec<String> = if lines.len() <= CALL_LINES || !hunk {
+                lines.iter().take(CALL_LINES).map(|l| short(l)).collect()
+            } else {
+                let a = gone.min((CALL_LINES / 2).max(CALL_LINES.saturating_sub(lines.len() - gone)));
+                lines[..a].iter().chain(lines[gone..].iter().take(CALL_LINES - a)).map(|l| short(l)).collect()
+            };
+            let cut = lines.len() - out.len() + more;
+            if cut > 0 {
+                out.push(format!("… {cut} more lines"));
+            }
+            blocks.push(("diff", out));
+        }
+    }
+    if let Some(text) = c.failed {
+        let lines: Vec<&str> = text.trim().lines().collect();
+        let mut out: Vec<String> = lines.iter().take(FAILED_LINES).map(|l| short(l)).collect();
+        if lines.len() > FAILED_LINES {
+            out.push(format!("… {} more lines", lines.len() - FAILED_LINES));
+        }
+        if !out.is_empty() {
+            blocks.push(("", out));
+        }
+    }
+    let want: usize = blocks.iter().map(|(_, l)| l.len()).sum();
+    if want > *room {
+        return false;
+    }
+    *room -= want;
+    for (info, lines) in blocks {
+        // set in under its item, in a fence longer than any in it
+        let ticks = lines.iter().flat_map(|l| l.split(|c| c != '`').map(str::len)).max().unwrap_or(0).max(2) + 1;
+        let fence = "`".repeat(ticks);
+        md.push_str(&format!("  {fence}{info}\n"));
+        for l in lines {
+            md.push_str(if l.is_empty() { "" } else { "  " });
+            md.push_str(&l);
+            md.push('\n');
+        }
+        md.push_str(&format!("  {fence}\n"));
+    }
+    true
+}
+
+/// A line of code, cut where it is longer than a line is let be.
+fn short(line: &str) -> String {
+    let line = line.trim_end();
+    if line.chars().count() <= LINE_RUNES {
+        return line.to_string();
+    }
+    line.chars().take(LINE_RUNES).chain(['…']).collect()
 }
 
 /// Before a line's `:::`, so that it is no fence of a container: a
@@ -354,11 +479,11 @@ fn tool_of(title: &str) -> &str {
 }
 
 /// What a run of calls did, in a line: "Read 6 files · ran 3 commands".
-fn summary(run: &[(&str, bool)]) -> String {
+fn summary(run: &[Call]) -> String {
     let mut order: Vec<&str> = Vec::new();
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for (title, _) in run {
-        let k = match tool_of(title) {
+    for c in run {
+        let k = match tool_of(c.title) {
             "Read" | "NotebookRead" | "read_file" | "read" | "view_file" | "view_file_outline" | "view_code_item" => "read",
             "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "edit_file" | "write_file" | "edit" | "write" | "apply_patch" | "write_to_file" | "replace_file_content" | "multi_replace_file_content" => "edit",
             "Bash" | "bash" | "BashOutput" | "KillShell" | "shell" | "shell_command" | "exec_command" | "local_shell" | "container.exec" | "run_command" => "run",
@@ -523,7 +648,7 @@ mod tests {
         Item::Agent(t.into())
     }
     fn call(id: &str, title: &str) -> Item {
-        Item::Call { id: id.into(), title: title.into(), detail: Vec::new() }
+        Item::Call { id: id.into(), title: title.into(), detail: Vec::new(), show: Show::Nothing }
     }
     fn result(id: &str, ok: bool) -> Item {
         Item::Result { id: id.into(), ok, text: String::new() }
@@ -567,6 +692,75 @@ mod tests {
     fn a_call_that_failed_is_struck_through() {
         let d = told(&[user("build"), call("1", "Bash: make *.o"), result("1", false), call("2", "Bash: make"), result("2", true), said("Done.")]);
         assert_eq!(d.md, ":::prompt\nbuild\n:::\n\n:::fold Ran 2 commands\n- ~~Bash: make \\*.o~~\n- Bash: make\n:::\n\nDone.\n");
+    }
+
+    fn ran(id: &str, title: &str, cmd: &str) -> Item {
+        Item::Call { id: id.into(), title: title.into(), detail: Vec::new(), show: Show::Command(cmd.into()) }
+    }
+    fn edit(id: &str, title: &str, lines: &[&str], more: usize) -> Item {
+        Item::Call { id: id.into(), title: title.into(), detail: Vec::new(), show: Show::Diff { lines: lines.iter().map(|l| l.to_string()).collect(), more } }
+    }
+    /// The fold of a turn that is one run of calls: its lines.
+    fn fold(items: Vec<Item>) -> String {
+        let md = told(&[vec![user("go")], items].concat()).md;
+        let from = md.find(":::fold").expect("a fold");
+        md[from..].to_string()
+    }
+
+    #[test]
+    fn a_command_is_under_its_call_as_code_unless_its_title_is_the_command() {
+        // the agent's description is the title: the command it ran is
+        // under it, to be copied and run again
+        let d = fold(vec![ran("1", "Bash: Run the tests", "cargo test -p apex-core \\\n  --lib"), ran("2", "Bash: make test", "make test"), call("3", "Read: src/main.rs")]);
+        assert_eq!(d, ":::fold Ran 2 commands · read a file\n- Bash: Run the tests\n  ```sh\n  cargo test -p apex-core \\\n    --lib\n  ```\n- Bash: make test\n- Read: src/main.rs\n:::\n");
+        // a command with a fence in it is in a longer one, and a line of
+        // colons in it is as it was written: it is code
+        let d = fold(vec![ran("1", "Bash: Write the notes", "cat <<EOF\n```\n:::\nEOF")]);
+        assert_eq!(d, ":::fold Ran a command\n- Bash: Write the notes\n  ````sh\n  cat <<EOF\n  ```\n  :::\n  EOF\n  ````\n:::\n");
+    }
+
+    #[test]
+    fn an_edit_is_under_its_call_as_its_diff_and_its_title_says_where_it_landed() {
+        let mut items = vec![edit("1", "Edit: src/main.rs", &["-let a = 1;", "+let a = 2;", "+let b = 3;"], 0)];
+        assert_eq!(fold(items.clone()), ":::fold Made an edit\n- Edit: src/main.rs\n  ```diff\n  -let a = 1;\n  +let a = 2;\n  +let b = 3;\n  ```\n:::\n");
+        // the line, once the agent has said it: a place for B3
+        items.push(Item::At { id: "1".into(), line: 12 });
+        items.push(result("1", true));
+        assert_eq!(fold(items), ":::fold Made an edit\n- Edit: src/main.rs:12\n  ```diff\n  -let a = 1;\n  +let a = 2;\n  +let b = 3;\n  ```\n:::\n");
+    }
+
+    #[test]
+    fn a_call_that_failed_has_the_first_lines_of_what_it_answered() {
+        let out: String = (1..=11).map(|i| format!("error {i}\n")).collect();
+        let d = fold(vec![ran("1", "Bash: Build it", "make"), Item::Result { id: "1".into(), ok: false, text: format!("\n{out}") }, ran("2", "Bash: make", "make"), Item::Result { id: "2".into(), ok: true, text: out.clone() }]);
+        let shown: String = (1..=8).map(|i| format!("  error {i}\n")).collect();
+        assert_eq!(d, format!(":::fold Ran 2 commands\n- ~~Bash: Build it~~\n  ```sh\n  make\n  ```\n  ```\n{shown}  … 3 more lines\n  ```\n- Bash: make\n:::\n"));
+    }
+
+    #[test]
+    fn what_a_call_was_is_cut_to_so_many_lines_and_a_fold_to_so_many_of_them() {
+        // a command, and a line of one
+        let long: String = (1..=20).map(|i| format!("step {i}\n")).collect();
+        let d = fold(vec![ran("1", "Bash: Do it all", &long)]);
+        assert_eq!(d.lines().count(), 2 + 1 + CALL_LINES + 1 + 1 + 1, "{d}");
+        assert!(d.contains("  step 16\n  # … 4 more lines\n  ```\n"), "{d}");
+        let d = fold(vec![ran("1", "Bash: Say it", &format!("echo {}", "x".repeat(300)))]);
+        assert!(d.contains(&format!("  echo {}…\n", "x".repeat(LINE_RUNES - 5))), "{d}");
+        // an edit: as much of what came as of what went, and how many
+        // lines are not here (those its reader had cut already among them)
+        let lines: Vec<String> = (1..=12).map(|i| format!("-old {i}")).chain((1..=12).map(|i| format!("+new {i}"))).collect();
+        let d = fold(vec![edit("1", "Edit: a.rs", &lines.iter().map(String::as_str).collect::<Vec<_>>(), 5)]);
+        assert!(d.contains("  -old 8\n  +new 1\n") && d.contains("  +new 8\n  … 13 more lines\n  ```\n"), "{d}");
+        // a fold: the calls after it is full are their titles, and it
+        // says where the rest is
+        let ten: String = (1..=10).map(|i| format!("line {i}\n")).collect();
+        let d = fold((0..8).map(|i| ran(&i.to_string(), &format!("Bash: Part {i}"), &ten)).collect());
+        assert_eq!(d.matches("```sh").count(), FOLD_LINES / 10, "{d}");
+        assert!(d.ends_with("- Bash: Part 6\n- Bash: Part 7\n- … what more they did is in its Transcript\n:::\n"), "{d}");
+        // (one that has room after one that had not is still said)
+        let eleven = format!("{ten}line 11\n");
+        let d = fold((0..6).map(|i| ran(&i.to_string(), &format!("Bash: Part {i}"), &eleven)).chain([ran("s", "Bash: Short", "true")]).collect());
+        assert!(d.ends_with("  line 11\n  ```\n- Bash: Part 5\n- Bash: Short\n  ```sh\n  true\n  ```\n- … what more they did is in its Transcript\n:::\n"), "{d}");
     }
 
     #[test]

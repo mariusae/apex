@@ -296,8 +296,10 @@ fn current_in_windows<'a>(agents: &'a Agents, session: &str, windows: &[WindowId
 const TARGET_VERBS: [&str; 4] = ["Transcript", "Preview", "Changes", "View"];
 const ASKING_VERBS: [&str; 3] = ["Allow", "Deny", "Ask"];
 /// The words on an agent's conversation: the terminal back, what is in
-/// the strip sent, the agent's changes, its turn interrupted.
-const LENS_VERBS: [&str; 4] = ["View", "Send", "Changes", "Stop"];
+/// the strip sent, the agent's changes, its turn interrupted; and its
+/// transcript, which has the whole of what the conversation says some
+/// of (a fold says so where it has cut, and the word there is B2'd).
+const LENS_VERBS: [&str; 5] = ["View", "Send", "Changes", "Stop", "Transcript"];
 
 impl Pane {
     /// The tool, attached to session `session` of the daemon at `socket`.
@@ -1368,6 +1370,8 @@ impl Pane {
             }
         } else if verb == "Changes" {
             return self.changes_for(&key);
+        } else if verb == "Transcript" {
+            self.open_detail(&key)?;
         } else if verb == "Stop" {
             // the agents' interrupt: Escape
             self.t.term_key(base, "escape", Some("\x1b"))?;
