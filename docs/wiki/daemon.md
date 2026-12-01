@@ -121,7 +121,7 @@ A daemon holds many sessions. The `sessions` map is the registry, and `resolve(s
 
 `end_session(name, force)` (`daemon.rs:430-454`) refuses while any absolute-path, non-scratch `File` buffer is dirty, unless `force` is set. The error text points at `-f`. Otherwise every member connection receives `ServerMsg::Ended { id, label }` and then goes through `gone`. The session is removed from the map, every running process is `kill`ed, and dropping the `Server` ends its terminals.
 
-`ClientMsg::Stop` (`apex stop`) is handled in the run loop itself, not in `handle`: it clears all connections and leaves the loop, so every session ends together with the daemon (`daemon.rs:277-281`).
+`ClientMsg::Stop` (`apex stop`) is handled in the run loop itself, not in `handle`: it writes every session down (`save(true)`; see `persist`), clears all connections and leaves the loop. The sessions are back when a daemon next starts on the socket, with their windows and unsaved changes; what ends with the daemon is what was running in them.
 
 Sources: [crates/apex-server/src/daemon.rs:313-454](crates/apex-server/src/daemon.rs#L313-L454), [crates/apex-server/src/daemon.rs:555-586](crates/apex-server/src/daemon.rs#L555-L586), [crates/apex-server/src/daemon.rs:1606-1634](crates/apex-server/src/daemon.rs#L1606-L1634), [crates/apex-server/src/lib.rs:1885](crates/apex-server/src/lib.rs#L1885), [crates/apex-server/src/lib.rs:1329](crates/apex-server/src/lib.rs#L1329), [crates/apex-core/src/node.rs:268](crates/apex-core/src/node.rs#L268), [crates/apex-core/src/node.rs:425](crates/apex-core/src/node.rs#L425)
 

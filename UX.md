@@ -139,19 +139,30 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 
 ### Work that can still be lost
 
-- **Typing during an outage is dropped on reattach.** Keys are taken
+- ~~**Typing during an outage is dropped on reattach.** Keys are taken
   while the link is stalled; when it closes and comes back the replica
   is replaced, and a banner says the edits "were dropped". DESIGN.md
   §4.4 promises them in `+Recovered`; nothing writes it
-  (`standing.rs:182`).
-  - Fix: before the replica is dropped, compare the buffers it led
-    with the new snapshot and put what differs in `+Recovered`. A
-    stopgap: hollow the carets and refuse typing while offline.
-    Medium to large.
-- **A UI attaching takes the lead at once**, an automatic one too: a
-  laptop waking fences the desktop mid-word (`daemon.rs:828`).
-  - Fix: an automatic reattach joins as a watcher while another UI
-    leads. Medium.
+  (`standing.rs:182`).~~ Done, both halves: a session whose link is
+  not up is read-only (its log held, `Log::hold`: a beep, hollow
+  carets, the banner saying so; terminals too), and what was typed in
+  the moment before the loss was noticed and never confirmed is put in
+  the session's `+Recovered` window when it is attached again
+  (`Link::unsent`, `Proposal::Recovered`). Left: what was unconfirmed
+  when the app quits is not kept; and a session that is offline cannot
+  be scrolled, its view being the session's.
+- ~~**A UI attaching takes the lead at once**, an automatic one too: a
+  laptop waking fences the desktop mid-word (`daemon.rs:828`).~~ Done:
+  the hello says whether the client means to lead (`Hello{lead}`), and
+  nothing the app does by itself means to: a tab brought back, a link
+  made again, the window's own at launch all watch where another
+  client leads. The lead is taken by Take over, or by acting in a
+  session that stepped aside (`standing.rs`). And the sessions not on
+  screen are no longer blind after a drop: every tab's link is
+  watched, shown or parked (`watch.rs`); a parked one that is stalled
+  or down says so on its row, shows no marks until it is back, and is
+  attached again by itself; a wake or a change of network asks every
+  link at once.
 - **A closed dirty window is gone.** `track_closed` keeps paths, not
   text; that Del is armed is a line in errors, never times out, and
   shows nowhere on the window (`node.rs:1884`). Medium.

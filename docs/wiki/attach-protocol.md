@@ -23,7 +23,7 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 74) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 76) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals
@@ -38,7 +38,7 @@ The daemon says both values first on every connection. `Daemon::accept` queues `
 
 The client checks the frame with `check_build`, which compares **only the protocol**. A daemon from another build that speaks the same protocol is accepted. A daemon speaking a different protocol produces an `io::ErrorKind::Unsupported` error that tells the user what to do:
 
-> the daemon speaks apex protocol N (build …), this is protocol M (build …); when its sessions can be let go, stop it (`apex stop` on its machine) and attach again
+> the daemon speaks apex protocol N (build …), this is protocol M (build …); stop it (`apex stop` on its machine: its sessions are kept, the programs in their terminals end) and attach again
 
 The UI uses that error kind to offer to restart a mismatched server (see [Sessions, Tabs and Window Chrome](client-chrome.md)). `stop_any` handles daemons of another version, which may not decode our `Stop` correctly. It first tries `list_sessions`. If that fails with `Unsupported`, it finds the process at the far end of the socket (`LOCAL_PEERPID` on macOS, `SO_PEERCRED` elsewhere) and confirms with `ps` that it is an `apex … server` on that very socket. Only then does it send `SIGTERM`, and if the process is still alive after 3 s, `SIGKILL`. A unit test with a fake "stale daemon" checks that a process which is not an apex server is left alone.
 
@@ -63,7 +63,7 @@ sequenceDiagram
     C->>D: connect (socket or bridge)
     D-->>R: Build { protocol, id }
     C->>D: [NewSession { name }]
-    C->>D: Hello { session, name, kind, attach }
+    C->>D: Hello { session, name, kind, attach, lead, client }
     R-->>C: Build (check_build)
     D->>D: log.attach, then for a UI reclaim and grant leases
     D-->>R: Welcome { attachment, snapshot }
@@ -75,13 +75,21 @@ sequenceDiagram
 
 ### Hello and Welcome
 
-`Hello { session, name, kind, attach }` names the session in one of three ways: by its id, by its label, or by a unique prefix of the id of at least four characters (`Daemon::resolve`).
+`Hello { session, name, kind, attach, lead, client }` names the session in one of three ways: by its id, by its label, or by a unique prefix of the id of at least four characters (`Daemon::resolve`).
 
-The daemon records the attachment in the metalog (`log.attach`). If `kind` is `Ui`, it also runs single-player mode: for every unpinned shard whose lease is held by an attachment other than `SERVER`, it reclaims the lease, then grants every unpinned shard to the new attachment, and makes this connection the session's `leader`. A `Tool` attachment just follows.
+The daemon records the attachment in the metalog (`log.attach`). A `Tool` attachment just follows. A `Ui` attachment is given the lead or joins watching, and the hello decides which (`daemon::takes_lead`):
+
+- `lead: true` means the client means to lead: the user took the lead there. It is always given it.
+- `lead: false` is what a client says for everything it does on its own account: a tab brought back at launch, a session attached in the background, a link made again after a drop. It is given the lead only when that takes it from nobody: no UI leads the session, or the UI that leads is this same client. Otherwise it joins watching, and the UI that leads is left leading.
+- `client` is the client's own name for itself, the same on every link it makes and from one launch to the next (the app keeps it in `client-id` beside its state). Two connections with the same non-empty `client` are one app, so an attachment the app left behind on a link that dropped, which the daemon may not have seen go, is not another UI to step aside for. An empty `client` is nobody's twin.
+
+Being given the lead is single-player mode as before: for every unpinned shard whose lease is held by an attachment other than `SERVER`, the daemon reclaims the lease, then grants every unpinned shard to the new attachment, and makes this connection the session's `leader`.
+
+`Link::over`, `Link::connect`, `Link::over_streams` and `Remote::connect` say `lead: true` with no `client`, so a command or a test that attaches as a UI leads as it always did. The app attaches through `Link::attach_socket` and `Link::attach_via` with an `Attach { …, lead, client }`; `Remote::connect_yielding` is the same for tests. The link records whether it was given the lead in `Link::joined_watching`.
 
 The reply is `Welcome { attachment, snapshot }`. The snapshot is the daemon's follower replica serialised with `State::to_snapshot`, taken *after* the grants, so it already shows the new attachment holding its leases. The connection's per-shard forwarding marks start at the log's current last sequence numbers, because the snapshot covers everything before them. Two more steps follow in `Daemon::hello`. First, any work held for a tool of this name is handed over: plumbs, or page requests waiting for a tool started by a rule's `start`. Second, the client's attach script runs on the host. Finally `after` forwards the new metalog entries to everyone.
 
-On the client, `over_streams_inner` sends `Hello` and then waits for at most 60 seconds ("no welcome from the daemon within a minute"). While waiting it handles three kinds of frame:
+On the client, `over_streams_inner` sends `Hello` and then waits: 20 seconds for the daemon's first word (`FIRST_WORD`; "no answer from the daemon within 20 s"), and once `Build` has come, 60 more for `Welcome` (`WELCOME`; "the daemon answered but did not send the session within 60 s"), since the snapshot can be long in coming over a slow link. An attach that fails, on any of its ways out, ends the transport it was made over (a bridge is not left running), and when it was made through a bridge (`Link::attach_via`) the error carries the last lines the bridge wrote on its stderr: "closed before welcome: me@box: Permission denied (publickey).". While waiting it handles three kinds of frame:
 
 - `Build` goes through `check_build`.
 - An `Error` starting with "no session", when the link was told to create one, triggers `NewSession` followed by a second `Hello` for the label. This is `over_streams_creating`, which the UI uses to open a session it was told to open. If the session is named by its label alone, `NewSession` is sent before the first `Hello`.
@@ -270,11 +278,17 @@ Sources: [remote.rs:305-312](crates/apex-server/src/remote.rs#L305-L312), [remot
 
 ## The client side: Link
 
-`Link` is the connection, not the replica. The owner keeps the `Log` and `Node` returned by `connect` and drives them. The UI holds them inside its app, through three functions in [app.rs](crates/apex-client/src/app.rs):
+`Link` is the connection, not the replica. The owner keeps the `Log` and `Node` returned by `connect` and drives them. The UI holds them inside its app, and makes every link in one place, `pool::connect(url, wake, existing, lead)` in [pool.rs](crates/apex-client/src/pool.rs):
 
-- `connect_link` ([app.rs:1440](crates/apex-client/src/app.rs#L1440)) makes sure a local daemon is running (`ensure_daemon`) and attaches over its Unix socket with `Link::over_streams_creating`, or, for a remote destination, deploys the provider and attaches through its bridge command.
-- `connect_existing_targeted` ([app.rs:1471](crates/apex-client/src/app.rs#L1471)) attaches to a session that must already exist (a tab of last time) with `Link::connect` or `Link::over_streams`, so nothing is made when it is gone. It returns a `WakeTarget` along with the link so the wake callback can be redirected later.
-- `connect_via_link` ([app.rs:1500](crates/apex-client/src/app.rs#L1500)) attaches through an arbitrary bridge command (`--via`), creating the session if need be.
+- For this machine it makes sure a daemon is running (`ensure_daemon`) and attaches over its Unix socket with `Link::attach_socket`.
+- For a remote destination it puts apex there on the first contact in this run of the app (`providers::deploy_once`), then attaches through the provider's bridge command with `Link::attach_via`, which keeps the bridge's stderr.
+- `existing` attaches to a session that must already be there (a tab of last time, a link made again in the background), so nothing is made when it is gone; otherwise a session of that label is made.
+- `lead` is the hello's, and is true only when the user took the lead (`Pool::mean_to_lead`).
+- It returns a `WakeTarget` along with the link so the wake callback can be redirected later, and arms the link with the client's rules.
+
+`Acme::connect_via` attaches through an arbitrary bridge command (`--via`), creating the session if need be.
+
+A link also answers what a client needs to know before letting it go: `Link::unconfirmed(log)` lists the shards it leads that hold entries the daemon has not acked (counted from the snapshot it attached with), and `Link::unsent(log, node)` gives the text of those entries buffer by buffer, which the app puts in the session's `+Recovered` window once it is attached again (`Proposal::Recovered`). `Link::last_words()` is the last of what its bridge said on stderr.
 
 A headless client holds the same three in `Remote`.
 
@@ -333,6 +347,9 @@ Sources: [remote.rs:722-1054](crates/apex-server/src/remote.rs#L722-L1054), [rem
 
 - `attach_edit_ack_and_reattach`: a UI edits, flushes and is acked up to the mirror's last sequence number. A second UI attaches, sees the same text, takes the leases (the first is now fenced at the server), and edits in turn.
 - `a_tool_works_on_a_headless_session_and_a_ui_takes_over`: proposals applied by the daemon as leader; a UI attaching and applying a tool's `Select`, with `Applied` coming back to the tool; leases returning to `SERVER` when the UI drops.
+- `a_ui_that_does_not_mean_to_lead_leaves_the_one_that_does_leading`: two apps on one session. The second attaches without meaning to lead and watches, the first is not fenced, and a tool's proposal goes to the first; the second attaching again still watches; attaching meaning to lead takes over; a client's own attachment left behind is not another UI; and when the leader goes, the next to attach leads unasked.
+- `what_the_daemon_has_not_said_it_has_is_only_what_it_was_sent_since`: `Link::unconfirmed` is empty on a link just attached and counts only unacked entries.
+- `what_was_typed_and_never_reached_the_daemon_is_put_in_recovered`: text typed and not sent is reported by `Link::unsent`, left out when it arrived after all, and appended to the session's `+Recovered` window by `Proposal::Recovered`.
 - `selection_and_scroll_position_survive_reattach`: view state travels in the snapshot.
 - `the_daemon_says_its_build_first_and_stops_when_told`: the first frame is `Build` with this `PROTOCOL` and `BUILD_ID`, and `stop` removes the daemon.
 - `sessions_are_listed_and_made`, terminals over the socket, plumbing, page owners' `Ask`/`WindowEvent`/`PostToPage` routing, and the file watcher.

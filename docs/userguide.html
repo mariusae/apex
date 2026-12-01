@@ -533,11 +533,24 @@ do not come back. A terminal comes back with its old output, a line
 saying when it was restored, and a new shell in the same directory. Ending
 a session forgets it.</p>
 
-<p>Only one app leads a session at a time. If you attach to a session
-from another machine, the first app becomes a <em>watcher</em>: it still
-shows the session, live, but typing does nothing, and a banner offers to
-<i>Take over</i>. If the connection drops, the app reconnects by itself;
-the title bar says <i>stalled</i> or <i>offline</i> meanwhile.</p>
+<p>Only one app leads a session at a time, and an app does not take the
+lead from another by itself. Open Apex on a second machine and the
+sessions it brings back are <em>watching</em> wherever the first app
+leads: they show the session, live, and the first app goes on as it was.
+The lead moves when you say so. In a session that stepped aside like
+that, start working: the first key or click there takes the lead, and
+the banner says it will. An app that had the lead taken from it becomes
+a watcher too, and its banner offers <i>Take over</i> instead, so two
+apps do not take the lead back and forth.</p>
+
+<p>If the connection drops, the app reconnects by itself, the sessions
+you are not looking at too; a row in the sidebar says <i>stalled</i>,
+<i>offline</i> or <i>connecting…</i> meanwhile, as the title bar does for
+the one on screen, and shows none of that session's marks until it is
+back. While a session's connection is down it is read-only: keys beep
+and the carets are hollow. Anything you had typed in the moment before,
+which the session never received, is put in a window named
+<code>+Recovered</code> when it reconnects.</p>
 
 <h2 id="remote">Remote hosts</h2>
 

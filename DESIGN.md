@@ -372,6 +372,32 @@ tries the first before the second:
 
 The UI flushes every frame, so the unflushed tail is milliseconds of typing.
 
+*As built.* Transfer is not: a UI that is given the lead has the leases
+reclaimed for it at once, with no request to the holder. What is built
+is who is given it. A UI's hello says whether it means to lead
+(`ClientMsg::Hello{lead, client}`); one that does not -- everything an
+app does on its own account: tabs brought back, links made again -- is
+given the lead only where that takes it from nobody (no UI leads, or
+the one that does is the same client's own attachment, left on a link
+that dropped), and else joins watching (`daemon::takes_lead`). The
+lead is taken from another client only by the user.
+
+Recovery is built as far as text goes, by another road than
+re-submitted proposals. A client whose link is not up sequences
+nothing (`Log::hold`): its session is read-only until the link is
+back, so the tail that can be lost is what was typed before the loss
+was noticed. That tail -- the text a link sequenced in buffers past
+what its daemon confirmed (`Link::unsent`) -- is kept when the link is
+let go, and the next link made for the session asks whoever leads it
+to append it to a `+Recovered` scratch window (`Proposal::Recovered`,
+`Node::recovered`): a line saying which client typed it, then a
+section a buffer, its name and the text. A run the daemon proves to
+have had after all (its buffer went that far and holds the text) is
+left out. It is the text alone: not re-applied where it was typed, no
+base version, and deletions are not recorded (the daemon's copy still
+has what was deleted). What was unconfirmed when the app quits is not
+kept.
+
 Every entry records the attachment and epoch that wrote it. `apex log`
 shows provenance: "this edit came from the agent's attachment".
 
@@ -625,8 +651,8 @@ and the build id, a hash of the workspace sources computed at build time
 (the same on every target), which only says which binary it is. The
 variant stays first and unchanged. A client of another protocol version
 stops at that frame with an `Unsupported` error that says what to do:
-when the daemon's sessions can be let go, `apex stop` on its machine,
-then attach again (Reconnect, ⌘⇧R). Builds of the same protocol talk
+`apex stop` on its machine (its sessions are kept, the programs in
+their terminals end), then attach again (Reconnect, ⌘⇧R). Builds of the same protocol talk
 to each other, so a rebuild for a bug fix in the client needs no
 restart of the daemon. The daemon is
 never restarted behind the user's back: its sessions may hold work. When

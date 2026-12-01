@@ -92,6 +92,15 @@ files, or state to invalidate), large (a change of structure).
   - Cost: tens of ms with ten terminals (est.).
   - Fix: read only the tail rows (small); or build and write on a
     thread (medium).
+- ~~**A remote attach is four ssh connections**, each try: `deploy`
+  (uname, two hashes) before every attach, then the bridge
+  (`app.rs:1926`); and one more per host per minute for the sidebar's
+  listing.~~ Done: deploy once per host per run of the app
+  (`providers::deploy_once`), and the built-in ssh shares one
+  connection per host (`ssh_options`: ControlMaster), so an attach is
+  one ssh and usually no new connection; a host that does not answer
+  is given up on in ten seconds and asked for its sessions less and
+  less often.
 - **A terminal's flood is not coalesced.** One wakeup per pty read, a
   full grid diff for each, one UI wake per message (`main.rs:1222`), and
   every parked session tended per wake (`pool.rs:597`).

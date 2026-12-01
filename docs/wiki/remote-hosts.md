@@ -34,7 +34,7 @@ So an `apex-remote-ssh` on the PATH overrides the real `ssh`. The tests use the 
 
 ### Running a command: `run`
 
-`run(spec, cmd, stdin)` is the single primitive everything else is built from. It spawns `program DESTINATION CMD`. When `stdin` is given it pipes those bytes to the child and closes the pipe; otherwise stdin is `/dev/null`. It collects stdout. On a non-zero exit it returns an error carrying the trimmed stderr (prefixed with the host), or `"{host}: {cmd}: {status}"` if stderr was empty ([providers.rs:111-133](crates/apex-server/src/providers.rs#L111-L133)).
+`run(spec, cmd, stdin)` is the single primitive everything else is built from. It is `run_within` with a limit of a minute (`RUN`; an install has ten): the provider is given up on and ended when its time is up, with a `TimedOut` error, so a provider that hangs does not hold the thread that asked for ever. It spawns `program [OPTIONS] DESTINATION CMD`, where the options are only ever the built-in ssh's (see below). When `stdin` is given it pipes those bytes to the child and closes the pipe; otherwise stdin is `/dev/null`. It collects stdout. On a non-zero exit it returns an error carrying the trimmed stderr (prefixed with the host), or `"{host}: {cmd}: {status}"` if stderr was empty ([providers.rs:111-133](crates/apex-server/src/providers.rs#L111-L133)).
 
 ### The example providers
 
@@ -93,6 +93,18 @@ apex carries two programs for other machines, `CARRIED = ["apex", "rc"]`. `bundl
 
 `mac/build-app.sh` fills case 2. It cross-builds `apex` for `x86_64-unknown-linux-musl`, installs `rc` for that target into `target/rc-linux-amd64`, and copies both into `Contents/Resources/remote/linux-amd64/` ([mac/build-app.sh:10-29](mac/build-app.sh#L10-L29)). A Mac destination can use the app's own `apex` via case 5. See [Building, Testing and Packaging](build-and-test.md).
 
+### What the built-in ssh is run with
+
+`Dest::argv` is what is run to reach a destination, before its name and the command. For a provider of the user's (a script on the PATH, or a program named by `APEX_PROVIDER_<NAME>` or `APEX_SSH`, `ssh` itself included) it is the program alone, called exactly as written. For the built-in `ssh`, the one apex chose, it adds `ssh_options`:
+
+| Option | Why |
+|---|---|
+| `ConnectTimeout=10` | A host that does not answer is given up on, not waited for until TCP gives up |
+| `ServerAliveInterval=5`, `ServerAliveCountMax=3` | A connection that died without closing ends in fifteen seconds, and the link over it with it, where it used to stand frozen |
+| `ControlMaster=auto`, `ControlPath=DIR/%C`, `ControlPersist=60` | Everything apex runs on a host shares one connection: the probes before an attach, the bridge, the listing of its sessions |
+
+`DIR` is `control_dir()`: `ssh` under apex's runtime directory when a socket's path fits under it (a Unix socket's path holds 104 bytes on macOS, and the per-user temporary directory is usually too long), else `~/.apex/ssh`, else a directory under `/tmp`; made mode 0700, and unused if it is not the user's own. On the command line the options come before `~/.ssh/config`, which still says everything else. The tests `the_built_in_ssh_gives_up_notices_and_shares`, `a_control_socket_goes_where_its_path_fits` and `a_users_own_provider_is_called_as_written` pin this down.
+
 ### `deploy`
 
 `deploy(host)` makes sure `~/.apex/bin/apex` and `~/.apex/bin/rc` on the destination match the local copies byte for byte. It returns the remote path (`REMOTE_BIN`, the literal `$HOME/.apex/bin/apex`) and whether anything was installed ([providers.rs:219-250](crates/apex-server/src/providers.rs#L219-L250)). For each carried program it does the following:
@@ -138,9 +150,15 @@ On the destination, `apex attach -stdio` (the `-stdio` switch of the `attach` co
 
 Listing sessions on a host does not attach. `providers::list_sessions(host)` runs `$HOME/.apex/bin/apex -ensure-server ls`. The global `-ensure-server` switch starts the daemon first ([main.rs:799-803](crates/apex-cli/src/main.rs#L799-L803)). The function parses each `label<TAB>id` line (as `ls` prints them, [main.rs:943-948](crates/apex-cli/src/main.rs#L943-L948)) into a `SessionInfo`, and accepts a bare label from an older apex ([providers.rs:263-276](crates/apex-server/src/providers.rs#L263-L276)).
 
-### The near end: `bridge_child`
+### `deploy_once`
 
-`remote::bridge_child(cmd)` runs `sh -c cmd` with piped stdin and stdout, in a process group of its own (`process_group(0)`). It returns the two pipes and a closer. The closer sends `SIGTERM` to the whole group, then kills and reaps the child. The group matters because a bridge left behind keeps the far end open, and some providers only tear down cleanly when it goes ([remote.rs:524-550](crates/apex-server/src/remote.rs#L524-L550)). The pipes are handed to `Link::over_streams`, or `over_streams_creating`, which makes the session if the daemon answers "no session". The link waits up to a minute for the daemon's `Welcome`, checking the `Build` frame on the way. From then on, the link behaves exactly as it does over a socket ([remote.rs:172-259](crates/apex-server/src/remote.rs#L172-L259)). Headless clients use `Remote::via(cmd, session, name, kind)` ([remote.rs:739-745](crates/apex-server/src/remote.rs#L739-L745)).
+A client that attaches again and again does not deploy each time. `deploy_once(host)` runs `deploy` on the first contact with a destination in this run of the program and remembers that it did. Tabs coming for one host together wait for the one deploy, and a deploy that failed within the last three seconds answers for those right behind it with the same error. `redeploy(host)` forgets, so the next `deploy_once` looks again; the app calls it when an attach fails in a way that puts the install in doubt (`doubts_install`: a daemon of another protocol, or a bridge that could not find our command). An attach therefore costs one ssh, the bridge, where it used to cost four.
+
+### The near end: `bridge_child` and `bridge`
+
+`remote::bridge(cmd)` is `bridge_child` with the child's stderr kept instead of passed on: a thread reads it into a `Said` (the last four kilobytes). `Link::attach_via` uses it, so an attach that fails says what the bridge said for itself ("closed before welcome: me@box: Permission denied (publickey)."), and a link that ends later has it in `Link::last_words()`. The app shows both: on the page of a tab that could not attach, in the card beside its row in the sidebar, and in the banner of a window whose link closed. `bridge_child` itself leaves stderr the caller's own, for a command on a terminal.
+
+`remote::bridge_child(cmd)` runs `sh -c cmd` with piped stdin and stdout, in a process group of its own (`process_group(0)`). It returns the two pipes and a closer. The closer sends `SIGTERM` to the whole group, then kills and reaps the child. The group matters because a bridge left behind keeps the far end open, and some providers only tear down cleanly when it goes ([remote.rs:524-550](crates/apex-server/src/remote.rs#L524-L550)). The pipes are handed to `Link::over_streams`, or `over_streams_creating`, which makes the session if the daemon answers "no session". The link waits twenty seconds for the daemon's first word and then a minute for its `Welcome`, checking the `Build` frame on the way, and an attach that fails ends the bridge it was made over. From then on, the link behaves exactly as it does over a socket ([remote.rs:172-259](crates/apex-server/src/remote.rs#L172-L259)). Headless clients use `Remote::via(cmd, session, name, kind)` ([remote.rs:739-745](crates/apex-server/src/remote.rs#L739-L745)).
 
 ```mermaid
 sequenceDiagram
@@ -164,11 +182,10 @@ sequenceDiagram
 
 | Caller | What it does |
 |---|---|
-| `Acme::connect_link` ([app.rs:1440-1467](crates/apex-client/src/app.rs#L1440-L1467)) | For a URL with a `dest()`: `deploy`, then `attach_command` with `session_ref()`, then `connect_via_link` (creating the session if missing). A local URL goes through `shell::ensure_daemon` and connects to the default socket instead |
-| `Acme::connect_existing_targeted` ([app.rs:1471-1489](crates/apex-client/src/app.rs#L1471-L1489)) | Same, for a tab from last time, with `bridge_child` and `Link::over_streams` so nothing is created |
+| `pool::connect` ([pool.rs](crates/apex-client/src/pool.rs)) | Every link the app makes. For a URL with a `dest()`: `deploy_once`, then `attach_command` with `session_ref()`, then `Link::attach_via` (creating the session if missing, unless it is a tab of last time or a link made again in the background). A local URL goes through `shell::ensure_daemon` and `Link::attach_socket` instead |
 | `Acme::attach_via` ([app.rs:1505-1520](crates/apex-client/src/app.rs#L1505-L1520)) | `--via CMD`: any command at all, recorded with provider `via` |
 | `ask_host` in the session selector ([shell.rs:1370-1386](crates/apex-client/src/shell.rs#L1370-L1386)) | `list_sessions`; if that fails, `deploy` and try again (a newly added host has no apex yet), reporting the first error if the deploy fails too |
-| The sidebar's host list ([sidebar.rs:806-815](crates/apex-client/src/sidebar.rs#L806-L815)) | `list_sessions` for each non-local host, off the UI thread (`remote::list_sessions` on the socket for the local one) |
+| The sidebar's host list ([sidebar.rs](crates/apex-client/src/sidebar.rs), `sidebar_refresh`) | `list_sessions` for each non-local host, off the UI thread, each minute the sidebar shows (`remote::list_sessions` on the socket for the local one). A host that does not answer is asked half as often each time, down to every sixteen minutes (`ask_after`), and at once again when the Mac wakes or its network changes |
 | `restart_daemon` ([restart.rs:101-132](crates/apex-client/src/restart.rs#L101-L132)) | `deploy`, then run `$HOME/.apex/bin/apex stop` on the host, then reattach every tab on that destination |
 | Ending and renaming remote sessions ([app.rs:867-882](crates/apex-client/src/app.rs#L867-L882), [shell.rs:1294](crates/apex-client/src/shell.rs#L1294), [shell.rs:1594](crates/apex-client/src/shell.rs#L1594)) | `providers::run` with `REMOTE_BIN end-session …` (with `-f` when forced) or `rename-session …` |
 
@@ -218,6 +235,7 @@ Sources: [crates/apex-cli/tests/ssh.rs:14-166](crates/apex-cli/tests/ssh.rs#L14-
 - **No `rc` on the host.** This is not an error. Commands run with `sh` instead.
 - **First contact.** The session selector deploys and retries when `list_sessions` fails. If the deploy also fails, it reports the *first* error.
 - **Hash probe failures.** These are treated as "different", so the binary is reinstalled rather than the attach failing.
+- **A link that dies quietly.** The app does not rely on ssh alone to notice. Every tab's link is pinged, shown or parked, and one that stops answering is given up on and made again (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
 - **Stray bridges.** The closer from `bridge_child` kills the whole process group, so a provider's helper processes don't keep the remote end alive.
 - **Silent daemon.** `over_streams_inner` gives up with `TimedOut` if no `Welcome` arrives within a minute.
 - **`$HOME`.** Remote paths are always written with a literal `$HOME` inside single quotes, so they expand on the destination.

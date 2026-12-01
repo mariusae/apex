@@ -25,7 +25,8 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 | `notify.rs` | The Mac's notifications (UNUserNotificationCenter) for what comes to want the user out of sight |
 | `toasts.rs` | Toasts for new text in diagnostic windows |
 | `procs.rs`, `titlefit.rs` | Process pills and their hover card; fitting path and pills to the bar |
-| `standing.rs` | Leading / watching / stalled / offline / coming; chip, banner, card, auto-reconnect |
+| `standing.rs` | Leading / watching / stalled / offline / coming; chip, banner, card; taking the lead; read-only while the link is not up |
+| `watch.rs` | The watch on a tab's link, a machine with the clock passed in: ping, stalled, given up on, tried again, a wake |
 | `restart.rs` | Offering and doing a restart of a mismatched local server or remote daemon |
 
 Sources: [pool.rs:1-18](crates/apex-client/src/pool.rs#L1-L18), [standing.rs:1-17](crates/apex-client/src/standing.rs#L1-L17), [switcher.rs:1-18](crates/apex-client/src/switcher.rs#L1-L18), [shelf.rs:1-10](crates/apex-client/src/shelf.rs#L1-L10), [toasts.rs:1-17](crates/apex-client/src/toasts.rs#L1-L17), [titlefit.rs:1-12](crates/apex-client/src/titlefit.rs#L1-L12), [sidebar.rs:1-13](crates/apex-client/src/sidebar.rs#L1-L13), [strips.rs:213-219](crates/apex-client/src/strips.rs#L213-L219)
@@ -61,9 +62,29 @@ A parked session is still the leader of its shards. The pool's tending task (`Po
 - It answers the rules' client asks. Only `open` can be answered; anything else is refused with "the session is parked, nobody sees it".
 - It clears pending I/O, then flushes and catches up.
 
-After that it copies each parked session's metalog label onto its tab's URL, so a rename made elsewhere shows. A link that has ended leaves its tab in place with `Down("the link ended")`. Because a parked session keeps its replica, the sidebar can read its windows' statuses and notifications through `Pool::parked_nodes` while it is parked.
+A parked session that only watches (another client leads it) does none of this: the daemon sends proposals to the leader alone, and the pool refuses them here too.
 
-At most `CAP = 8` sessions stay parked. Beyond that, the least recently parked link is closed. Its tab stays, marked `Down("let go: 8 sessions are as many as stay attached")`, and showing it again attaches again. `park` also refuses to park a tab the window is already showing: a second UI attachment would take the lead (the daemon lets the latest UI lead) and leave the window fenced.
+After that it copies each parked session's metalog label onto its tab's URL, so a rename made elsewhere shows. A link that has ended leaves its tab in place with `Down("the link ended: …")`, the rest being what its bridge said as it went, and whatever it had sequenced that the daemon never confirmed is kept for `+Recovered`. Because a parked session keeps its replica, the sidebar can read its windows' statuses and notifications through `Pool::parked_nodes` while it is parked.
+
+At most `CAP = 8` sessions stay parked. Beyond that, the least recently parked link is closed. Its tab stays, marked `Down("let go: 8 sessions are as many as stay attached")`, and showing it again attaches again. `park` also refuses to park a tab the window is already showing: a second attachment of the same client would take the lead from the window's (of one client's attachments the daemon lets the latest lead) and leave the window fenced.
+
+### Every tab's link is watched
+
+The pool keeps a `Watch` (`watch.rs`) for every tab, shown or parked, and it is one mechanism for both. The watch is a pure machine: each tick it is told how the link stands (`Link::Open { pong, unconfirmed }`, `Link::Down { hopeless }` or `Link::Coming`) and says what to do (`Do { ping, attach }`).
+
+| What | When |
+|---|---|
+| A ping | Every 3 s (`PING`), answered or not |
+| Stalled | A ping not answered in 8 s (`PATIENCE`) |
+| Given up on, and attached again | 15 s after the ping it did not answer (`GIVE_UP`), unless edits made here have not reached the daemon, which only that link can still deliver |
+| Tried again | A link that closed or an attach that failed: after 1, 2, 5, 10, 20, then every 30 s (`backoff`), unless `hopeless(why)`: a protocol mismatch, a tab let go, or "not attached" |
+| A wake | Asked at once and given 2 s to answer (`PROBE`), or four of its own round trips if that is longer; a tab waiting its turn is tried now, and the waits start over |
+
+`Pool::watch_all` runs once a second. It notices a wake (the wall clock running far ahead of its tick: the clock timers run on stops while a Mac sleeps) and a change of network (`remote::network`: the addresses of the interfaces that are up, link-local ones aside), and tells every watch; it also has the sidebar ask every host again. Then it ticks the watch of every tab no window shows: a parked link is pinged, its tab's state becomes `State::Stalled` or `State::Up` as it answers, and `Pool::again` attaches it again when the watch says so, to the session that is there (`existing`), without meaning to lead, with one ssh. The tab a window shows is ticked by the window, which holds its link (`standing::link_tick` over `Pool::step`). A tick that comes late (the app was napped) judges nothing by the time it was not listening for.
+
+A parked tab whose link is not up says so with the word the shown one would have: `stalled`, `offline`, `connecting…`. The pointer on its row has a card saying why (`sidebar::session_why`: the reason in full, and when it is tried next). And its replica is not offered as how things stand: `Pool::parked_nodes`, `notified`, `notifications` and `mark_seen` leave out a session whose link is stalled (`Pool::current`), so its marks and what waits there are not shown at all until it is back. They are dropped rather than dimmed: a mark that may be hours old is worse than none.
+
+The tests in `watch.rs` drive the machine through a missed ping, a stall, giving up, the backoff and coming back up, a stall that ends, a stalled link waited for because edits are on it, waking, and a late tick.
 
 Sources: [pool.rs:119-184](crates/apex-client/src/pool.rs#L119-L184), [pool.rs:474](crates/apex-client/src/pool.rs#L474), [pool.rs:499-539](crates/apex-client/src/pool.rs#L499-L539), [pool.rs:586-659](crates/apex-client/src/pool.rs#L586-L659), [app.rs:821](crates/apex-client/src/app.rs#L821), [app.rs:905](crates/apex-client/src/app.rs#L905)
 
@@ -439,27 +460,36 @@ Sources: [procs.rs:1-149](crates/apex-client/src/procs.rs#L1-L149), [titlefit.rs
 |---|---|---|---|
 | `Leading` | In process, or connected and holding the layout lease | none | none |
 | `Watching { leader }` | `fenced()`: the layout lease is held by another attachment or has been released | watching | eye, blue |
-| `Stalled` | Remote, not connected, link still open | stalled | broken link, gold |
+| `Stalled` | Remote, link still open, and its watch says the daemon is not answering | stalled | broken link, gold |
 | `Offline { why }` | Link closed, or the tab's attach failed | offline | broken link, gold |
 | `Coming` | Waiting on a tab that is coming up | connecting… | spinner |
 
-Blue and gold are fixed values, not the palette's accent. They sit on the blue–yellow axis, which red-green colour blindness keeps apart, and were checked under a deuteranopia simulation (see [Themes, Fonts and Colour](themes-and-fonts.md)). A non-leading standing shows a chip (`standing_chip`) at the head of the title bar's middle, after the session's name when the sidebar is hidden; clicking it opens `standing_card_panel` with the host, the state, the ping time, the retry countdown and any unconfirmed edits. A banner under the title bar explains what the standing means and offers actions. Watching offers **Take over**, which is never done automatically, and reconnects so that the daemon lets the latest UI lead (⌘⇧R is bound to Reconnect). Typing while watching flashes the banner (`flash_watching`). A parked tab reports "watching" in the tab list through `Pool::fenced`.
+Blue and gold are fixed values, not the palette's accent. They sit on the blue–yellow axis, which red-green colour blindness keeps apart, and were checked under a deuteranopia simulation (see [Themes, Fonts and Colour](themes-and-fonts.md)). A non-leading standing shows a chip (`standing_chip`) at the head of the title bar's middle, after the session's name when the sidebar is hidden; clicking it opens `standing_card_panel` with the host, the state, the ping time, the retry countdown and any unconfirmed edits. A banner under the title bar explains what the standing means and offers actions. A parked tab reports "watching" in the tab list through `Pool::fenced`.
 
-`link_tick` runs every 100 ms:
+### Who leads
 
-- A gap over 5 s between ticks (`WAKE_GAP`) means the Mac slept. The tick sends a `Ping`, and if no pong arrives within 2 s it marks the link dead and retries at once.
-- A stalled link is given up on 15 s after the daemon last answered (`STALL_GIVE_UP`), but only if nothing is unconfirmed.
-- Offline retries follow `BACKOFF = [1, 2, 5, 10, 20, 30]` seconds, unless `hopeless(why)`: a protocol mismatch, a tab let go, or "not attached".
+No link the app makes on its own account means to lead. The window's own at launch, the tabs brought back, a session opened from the picker, a link made again after a drop and Reconnect (⌘⇧R) all say `lead: false` in their hello (see [The Attach Protocol](attach-protocol.md)), so they lead where no other client does and watch where one does. The lead is taken from another client only by the user, by attaching again meaning to (`Pool::mean_to_lead`, then `reconnect`), in one of two ways:
 
-`unconfirmed` counts, per shard this window leads, entries in the log beyond `link.acked`. Reconnecting would drop those edits. While the link is still open, `ask_reconnect` therefore asks first (`confirm_drop`, with "Reconnect anyway" or "Wait"). After a drop, a `lost_note` names the affected windows for 20 s.
+- **Take over**, the banner's and the card's button, as before.
+- **Acting in a session that stepped aside.** A session attached while another client led (`Link::joined_watching`) takes the lead when the user acts in it: a click (`flash_watching`) or a key in its text (`typed_watching`; ⌘C and ⌘A only read, and take nothing). Looking at it takes nothing. The banner says so: "Typing or clicking here takes the lead." The key or click that takes the lead is not itself carried over, since the replica is new.
+
+A session that had the lead taken from it asks instead, and that is remembered across a link made again by itself (`Pool::note_standing`, `Pool::stepped_aside`), so two clients do not take the lead back and forth at a keystroke. Where nobody leads, acting takes it. Otherwise typing while watching flashes the banner.
+
+### The window's link
+
+`link_tick` runs every 100 ms and ticks the tab's watch (see "Every tab's link is watched" above) with how the window's link stands. It sends the ping the watch asks for, turns `connected` off and on as the watch finds the daemon not answering and answering again, mirrors the round trip and the next try for the card and the countdown, and attaches again (`reconnect_now`) when the watch says so.
+
+While the link is not up the session is read-only: `link_tick` holds the mirror log (`Log::hold`), so nothing is sequenced here that could not reach the daemon. The carets are hollow (`read_only`), a key that would change something beeps and flashes the banner, and a terminal takes no keys (`refuses_input`). The banner and the card say the session is read-only until it is back.
+
+`unconfirmed` lists, per shard this window leads, the entries the daemon has not confirmed (`Link::unconfirmed`, counted from the snapshot the link attached with). While the link is still open, `ask_reconnect` asks before letting them go (`confirm_drop`, with "Reconnect anyway" or "Wait"), since waiting may deliver them in place. When a link is let go with such entries, their text is kept (`keep_unsent`) and put in the session's `+Recovered` window by the next link made for the tab (see [Sessions, Shards and Leadership](sessions-and-replication.md)); a `lost_note` names the affected windows for 20 s and says where the text went.
 
 Sources: [standing.rs:19-110](crates/apex-client/src/standing.rs#L19-L110), [standing.rs:112-273](crates/apex-client/src/standing.rs#L112-L273), [standing.rs:275-546](crates/apex-client/src/standing.rs#L275-L546), [pool.rs:439](crates/apex-client/src/pool.rs#L439), [shell.rs:306](crates/apex-client/src/shell.rs#L306)
 
 ## Restarting a mismatched server
 
-When an attach to a local URL fails with `Unsupported` (the daemon "speaks apex protocol N"), `Pool::landed` and launch both call `offer_restart`. At launch, `main.rs` records the error as `stale` while ensuring the daemon and offers the restart once the window is open. A static `OFFERED` flag limits the offer to once per launch. The offer is a warning prompt naming the daemon's protocol (parsed by `their_protocol`) and this build's `PROTOCOL`, with Restart Server or Not Now. Apex ▸ Restart Server… (`restart_server_asked`) asks the same question at any time, and counts windows with unsaved changes across this window and parked local sessions (`local_unsaved`).
+When an attach to a local URL fails with `Unsupported` (the daemon "speaks apex protocol N"), `Pool::landed` and launch both call `offer_restart`. At launch, `main.rs` records the error as `stale` while ensuring the daemon and offers the restart once the window is open. A static `OFFERED` flag limits the offer to once per launch. The offer is a warning prompt naming the daemon's protocol (parsed by `their_protocol`) and this build's `PROTOCOL`, with Restart Daemon or Not Now, and it says which of the two is the older (`restart::offer`; protocols only go up): the daemon, so restart it; or this app, left open across an update, so quit it and open the newer one, since restarting for it would put the older daemon back. Apex ▸ Restart Daemon ▸ This Mac (`restart_server_asked`) asks at any time, and counts windows with unsaved changes across this window and parked local sessions (`local_unsaved`).
 
-`restart_server` calls `remote::stop_any` on the default socket and then `reattach_on(None)`. That reconnects this window if its session is local, calls `Pool::start` for every other local tab not shown, and reconnects other windows on that daemon. The first attach brings up a fresh server. Tabs are kept, and each attaches to a fresh session of its name. For a remote session, the standing card's and waiting page's **Restart daemon** (`restart_daemon_asked`) runs `providers::deploy` and then `apex stop` on the destination, off the UI thread, before calling `reattach_on(Some(dest))`. See [Remote Hosts and Providers](remote-hosts.md) and [The Attach Protocol](attach-protocol.md) for the build id and protocol check.
+`restart_server` calls `remote::stop_any` on the default socket and then `reattach_on(None)`. That reconnects this window if its session is local, calls `Pool::start` for every other local tab not shown, and reconnects other windows on that daemon. The first attach brings up a fresh server. Tabs are kept, and each attaches to a fresh session of its name. It is called Restart Daemon everywhere (`restart::RESTART`): the menu, the questions and the buttons. For a remote session, the standing card's and waiting page's **Restart Daemon** (`restart_daemon_asked`) runs `providers::deploy` and then `apex stop` on the destination, off the UI thread, before calling `reattach_on(Some(dest))`. See [Remote Hosts and Providers](remote-hosts.md) and [The Attach Protocol](attach-protocol.md) for the build id and protocol check.
 
 Sources: [restart.rs:1-172](crates/apex-client/src/restart.rs#L1-L172), [pool.rs:398-410](crates/apex-client/src/pool.rs#L398-L410), [main.rs:827-892](crates/apex-client/src/main.rs#L827-L892)
 
@@ -491,8 +521,10 @@ The chrome's unit tests are small and pure:
 - `pool.rs`: which URL pairs map to the same tab.
 - `attention.rs`: the set's order across two sessions, blocked staying after its notification is taken, bare notifications at the end, a notification under a lens, ⌘J's walk (`next_after`), what Mark All Seen marks; queue order, first-look suppression, and re-raised notifications.
 - `notify.rs`: `step` (in sight and not, frontmost and not, each tone, once per change, withdrawal, first sight, the switch), the wording, and that the framework answers every selector used while a bare binary stands down.
-- `standing.rs`: backoff growth, `hopeless`, and that only leading says nothing.
-- `restart.rs`: protocol parsing.
+- `watch.rs`: the link's watch, with the clock passed in (see above).
+- `standing.rs`: `hopeless`, that only leading says nothing, and when acting in a watching session takes the lead.
+- `pool.rs`: also that a session whose lead was taken is not one that stepped aside, and that a failure keeps its reason and says where.
+- `restart.rs`: protocol parsing, and that the offer says which side is the older.
 - `toasts.rs`: the `news` diff rules.
 - `sidebar.rs`: `age` and `shortened` for a status's age and cut, `split_name`, and `shown`.
 - `titlefit.rs`: the ladder gives way path first and then the pills, processes group by name in first-run order, a short path keeps its last crumbs, and a fan is placed by the previous frame's marks.

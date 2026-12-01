@@ -498,10 +498,13 @@ windows put away out of the tiling, which is the core's
   (`ClientMsg::TermAgain`, `Server::term_again`) exactly as it makes a
   restored one -- a shell where it was, the ticket typed at its first
   prompt -- if `Resume.programs` still names the program.
-- **Restarting the server** (`restart.rs`), as Manifold offers: an
-  attach that finds this machine's server of another version (which
-  this Apex cannot talk to) offers, once a launch, to restart it, and
-  Apex ▸ Restart Server does whenever asked: a submenu of this Mac and
+- **Restarting the daemon** (`restart.rs`), as Manifold offers: an
+  attach that finds this machine's daemon of another version (which
+  this Apex cannot talk to) offers, once a launch, to restart it --
+  saying which of the two is the older, since an app left open across
+  an update is, and restarting for it puts the older daemon back -- and
+  Apex ▸ Restart Daemon does whenever asked (one name for it, in the
+  menu, the questions and the buttons): a submenu of this Mac and
   each host attached to this launch, each saying its daemon's protocol
   and build and whether that is this app's (or that it could not be
   reached), the host's restarted by putting this apex there and
@@ -732,16 +735,52 @@ windows put away out of the tiling, which is the core's
   -- an eye in blue for watching, a broken link in gold for a lost one,
   and the word -- and a banner under the title bar saying what it means.
   Watching names the client that leads (UIs attach as `apex on HOST`)
-  and offers Take over, never taken for the user; typing meanwhile
-  flashes the banner, and the carets are hollow. A lost link is
+  and offers Take over; the carets are hollow. A lost link is
   attached again by itself, after 1, 2, 5, 10, 20, then every 30
-  seconds, and at once after the Mac wakes; a stalled one with edits
-  the daemon has not yet acknowledged is waited for instead, the
-  banner naming their windows, and Reconnect asks before dropping them.
-  The chip's card says how the daemon answers and offers Take over,
-  Reconnect, and Restart daemon for one of another build; the page of a
-  tab with no link counts down to its next try. The tabs, the sidebar
-  and the session menu say the same words.
+  seconds, and at once after the Mac wakes or its network changes; a
+  stalled one with edits the daemon has not yet acknowledged is waited
+  for instead, the banner naming their windows, and Reconnect asks
+  before leaving them out. The chip's card says how the daemon answers
+  and offers Take over, Reconnect, and Restart Daemon for one of
+  another build; the page of a tab with no link counts down to its
+  next try and says why it has none -- what ssh said, for a session
+  elsewhere. The tabs, the sidebar and the session menu say the same
+  words.
+- **Every tab's link is watched** (`watch.rs`, kept by `pool.rs`), the
+  parked ones as the shown one: pinged every three seconds, stalled
+  when a ping goes eight unanswered, given up on and made again after
+  fifteen, tried again with the same waits. A parked session that is
+  stalled, offline or connecting says so on its row in the sidebar,
+  the pointer on it has why, and its marks and what waits there are
+  not shown until its link is up again (dropped, not dimmed: a mark
+  that may be hours old is worse than none). When the Mac wakes or its
+  network changes every link is asked at once and given two seconds.
+- **Nobody's lead is taken by itself.** A UI's hello says whether it
+  means to lead (`Hello{lead, client}`), and nothing the app does on
+  its own account does: the tabs brought back at launch, a session
+  opened, a link made again. They lead where no other client does and
+  watch where one does, so Apex opened on a second Mac does not fence
+  the first in every session. The lead is taken by the user: Take
+  over; or, in a session that stepped aside for the client that leads
+  (it was attached while that one led), simply by acting there -- a
+  key in its text, a click -- which the banner says ("Typing or
+  clicking here takes the lead"). One that had the lead taken from it
+  asks, so two clients do not take it back and forth at a keystroke.
+- **A session whose link is not up is read-only**, and nothing typed
+  is lost to a dropped link. Stalled or offline, its log is held: keys
+  and pastes beep and the banner flashes, the carets are hollow, a
+  terminal takes no keys. What was typed in the moment before, and the
+  daemon never confirmed, is put in the session's `+Recovered` window
+  when it is attached again -- a section a buffer, its name and the
+  text -- unless it turns out to have arrived.
+- **A session elsewhere costs one ssh to attach** (`pool::connect`,
+  `providers.rs`). Apex's command is put on a host on the first
+  contact in a run of the app, not before every attach; the built-in
+  ssh is run with ConnectTimeout, ServerAlive and a shared connection
+  (ControlMaster, its socket under `~/.apex/ssh`), a provider of the
+  user's exactly as written; and what ssh says for itself is on the
+  Offline page ("box: closed before welcome: Permission denied
+  (publickey)").
 - **apex's verbs as icons** (`VERB_ICONS`, `Node::window_verbs`): `Del`
   (×), `Snarf` (copy), `Undo` and `Redo` (curved arrows), `Put` (into
   a tray), `Get` (reload), `Send` (a paper plane), `Back` and `Fwd`

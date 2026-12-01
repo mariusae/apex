@@ -236,7 +236,12 @@ that would let the warning go has yet to hold the window itself.
 ### `+Recovered`
 
 The same principle, for what was typed while the link was down. It is
-promised in DESIGN.md §4.4 and nothing writes it.
+promised in DESIGN.md §4.4, and built now, in two parts. While a
+session's link is not up nothing is typed into it at all: it is
+read-only, as one that watches is. And what was typed in the moment
+before the loss was noticed, which the daemon never confirmed, is put
+in the session's `+Recovered` window when it is attached again: one
+scratch window, a section a buffer -- its name, and the text.
 
 ### Words that say what they are, once
 
