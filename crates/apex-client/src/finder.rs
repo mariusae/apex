@@ -1612,6 +1612,15 @@ impl Acme {
 }
 
 #[cfg(test)]
+impl Finder {
+    /// The finder across the tabs over `n` open windows, in no tab.
+    pub(crate) fn with(n: usize) -> Finder {
+        let entries = (0..n).map(|i| Entry { name: format!("/x/w{i}.rs"), label: None, window: Some(WindowId(i as u64 + 1)), kind: WinKind::File, tab: None, closed: None }).collect();
+        Finder::new(entries, Vec::new(), None, None, None)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use apex_core::{AttachmentKind, Cell, ColumnId, Log, PromptMark, Rect, Shard, TermId};

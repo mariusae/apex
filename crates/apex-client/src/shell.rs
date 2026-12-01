@@ -19,7 +19,7 @@ use apex_server::proto::SessionInfo;
 use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
-use crate::list::Which;
+use crate::list::{List, Move, Which, ROWS};
 
 actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, MarkAllSeen, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
 
@@ -963,8 +963,9 @@ pub struct Selector {
     /// Tabs closed lately, the latest first (the tabs' second section).
     pub closed: Vec<SessionUrl>,
     pub filter: crate::field::LineEdit,
-    /// Index into `rows()`; only pickable rows are ever landed on.
-    pub cursor: usize,
+    /// The cursor, an index into `rows()`, and the rows in view (`List`:
+    /// every picker's); only pickable rows are ever landed on.
+    pub list: List,
     /// The user has moved the cursor or typed: it stays on its row as the
     /// hosts answer, rather than landing on this window's session.
     pub moved: bool,
@@ -1066,6 +1067,18 @@ pub enum Row {
 }
 
 impl Row {
+    /// What Return on it does, as the foot says it.
+    pub fn does(&self) -> &'static str {
+        match self {
+            Row::GoTo(..) => "go to",
+            Row::Open(_) => "open",
+            Row::Create(..) => "create",
+            Row::NewHost => "add a host",
+            Row::Rename(_) => "rename",
+            Row::Note(_) => "",
+        }
+    }
+
     /// The words at the right of the row: what picking it does.
     pub fn action(&self) -> String {
         match self {
@@ -1288,14 +1301,28 @@ impl Selector {
         // one by the name typed on each host, then a host to add. A name
         // typed narrows all of it at once, so `another` offers the tab
         // `anotherfoobaz`, the session `anotherfoobar`, and `another` on
-        // every host.
-        let fl = f.to_lowercase();
-        let matches = |u: &SessionUrl| fl.is_empty() || u.session.to_lowercase().contains(&fl) || u.arg.to_lowercase().contains(&fl);
-        let mut rows = Vec::new();
+        // every host. It is matched as every picker matches
+        // (`apex_core::fuzzy`): against a session's name, or its name and
+        // its host, as the windows' menu matches its sessions -- and what
+        // matches is listed best first, a session open here before one
+        // to open at equal scores, then the order they were in.
+        let query = (!f.is_empty()).then(|| apex_core::fuzzy::Query::new(f));
+        let mut scorer = apex_core::fuzzy::Scorer::default();
+        let mut score = |u: &SessionUrl| -> Option<f64> {
+            let Some(q) = &query else { return Some(0.) };
+            let name = scorer.score(q, &u.session);
+            if u.is_local() {
+                return name;
+            }
+            [name, scorer.score(q, &format!("{} {}", u.session, u.arg))].into_iter().flatten().reduce(f64::max)
+        };
+        let mut found: Vec<(f64, Row)> = Vec::new();
         let mut seen: Vec<SessionUrl> = vec![self.current.clone()];
-        for (id, u) in self.tabs.iter().filter(|(id, u)| *id != self.here && matches(u)) {
-            seen.push(u.clone());
-            rows.push(Row::GoTo(*id, u.clone()));
+        for (id, u) in self.tabs.iter().filter(|(id, _)| *id != self.here) {
+            if let Some(s) = score(u) {
+                seen.push(u.clone());
+                found.push((s, Row::GoTo(*id, u.clone())));
+            }
         }
         // the sessions the hosts have, and the ones lately closed: there
         // to open, and not open here
@@ -1307,11 +1334,17 @@ impl Selector {
         }
         elsewhere.extend(self.closed.iter().cloned());
         for u in elsewhere {
-            if !seen.contains(&u) && matches(&u) {
+            if seen.contains(&u) {
+                continue;
+            }
+            if let Some(s) = score(&u) {
                 seen.push(u.clone());
-                rows.push(Row::Open(u));
+                found.push((s, Row::Open(u)));
             }
         }
+        // (stable: at equal scores, and with nothing typed, as gathered)
+        found.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut rows: Vec<Row> = found.into_iter().map(|(_, r)| r).collect();
         // a name to make: on each host that has no session by that name
         if apex_server::providers::valid_label(f).is_ok() {
             for h in &self.hosts {
@@ -1329,42 +1362,51 @@ impl Selector {
         rows
     }
 
-    /// The first pickable row at or after `from`.
-    fn pickable_from(&self, rows: &[Row], from: usize) -> Option<usize> {
-        (from..rows.len()).find(|&i| rows[i].pickable())
-    }
-
     /// Change the list and keep the cursor on the row it was on, wherever
     /// that row is now (a host answering fills its section in above).
     pub fn keeping(&mut self, change: impl FnOnce(&mut Selector)) {
-        let under = self.rows().get(self.cursor).cloned();
+        let under = self.rows().get(self.list.cursor).cloned();
         change(self);
         let rows = self.rows();
         match under.and_then(|u| rows.iter().position(|r| *r == u)) {
-            Some(i) => self.cursor = i,
+            Some(i) => self.list.to(i, rows.len(), |i| rows[i].pickable()),
             None => self.settle(),
         }
     }
 
-    pub fn move_cursor(&mut self, delta: i32) {
+    /// The cursor moved as `m` says (`List::go`): over a note, which is
+    /// no row to pick, and no further than the ends.
+    pub fn go(&mut self, m: Move) {
         self.moved = true;
         let rows = self.rows();
-        let mut i = self.cursor as i32;
-        loop {
-            i += delta;
-            if i < 0 || i as usize >= rows.len() {
-                return;
-            }
-            if rows[i as usize].pickable() {
-                self.cursor = i as usize;
-                return;
-            }
-        }
+        self.list.go(m, rows.len(), |i| rows[i].pickable());
     }
 
+    /// The wheel turned `rows` rows: the rows in view moved. Whether
+    /// they did.
+    pub fn wheel(&mut self, rows: f32) -> bool {
+        self.list.wheel(rows, self.rows().len())
+    }
+
+    /// The pointer at `at` over row `i`: chosen, once it has moved, and
+    /// the cursor is the user's from then on (`moved`).
+    pub fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
+        let chose = self.rows().get(i).is_some_and(|r| r.pickable()) && self.list.pointer(at, i);
+        self.moved |= chose;
+        chose
+    }
+
+    /// The cursor on a row that can be picked, the one it is on or the
+    /// next, and in view.
     pub fn settle(&mut self) {
         let rows = self.rows();
-        self.cursor = self.pickable_from(&rows, self.cursor.min(rows.len().saturating_sub(1))).or_else(|| self.pickable_from(&rows, 0)).unwrap_or(0);
+        self.list.settle(rows.len(), |i| rows[i].pickable());
+    }
+
+    /// The list from its start: what is typed changed.
+    pub fn start(&mut self) {
+        self.list.start();
+        self.settle();
     }
 
     /// The cursor on the first row worth landing on.
@@ -1413,19 +1455,25 @@ pub fn renamed_recent(old: &SessionUrl, new: &SessionUrl) {
 }
 
 impl Acme {
-    /// ⌘T, the `+`: the picker, which is every way into a session.
+    /// ⌘T, the `+`: the picker, which is every way into a session; or,
+    /// when it is up, away with it, as every picker's key does.
     pub fn open_selector(&mut self, cx: &mut Context<Self>) {
+        if self.again(Which::Sessions, cx) {
+            return;
+        }
         self.open_picker(cx);
     }
 
     /// A tab right-clicked: its session renamed (the picker's field, on
     /// that session).
     pub fn open_rename(&mut self, url: SessionUrl, cx: &mut Context<Self>) {
+        // (whatever picker is up goes, this one too: it comes anew)
+        self.again(Which::Sessions, cx);
         self.open_picker(cx);
         if let Some(sel) = self.selector.as_mut() {
             sel.renaming = Some(url);
             sel.filter.clear();
-            sel.cursor = 0;
+            sel.start();
         }
         cx.notify();
     }
@@ -1480,7 +1528,7 @@ impl Acme {
                 closed.push(u);
             }
         }
-        let mut sel = Selector { tabs, closed, filter: crate::field::LineEdit::new(), cursor: 0, moved: false, hosts: hosts.clone(), sessions: HashMap::new(), current: self.url.clone(), here: self.tab, renaming: None, connect: None, epoch, caret_since: std::time::Instant::now() };
+        let mut sel = Selector { tabs, closed, filter: crate::field::LineEdit::new(), list: List::new(ROWS), moved: false, hosts: hosts.clone(), sessions: HashMap::new(), current: self.url.clone(), here: self.tab, renaming: None, connect: None, epoch, caret_since: std::time::Instant::now() };
         // what each host had last time, shown at once; the answers update it
         let mut known = known_sessions();
         for h in &hosts {
@@ -1657,8 +1705,7 @@ impl Acme {
         if let Some(sel) = self.selector.as_mut() {
             if sel.connect.is_none() {
                 sel.moved = true;
-                sel.cursor = 0;
-                sel.settle();
+                sel.start();
             }
         } else if let Some(f) = self.finder.as_mut() {
             f.changed();
@@ -1772,22 +1819,20 @@ impl Acme {
             }
             "enter" => {
                 let rows = sel.rows();
-                if let Some(row) = rows.get(sel.cursor).filter(|r| r.pickable()).cloned() {
+                if let Some(row) = rows.get(sel.list.cursor).filter(|r| r.pickable()).cloned() {
                     self.choose(row, window, cx);
                 }
             }
-            "up" => {
-                sel.move_cursor(-1);
-                cx.notify();
-            }
-            "down" => {
-                sel.move_cursor(1);
-                cx.notify();
-            }
-            _ => match sel.filter.key(key, ch, mods) {
-                crate::field::Edited::Changed => self.overlay_changed(cx),
-                crate::field::Edited::Moved => cx.notify(),
-                crate::field::Edited::No => {}
+            _ => match Move::of(key, mods.control, mods.platform, mods.shift) {
+                Some(m) => {
+                    sel.go(m);
+                    cx.notify();
+                }
+                None => match sel.filter.key(key, ch, mods) {
+                    crate::field::Edited::Changed => self.overlay_changed(cx),
+                    crate::field::Edited::Moved => cx.notify(),
+                    crate::field::Edited::No => {}
+                },
             },
         }
         true
@@ -1856,7 +1901,8 @@ impl Acme {
                 }
                 sel.sessions.insert(h.clone(), Loading::Seeded(Vec::new()));
                 let rows = sel.rows();
-                sel.cursor = rows.iter().position(|r| matches!(r, Row::Create(_, x) if *x == h)).unwrap_or(0);
+                let at = rows.iter().position(|r| matches!(r, Row::Create(_, x) if *x == h)).unwrap_or(0);
+                sel.list.to(at, rows.len(), |i| rows[i].pickable());
                 sel.settle();
                 sel.epoch
             }
@@ -1976,9 +2022,17 @@ impl Acme {
         let caret_on = sel.caret_visible();
         // the field: a glass at the left, then what is typed
         let field = palette_field(crate::field::field_view(&sel.filter, caret_on, &hint, true));
-        let mut list = div().id("picker-rows").flex().flex_col().px(px(6.)).pb(px(6.)).max_h(px(10. * 34.)).overflow_y_scroll();
-        for (i, row) in rows.iter().enumerate() {
-            let picked = i == sel.cursor && row.pickable();
+        // the rows in view alone; the keys move the cursor through the
+        // rest and the wheel the rows, as in every picker
+        let mut list = div().id("picker-rows").flex().flex_col().px(px(6.)).pb(px(6.)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            if this.selector.as_mut().is_some_and(|s| s.wheel(wheel_rows(e))) {
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }));
+        let view = sel.list.view(rows.len());
+        for (i, row) in rows.iter().enumerate().skip(view.start).take(view.len()) {
+            let picked = i == sel.list.cursor && row.pickable();
             let dim = palette_dim(picked, Act::Look);
             let r = row.clone();
             let mut el = palette_row(picked, Act::Look)
@@ -2000,13 +2054,21 @@ impl Acme {
                 el = el.text_color(dim);
             }
             if row.pickable() {
-                el = el.cursor_default().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.choose(r.clone(), window, cx);
-                        cx.stop_propagation();
-                    }),
-                );
+                el = el
+                    .cursor_default()
+                    // the pointer on a row chooses it, once it has moved
+                    .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                        if this.selector.as_mut().is_some_and(|s| s.pointer(pointer_at(e), i)) {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.choose(r.clone(), window, cx);
+                            cx.stop_propagation();
+                        }),
+                    );
             }
             list = list.child(el);
         }
@@ -2017,13 +2079,43 @@ impl Acme {
         let mut panel = palette_panel()
             .child(self.overlay_mark())
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        // the foot every picker has: what Return does to the row chosen,
+        // and the way out (from a new name, back to the list)
+        let does = rows.get(sel.list.cursor).map(|r| r.does()).filter(|d| !d.is_empty());
+        let keys = foot_keys(does, None);
+        let keys = if sel.renaming.is_some() { keys.replace("esc close", "esc back") } else { keys };
         panel = match &sel.connect {
             Some(form) => panel.child(self.connect_form(form, caret_on, cx)),
-            None => panel.child(field).child(list),
+            None => panel.child(field).child(list).child(foot(None, &keys)),
         };
         // Manifold's palette: centred across the window, a light scrim
         // behind it
         Some(deferred(palette_place(panel)).with_priority(2))
+    }
+}
+
+#[cfg(test)]
+impl Selector {
+    /// The picker with `n` rows: this machine's sessions to open, and
+    /// the host to add; no host asked.
+    pub(crate) fn with(n: usize) -> Selector {
+        let local = Host::local();
+        let names = (1..n).map(|i| SessionInfo { id: format!("id-{i}"), label: format!("s{i}") }).collect();
+        Selector {
+            tabs: Vec::new(),
+            closed: Vec::new(),
+            filter: crate::field::LineEdit::new(),
+            list: List::new(ROWS),
+            moved: false,
+            sessions: HashMap::from([(local.clone(), Loading::Ready(names))]),
+            hosts: vec![local],
+            current: SessionUrl::local("here"),
+            here: crate::pool::TabId(1),
+            renaming: None,
+            connect: None,
+            epoch: 1,
+            caret_since: std::time::Instant::now(),
+        }
     }
 }
 
@@ -2042,7 +2134,7 @@ mod picker_tests {
             tabs: Vec::new(),
             closed: Vec::new(),
             filter: crate::field::LineEdit::new(),
-            cursor: 0,
+            list: List::new(ROWS),
             moved: false,
             hosts: vec![local, box_],
             sessions,
@@ -2107,20 +2199,83 @@ mod picker_tests {
         // answering leaves it on the row it was on
         let mut sel = picker();
         sel.land_on_current();
-        assert!(sel.rows()[sel.cursor].pickable());
-        sel.cursor = sel.rows().iter().position(|r| matches!(r, Row::Open(u) if u.session == "work")).unwrap();
+        assert!(sel.rows()[sel.list.cursor].pickable());
+        sel.list.cursor = sel.rows().iter().position(|r| matches!(r, Row::Open(u) if u.session == "work")).unwrap();
         sel.moved = true;
         let devvm = Host { provider: "sprite".into(), arg: "devvm".into() };
         sel.keeping(|s| {
             let si = |l: &str| SessionInfo { id: format!("id-{l}"), label: l.to_string() };
             s.sessions.insert(devvm, Loading::Ready(vec![si("a"), si("b"), si("work")]));
         });
-        assert!(matches!(sel.rows()[sel.cursor], Row::Open(ref u) if u.session == "work"), "{:?}", sel.rows()[sel.cursor]);
+        assert!(matches!(sel.rows()[sel.list.cursor], Row::Open(ref u) if u.session == "work"), "{:?}", sel.rows()[sel.list.cursor]);
         // renaming: the field is the new name, and the only row is it
         let mut sel = picker();
         sel.renaming = Some(SessionUrl::local("notes"));
         sel.filter = "scratch".into();
         assert_eq!(sel.rows(), vec![Row::Rename("scratch".into())]);
+    }
+
+    #[test]
+    fn a_name_typed_is_matched_as_every_picker_matches_by_name_or_by_name_and_host_best_first() {
+        let devvm = Host { provider: "sprite".into(), arg: "devvm".into() };
+        let si = |l: &str| SessionInfo { id: format!("id-{l}"), label: l.to_string() };
+        let found = |sel: &Selector| sel.rows().iter().filter(|r| matches!(r, Row::GoTo(..) | Row::Open(_))).map(|r| format!("{} {}{}", r.does(), r.title(), r.where_().map(|w| format!(" @{w}")).unwrap_or_default())).collect::<Vec<_>>();
+        let mut sel = picker();
+        // letters in order, not a run of them: `afb` is anotherfoobaz
+        sel.filter = "afb".into();
+        assert_eq!(found(&sel), ["open anotherfoobaz"]);
+        // a session elsewhere by its host, or by some of each
+        sel.filter = "devvm".into();
+        assert_eq!(found(&sel), ["open work @devvm"]);
+        sel.filter = "wk dev".into();
+        assert_eq!(found(&sel), ["open work @devvm"]);
+        // (one on this machine has no host to be found by)
+        sel.filter = "local".into();
+        assert_eq!(found(&sel), Vec::<String>::new());
+        // best first, whatever it is: the whole of a name before a part
+        // of one, though the part is a tab's and tabs are listed first
+        let mut sel = picker();
+        sel.tabs = vec![(crate::pool::TabId(1), SessionUrl::local("main-old")), (crate::pool::TabId(3), SessionUrl::local("api"))];
+        sel.sessions.insert(Host::local(), Loading::Ready(vec![si("domain"), si("main"), si("main-old"), si("api")]));
+        sel.sessions.insert(devvm, Loading::Ready(vec![si("api")]));
+        sel.filter = "main".into();
+        assert_eq!(found(&sel), ["open main", "go to main-old", "open domain"]);
+        // at equal scores, one open here before one to open
+        sel.filter = "api".into();
+        assert_eq!(found(&sel), ["go to api", "open api @devvm"]);
+        // and the making of one by the name typed is after what matches
+        assert!(matches!(sel.rows().as_slice(), [Row::GoTo(..), Row::Open(_), Row::NewHost]), "{:?}", sel.rows());
+        sel.filter = "mai".into();
+        assert!(matches!(sel.rows().as_slice(), [Row::Open(_), Row::GoTo(..), Row::Open(_), Row::Create(..), Row::Create(..), Row::NewHost]), "{:?}", sel.rows());
+        // nothing typed: as gathered -- the tabs, then what is there to open
+        sel.filter = "".into();
+        assert_eq!(found(&sel), ["go to main-old", "go to api", "open domain", "open main", "open api @devvm"]);
+    }
+
+    #[test]
+    fn the_cursor_is_never_on_a_note_and_a_host_answering_keeps_its_row_in_view() {
+        // a name that is no label: the note, then the host to add, which
+        // is where the cursor is and stays
+        let mut sel = picker();
+        sel.filter = "Not A Label".into();
+        sel.start();
+        assert!(matches!(sel.rows().as_slice(), [Row::Note(_), Row::NewHost]));
+        assert_eq!(sel.list.cursor, 1);
+        sel.go(Move::Up);
+        sel.go(Move::First);
+        assert_eq!(sel.list.cursor, 1);
+        // the cursor on the last session of many; the host answers with
+        // more before it: the same row, still in view
+        let mut sel = Selector::with(30);
+        sel.go(Move::Last);
+        sel.go(Move::Up);
+        assert!(matches!(&sel.rows()[sel.list.cursor], Row::Open(u) if u.session == "s29") && sel.moved);
+        sel.keeping(|s| {
+            let more = (1..60).map(|i| SessionInfo { id: format!("id-{i}"), label: format!("s{i}") }).collect();
+            s.sessions.insert(Host::local(), Loading::Ready(more));
+        });
+        assert!(matches!(&sel.rows()[sel.list.cursor], Row::Open(u) if u.session == "s29"));
+        assert!(sel.list.view(60).contains(&sel.list.cursor), "{:?}", sel.list);
     }
 
     #[test]

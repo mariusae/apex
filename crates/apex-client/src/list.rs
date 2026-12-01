@@ -135,6 +135,13 @@ impl List {
         self.show(n, can);
     }
 
+    /// The cursor on row `i`, in view: a row gone to outright (the one
+    /// it was on, found again where it is now).
+    pub fn to(&mut self, i: usize, n: usize, can: impl Fn(usize) -> bool) {
+        self.cursor = i.min(n.saturating_sub(1));
+        self.show(n, can);
+    }
+
     /// The list anew: the cursor on its first row, the first rows in view.
     pub fn start(&mut self) {
         self.cursor = 0;
@@ -369,6 +376,89 @@ mod tests {
         assert!(l.pointer((100., 140.), 6));
         assert!(!l.pointer((100., 150.), 6), "on the row chosen already: nothing changed");
         assert!(moved((0., 0.), (0., 2.)) && !moved((0., 0.), (1.9, -1.9)));
+    }
+
+    /// A picker, as far as its list goes.
+    trait Picker {
+        fn go(&mut self, m: Move);
+        fn wheel(&mut self, rows: f32) -> bool;
+        fn pointer(&mut self, at: (f32, f32), i: usize) -> bool;
+        fn list(&self) -> &List;
+    }
+
+    macro_rules! picker {
+        ($t:ty) => {
+            impl Picker for $t {
+                fn go(&mut self, m: Move) {
+                    <$t>::go(self, m)
+                }
+                fn wheel(&mut self, rows: f32) -> bool {
+                    <$t>::wheel(self, rows)
+                }
+                fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
+                    <$t>::pointer(self, at, i)
+                }
+                fn list(&self) -> &List {
+                    &self.list
+                }
+            }
+        };
+    }
+    picker!(crate::finder::Finder);
+    picker!(crate::quickopen::QuickOpen);
+    picker!(crate::commands::Commands);
+    picker!(crate::shell::Selector);
+
+    /// The four palettes, thirty rows in each: ⌘⇧O's windows, ⌘O's
+    /// files, ⌘⇧P's commands (a row chosen, as once something is typed)
+    /// and ⌘T's sessions with its host to add.
+    fn four() -> Vec<(&'static str, Box<dyn Picker>)> {
+        let mut commands = crate::commands::Commands::with((0..30).map(|i| (format!("cmd{i}"), crate::commands::Origin::Recent)).collect());
+        commands.chosen = true;
+        vec![
+            ("⌘⇧O", Box::new(crate::finder::Finder::with(30)) as Box<dyn Picker>),
+            ("⌘O", Box::new(crate::quickopen::QuickOpen::with(30))),
+            ("⌘⇧P", Box::new(commands)),
+            ("⌘T", Box::new(crate::shell::Selector::with(30))),
+        ]
+    }
+
+    #[test]
+    fn the_four_pickers_go_through_their_rows_alike() {
+        // each step, and where it leaves the cursor and the first row in
+        // view, in a list of thirty with twelve in view
+        let steps = [
+            (Move::Up, (0, 0)),
+            (Move::Down, (1, 0)),
+            (Move::PageDown, (13, 2)),
+            (Move::PageDown, (25, 14)),
+            (Move::PageDown, (29, 18)),
+            (Move::Down, (29, 18)),
+            (Move::Up, (28, 18)),
+            (Move::PageUp, (16, 16)),
+            (Move::First, (0, 0)),
+            (Move::PageUp, (0, 0)),
+            (Move::Last, (29, 18)),
+            (Move::PageDown, (29, 18)),
+        ];
+        let mut all = four();
+        for (name, p) in all.iter_mut() {
+            assert_eq!((p.list().cursor, p.list().view(30)), (0, 0..ROWS), "{name} as it opens");
+            for (i, (m, want)) in steps.iter().enumerate() {
+                p.go(*m);
+                assert_eq!((p.list().cursor, p.list().top), *want, "{name}, step {i}: {m:?}");
+            }
+            // the wheel moves the rows of each and the cursor of none
+            assert!(p.wheel(-6.), "{name}");
+            assert_eq!((p.list().cursor, p.list().top), (29, 12), "{name}");
+            assert!(!p.wheel(-0.5), "{name}");
+            // and the pointer chooses in each only once it has moved
+            assert!(!p.pointer((50., 50.), 14), "{name}");
+            assert!(!p.pointer((50., 51.), 15), "{name}");
+            assert_eq!(p.list().cursor, 29, "{name}");
+            assert!(p.pointer((50., 90.), 15), "{name}");
+            assert_eq!((p.list().cursor, p.list().top), (15, 12), "{name}");
+        }
     }
 
     #[test]
