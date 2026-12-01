@@ -58,6 +58,8 @@ pub enum WebEvent {
     Open(String, Option<usize>),
     /// The page started (true) or finished loading.
     Loading(bool),
+    /// The page did not come: what was asked for, and why (`fail`).
+    Failed(Failure),
     /// A button went down in the page (a click there, which gpui does not
     /// see: the toasts go, as for a click anywhere off them).
     Down,
@@ -510,6 +512,48 @@ pub struct WebHost {
     /// When that was last changed by hand: said in the header for a
     /// moment (`Webs::zoom_said`).
     zoomed: Option<std::time::Instant>,
+    /// The page did not come (`Failure`): the window says so in the
+    /// view's place until it is asked for again, or goes elsewhere.
+    failed: Option<Failure>,
+}
+
+/// A page that did not load: WebKit's word that a navigation failed
+/// before any of it came (`fail`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// The address that was asked for, as the session names one.
+    pub url: String,
+    /// What went wrong, in a line.
+    pub why: String,
+    /// The view still has the page it was on (a link from it failed):
+    /// Back from the failure is that page.
+    pub over: bool,
+}
+
+/// What went wrong with a load, in a line, from the error WebKit gives
+/// (an `NSError`'s domain, code and the system's own description); none
+/// for what is no failure of the page's -- a load given up for another
+/// (cancelled), or one that became something else (a download, a file
+/// opened in a window: "frame load interrupted"). The common ones are
+/// said plainly; the rest as the system says them.
+pub fn failure(domain: &str, code: i64, said: &str) -> Option<String> {
+    let why = match (domain, code) {
+        ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102 | 204) => return None,
+        ("NSURLErrorDomain", -1004) => "Cannot connect: nothing answers there.",
+        ("NSURLErrorDomain", -1003 | -1006) => "No such host.",
+        ("NSURLErrorDomain", -1001) => "Timed out waiting for an answer.",
+        ("NSURLErrorDomain", -1005) => "The connection was lost.",
+        ("NSURLErrorDomain", -1009) => "Not connected to a network.",
+        ("NSURLErrorDomain", -1200) => "A secure connection could not be made.",
+        ("NSURLErrorDomain", -1204..=-1201) => "The server's certificate is not trusted.",
+        ("NSURLErrorDomain", -1206 | -1205) => "The server wants a certificate from this side.",
+        ("NSURLErrorDomain", -1002) => "Not an address a page can be loaded from.",
+        _ => {
+            let said = said.trim();
+            return Some(if said.is_empty() { format!("The page could not be loaded ({domain} {code}).") } else { said.to_string() });
+        }
+    };
+    Some(why.to_string())
 }
 
 /// How long a page's header says its zoom after it has changed.
@@ -533,6 +577,12 @@ impl Drop for VeilLayer {
 
 impl Drop for WebHost {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            let wk = self.view.webview();
+            fail::forget(&*wk as *const _ as *mut objc::runtime::Object);
+        }
         // the watches end with the page
         if let Some(plane) = &self.plane {
             for (_, stream) in self.watches.lock().unwrap().drain() {
@@ -1330,6 +1380,18 @@ impl Webs {
     /// The page's history and reload: Back, Fwd, Get in its tag.
     pub fn go(&mut self, w: WindowId, nav: Nav) {
         let Some(h) = self.hosts.get_mut(&w) else { return };
+        // from a page that did not come: Back is the page its link was
+        // on, still in the view; Get asks for it again (the view has
+        // nothing of it to reload)
+        match (h.failed.take(), nav) {
+            (Some(f), Nav::Back) if f.over => return,
+            (Some(f), Nav::Reload) => {
+                h.loading = Some(std::time::Instant::now());
+                let _ = h.view.load_url(&webkit_url(&f.url));
+                return;
+            }
+            _ => {}
+        }
         h.loading = Some(std::time::Instant::now());
         let _ = match nav {
             Nav::Back => h.view.go_back(),
@@ -1423,6 +1485,7 @@ impl Webs {
         let h = self.hosts.get_mut(&w).unwrap();
         if h.url != url {
             // the state moved the page (a Goto, another client): follow
+            h.failed = None;
             h.url = url.to_string();
             h.loading = Some(std::time::Instant::now());
             let _ = h.view.load_url(&webkit_url(url));
@@ -1651,13 +1714,19 @@ impl Webs {
                 let _ = view.set_visible(visible);
                 round_foot(&view);
                 wear(&view, canvas(paper_behind(from_buffer), None));
+                #[cfg(target_os = "macos")]
+                if !from_buffer {
+                    use wry::WebViewExtMacOS;
+                    let wk = view.webview();
+                    fail::hear(&*wk as *const _ as *mut objc::runtime::Object, w, self.tx.clone(), self.wake.clone());
+                }
                 let loading = if from_buffer { None } else { Some(std::time::Instant::now()) };
                 // a page of a site that was zoomed: as it was left
                 let zoom = crate::zoom::site(&url).map_or(1.0, |s| crate::zoom::kept(&s));
                 if zoom != 1.0 {
                     let _ = view.zoom(zoom);
                 }
-                self.hosts.insert(w, WebHost { zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
+                self.hosts.insert(w, WebHost { failed: None, zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }
@@ -1806,7 +1875,8 @@ impl Webs {
         unsafe {
             let back: bool = msg_send![view, canGoBack];
             let fwd: bool = msg_send![view, canGoForward];
-            (back, fwd)
+            // (back from a link that failed is the page it was on)
+            (back || h.failed.as_ref().is_some_and(|f| f.over), fwd)
         }
     }
 
@@ -1815,8 +1885,28 @@ impl Webs {
         (false, false)
     }
 
+    /// Why window `w`'s page did not come, while that is what it shows.
+    pub fn failure(&self, w: WindowId) -> Option<&Failure> {
+        self.hosts.get(&w).and_then(|h| h.failed.as_ref())
+    }
+
+    /// How many pages show that they did not come.
+    pub fn failures(&self) -> usize {
+        self.hosts.values().filter(|h| h.failed.is_some()).count()
+    }
+
+    /// Window `w`'s page did not come: no longer loading, and the window
+    /// says why where the page would be.
+    pub fn set_failed(&mut self, w: WindowId, f: Failure) {
+        if let Some(h) = self.hosts.get_mut(&w) {
+            h.loading = None;
+            h.failed = Some(f);
+        }
+    }
+
     /// Is window `w`'s page loading? Not after half a minute without a
-    /// word from WebKit: a load that failed says nothing.
+    /// word from WebKit: a load that fails says so (`fail`), but one may
+    /// hang with nothing said either way.
     pub fn loading(&self, w: WindowId) -> bool {
         self.hosts.get(&w).is_some_and(|h| h.loading.is_some_and(|t| t.elapsed() < Duration::from_secs(30)))
     }
@@ -1972,6 +2062,10 @@ impl Webs {
     pub fn set_loading(&mut self, w: WindowId, on: bool) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.loading = if on { h.loading.or_else(|| Some(std::time::Instant::now())) } else { None };
+            // something of a page has come: whatever failed before is past
+            if on {
+                h.failed = None;
+            }
         }
     }
 
@@ -2052,6 +2146,7 @@ impl Webs {
     /// Load `url` in window `w`'s page (a loopback link, under the alias).
     pub fn load(&mut self, w: WindowId, url: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
+            h.failed = None;
             h.url = url.to_string();
             h.loading = Some(std::time::Instant::now());
             let _ = h.view.load_url(&webkit_url(url));
@@ -2126,9 +2221,17 @@ if (best) {{
         if let Some(h) = self.hosts.get_mut(&w) {
             match &mut h.html {
                 Some((version, _)) => *version = u64::MAX, // stale: the next place() morphs it in
-                None => {
-                    let _ = h.view.reload();
-                }
+                // a page that did not come is asked for again: the view
+                // has nothing of it to reload
+                None => match h.failed.take() {
+                    Some(f) => {
+                        h.loading = Some(std::time::Instant::now());
+                        let _ = h.view.load_url(&webkit_url(&f.url));
+                    }
+                    None => {
+                        let _ = h.view.reload();
+                    }
+                },
             }
         }
     }
@@ -2778,6 +2881,34 @@ mod tests {
     }
 
     #[test]
+    fn a_load_that_failed_says_why_in_a_line() {
+        let ns = "NSURLErrorDomain";
+        assert_eq!(failure(ns, -1004, "Could not connect to the server.").as_deref(), Some("Cannot connect: nothing answers there."));
+        assert_eq!(failure(ns, -1003, "A server with the specified hostname could not be found.").as_deref(), Some("No such host."));
+        assert_eq!(failure(ns, -1001, "The request timed out.").as_deref(), Some("Timed out waiting for an answer."));
+        // a certificate of any kind of wrong: the system's two sentences
+        // about who might be pretending are not the line
+        for code in [-1201, -1202, -1203, -1204] {
+            assert_eq!(failure(ns, code, "The certificate for this server is invalid. You might be…").as_deref(), Some("The server's certificate is not trusted."));
+        }
+        // what has no words of ours is said as the system says it
+        assert_eq!(failure("WebKitErrorDomain", 103, "Not allowed to use restricted network port").as_deref(), Some("Not allowed to use restricted network port"));
+        assert_eq!(failure(ns, -1017, " The data could not be parsed. ").as_deref(), Some("The data could not be parsed."));
+        assert_eq!(failure("SomeDomain", 7, "").as_deref(), Some("The page could not be loaded (SomeDomain 7)."));
+    }
+
+    #[test]
+    fn a_load_given_up_for_another_is_no_failure() {
+        // cancelled: the page went elsewhere before this one came
+        assert_eq!(failure("NSURLErrorDomain", -999, "The operation couldn’t be completed."), None);
+        // "frame load interrupted": it became a download, or a window
+        assert_eq!(failure("WebKitErrorDomain", 102, "Frame load interrupted"), None);
+        assert_eq!(failure("WebKitErrorDomain", 204, "Plug-in handled load"), None);
+        // the same codes in another domain are something else
+        assert!(failure("WebKitErrorDomain", -999, "x").is_some() && failure("NSURLErrorDomain", 102, "x").is_some());
+    }
+
+    #[test]
     fn a_tools_page_is_on_the_views_own_scheme_and_back() {
         assert_eq!(webkit_url("tool://agent/run/3?x=1"), "apextool://agent/run/3?x=1");
         assert_eq!(apex_url("apextool://agent/run/3?x=1"), "tool://agent/run/3?x=1");
@@ -3027,6 +3158,120 @@ pub struct Past {
     pub url: String,
     /// How far from the page shown: none for it, behind it when negative.
     pub rel: i64,
+}
+
+/// A load that failed, heard. `wry` (0.56) answers WebKit's navigation
+/// delegate for a page that commits and one that finishes, and has no
+/// word for one that fails: a page that could not be reached pulsed for
+/// half a minute and then showed nothing. WebKit says it failed to the
+/// same delegate (`webView:didFailProvisionalNavigation:withError:`
+/// before anything of the page has come, `webView:didFailNavigation:
+/// withError:` after), so those two are added to the class of the
+/// delegate wry made, once, and the delegate set again on each view:
+/// WebKit asks a delegate what it answers when it is set, and one that
+/// learned a method later is not asked again.
+#[cfg(target_os = "macos")]
+mod fail {
+    use std::collections::HashMap;
+    use std::sync::mpsc::Sender;
+    use std::sync::Mutex;
+
+    use objc::runtime::{class_addMethod, object_getClass, Imp, Object, Sel};
+    use objc::{msg_send, sel, sel_impl};
+
+    use super::{Failure, WebEvent, Wake};
+    use apex_core::WindowId;
+
+    /// Whom to tell of each view's failures, by the view.
+    type Told = (WindowId, Sender<(WindowId, WebEvent)>, Option<Wake>);
+    static HEARD: Mutex<Option<HashMap<usize, Told>>> = Mutex::new(None);
+
+    /// Failures of `view`'s loads are told to window `w` from now on.
+    pub fn hear(view: *mut Object, w: WindowId, tx: Sender<(WindowId, WebEvent)>, wake: Option<Wake>) {
+        // SAFETY: the WKWebView just made, on the main thread; its
+        // delegate is wry's, alive while the view is. The methods have
+        // the delegate protocol's own signature (three objects, nothing
+        // returned); adding one a class already has does nothing.
+        unsafe {
+            let delegate: *mut Object = msg_send![view, navigationDelegate];
+            if delegate.is_null() {
+                return;
+            }
+            let class = object_getClass(delegate) as *mut objc::runtime::Class;
+            let types = b"v@:@@@\0".as_ptr() as *const std::os::raw::c_char;
+            let before: Imp = std::mem::transmute(provisional as extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object));
+            let after: Imp = std::mem::transmute(committed as extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object));
+            class_addMethod(class, sel!(webView:didFailProvisionalNavigation:withError:), before, types);
+            class_addMethod(class, sel!(webView:didFailNavigation:withError:), after, types);
+            let _: () = msg_send![view, setNavigationDelegate: delegate];
+        }
+        HEARD.lock().unwrap().get_or_insert_with(HashMap::new).insert(view as usize, (w, tx, wake));
+    }
+
+    /// `view` is going.
+    pub fn forget(view: *mut Object) {
+        if let Some(m) = HEARD.lock().unwrap().as_mut() {
+            m.remove(&(view as usize));
+        }
+    }
+
+    /// An NSString's text; nothing for nil.
+    unsafe fn text(s: *mut Object) -> String {
+        if s.is_null() {
+            return String::new();
+        }
+        let p: *const std::os::raw::c_char = msg_send![s, UTF8String];
+        if p.is_null() {
+            String::new()
+        } else {
+            std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+        }
+    }
+
+    fn tell(view: *mut Object, event: impl FnOnce() -> Option<WebEvent>) {
+        let told = HEARD.lock().unwrap().as_ref().and_then(|m| m.get(&(view as usize)).map(|(w, tx, wake)| (*w, tx.clone(), wake.clone())));
+        let Some((w, tx, wake)) = told else { return };
+        if let Some(ev) = event() {
+            let _ = tx.send((w, ev));
+            if let Some(k) = &wake {
+                k();
+            }
+        }
+    }
+
+    /// Nothing of the page came: the window says why (`Failure`).
+    extern "C" fn provisional(_this: &Object, _cmd: Sel, view: *mut Object, _navigation: *mut Object, error: *mut Object) {
+        if view.is_null() || error.is_null() {
+            return;
+        }
+        tell(view, || {
+            // SAFETY: WebKit's error and view, on the main thread; each
+            // object asked is checked for nil first
+            unsafe {
+                let domain: *mut Object = msg_send![error, domain];
+                let code: isize = msg_send![error, code];
+                let said: *mut Object = msg_send![error, localizedDescription];
+                let why = super::failure(&text(domain), code as i64, &text(said))?;
+                // the address that failed (NSURLErrorFailingURLErrorKey),
+                // which the view itself never took
+                let info: *mut Object = msg_send![error, userInfo];
+                let key: *mut Object = msg_send![objc::class!(NSString), stringWithUTF8String: b"NSErrorFailingURLKey\0".as_ptr()];
+                let url: *mut Object = if info.is_null() { info } else { msg_send![info, objectForKey: key] };
+                let is_url: bool = if url.is_null() { false } else { msg_send![url, isKindOfClass: objc::class!(NSURL)] };
+                let addr: *mut Object = if is_url { msg_send![url, absoluteString] } else { std::ptr::null_mut() };
+                let here: *mut Object = msg_send![view, URL];
+                Some(WebEvent::Failed(Failure { url: super::apex_url(&text(addr)), why, over: !here.is_null() }))
+            }
+        });
+    }
+
+    /// The page came in part and then failed: what came stays, and it is
+    /// no longer loading.
+    extern "C" fn committed(_this: &Object, _cmd: Sel, view: *mut Object, _navigation: *mut Object, _error: *mut Object) {
+        if !view.is_null() {
+            tell(view, || Some(WebEvent::Loading(false)));
+        }
+    }
 }
 
 /// A page's holes to the pointer: AppKit gives a click to the view under

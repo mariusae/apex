@@ -3304,6 +3304,9 @@ impl Acme {
         // (the page keeps the pointer's moves), so nothing else draws the
         // ring where they went
         let keys_were = self.key_window();
+        // (a page that stopped loading, come or not, is drawn once more:
+        // its pulse stops, and what it says in the view's place changes)
+        let pages_were = (self.webs.any_loading(), self.webs.failures());
         self.web_events();
         let dismissed = toasted && self.toasts.is_empty();
         // the pages whose keys are their input strips' (`strip_of`)
@@ -3319,7 +3322,7 @@ impl Acme {
             self.note_active(Some(w), active);
         }
         self.page_cursor(window);
-        self.webs.any_loading() || dismissed || !self.page_keys.is_empty() || self.key_window() != keys_were
+        self.webs.any_loading() || pages_were != (self.webs.any_loading(), self.webs.failures()) || dismissed || !self.page_keys.is_empty() || self.key_window() != keys_were
     }
 
     /// The pointer over a page: the page's cursor, set by us (WebKit's
@@ -5753,8 +5756,9 @@ impl Acme {
             self.webs = Webs::new(self.io_plane(), self.wake.clone());
         }
         // shown under an overlay too: a hole is cut where the overlay is
-        // (`Webs::set_holes`), the page live around it
-        let visible = true;
+        // (`Webs::set_holes`), the page live around it -- but not a page
+        // that did not come, whose window says so in the view's place
+        let visible = self.webs.failure(w).is_none();
         if std::env::var_os("APEX_WEB_DEBUG").is_some() {
             eprintln!("web: place {w} {name} at {bounds:?} body {:?}", self.node.state.window(w).map(|x| x.body));
         }
@@ -5794,6 +5798,11 @@ impl Acme {
         }
         // loaded again when the log's count moves (Get, on any client)
         self.webs.reloads(w, win.reload);
+        // asked for again, a page that had not come: its view is back in
+        // its place at the next frame
+        if !visible && self.webs.failure(w).is_none() {
+            window.request_animation_frame();
+        }
     }
 
     /// A page's Back, Fwd or Get: the first two the view's own history
@@ -5918,6 +5927,13 @@ impl Acme {
                 WebEvent::Link(url) => self.follow_link(url),
                 // a file link with a line: the file, at that line
                 WebEvent::Open(path, line) => self.goto(Loc { session: None, name: path, pos: line.map(Pos::Line).unwrap_or(Pos::Keep) }),
+                // the page did not come: its window says so where the
+                // page would be (`web_failure`), and pulses no more
+                WebEvent::Failed(f) => {
+                    crate::shell::log_line(&format!("page {}: {}", f.url, f.why));
+                    self.webs.set_failed(w, f);
+                    self.tell_owner(w, PageEvent::Loading { started: false });
+                }
                 WebEvent::Loading(on) => {
                     self.webs.set_loading(w, on);
                     // a document anew: the room at its foot, and where the

@@ -606,6 +606,21 @@ impl Render for Acme {
                                 .child(format!("This page is served by {tool}, which is not running. It comes back when {tool} starts again."))
                                 .into_any_element()
                         }
+                        // a page that did not come: what was asked for and
+                        // why, in the view's place (the view, hidden, still
+                        // follows the window's name and its Get)
+                        Body::Page(apex_core::Source::Url) if self.webs.failure(w).is_some() => {
+                            let me2 = me.clone();
+                            let follow = canvas(
+                                move |bounds, window, cx| {
+                                    me2.update(cx, |acme, _| acme.web_place(w, bounds, window));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full();
+                            div().size_full().relative().bg(gpui::rgb(t.column)).child(follow).children(self.web_failure(w, cx)).into_any_element()
+                        }
                         Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_)) => {
                             // the native view goes where this canvas lands;
                             // over it the pointer is the page's own (a style

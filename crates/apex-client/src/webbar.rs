@@ -556,6 +556,47 @@ impl Acme {
             .into_any_element()
     }
 
+    /// A page that did not come (`web::Failure`), said where the page
+    /// would be: the address asked for, what went wrong in a line, and
+    /// Get to ask again -- B1 or B2 on it, as on the word anywhere.
+    /// Drawn by apex over the view's place, not a page of WebKit's: it
+    /// is the window's to say, and it is not in the page's history.
+    pub fn web_failure(&self, w: WindowId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.webs.failure(w)?;
+        let t = crate::theme::theme();
+        let said = if f.url.is_empty() { self.node.window_path(w) } else { f.url.clone() };
+        let said = parts(&shown(&said).1).into_iter().map(|p| p.text).collect::<String>();
+        let get = [MouseButton::Left, MouseButton::Middle].into_iter().fold(
+            div().id(("web-failure-get", w.0)).h(px(26.)).px(px(12.)).rounded(px(6.)).flex().items_center().border_1().border_color(rgb(t.body_border)).text_color(rgb(t.text)).cursor_default().hover(|s| s.bg(rgb(crate::theme::step(t.column, 1)))).child("Get"),
+            |d, b| {
+                d.on_mouse_down(
+                    b,
+                    cx.listener(move |this, _, _, cx| {
+                        this.execute(ExecCtx::Window(w), "Get", cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+            },
+        );
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .px(px(24.))
+                .font_family(crate::fonts::ui())
+                .text_size(px(13.))
+                .child(div().max_w_full().truncate().text_size(px(15.)).text_color(rgb(t.text)).child(said))
+                .child(div().max_w_full().text_color(rgb(t.text_dim)).child(f.why.clone()))
+                .child(div().pt(px(6.)).flex().flex_row().items_center().gap(px(8.)).child(get).child(div().text_color(rgb(t.text_dim)).child("to try again")))
+                .into_any_element(),
+        )
+    }
+
     /// What `Open` would hand the Mac for window `w`'s page (`outside`).
     fn outside_of(&self, w: WindowId) -> Result<String, String> {
         let client = self.node.state.window(w).is_ok_and(|x| x.via == apex_core::Via::Client);
