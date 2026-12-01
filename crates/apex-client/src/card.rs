@@ -42,7 +42,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Its icon's name in `VERB_ICONS`.
+    /// Its icon's name in `icons::ICONS`.
     pub fn icon(self) -> &'static str {
         match self {
             Kind::Text => "kind:text",

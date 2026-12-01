@@ -1588,7 +1588,7 @@ impl Acme {
                 list = list.child(
                     row(picked, i)
                         .id(("goto", i))
-                        .child(crate::sidebar::icon_element(crate::text_element::icon_index(icon.icon()), 14., ink))
+                        .child(crate::icons::element(icon.icon(), 16., ink))
                         .child(div().flex_1().min_w_0().truncate().child(name))
                         .children(says.map(|h| div().flex_none().text_size(px(11.5)).italic().text_color(dim).child(h)))
                         .when(!was.is_empty(), |d| d.child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(was)))

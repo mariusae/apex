@@ -123,81 +123,14 @@ pub fn tag_row_height() -> Pixels {
 pub const CARD_RADIUS: f32 = 7.;
 
 
-/// apex's verbs in a window's tag (`Node::window_verbs`), drawn as icons
-/// in its head: each on one em space, an icon painted over it. B1 or B2
-/// on one runs it.
-pub const VERB_ICONS: &[(&str, &str)] = &[
-    ("Del", r#"<path d="M7 7l10 10M17 7L7 17"/>"#),
-    ("Snarf", r#"<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>"#),
-    ("Undo", r#"<path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/>"#),
-    ("Redo", r#"<path d="M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/>"#),
-    ("Put", r#"<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>"#),
-    ("Get", r#"<path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/>"#),
-    ("Send", r#"<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>"#),
-    ("Back", r#"<path d="M15 6l-6 6 6 6"/>"#),
-    ("Fwd", r#"<path d="M9 6l6 6-6 6"/>"#),
-    // Del on a lens: back to what is under it -- what that is (a
-    // terminal's prompt, a page) with a return arrow; it takes the lens
-    // away only
-    (DEL_TO_TERM, r#"<rect x="3" y="4" width="15" height="12" rx="2"/><path d="M6.5 8l2.5 2-2.5 2M11 12h3.5"/><path d="M21 12v5a2 2 0 0 1-2 2h-8M13.5 16.5L11 19l2.5 2.5"/>"#),
-    (DEL_TO_PAGE, r#"<path d="M5 3.5h7l4 4V13"/><path d="M5 3.5v13h4"/><path d="M12 3.5v4h4"/><path d="M8 9h4M8 12h2"/><path d="M21 12v5a2 2 0 0 1-2 2h-8M13.5 16.5L11 19l2.5 2.5"/>"#),
-    // the session's directory itself, `./` drawn: a middle dot, and a
-    // slash a little apart from it
-    (HERE, r#"<circle cx="7.4" cy="12" r="2" fill="black" stroke="none"/><path d="M11 19.5L17 4.5"/>"#),
-    // not verbs: a window's status's state (`status_icon`), as SF
-    // Symbols says them -- ellipsis, checkmark.circle, hand.raised,
-    // questionmark.circle, lock, exclamationmark.triangle -- drawn as
-    // these are (after Lucide's)
-    ("status:working", r#"<circle cx="5" cy="12" r="1.6" fill="black" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="black" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="black" stroke="none"/>"#),
-    ("status:done", r#"<circle cx="12" cy="12" r="9.5"/><path d="M8 12.5l2.7 2.7L16.5 9.5"/>"#),
-    ("status:hand", r#"<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>"#),
-    ("status:question", r#"<circle cx="12" cy="12" r="9.5"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-2.9 3-2.9 3M12 17h.01"/>"#),
-    ("status:lock", r#"<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>"#),
-    ("status:error", r#"<path d="M21.7 18l-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/>"#),
-    // not verbs: what kind of window a session's sketch's tile is
-    // (`sketch`), after Lucide's terminal, file-text, folder, triangle-alert,
-    // globe and message-square
-    ("kind:term", r#"<path d="M4 17l6-6-6-6M12 19h8"/>"#),
-    ("kind:text", r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/>"#),
-    ("kind:dir", r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>"#),
-    ("kind:errors", r#"<path d="M21.7 18l-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/>"#),
-    ("kind:page", r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>"#),
-    ("kind:agent", r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
-    // a page's Open (`webbar`), under a name no tag's word has: out to
-    // the Mac's browser, after Lucide's external-link
-    (OPEN_OUT, r#"<path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#),
-    // not a verb: a code block's copy handle just after it has copied
-    // (`paint_handle`), after Lucide's check
-    (COPIED, r#"<path d="M20 6L9 17l-5-5"/>"#),
-    // not a verb: the session's directory, where a path is drawn from
-    // when it is inside it (`Head::here`), and the title bar's crumbs'
-];
-
-/// The cell a narrow glyph stands on: a figure space, a little over half
-/// an em (as many bytes as `ICON_CELL`, so the cells are measured alike).
-const NARROW_CELL: char = '\u{2007}';
-/// The session's directory's icon's name in `VERB_ICONS`.
-pub const HERE: &str = "./";
-/// And the tick's, a copy handle's when it has copied.
-pub const COPIED: &str = "doc:copied";
-/// A page's Open's, in its header (the command is `Open`, in a page).
-pub const OPEN_OUT: &str = "page:open";
-/// Del on a lens (`state::Lens`): back to what is under it, a terminal or
-/// a page of text, its icon saying which; the command still Del
-/// (`verb_command`).
-pub const DEL_TO_TERM: &str = "Del/to-term";
-pub const DEL_TO_PAGE: &str = "Del/to-page";
-
-/// The command an icon in the tag runs: its name, but for a variant's.
-pub fn verb_command(i: usize) -> &'static str {
-    match VERB_ICONS[i].0 {
-        DEL_TO_TERM | DEL_TO_PAGE => "Del",
-        v => v,
-    }
-}
+/// The icons: apex's verbs in a window's tag (`Node::window_verbs`), each
+/// on one em space with its icon painted over it (B1 or B2 on one runs
+/// it), a status's state, the session's directory's mark. All of them
+/// are `icons`'s, with every other icon the client draws.
+pub use crate::icons::{index as icon_index, verb_command, COPIED, DEL_TO_PAGE, DEL_TO_TERM, HERE, OPEN_OUT};
 
 /// The icon a status in `state` is drawn with (none for idle), as an
-/// index in `VERB_ICONS`.
+/// index in `icons::ICONS`.
 pub fn status_icon(state: apex_core::status::State, kind: Option<apex_core::status::Kind>) -> Option<usize> {
     use apex_core::status::{Kind, State};
     let name = match (state, kind) {
@@ -235,23 +168,6 @@ impl StatusChip {
     }
 }
 
-/// Where an icon is in `VERB_ICONS`.
-pub fn icon_index(name: &str) -> usize {
-    VERB_ICONS.iter().position(|(v, _)| *v == name).unwrap_or(0)
-}
-
-/// The icon of verb `i` as an SVG document, stroked, for `paint_svg`
-/// (which draws its shape in the ink it is given).
-pub fn verb_svg(i: usize) -> &'static [u8] {
-    thread_local! {
-        static SVGS: Vec<&'static [u8]> = VERB_ICONS
-            .iter()
-            .map(|(_, body)| &*Box::leak(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#).into_bytes().into_boxed_slice()))
-            .collect();
-    }
-    SVGS.with(|v| v[i])
-}
-
 /// A B2/B3 sweep's corners, and the pill's under what a click would take:
 /// a chat app's link's, a little rounder than the selection's.
 const SWEEP_RADIUS: f32 = 4.;
@@ -261,6 +177,15 @@ pub const LABEL_CHIP: f32 = 0.86;
 
 /// The em space a verb's icon stands on.
 const ICON_CELL: char = '\u{2003}';
+
+/// The box of an icon beside a tag's text `text` high, in a row with
+/// `room` for it from top to bottom: its drawing's own size where that is
+/// near (`icons::fit` -- 16 beside text of 14 is a point past its em
+/// each side, into the space that follows every icon), never taller than
+/// the room when the row is squeezed.
+fn icon_side(text: Pixels, room: Pixels) -> Pixels {
+    px(crate::icons::fit(f32::from(text)).min(f32::from(room).floor().max(1.)))
+}
 
 pub fn ground(t: &crate::theme::Theme) -> u32 {
     t.ground_in(crate::theme::is_dark())
@@ -908,7 +833,7 @@ pub struct LineInfo {
     pub colors: Vec<(usize, usize, Hsla)>,
     /// A window's tag: where the divider before the user's words is,
     /// drawn as a hairline, and where its verbs' icons stand
-    /// (`VERB_ICONS`) -- display offsets, in its head.
+    /// (`icons::ICONS`) -- display offsets, in its head.
     pub bar: Option<usize>,
     pub icons: Vec<(usize, usize)>,
     /// A window tag's first line: the head's bytes before the text (none
@@ -1196,7 +1121,7 @@ pub enum Atom {
     /// A window with no path yet.
     Untitled,
     Label,
-    /// A verb of `VERB_ICONS`.
+    /// A verb, by its icon in `icons::ICONS`.
     Verb(usize),
     /// A tool's word for the window (`Head::words`), drawn as the word.
     Word(usize),
@@ -1328,20 +1253,22 @@ impl Head {
     /// before (the title bar's directory › its processes › its text).
     fn chevron(&mut self) {
         let mut cell = [0u8; 4];
-        self.glyphs.push((self.text.len(), icon_index("Fwd")));
+        self.glyphs.push((self.text.len(), icon_index(crate::icons::CHEVRON)));
         self.push(ICON_CELL.encode_utf8(&mut cell), None);
         self.push(" ", None);
     }
 
-    /// The session's directory itself, as a part of a path: `./` drawn,
-    /// on a narrow cell -- `atom` (the name, the path being the
-    /// directory; or, picking in it, the folder listed). A path inside
-    /// the directory has no mark: it is drawn from there on.
+    /// The session's directory itself, as a part of a path: its mark, a
+    /// small solid folder on a cell (`HERE`), and a slash -- `atom` (the
+    /// name, the path being the directory; or, picking in it, the folder
+    /// listed). A path inside the directory has no mark: it is drawn
+    /// from there on.
     fn here(&mut self, k: usize, atom: Atom) {
         let _ = k;
         let a = self.text.len();
         self.glyphs.push((a, icon_index(HERE)));
-        self.text.push(NARROW_CELL);
+        self.text.push(ICON_CELL);
+        self.text.push('/');
         self.atoms.push((a, self.text.len(), atom));
     }
 
@@ -1448,7 +1375,7 @@ impl Head {
             self.push(" ", None);
         }
         for v in verbs {
-            if let Some(i) = VERB_ICONS.iter().position(|(n, _)| n == v) {
+            if let Some(i) = crate::icons::verb(v) {
                 let mut cell = [0u8; 4];
                 self.push(ICON_CELL.encode_utf8(&mut cell), Some(Atom::Verb(i)));
                 self.push(" ", None);
@@ -1893,7 +1820,7 @@ fn shape(
         disp.insert_str(0, &h.text);
         map.splice(0..0, std::iter::repeat_n(start, hn));
     }
-    let del = VERB_ICONS.iter().position(|(v, _)| *v == "Del").unwrap_or(0);
+    let del = icon_index("Del");
     let icon_at: Vec<(usize, usize)> = head
         .map(|h| {
             h.atoms
@@ -3122,11 +3049,9 @@ fn paint_handle(window: &mut Window, line: &LineInfo, origin: Point<Pixels>, on:
     // through the icon where a line wraps as far as the handle)
     window.paint_quad(fill(b, rgb(if on { mix(wash, th.text, 0.1) } else { wash })).corner_radii(px(5.)));
     let i = icon_index(if copied { COPIED } else { "Snarf" });
-    let side = px(14.);
-    let name: SharedString = format!("apex-verb-{i}.svg").into();
     let ink = rgb(if on || copied { th.text } else { th.text_dim });
-    let c = b.center();
-    let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), ink, cx);
+    // (the 16 drawing as it is drawn, two points of the box round it)
+    crate::icons::paint_at(window, i, b.center(), px(16.), ink, cx);
 }
 
 /// The status at a document's foot, under its last line (`at`: the
@@ -3154,8 +3079,8 @@ fn paint_foot(window: &mut Window, f: &Foot, at: Point<Pixels>, cx: &mut App) {
         State::Working => paint_work(window, c, SPIN_R, 1.5, rgb(th.accent), f.progress),
         _ => {
             if let Some(i) = status_icon(f.state, f.kind) {
-                let name: SharedString = format!("apex-verb-{i}.svg").into();
-                let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), ink_, cx);
+                // in the room a letter's height across, at its own size
+                crate::icons::paint_at(window, i, c, px(crate::icons::fit(f32::from(side))), ink_, cx);
             }
         }
     }
@@ -3850,8 +3775,7 @@ impl Element for TextElement {
                         } else if let Some(i) = p.icon {
                             let side = pp.fontspec.size.min(tall - px(2.));
                             let c = point(x + side / 2., ly + lh / 2.);
-                            let name: SharedString = format!("apex-verb-{i}.svg").into();
-                            let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), p.ink, cx);
+                            crate::icons::paint_at(window, i, c, icon_side(pp.fontspec.size, tall - px(2.)), p.ink, cx);
                             x += side + p.gap;
                         }
                         let _ = p.line.paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
@@ -3881,11 +3805,10 @@ impl Element for TextElement {
                         let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                         let (ds, _) = line.subs[sub];
                         let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
-                        let side = pp.fontspec.size.min(lh + ext * 2. - px(4.));
+                        let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
                         let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
                         let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
-                        let name: SharedString = format!("apex-verb-{i}.svg").into();
-                        let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), ink, cx);
+                        crate::icons::paint_at(window, i, c, side, ink, cx);
                     }
                     // the path's picker's caret, in what is typed in the head
                     if let Some(d) = line.caret {
@@ -4153,9 +4076,10 @@ mod doc_tests {
 
     #[test]
     fn the_handles_icons_are_of_the_set() {
-        assert_eq!(VERB_ICONS[icon_index("Snarf")].0, "Snarf");
-        assert_eq!(VERB_ICONS[icon_index(COPIED)].0, COPIED);
-        assert!(std::str::from_utf8(verb_svg(icon_index(COPIED))).unwrap().contains("stroke-linecap=\"round\""));
+        assert_eq!(crate::icons::ICONS[icon_index("Snarf")].name, "Snarf");
+        assert_eq!(crate::icons::ICONS[icon_index(COPIED)].name, COPIED);
+        // (the handle's icon is the 16 drawing, in a box of 16 inside it)
+        assert!(HANDLE >= 16. && crate::icons::drawing(icon_index(COPIED), 16.).key.ends_with("-16.svg"));
     }
 
     #[test]
@@ -4540,6 +4464,28 @@ mod head_tests {
         assert_eq!(p.atoms.iter().map(|x| x.2).collect::<Vec<_>>(), vec![Atom::Proc(7), Atom::ProcKill(7)]);
         let e = Head::build("", Some("Errors"), &["Del"], true, false);
         assert_eq!(e.atoms[0], (0, 8, Atom::Label));
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::{icon_index, icon_side};
+    use gpui::px;
+
+    #[test]
+    fn a_tags_icons_are_drawn_at_their_drawings_own_size_on_whole_points() {
+        // beside a tag's text of 13 points (and of 12): the 12 drawing, in
+        // a box of 12; from 14, the 16 in 16; whole points whatever the
+        // text's size is set to
+        let tall = px(40.);
+        assert_eq!([12., 13., 13.4, 14., 15., 16., 17.].map(|t| icon_side(px(t), tall)), [12., 12., 12., 16., 16., 16., 16.].map(px));
+        assert!(crate::icons::drawing(icon_index("Del"), 12.).key.ends_with("-12.svg") && crate::icons::drawing(icon_index("Del"), 16.).key.ends_with("-16.svg"));
+        // a row squeezed gives what it has, still whole points
+        assert_eq!((icon_side(px(13.), px(10.6)), icon_side(px(14.), px(15.))), (px(10.), px(15.)));
+        for t in [9., 10.4, 11., 13., 13.5, 18.3, 22.] {
+            let side = f32::from(icon_side(px(t), tall));
+            assert_eq!(side, side.round(), "{t}");
+        }
     }
 }
 

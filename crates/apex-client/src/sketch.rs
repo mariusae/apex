@@ -197,7 +197,9 @@ impl Sketch {
                     head = head.child(lead);
                 }
                 if tw > 40. {
-                    head = head.child(crate::sidebar::icon_element(icon, 9., t.text_dim));
+                    // (its 12 drawing as drawn where the bar has the room,
+                    // which it has unless it is squeezed)
+                    head = head.child(crate::icons::element_of(icon, if bar >= 12. { 12. } else { 9. }, t.text_dim));
                 }
                 // (at 11, the least that is read; a bar squeezed under that goes without)
                 if tw > 56. && bar >= 11. {
@@ -236,12 +238,12 @@ impl Sketch {
                             .items_center()
                             .gap(px(3.))
                             .text_color(rgb(ink))
-                            .children(sign.map(|i| crate::sidebar::icon_element(i, 9., ink)))
+                            .children(sign.map(|i| crate::icons::element_of(i, 12., ink)))
                             .child(div().flex_1().min_w_0().truncate().child(n)),
                     );
                 }
             } else if s.is_blank() && room > 30. && tw > 30. {
-                body = body.flex().items_center().justify_center().child(crate::sidebar::icon_element(icon, 16., theme_faint(t)));
+                body = body.flex().items_center().justify_center().child(crate::icons::element_of(icon, 16., theme_faint(t)));
             }
             let mut el = div()
                 .absolute()

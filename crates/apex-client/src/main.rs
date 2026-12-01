@@ -44,6 +44,7 @@ mod look;
 mod outline;
 mod pictures;
 mod fullscreen;
+mod icons;
 mod miniature;
 mod restart;
 mod runs;

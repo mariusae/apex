@@ -355,7 +355,8 @@ impl Acme {
                 .justify_center()
                 .cursor_default()
                 .hover(|s| s.bg(rgb(crate::theme::step(t.tag_bg, 1))))
-                .child(crate::sidebar::icon_element(crate::text_element::icon_index(name), 14., t.tag_inks(t.tag_bg, false).0))
+                // (as a tag's verbs are: the 12 drawing, as drawn)
+                .child(crate::icons::element(name, 12., t.tag_inks(t.tag_bg, false).0))
         };
         let nav = |id: &'static str, name: &'static str, nav: Nav| {
             icon(id, name).on_mouse_down(

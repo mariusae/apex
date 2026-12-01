@@ -722,7 +722,7 @@ impl Acme {
         let under = if chosen { chosen_row(dark) } else { t.strip };
         // what one that wants the user says, in the stale gold, as its pill is
         let gold = crate::text_element::mix(t.stale, t.text, 0.45);
-        let kind = |k: Kind| icon_element(crate::text_element::icon_index(k.icon()), 14., t.text_dim).into_any_element();
+        let kind = |k: Kind| crate::icons::element(k.icon(), 16., t.text_dim).into_any_element();
         let glyph = match r.glyph {
             Glyph::Kind(k) => kind(k),
             Glyph::Dot(d) => dot_still(&d).into_any_element(),
@@ -1032,19 +1032,6 @@ pub(crate) fn split_name(name: &str) -> (String, String) {
     };
     let label = if last.is_empty() { name.to_string() } else { format!("{last}{slash}") };
     (label, dir.to_string())
-}
-
-/// Icon `i` of `VERB_ICONS`, `side` across, in `ink`.
-pub(crate) fn icon_element(i: usize, side: f32, ink: u32) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |b, _, window, cx| {
-            let name: gpui::SharedString = format!("apex-verb-{i}.svg").into();
-            let _ = window.paint_svg(b, name, Some(crate::text_element::verb_svg(i)), gpui::TransformationMatrix::unit(), rgb(ink).into(), cx);
-        },
-    )
-    .flex_none()
-    .size(px(side))
 }
 
 /// The handle's dot as a row draws it: the same marks, at a row's size.

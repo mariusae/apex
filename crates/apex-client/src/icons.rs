@@ -1,0 +1,318 @@
+//! The client's icons: every one it draws, in one table, under apex's
+//! own names for them (a tag's verb, a window's kind, a status's state,
+//! a chevron). The drawings are Pierre Computer's (`assets/icons`, and
+//! its README: Apache-2.0), and where it has none for what apex means,
+//! apex's own after it (`assets/icons/apex`).
+//!
+//! Each icon is two drawings, not one scaled: one made for 12 points and
+//! one for 16, the smaller with less in it and a thinner line (1 against
+//! 1.25). `icon` gives the one for a size -- the 16 from `BIG` points up,
+//! the 12 under that -- and what draws an icon gives it a box of its
+//! drawing's own size wherever its place allows (`fit`), on whole points,
+//! so that a line of the drawing is a line of the screen's.
+//!
+//! They are one ink: a drawing says where there is ink and gpui tints it
+//! (`Window::paint_svg` takes the drawing's alpha alone), so no icon is
+//! told from another by its colour. And they are outlines, with no state
+//! of their own -- but the one mark that is solid, the session's
+//! directory at the head of a path (`HERE`).
+
+use gpui::{px, Bounds, IntoElement, Pixels, Point, SharedString, Styled, Window};
+
+/// One drawing of an icon: the SVG, and its name in gpui's atlas, which
+/// keeps what it has rasterised by name and size -- one name a drawing,
+/// so the 12 and the 16 of an icon are never taken for one another.
+#[derive(Clone, Copy)]
+pub struct Drawing {
+    pub key: &'static str,
+    pub svg: &'static [u8],
+}
+
+/// An icon: apex's name for it, its drawing for 12 points and for 16.
+pub struct Icon {
+    pub name: &'static str,
+    pub small: Drawing,
+    pub big: Drawing,
+}
+
+/// The size an icon is its 16 drawing from; under it, its 12.
+pub const BIG: f32 = 14.;
+
+macro_rules! drawn {
+    ($name:expr, $file:literal, $style:literal) => {
+        Icon {
+            name: $name,
+            small: Drawing { key: concat!("apex-icon/", $file, "/", $style, "-12.svg"), svg: include_bytes!(concat!("../assets/icons/", $file, "/", $style, "-12px.svg")) },
+            big: Drawing { key: concat!("apex-icon/", $file, "/", $style, "-16.svg"), svg: include_bytes!(concat!("../assets/icons/", $file, "/", $style, "-16px.svg")) },
+        }
+    };
+    ($name:expr, $file:literal) => {
+        drawn!($name, $file, "outline")
+    };
+}
+
+/// The session's directory at the head of a path, a small solid folder:
+/// the one icon that is filled.
+pub const HERE: &str = "here";
+/// The tick of a copy handle that has copied.
+pub const COPIED: &str = "doc:copied";
+/// A page's Open, in its header (the command is `Open`, in a page): out
+/// to the Mac's browser.
+pub const OPEN_OUT: &str = "page:open";
+/// Del on a lens (`state::Lens`): back to what is under it, a terminal or
+/// a page of text, its icon saying which; the command still Del
+/// (`verb_command`).
+pub const DEL_TO_TERM: &str = "Del/to-term";
+pub const DEL_TO_PAGE: &str = "Del/to-page";
+/// A chevron pointing right: what comes next is in what came before, and
+/// a row's way in.
+pub const CHEVRON: &str = "chevron";
+/// One pointing down: a list drops from here.
+pub const CHEVRON_DOWN: &str = "chevron:down";
+
+/// Every icon. The first are apex's verbs in a window's tag
+/// (`Node::window_verbs`, and `VERBS`), under the words they stand for.
+pub const ICONS: &[Icon] = &[
+    drawn!("Del", "IconX"),
+    drawn!("Snarf", "IconCopy"),
+    // Pierre has no arrow that turns back: apex's own, a short arrow with
+    // its head and its tail turned under it
+    drawn!("Undo", "apex/Undo"),
+    drawn!("Redo", "apex/Redo"),
+    // into the tray: written down
+    drawn!("Put", "IconArrowTrayDown"),
+    drawn!("Get", "IconArrowsClockwise"),
+    drawn!("Send", "IconArrowUp"),
+    drawn!("Back", "IconArrowLeft"),
+    drawn!("Fwd", "IconArrowRight"),
+    // Del on a lens takes the lens away only: an arrow back, in the
+    // terminal's squircle or on the page that is under it
+    drawn!(DEL_TO_TERM, "apex/DelToTerm"),
+    drawn!(DEL_TO_PAGE, "apex/DelToPage"),
+    drawn!(HERE, "IconFolder", "fill"),
+    // not verbs: a window's status's state (`status_icon`) -- the dots of
+    // one at work, the tick in its circle of one done, the shield of one
+    // that asks leave, the question, the lock, the warning
+    drawn!("status:working", "apex/Ellipsis"),
+    drawn!("status:done", "IconCircleCheck"),
+    drawn!("status:hand", "IconShield"),
+    drawn!("status:question", "IconCircleQuestion"),
+    drawn!("status:lock", "IconLock"),
+    drawn!("status:error", "IconTriangleBang"),
+    // what kind of window a row, a tile or a card is of (`card::Kind`)
+    drawn!("kind:term", "IconSquircleTerminal"),
+    drawn!("kind:text", "IconFileText"),
+    drawn!("kind:dir", "IconFolder"),
+    drawn!("kind:errors", "IconTriangleBang"),
+    drawn!("kind:page", "IconGlobeLines"),
+    drawn!("kind:agent", "IconComment"),
+    drawn!(OPEN_OUT, "IconArrowUpRight"),
+    drawn!(COPIED, "IconCheck"),
+    // and the rest of what the client draws
+    drawn!(CHEVRON, "apex/ChevronRight"),
+    drawn!(CHEVRON_DOWN, "IconChevron"),
+    drawn!("plus", "IconPlus"),
+    drawn!("minus", "IconMinus"),
+    drawn!("check", "IconCheck"),
+    drawn!("search", "IconMagnifyingGlass"),
+    drawn!("sidebar", "IconSidebarLeft"),
+    drawn!("eye", "IconEye"),
+    drawn!("up", "IconArrowUp"),
+    drawn!("down", "IconArrowDown"),
+    drawn!("go", "IconArrowRight"),
+    drawn!("return", "IconArrowDownLeft"),
+    drawn!("gear", "IconGear"),
+    drawn!("recent", "IconClockArrow"),
+    drawn!("bolt", "IconBolt"),
+    drawn!("file", "IconFile"),
+];
+
+/// apex's verbs that a tag draws as icons: the words `Node::window_verbs`
+/// gives a window, and Del's two on a lens.
+pub const VERBS: &[&str] = &["Del", "Snarf", "Undo", "Redo", "Put", "Get", "Send", "Back", "Fwd", DEL_TO_TERM, DEL_TO_PAGE];
+
+/// Where an icon is in `ICONS`.
+pub fn index(name: &str) -> usize {
+    ICONS.iter().position(|i| i.name == name).unwrap_or(0)
+}
+
+/// A tag's verb's icon, for a word that has one.
+pub fn verb(word: &str) -> Option<usize> {
+    VERBS.contains(&word).then(|| index(word))
+}
+
+/// The command an icon in the tag runs: its name, but for a variant's.
+pub fn verb_command(i: usize) -> &'static str {
+    match ICONS[i].name {
+        DEL_TO_TERM | DEL_TO_PAGE => "Del",
+        v => v,
+    }
+}
+
+/// Icon `i`'s drawing for a box `side` points across: the one made for
+/// 16 from `BIG` up, the one made for 12 under it.
+pub fn drawing(i: usize, side: f32) -> Drawing {
+    let icon = &ICONS[i];
+    if side >= BIG {
+        icon.big
+    } else {
+        icon.small
+    }
+}
+
+/// The drawing of the icon called `name` for `side` points, as an SVG.
+#[allow(dead_code)]
+pub fn icon(name: &str, side: f32) -> &'static [u8] {
+    drawing(index(name), side).svg
+}
+
+/// The box of an icon that stands beside text `text` points high, on
+/// whole points: its drawing's own size where that is near -- 12 beside
+/// text of 12 and 13, 16 beside 14 to 17 -- so the drawing is not scaled
+/// at the sizes text mostly is; the text's size beyond those.
+pub fn fit(text: f32) -> f32 {
+    let whole = text.round();
+    if (12. ..BIG).contains(&whole) {
+        12.
+    } else if (BIG..18.).contains(&whole) {
+        16.
+    } else {
+        whole.max(1.)
+    }
+}
+
+/// Icon `i` painted in `bounds`, in `ink`: its drawing for that size.
+/// Nothing is made for the paint: the drawing and its name are the
+/// binary's.
+pub fn paint(window: &mut Window, i: usize, bounds: Bounds<Pixels>, ink: gpui::Hsla, cx: &gpui::App) {
+    let d = drawing(i, f32::from(bounds.size.width));
+    let _ = window.paint_svg(bounds, SharedString::new_static(d.key), Some(d.svg), gpui::TransformationMatrix::unit(), ink, cx);
+}
+
+/// `paint`, in a box `side` across about `centre`.
+pub fn paint_at(window: &mut Window, i: usize, centre: Point<Pixels>, side: Pixels, ink: gpui::Hsla, cx: &gpui::App) {
+    paint(window, i, Bounds::new(gpui::point(centre.x - side / 2., centre.y - side / 2.), gpui::size(side, side)), ink, cx);
+}
+
+/// Icon `i` as an element, `side` across, in `ink`.
+pub fn element_of(i: usize, side: f32, ink: u32) -> gpui::Canvas<()> {
+    let ink = crate::text_element::rgb(ink);
+    gpui::canvas(|_, _, _| {}, move |b, _, window, cx| paint(window, i, b, ink, cx)).flex_none().size(px(side))
+}
+
+/// The icon called `name` as an element, `side` across, in `ink`.
+pub fn element(name: &str, side: f32, ink: u32) -> impl IntoElement {
+    element_of(index(name), side, ink)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// A drawing as the client's rasteriser makes it (gpui's, resvg under
+    /// it), `scale` pixels a point: how much ink is at point `(x, y)`.
+    fn inked(svg: &[u8], scale: f32) -> impl Fn(f32, f32) -> u8 {
+        let r = gpui::SvgRenderer::new(std::sync::Arc::new(()));
+        // (rendered twice over, as gpui does to smooth it)
+        let image = r.render_single_frame(svg, scale / gpui::SMOOTH_SVG_SCALE_FACTOR).expect("the drawing is read");
+        let (w, bytes) = (image.size(0).width.0 as usize, image.as_bytes(0).expect("one frame").to_vec());
+        move |x, y| bytes[((y * scale) as usize * w + (x * scale) as usize) * 4 + 3]
+    }
+
+    #[test]
+    fn every_icon_has_a_drawing_for_12_points_and_one_for_16_and_both_are_one_ink() {
+        for icon in ICONS {
+            for (d, side) in [(icon.small, 12), (icon.big, 16)] {
+                let text = std::str::from_utf8(d.svg).unwrap();
+                assert!(text.contains(&format!("viewBox=\"0 0 {side} {side}\"")), "{}: drawn on {side} units", d.key);
+                // no colour of its own: its ink is whatever it is given
+                for own in ["fill=\"#", "stroke=\"#", "rgb("] {
+                    assert!(!text.contains(own), "{}: {own}", d.key);
+                }
+                assert!(text.contains("currentColor"), "{}", d.key);
+                // and the client's rasteriser draws it: ink somewhere, and
+                // not all over (its box's first corner bare)
+                let at = inked(d.svg, 2.);
+                let any = (0..side * 2).any(|y| (0..side * 2).any(|x| at(x as f32 / 2., y as f32 / 2.) > 200));
+                assert!(any, "{}: nothing drawn", d.key);
+                assert_eq!(at(0., 0.), 0, "{}: its box's corner", d.key);
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_is_its_16_drawing_from_14_points_and_its_12_under_that() {
+        for icon in ICONS {
+            assert_eq!(super::icon(icon.name, 16.), drawing(index(icon.name), 16.).svg);
+            for (side, want) in [(9., icon.small), (12., icon.small), (13., icon.small), (13.9, icon.small), (14., icon.big), (15., icon.big), (16., icon.big), (24., icon.big)] {
+                assert_eq!(drawing(index(icon.name), side).key, want.key, "{} at {side}", icon.name);
+            }
+        }
+        assert_eq!(BIG, 14.);
+        // beside text: the drawing's own size where that is near, whole
+        // points always
+        assert_eq!([11., 12., 13., 13.4, 13.6, 14., 15., 17., 18., 20.5].map(fit), [11., 12., 12., 12., 16., 16., 16., 16., 18., 21.]);
+        // (a tag's text is 13: its icons are the 12 drawing in 12 points)
+        assert_eq!(drawing(index("Del"), fit(13.)).key, ICONS[index("Del")].small.key);
+    }
+
+    #[test]
+    fn a_drawing_has_a_name_of_its_own_in_the_atlas() {
+        // one name, one drawing: gpui keeps what it has rasterised by name
+        // and size, and two drawings under a name would be drawn as one
+        let mut seen: HashMap<&str, &[u8]> = HashMap::new();
+        for icon in ICONS {
+            assert_ne!(icon.small.key, icon.big.key, "{}", icon.name);
+            for d in [icon.small, icon.big] {
+                assert_eq!(*seen.entry(d.key).or_insert(d.svg), d.svg, "{}", d.key);
+            }
+        }
+        let names: std::collections::HashSet<&str> = ICONS.iter().map(|i| i.name).collect();
+        assert_eq!(names.len(), ICONS.len(), "an icon has one name");
+        // the verbs are in the table, where the tag's atoms index them
+        for v in VERBS {
+            assert_eq!(ICONS[verb(v).unwrap()].name, *v);
+        }
+        assert_eq!(verb("status:done"), None, "not every icon is a verb");
+        assert_eq!(verb("Look"), None);
+        assert_eq!((verb_command(index(DEL_TO_TERM)), verb_command(index(DEL_TO_PAGE)), verb_command(index("Put"))), ("Del", "Del", "Put"));
+    }
+
+    #[test]
+    fn an_outline_is_hollow_and_the_one_filled_icon_is_solid() {
+        // Pierre's outlines are filled paths with their insides cut out
+        // (some by winding, some by even-odd): the rasteriser must leave
+        // them bare, or every icon is a blot
+        for (name, x, y) in [("kind:dir", 8., 10.), ("kind:text", 4., 12.), ("kind:term", 11., 5.), ("status:done", 4., 5.), ("file", 8., 10.), (DEL_TO_PAGE, 6., 12.), ("Snarf", 9., 6.)] {
+            let at = inked(ICONS[index(name)].big.svg, 2.);
+            assert_eq!(at(x, y), 0, "{name}: bare inside at 16");
+        }
+        for (name, x, y) in [("kind:dir", 6., 7.5), ("kind:text", 3., 9.), ("file", 6., 8.), ("status:lock", 6., 8.)] {
+            let at = inked(ICONS[index(name)].small.svg, 2.);
+            assert_eq!(at(x, y), 0, "{name}: bare inside at 12");
+        }
+        // the session's directory's mark: the same folder, solid
+        let here = &ICONS[index(HERE)];
+        assert_eq!((inked(here.big.svg, 2.)(8., 10.), inked(here.small.svg, 2.)(6., 7.5)), (255, 255));
+        assert!(here.small.key.contains("fill") && ICONS.iter().filter(|i| i.small.key.contains("/fill-")).count() == 1, "one filled icon");
+        // a line of the 12 is a point wide: a row of whole pixels at 1x,
+        // the X's arms aside (the folder's top edge, from 1 to 2)
+        let at = inked(ICONS[index("kind:dir")].small.svg, 1.);
+        assert_eq!((at(8., 0.), at(8., 2.), at(8., 3.5)), (0, 255, 0));
+    }
+
+    #[test]
+    fn apexs_own_drawings_are_turned_and_mirrored_as_they_say() {
+        // the chevron points right: ink at its right middle, none at its left
+        let at = inked(icon(CHEVRON, 12.), 2.);
+        assert!(at(7.5, 6.) > 100 && at(4., 6.) == 0 && at(4.5, 3.) > 100);
+        // Undo's head is at its left, Redo's at its right
+        let (undo, redo) = (inked(icon("Undo", 16.), 2.), inked(icon("Redo", 16.), 2.));
+        assert!(undo(3., 6.5) > 200 && undo(13., 6.5) == 0);
+        assert!(redo(12.5, 6.5) > 200 && redo(3., 5.5) == 0);
+        // three dots, apart
+        let dots = inked(icon("status:working", 12.), 2.);
+        assert!(dots(3.5, 6.) > 200 && dots(6., 6.) > 200 && dots(8.5, 6.) > 200 && dots(4.75, 6.) == 0);
+    }
+}
