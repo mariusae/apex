@@ -23,6 +23,7 @@ mod field;
 mod fonts;
 mod finder;
 mod menu;
+mod notify;
 mod shelf;
 mod sketch;
 mod shell;
@@ -1004,6 +1005,7 @@ fn main() {
     }
     gpui_platform::application().run(move |cx: &mut App| {
         attention::dock_icon();
+        notify::install();
         cursor::install();
         // images dragged in with no file behind them (`dragdata`)
         dragdata::install();

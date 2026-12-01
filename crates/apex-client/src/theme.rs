@@ -721,6 +721,24 @@ pub fn set_blink(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Notifications (on by default): what comes to want the
+/// user out of sight is said to the Mac (`notify`). Kept in the
+/// `notifications` state file.
+static NOTIFICATIONS: AtomicBool = AtomicBool::new(true);
+
+pub fn notifications() -> bool {
+    NOTIFICATIONS.load(Ordering::Relaxed)
+}
+
+pub fn set_notifications(on: bool) {
+    NOTIFICATIONS.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("notifications");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 /// Settings ▸ Behaviour, the cursor moving smoothly: the keys' caret (and a terminal's cursor, where
 /// the keys go) glides to where it moves, over a few frames, rather than
 /// jumping there -- as Neovide's and Ghostty's cursor shaders do. Off
@@ -781,6 +799,8 @@ pub fn load() {
     CONTRAST.store(contrast, Ordering::Relaxed);
     let blink = std::fs::read_to_string(crate::shell::state_file().with_file_name("blink")).map(|s| s.trim() != "off").unwrap_or(true);
     BLINK.store(blink, Ordering::Relaxed);
+    let notifications = std::fs::read_to_string(crate::shell::state_file().with_file_name("notifications")).map(|s| s.trim() != "off").unwrap_or(true);
+    NOTIFICATIONS.store(notifications, Ordering::Relaxed);
     let smooth = std::fs::read_to_string(crate::shell::state_file().with_file_name("smoothcaret")).map(|s| s.trim() == "on").unwrap_or(false);
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);

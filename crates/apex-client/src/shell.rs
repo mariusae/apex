@@ -70,6 +70,14 @@ pub fn toggle_blink(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ Notifications toggled: kept, and the Settings window drawn
+/// again. Off, what was said to the Mac is taken back at the next tick
+/// (`notify::step`).
+pub fn toggle_notifications(cx: &mut App) {
+    crate::theme::set_notifications(!crate::theme::notifications());
+    cx.refresh_windows();
+}
+
 /// View ▸ Layout Animations toggled: kept, the menus remade with the mark.
 pub fn toggle_layout_animations(cx: &mut App) {
     crate::theme::set_animate_layout(!crate::theme::animate_layout());

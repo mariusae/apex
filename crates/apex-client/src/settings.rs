@@ -47,7 +47,7 @@ pub fn open(cx: &mut App) {
 }
 
 const WIDTH: f32 = 780.;
-const HEIGHT: f32 = 620.;
+const HEIGHT: f32 = 654.;
 /// The labels' column, right-aligned, as a Mac form's.
 const LABEL_W: f32 = 120.;
 /// A theme's card.
@@ -81,7 +81,10 @@ impl Render for Settings {
                     .child(self.check("blink", "Blink the cursor", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
                     .child(self.check("smooth", "Move the cursor smoothly", theme::smooth_caret(), cx, |cx| crate::shell::toggle_smooth_caret(cx)))
                     .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx))),
-            ));
+            ))
+            // what comes to want the user out of sight, said to the Mac
+            // (`notify`)
+            .child(self.row("Notifications", self.check("notify", "Say what needs you, and what ends while apex is away", theme::notifications(), cx, |cx| crate::shell::toggle_notifications(cx))));
         div()
             .id("settings")
             .track_focus(&self.focus)

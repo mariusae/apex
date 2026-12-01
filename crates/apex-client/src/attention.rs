@@ -14,7 +14,9 @@
 //! is what has not been seen: a failure looked at is no longer carried,
 //! here or on the Dock. What is blocked is carried until its program
 //! goes on, its notification taken or not. The Dock's icon bounces when
-//! a notification comes while no window of the app's is in front.
+//! a notification comes while no window of the app's is in front; and
+//! what comes to want the user out of sight is said to the Mac
+//! (`notify`).
 //!
 //! A session's own notifications are in the order they were raised, but
 //! the entry that raised each (`Notification::at`) is a sequence in that
@@ -110,11 +112,14 @@ pub fn tick(cx: &mut App) {
     let looked: HashSet<TabId> = cx.default_global::<Looked>().0.clone();
     cx.default_global::<Looked>().0 = now.iter().map(|(id, _)| *id).collect();
     let came = advance(&mut cx.default_global::<Queue>().0, &looked, &now);
-    let mark = wanted(cx).first().map(|w| w.look);
+    let set = wanted(cx);
+    let mark = set.first().map(|w| w.look);
     if cx.default_global::<Shown>().0 != Some(mark) {
         cx.default_global::<Shown>().0 = Some(mark);
         badge(mark);
     }
+    // and what has come to want the user out of sight, said to the Mac
+    crate::notify::tick(cx, &set);
     if came && !active {
         bounce();
     }
