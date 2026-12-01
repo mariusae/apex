@@ -225,7 +225,7 @@ The `away` group is drawn in the dim ink under a hairline. Only the top of a len
 
 | Part | Where it comes from |
 |---|---|
-| Glyph | `glyph(node, w)`: `Glyph::Look(look)` while the place's look has anything to show (working, or wanting the user), drawn by `activity::glyph`; `Glyph::Dot` (from `strips::dot_in`, drawn with `dot_still`) when it is only modified; otherwise `Glyph::Kind(card::kind)`. The working wave is the only thing in the sidebar that requests frames, and only while a row shows it |
+| Glyph | `glyph(node, w)`: `Glyph::Look(look)` while the place's look has anything to show (working, or wanting the user), drawn by `activity::glyph`; `Glyph::Modified(kind)` when it is only modified, drawn as its kind's icon made solid (`Kind::icon_modified`); otherwise `Glyph::Kind(card::kind)`. The working wave is the only thing in the sidebar that requests frames, and only while a row shows it |
 | Name | `title(node, w, page, room)`: a page's own title; a file's or directory's path from the session's directory, fitted by `fit_path`; a label, with the directory's last part after it for a terminal or transcript |
 | Second line | `waits` and `since`: the status text in one line and how long it has stood (`age`), only for a window whose look wants the user (`activity::wanting`) |
 

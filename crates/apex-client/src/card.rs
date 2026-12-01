@@ -53,6 +53,21 @@ impl Kind {
             Kind::Agent => "kind:agent",
         }
     }
+
+    /// Its icon made solid, for a window of this kind with changes not
+    /// written (the sidebar's rows): the same drawing filled, so the row
+    /// still says what the window is. A page's is its outline: it has
+    /// nothing to write, and no solid drawing.
+    pub fn icon_modified(self) -> &'static str {
+        match self {
+            Kind::Text => "kind:text/fill",
+            Kind::Dir => "kind:dir/fill",
+            Kind::Term => "kind:term/fill",
+            Kind::Errors => "kind:errors/fill",
+            Kind::Page => "kind:page",
+            Kind::Agent => "kind:agent/fill",
+        }
+    }
 }
 
 /// What kind of window `w` is, by its icon.

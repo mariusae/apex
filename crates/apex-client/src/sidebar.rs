@@ -51,7 +51,6 @@ use crate::card::Kind;
 use crate::pool::{Pool, Tab, TabId};
 use crate::activity::Look;
 use crate::shell::{Host, Loading};
-use crate::text_element::Dot;
 use crate::theme;
 
 /// How far the card sits in from the window's edges.
@@ -151,8 +150,8 @@ pub fn entries(hosts: &[(Host, Vec<apex_server::providers::SessionUrl>, bool)], 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glyph {
     Kind(Kind),
-    /// Its handle's dot as its tag shows it: modified (filled).
-    Dot(Dot),
+    /// Modified: its kind's icon still, made solid.
+    Modified(Kind),
     /// How its work stands (`activity::look`): at work, or wanting the
     /// user.
     Look(Look),
@@ -179,16 +178,18 @@ pub struct WinRow {
 }
 
 /// Window `w`'s glyph: how its work stands while there is anything to
-/// show for it (at work; wanting the user); else, modified, its handle's
-/// dot; else its kind's icon.
+/// show for it (at work; wanting the user); else its kind's icon --
+/// solid where the window has changes not written, so a row says what
+/// its window is whether it is modified or not.
 pub fn glyph(node: &Node, w: WindowId) -> Glyph {
     if let Some(l) = crate::activity::look(node, w).filter(|l| l.shown()) {
         return Glyph::Look(l);
     }
+    let kind = crate::card::kind(node, w);
     if node.window_unsaved(w) {
-        return Glyph::Dot(crate::strips::dot_in(node, w, None));
+        return Glyph::Modified(kind);
     }
-    Glyph::Kind(crate::card::kind(node, w))
+    Glyph::Kind(kind)
 }
 
 /// The shown session's rows: its windows in the tiling's order, column
@@ -725,7 +726,8 @@ impl Acme {
         let kind = |k: Kind| crate::icons::element(k.icon(), 16., t.text_dim).into_any_element();
         let glyph = match r.glyph {
             Glyph::Kind(k) => kind(k),
-            Glyph::Dot(d) => dot_still(&d).into_any_element(),
+            // (in the full ink, a step over a clean one's: solid and darker)
+            Glyph::Modified(k) => crate::icons::element(k.icon_modified(), 16., t.text).into_any_element(),
             // (the wave asks for its own frames while it is drawn)
             Glyph::Look(l) => crate::activity::glyph(Some(l), t.text, &t).unwrap_or_else(|| kind(crate::card::kind(&self.node, w))),
         };
@@ -1343,11 +1345,12 @@ mod tests {
         let of = |node: &Node, w: WindowId| rows(node, None, |_| None).into_iter().find(|r| r.w == w).unwrap();
         // nothing to say: what kind of window it is
         assert_eq!([file, dir, shell].map(|w| of(&node, w).glyph), [Glyph::Kind(Kind::Text), Glyph::Kind(Kind::Dir), Glyph::Kind(Kind::Term)]);
-        // modified: its handle's dot, filled; nothing under its name
+        // modified: its kind's icon, solid; nothing under its name
         let b = node.state.window(file).unwrap().body_buffer().unwrap();
         node.insert_text(&mut log, b, 0, "// more\n").unwrap();
         let r = of(&node, file);
-        assert!(matches!(r.glyph, Glyph::Dot(d) if d.fill.is_some() && d.spin.is_none()), "{:?}", r.glyph);
+        assert_eq!(r.glyph, Glyph::Modified(Kind::Text));
+        assert!(Kind::Text.icon_modified().ends_with("/fill") && crate::icons::index(Kind::Text.icon_modified()) != crate::icons::index(Kind::Text.icon()));
         assert_eq!(r.waits, None);
         // working: the dots (lit as far as it says it has come); what it
         // says is its card's to show, not its row's -- and modified

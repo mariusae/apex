@@ -700,11 +700,12 @@ windows put away out of the tiling, which is the core's
   session's directory as crumbs; a crumb clicked lists the folders in it
   to cd into (`./` for the folder itself). A path inside the directory
   is drawn in its tag from there on, after the directory's mark: a
-  small solid folder and a slash, as [folder]/src/main.rs, and
-  [folder]/README.md for a file in the directory itself -- so every
+  small solid folder, with no slash after it (the folder is one), as
+  [folder]src/main.rs, and [folder]README.md for a file in the
+  directory itself -- so every
   path has its directory as a part, and B3 on the mark opens the
   session's directory as B3 on `src/` opens that folder. Every other
-  path is whole; the directory's own window is the mark and its slash.
+  path is whole; the directory's own window is the mark alone.
   The mark is drawn only: the path is the text, typed and copied as it
   was.
 - **Layout Animations** (Settings ▸ Behaviour, off by default): windows and columns
@@ -820,7 +821,10 @@ windows put away out of the tiling, which is the core's
   row's name in the sidebar. They are outlines in one ink, the ink of
   the place they are in: none is told from another by its colour, and
   none is filled to say a state (the handle's dot says those) -- but
-  the session's directory's folder, the one solid mark. What is not an
+  the session's directory's folder, a solid mark, and, in the
+  sidebar's rows alone, the kind of a window with changes not written:
+  its icon still, made solid, so a row says what its window is whether
+  it is modified or not. What is not an
   icon is as it was: the marks of how work stands (the dots, the ring,
   the wave), the pointer's badges and the Dock's symbols (SF Symbols),
   the address's `//`.

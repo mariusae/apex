@@ -2791,22 +2791,24 @@ only), typed after the crumbs to narrow them; `./` first, the folder
 itself: return cds there, → goes into a folder, ← up out of one.
 
 A window's tag draws a path inside the directory from there on, after
-the directory's mark: a small solid folder and a slash, so
-[folder]/src/main.rs, and [folder]/README.md for a file in the
-directory itself. Any other path is whole, from `/`, so the two cannot
+the directory's mark: a small solid folder, and no slash after it --
+the folder is one -- so [folder]src/main.rs, and [folder]README.md for
+a file in the directory itself. Any other path is whole, from `/`, so the two cannot
 be taken for each other. The mark is a folder of the path as `src/` is
 (`Atom::Dir`, of the directory's length): a click on it lists the
 directory, B3 plumbs it -- which opens its window -- and the 1-2 chord
 snarfs its path. So every path has the directory it is in as a part to
 press; a file in the session's directory used to show its name alone,
 with no way from its tag to the directory. The directory itself is the
-mark and its slash, the window's name.
+mark alone, the window's name.
 
 The mark is `IconFolder`'s solid drawing from the icons' set
-(*Icons*, above): the one icon apex draws filled. It is set as a
-letter of the path, not as a verb's icon is: on the text's baseline, a
-little under the text's size (12 points beside text of 13), in the
-folders' dim ink. Before it the directory was `./` set as one mark, a
+(*Icons*, above), filled as only it and a modified window's kind in
+the sidebar are. It is at the left of its cell, in the middle of the
+line's height as a verb's icon is, a step under the text's size (11
+points beside text of 13: a folder as tall as the letters read larger
+than they did), in the folders' dim ink. (It stood on the baseline at
+12 with a slash after it, first.) Before it the directory was `./` set as one mark, a
 middle dot a little apart from a slash, and paths inside it were
 unmarked; the dot was faint, and a path at the directory's top had no
 folder at all. (A chevron where the mark is, `//`, a slash on a chip,

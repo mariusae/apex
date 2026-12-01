@@ -45,8 +45,11 @@
   its v2 set (`beta/svg` there), the icons apex draws and no others,
   unchanged and under its names: each `IconNAME/outline-12px.svg` and
   `outline-16px.svg` -- a drawing made for 12 points and one made for
-  16, not one scaled -- and `IconFolder`'s `fill-` pair, the one icon
-  apex draws solid (the session's directory, at the head of a path).
+  16, not one scaled -- and the `fill-` pairs of `IconFolder` (the
+  session's directory, at the head of a path) and of the icons of a
+  window's kind (`IconFileText`, `IconSquircleTerminal`,
+  `IconTriangleBang`, `IconComment`: a window with changes not written,
+  in the sidebar's rows).
   Apache License 2.0 (`icons/LICENSE`). Every icon the client draws is
   one of these (`icons.rs`, which says which stands for what): a tag's
   verbs, a window's kind, a status's state, the chevrons, the ×, the

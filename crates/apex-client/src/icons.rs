@@ -52,7 +52,7 @@ macro_rules! drawn {
 }
 
 /// The session's directory at the head of a path, a small solid folder:
-/// the one icon that is filled.
+/// filled, as only it and a modified window's kind in the sidebar are.
 pub const HERE: &str = "here";
 /// The tick of a copy handle that has copied.
 pub const COPIED: &str = "doc:copied";
@@ -109,6 +109,14 @@ pub const ICONS: &[Icon] = &[
     drawn!("kind:errors", "IconTriangleBang"),
     drawn!("kind:page", "IconGlobeLines"),
     drawn!("kind:agent", "IconComment"),
+    // the same, solid: a window with changes not written, in the
+    // sidebar's rows alone (`card::Kind::icon_modified`; Pierre has no
+    // solid globe, and a page has nothing to write)
+    drawn!("kind:term/fill", "IconSquircleTerminal", "fill"),
+    drawn!("kind:text/fill", "IconFileText", "fill"),
+    drawn!("kind:dir/fill", "IconFolder", "fill"),
+    drawn!("kind:errors/fill", "IconTriangleBang", "fill"),
+    drawn!("kind:agent/fill", "IconComment", "fill"),
     drawn!(OPEN_OUT, "IconArrowUpRight"),
     drawn!(COPIED, "IconCheck"),
     // and the rest of what the client draws
@@ -334,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn an_outline_is_hollow_and_the_one_filled_icon_is_solid() {
+    fn an_outline_is_hollow_and_a_filled_icon_is_solid() {
         // Pierre's outlines are filled paths with their insides cut out
         // (some by winding, some by even-odd): the rasteriser must leave
         // them bare, or every icon is a blot
@@ -349,7 +357,15 @@ mod tests {
         // the session's directory's mark: the same folder, solid
         let here = &ICONS[index(HERE)];
         assert_eq!((inked(here.big.svg, 2.)(8., 10.), inked(here.small.svg, 2.)(6., 7.5)), (255, 255));
-        assert!(here.small.key.contains("fill") && ICONS.iter().filter(|i| i.small.key.contains("/fill-")).count() == 1, "one filled icon");
+        assert!(here.small.key.contains("fill"));
+        // a modified window's kind, in the sidebar: its outline's drawing
+        // made solid -- inked where the outline is bare
+        for (name, x, y) in [("kind:text", 4., 12.), ("kind:term", 11., 5.)] {
+            let solid = &ICONS[index(&format!("{name}/fill"))];
+            assert_eq!(inked(solid.big.svg, 2.)(x, y), 255, "{name}: solid at 16");
+        }
+        // and no other icon is filled
+        assert!(ICONS.iter().filter(|i| i.small.key.contains("/fill-")).all(|i| i.name == HERE || i.name.ends_with("/fill")));
         // a line of the 12 is a point wide: a row of whole pixels at 1x,
         // the X's arms aside (the folder's top edge, from 1 to 2)
         let at = inked(ICONS[index("kind:dir")].small.svg, 1.);
