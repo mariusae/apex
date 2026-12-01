@@ -1351,7 +1351,11 @@ same: a `Snarf` proposal, which the daemon, seeing it come from no UI,
 also sends to the UIs as `ServerMsg::Clipboard`.
 Chords in a terminal: B1+B2 (or option while B1 is held) copies the
 sweep, B1+B3 (or command) types the clipboard into the shell, which
-the snarf buffer gets too. A terminal's tag has `Send`, win's: the text
+the snarf buffer gets too. (The trackpad's -- option, command -- are
+made when the modifier comes up, or the button, and a key first is no
+chord: ⌘C pressed with the finger still down types nothing into the
+shell. In a text they are made at once and a key takes them back:
+`Trackpad` in the client, MODEL.md's decision 2.) A terminal's tag has `Send`, win's: the text
 swept with B1, else the snarf buffer, typed into the shell with a
 newline (the client sends a visible selection itself; the server sends
 the snarf buffer). *Typed*, not pasted: newlines go as Return and

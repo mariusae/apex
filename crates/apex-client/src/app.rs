@@ -662,6 +662,10 @@ pub struct Acme {
     pub noted: std::collections::HashMap<(WindowId, Seq), std::time::Instant>,
     /// A look going on in a tag (`look.rs`), and each window's Look word's
     /// places, found once a version.
+    /// The trackpad's chord under way (`Trackpad`), and where it is:
+    /// what a key that follows would undo, or the terminal it waits in.
+    trackpad: Trackpad,
+    chord_at: Option<ChordAt>,
     pub looking: Option<crate::look::Live>,
     /// The terminal window ⌘G last asked its host to look in, until the
     /// answer comes (`term_found`): nothing found there, the key beeps.
@@ -2280,6 +2284,8 @@ impl Acme {
             native_bar_hidden: false,
             overlay_bounds: Default::default(),
             noted: Default::default(),
+            trackpad: Trackpad::Idle,
+            chord_at: None,
             looking: None,
             look_key: None,
             look_cache: Default::default(),
@@ -4311,6 +4317,8 @@ impl Acme {
     }
 
     pub fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // a press: the trackpad's chord before it stands as it is
+        self.trackpad_chord(ChordEvent::ButtonDown, cx);
         // looking under a lens: what shows takes no clicks
         if self.peeked().is_some() {
             return;
@@ -4907,6 +4915,8 @@ impl Acme {
         let button = if e.button == MouseButton::Left { self.mouse.left_as.take().unwrap_or(MouseButton::Left) } else { e.button };
         self.last_mouse = e.position;
         if e.button == MouseButton::Left {
+            // the finger up: a terminal's chord, waiting, is made
+            self.trackpad_chord(ChordEvent::ButtonUp, cx);
             self.head_b1 = None;
             self.tag_edit_release();
         }
@@ -5105,7 +5115,8 @@ impl Acme {
         true
     }
 
-    /// plan9port chords: while B1 is held, option cuts and command pastes.
+    /// plan9port chords: while B1 is held, option cuts and command pastes
+    /// (`modifiers_changed`, and `Trackpad` for the accident they had).
     /// ⌃⌥ held with the pointer on a window that is a lens: the window
     /// under it is looked at -- drawn in the lens's place for as long
     /// (`main.rs`), and nothing more: the chain is as it was, the lens's
@@ -5147,18 +5158,28 @@ impl Acme {
             self.switcher_commit(window, cx);
             return;
         }
+        // the trackpad's chord (`Trackpad`): its modifier let go, which
+        // ends the time a key could take a text's chord back, and is when
+        // a terminal's is made
+        if (prev.alt && !e.modifiers.alt) || (prev.platform && !e.modifiers.platform) {
+            self.trackpad_chord(ChordEvent::Released { alt: e.modifiers.alt, platform: e.modifiers.platform }, cx);
+            cx.notify();
+        }
+        let pressed = if e.modifiers.alt && !prev.alt {
+            Some(Chord::Cut)
+        } else if e.modifiers.platform && !prev.platform {
+            Some(Chord::Paste)
+        } else {
+            None
+        };
         if let Some(w) = self.mouse.term_drag {
-            // in a terminal: option copies (nothing to cut), command pastes
-            if e.modifiers.alt && !prev.alt {
-                self.mouse.chorded = true;
-                self.mouse.term_copied = true;
-                self.term_copy(w, cx);
-                cx.notify();
-            } else if e.modifiers.platform && !prev.platform {
-                self.mouse.chorded = true;
-                if !self.mouse.term_copied {
-                    self.term_paste_clipboard(w, cx);
-                }
+            // in a terminal: option copies (nothing to cut), command
+            // pastes -- once the modifier comes up, or the button: what
+            // is typed into a shell cannot be taken back, so a key first
+            // (⌘C with the finger still down) is the key's and no chord
+            if let Some(chord) = pressed {
+                self.chord_at = Some(ChordAt::Term(w));
+                self.trackpad_chord(ChordEvent::Pressed { chord, term: true }, cx);
                 cx.notify();
             }
             return;
@@ -5177,17 +5198,101 @@ impl Acme {
             }
             return;
         }
+        // in a text: made as the modifier goes down, and taken back by
+        // a key that comes while it is still held
         let Some(d) = self.mouse.b1 else { return };
-        if e.modifiers.alt && !prev.alt {
-            self.mouse.chorded = true;
-            let _ = self.node.mark(&mut self.log, d.view);
-            self.cut(d.view, cx);
+        if let Some(chord) = pressed {
+            self.chord_at = Some(ChordAt::Text { view: d.view, sel: (0, 0), edited: false, clip: None });
+            self.trackpad_chord(ChordEvent::Pressed { chord, term: false }, cx);
             cx.notify();
-        } else if e.modifiers.platform && !prev.platform {
-            self.mouse.chorded = true;
-            let _ = self.node.mark(&mut self.log, d.view);
-            self.paste(d.view, cx);
-            cx.notify();
+        }
+    }
+
+    /// Something happened to the trackpad's chord: the machine stepped
+    /// (`Trackpad::step`), and what it says done -- the chord made, or
+    /// one made in a text taken back.
+    fn trackpad_chord(&mut self, e: ChordEvent, cx: &mut Context<Self>) {
+        let (next, does) = self.trackpad.step(e);
+        self.trackpad = next;
+        match does {
+            ChordDoes::Nothing => {}
+            ChordDoes::Make(chord) => self.chord_make(chord, cx),
+            ChordDoes::Undo => self.chord_undo(cx),
+        }
+        if next == Trackpad::Idle {
+            self.chord_at = None;
+        }
+    }
+
+    /// The chord made where it is (`chord_at`). In a text, what a key
+    /// would need to take it back is kept: whether it changed the text
+    /// (a cut of no selection, a paste of nothing, a window only watched
+    /// change nothing, and an undo then would take back something else),
+    /// and for a cut what the clipboard held before it.
+    fn chord_make(&mut self, chord: Chord, cx: &mut Context<Self>) {
+        match self.chord_at.take() {
+            Some(ChordAt::Term(w)) => {
+                self.mouse.chorded = true;
+                match chord {
+                    Chord::Cut => {
+                        self.mouse.term_copied = true;
+                        self.term_copy(w, cx);
+                    }
+                    // (after a copy it is acme's paste back of what was
+                    // cut, which leaves the shell alone)
+                    Chord::Paste if !self.mouse.term_copied => self.term_paste_clipboard(w, cx),
+                    Chord::Paste => {}
+                }
+                self.chord_at = Some(ChordAt::Term(w));
+            }
+            Some(ChordAt::Text { view, .. }) => {
+                self.mouse.chorded = true;
+                let version = |a: &Self| a.node.view_buffer(view).ok().and_then(|b| a.node.state.buffer(b).ok()).map(|b| b.version);
+                let sel = self.node.selection(view).unwrap_or((0, 0));
+                let _ = self.node.mark(&mut self.log, view);
+                let before = version(self);
+                let clip = match chord {
+                    Chord::Cut => {
+                        let clip = cx.read_from_clipboard();
+                        self.cut(view, cx);
+                        clip
+                    }
+                    Chord::Paste => {
+                        self.paste(view, cx);
+                        None
+                    }
+                };
+                self.chord_at = Some(ChordAt::Text { view, sel, edited: version(self) != before, clip });
+            }
+            None => {}
+        }
+    }
+
+    /// A key came with the chord's modifier still held: it was a
+    /// shortcut being pressed (⌘C before the finger lifted), not a chord.
+    /// What the chord did in the text is undone -- one undo, which puts
+    /// the selection back as it was -- and the clipboard a cut wrote is
+    /// what it was. The key then does what it does.
+    fn chord_undo(&mut self, cx: &mut Context<Self>) {
+        let Some(ChordAt::Text { view, sel, edited, clip }) = self.chord_at.take() else { return };
+        if edited {
+            let _ = self.node.undo(&mut self.log, view);
+            let _ = self.node.select(&mut self.log, view, sel.0, sel.1);
+        }
+        if let Some(clip) = clip {
+            cx.write_to_clipboard(clip);
+        }
+        self.want_visible.insert(view);
+        self.after();
+        cx.notify();
+    }
+
+    /// A key, seen before it is anyone's (`main.rs` has it from gpui
+    /// ahead of the bindings, which take ⌘C and its like before
+    /// `key_down` hears of them): the trackpad's chord is told.
+    pub fn key_before(&mut self, ks: &Keystroke, cx: &mut Context<Self>) {
+        if self.trackpad != Trackpad::Idle {
+            self.trackpad_chord(ChordEvent::Key { alt: ks.modifiers.alt, platform: ks.modifiers.platform }, cx);
         }
     }
 
@@ -6890,6 +6995,9 @@ impl Acme {
             if self.switcher.is_some() {
                 self.switcher_commit(window, cx);
             }
+            // and a chord waiting in a terminal is none: its modifier's
+            // letting go will not be heard here either
+            self.trackpad_chord(ChordEvent::Away, cx);
         }
         // back in apex's full screen (a window manager's switch to it, as
         // well as a click): the menu bar hidden again, as macOS does not
@@ -7852,6 +7960,204 @@ impl Snarfed {
     /// the clipboard as it was).
     fn clipboard(self, text: String) -> Option<String> {
         (self == Snarfed::Asked && !text.is_empty()).then_some(text)
+    }
+}
+
+/// One of the trackpad's two chords: ⌥ pressed while B1 is held, which
+/// is B1+B2 (cut; in a terminal, copy), or ⌘, which is B1+B3 (paste).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chord {
+    Cut,
+    Paste,
+}
+
+/// What can happen to the trackpad's chord.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChordEvent {
+    /// Its modifier pressed with B1 held, in a text or a terminal.
+    Pressed { chord: Chord, term: bool },
+    /// A modifier let go: which of the two are still held.
+    Released { alt: bool, platform: bool },
+    /// B1 let go.
+    ButtonUp,
+    /// A button pressed.
+    ButtonDown,
+    /// A key, with which of the two modifiers held.
+    Key { alt: bool, platform: bool },
+    /// The keys gone to another window or app.
+    Away,
+}
+
+/// What the machine says to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChordDoes {
+    Nothing,
+    Make(Chord),
+    /// Take back the chord made in a text.
+    Undo,
+}
+
+/// The trackpad's chord and its accident (MODEL.md): ⌘ or ⌥ pressed
+/// while B1 is down pastes or cuts, and the same modifier pressed for a
+/// shortcut before the finger lifts -- a selection swept, then ⌘C --
+/// did too. In a text the chord is made as the modifier goes down, as
+/// ever, and nothing is slower; a key that comes while that modifier is
+/// still held takes it back, and is then the shortcut. In a terminal,
+/// where what was typed into the shell cannot be taken back, the chord
+/// waits for the modifier to come up, or the button, and a key first is
+/// no chord at all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trackpad {
+    Idle,
+    /// Made in a text; its modifier still held.
+    Made(Chord),
+    /// Waiting in a terminal.
+    Waiting(Chord),
+}
+
+impl Trackpad {
+    fn step(self, e: ChordEvent) -> (Trackpad, ChordDoes) {
+        use ChordDoes::{Make, Nothing, Undo};
+        use ChordEvent::*;
+        use Trackpad::*;
+        let held = |c: Chord, alt: bool, platform: bool| match c {
+            Chord::Cut => alt,
+            Chord::Paste => platform,
+        };
+        match (self, e) {
+            (Idle, Pressed { chord, term: false }) => (Made(chord), Make(chord)),
+            (Idle, Pressed { chord, term: true }) => (Waiting(chord), Nothing),
+            (Idle, _) => (Idle, Nothing),
+            // in a text. A key with the modifier still held: a shortcut
+            (Made(c), Key { alt, platform }) if held(c, alt, platform) => (Idle, Undo),
+            // the finger up, the modifier not yet: a key may still come
+            (Made(c), ButtonUp) => (Made(c), Nothing),
+            (Made(c), Released { alt, platform }) if held(c, alt, platform) => (Made(c), Nothing),
+            // the other modifier after the first: two chords, and meant
+            // (cut and paste back is acme's snarf)
+            (Made(_), Pressed { chord, term: false }) => (Idle, Make(chord)),
+            (Made(_), Pressed { chord, term: true }) => (Waiting(chord), Nothing),
+            (Made(_), Key { .. } | Released { .. } | ButtonDown | Away) => (Idle, Nothing),
+            // in a terminal. The modifier up, or the button: made
+            (Waiting(c), Released { alt, platform }) if held(c, alt, platform) => (Waiting(c), Nothing),
+            (Waiting(c), Released { .. } | ButtonUp) => (Idle, Make(c)),
+            // a key first: no chord
+            (Waiting(_), Key { .. } | ButtonDown | Away) => (Idle, Nothing),
+            // the other modifier: the first is meant, and made. A copy
+            // then a paste is acme's paste back, which types nothing
+            (Waiting(Chord::Cut), Pressed { chord: Chord::Paste, .. }) => (Idle, Make(Chord::Cut)),
+            (Waiting(Chord::Paste), Pressed { chord: Chord::Cut, .. }) => (Waiting(Chord::Cut), Make(Chord::Paste)),
+            (Waiting(c), Pressed { .. }) => (Waiting(c), Nothing),
+        }
+    }
+}
+
+/// Where the trackpad's chord is.
+enum ChordAt {
+    /// A text's view, and what taking the chord back needs: the
+    /// selection it was made on, whether it changed the text, and what
+    /// the clipboard held before a cut.
+    Text { view: ViewId, sel: (usize, usize), edited: bool, clip: Option<ClipboardItem> },
+    /// A terminal's window.
+    Term(WindowId),
+}
+
+#[cfg(test)]
+mod trackpad_tests {
+    use super::Chord::{Cut, Paste};
+    use super::ChordDoes::{Make, Nothing, Undo};
+    use super::ChordEvent::*;
+    use super::Trackpad::{self, Idle, Made, Waiting};
+    use super::{ChordDoes, ChordEvent};
+
+    /// The events in turn from nothing: what was done at each, and
+    /// where the machine is left.
+    fn run(events: &[ChordEvent]) -> (Vec<ChordDoes>, Trackpad) {
+        let mut at = Idle;
+        let mut did = Vec::new();
+        for e in events {
+            let (next, does) = at.step(*e);
+            at = next;
+            did.push(does);
+        }
+        (did, at)
+    }
+
+    const CMD: ChordEvent = Key { alt: false, platform: true };
+    const NONE: ChordEvent = Released { alt: false, platform: false };
+
+    #[test]
+    fn in_a_text_the_chord_is_made_as_the_modifier_goes_down() {
+        let text = |chord| Pressed { chord, term: false };
+        assert_eq!(run(&[text(Paste)]), (vec![Make(Paste)], Made(Paste)));
+        assert_eq!(run(&[text(Cut)]), (vec![Make(Cut)], Made(Cut)));
+        // and stands when the modifier comes up, before the button or after
+        assert_eq!(run(&[text(Paste), NONE, ButtonUp]), (vec![Make(Paste), Nothing, Nothing], Idle));
+        assert_eq!(run(&[text(Paste), ButtonUp, NONE]), (vec![Make(Paste), Nothing, Nothing], Idle));
+    }
+
+    #[test]
+    fn a_shortcut_pressed_before_the_finger_lifts_takes_the_chord_back() {
+        let text = |chord| Pressed { chord, term: false };
+        // a selection swept, ⌘ down (pasted over), C: undone, then ⌘C's
+        assert_eq!(run(&[text(Paste), CMD]), (vec![Make(Paste), Undo], Idle));
+        // the finger up between ⌘ and C: the same accident
+        assert_eq!(run(&[text(Paste), ButtonUp, CMD]), (vec![Make(Paste), Nothing, Undo], Idle));
+        // ⌥ and a key (⌥⌫) too
+        assert_eq!(run(&[text(Cut), Key { alt: true, platform: false }]), (vec![Make(Cut), Undo], Idle));
+        // once only: the next key is only a key
+        assert_eq!(run(&[text(Paste), CMD, CMD]).0, vec![Make(Paste), Undo, Nothing]);
+    }
+
+    #[test]
+    fn a_key_after_the_modifier_is_let_go_undoes_nothing() {
+        let text = |chord| Pressed { chord, term: false };
+        assert_eq!(run(&[text(Paste), NONE, CMD]).0, vec![Make(Paste), Nothing, Nothing]);
+        // nor a key without it (its letting go unheard), nor one after
+        // another press of a button
+        assert_eq!(run(&[text(Paste), Key { alt: false, platform: false }]), (vec![Make(Paste), Nothing], Idle));
+        assert_eq!(run(&[text(Paste), ButtonUp, ButtonDown, CMD]).0, vec![Make(Paste), Nothing, Nothing, Nothing]);
+        // shift let go with ⌘ still held is not ⌘ let go
+        assert_eq!(run(&[text(Paste), Released { alt: false, platform: true }, CMD]).0, vec![Make(Paste), Nothing, Undo]);
+    }
+
+    #[test]
+    fn cut_and_then_paste_in_a_text_are_two_chords_and_both_stand() {
+        let text = |chord| Pressed { chord, term: false };
+        // ⌥ then ⌘ with B1 held: acme's snarf
+        let both = Key { alt: true, platform: true };
+        assert_eq!(run(&[text(Cut), text(Paste), both]), (vec![Make(Cut), Make(Paste), Nothing], Idle));
+    }
+
+    #[test]
+    fn in_a_terminal_the_chord_waits_for_the_modifier_or_the_button_to_come_up() {
+        let term = |chord| Pressed { chord, term: true };
+        assert_eq!(run(&[term(Paste)]), (vec![Nothing], Waiting(Paste)));
+        assert_eq!(run(&[term(Paste), NONE]), (vec![Nothing, Make(Paste)], Idle));
+        assert_eq!(run(&[term(Paste), ButtonUp]), (vec![Nothing, Make(Paste)], Idle));
+        assert_eq!(run(&[term(Cut), NONE]), (vec![Nothing, Make(Cut)], Idle));
+        // made once: the other of button and modifier coming up after
+        assert_eq!(run(&[term(Paste), ButtonUp, NONE]).0, vec![Nothing, Make(Paste), Nothing]);
+        // another modifier let go is not this one
+        assert_eq!(run(&[term(Paste), Released { alt: false, platform: true }]), (vec![Nothing, Nothing], Waiting(Paste)));
+    }
+
+    #[test]
+    fn in_a_terminal_a_key_first_is_no_chord() {
+        let term = |chord| Pressed { chord, term: true };
+        // swept, ⌘ down, C: nothing is typed into the shell, then or after
+        assert_eq!(run(&[term(Paste), CMD, NONE, ButtonUp]), (vec![Nothing; 4], Idle));
+        // nor when the keys go to another app with it waiting
+        assert_eq!(run(&[term(Paste), Away, ButtonUp]), (vec![Nothing; 3], Idle));
+    }
+
+    #[test]
+    fn in_a_terminal_copy_and_then_paste_is_the_copy_alone() {
+        let term = |chord| Pressed { chord, term: true };
+        // acme's 1-2-3: what was cut pasted back, the shell left alone
+        assert_eq!(run(&[term(Cut), term(Paste), NONE, ButtonUp]), (vec![Nothing, Make(Cut), Nothing, Nothing], Idle));
+        // the other way round both are done, the copy when it is let go
+        assert_eq!(run(&[term(Paste), term(Cut), ButtonUp]), (vec![Nothing, Make(Paste), Make(Cut)], Idle));
     }
 }
 

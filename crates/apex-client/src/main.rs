@@ -1024,6 +1024,15 @@ fn main() {
         cx.on_action(|_: &shell::FontSmaller, cx| shell::resize_fonts(-1, cx));
         cx.on_action(|_: &shell::FontActual, cx| shell::resize_fonts(0, cx));
         cx.bind_keys(shell::bindings());
+        // every key, before it is a binding's or a text's: the trackpad's
+        // chord hears of it (`Acme::key_before`), since ⌘C pressed with
+        // the finger still down is an action's and no `key_down` sees it
+        cx.intercept_keystrokes(|e, window, cx| {
+            if let Some(Some(acme)) = window.root::<Acme>() {
+                acme.update(cx, |acme, cx| acme.key_before(&e.keystroke, cx));
+            }
+        })
+        .detach();
         cx.on_action(|_: &shell::Quit, cx| {
             // the action arrives while the focused window is mid-update,
             // where it cannot be read: everything here waits for that

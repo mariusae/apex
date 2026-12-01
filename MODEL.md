@@ -134,6 +134,10 @@ is one case: the modifier followed by a key -- a selection swept and
 - **In a terminal**, where a paste cannot be taken back, the chord
   waits for the modifier to come up, or the button.
 
+*As built* (`Trackpad` in the client's app.rs): a key that comes first
+in a terminal is no chord; in a text the undo is one undo, the
+selection as it was and the clipboard what it was before a cut.
+
 ### The server inside the app
 
 `Backend::Local` is a second server carried in the client, with its
