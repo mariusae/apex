@@ -2155,6 +2155,32 @@ impl Node {
         Ok(window)
     }
 
+    /// A scratch window named `name` holding `text` and nothing else:
+    /// made in the last column if there is none of the name, and what
+    /// one there already held replaced. Where the app says something of
+    /// itself that is more than a line of `+Errors` -- what it is, its
+    /// keys -- since it has no dialogs. Shown from its top.
+    pub fn written(&mut self, log: &mut Log, name: &str, text: &str) -> Result<WindowId> {
+        let window = match self.window_of(name, WinKind::File) {
+            Some(w) => w,
+            None => {
+                let col = match self.state.layout.cols.last() {
+                    Some(c) => c.id,
+                    None => self.new_column(log, None)?,
+                };
+                self.new_window_as(log, col, name, "", &Spec::scratch(None))?
+            }
+        };
+        let view = ViewId::Body(window);
+        let b = self.view_buffer(view)?;
+        let len = self.state.buffer(b)?.text.len();
+        let group = self.new_group();
+        self.edit_op(log, b, 0, len, text, group)?;
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0: 0, q1: 0 }))?;
+        self.shows.push((view, 0));
+        Ok(window)
+    }
+
     pub fn take_switches(&mut self) -> Vec<Loc> {
         std::mem::take(&mut self.switches)
     }

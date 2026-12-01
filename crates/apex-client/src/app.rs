@@ -2732,7 +2732,7 @@ impl Acme {
         any
     }
 
-    /// Mark All Seen (the File menu's, and the word `Seen`): every place
+    /// Mark All Seen (the Go menu's, and the word `Seen`): every place
     /// that is done or has failed and has not been seen, in every
     /// session the app holds, is read as attending to it reads it --
     /// here, and in the parked sessions by their notifications taken
@@ -6870,9 +6870,39 @@ impl Acme {
         cx.notify();
     }
 
-    /// ⌘↩: `View` in the subject's window (DESIGN.md "Lenses");
-    /// in a window's input strip, `Send` -- the strip's text its tool's.
-    pub fn view_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A key or a menu's item that runs a word of apex's (`keys::Run`;
+    /// `keys::KEYS` says which key runs which): the word, in the
+    /// subject's window, as B2 on it there would be (`menu_command`).
+    /// The text's words are done to a field where a field has the keys
+    /// (`menu_edit`); Look is looked for as it is typed (`find_start`);
+    /// Stash asks the ring itself; and ⌘↩ in an input strip is the
+    /// strip's word, not the window's (`strip_waiting`).
+    pub fn run_word(&mut self, run: &crate::keys::Run, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(strip) = run.strip {
+            if let Some(w) = self.strip_waiting(window, cx) {
+                self.execute(ExecCtx::Window(w), strip, cx);
+                cx.notify();
+                return;
+            }
+        }
+        match run.word {
+            "Undo" => self.menu_edit("undo", window, cx),
+            "Redo" => self.menu_edit("redo", window, cx),
+            "Cut" => self.menu_edit("cut", window, cx),
+            "Snarf" => self.menu_edit("copy", window, cx),
+            "Paste" => self.menu_edit("paste", window, cx),
+            "Look" => self.find_start(window, cx),
+            "Stash" => self.stash_key(window, cx),
+            // the client's own, which are of no window
+            "Reopen" => self.reopen_last(cx),
+            "Seen" => self.mark_all_seen(cx),
+            word => self.menu_command(word, window, cx),
+        }
+    }
+
+    /// The window whose input strip ⌘↩ sends: `View`'s key is `Send`
+    /// there -- the strip's text its tool's (DESIGN.md "Lenses").
+    fn strip_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<WindowId> {
         // where the caret is, which is where the keys go (`subject`): a
         // strip has them with the pointer anywhere on its window, not only
         // on the strip, and ⌘↩ typed there sends what was typed
@@ -6882,16 +6912,29 @@ impl Acme {
         // in the strip the whole time the pointer is on the window
         let s = self.subject(window, cx);
         let typed = |a: &Self, w: WindowId| a.node.state.window(w).ok().and_then(|x| x.input).and_then(|b| a.node.state.buffer(b).ok()).is_some_and(|b| !b.text.to_string().trim().is_empty());
-        let strip = match s.view {
+        match s.view {
             Some(ViewId::Input(w)) if s.on_strip().is_some() || typed(self, w) => Some(w),
             _ => None,
-        };
-        if let Some(w) = strip {
-            self.execute(ExecCtx::Window(w), "Send", cx);
-            cx.notify();
-            return;
         }
-        self.menu_command("View", window, cx);
+    }
+
+    /// Session ▸ End Session…: the word `End`, asked first. The word
+    /// typed, or chosen in the palette, asks nothing; a menu's item is a
+    /// press away from its neighbours, and says what goes before it
+    /// goes, as Apex ▸ Restart Daemon does.
+    pub fn ask_end_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = format!("End the session “{}”?", self.session_label());
+        let detail = "Its windows close and the commands running in it stop, on its host. Where a file is changed and not saved, End says so first and ends nothing. To leave the session running, close it instead.";
+        let answer = window.prompt(gpui::PromptLevel::Warning, &message, Some(detail), &["End Session", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.ok() == Some(0) {
+                let _ = this.update_in(cx, |acme, _, cx| {
+                    acme.execute(ExecCtx::Top, "End", cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// A menu item that is an acme command: `Put`, `Del`, `New` run in
@@ -6925,7 +6968,9 @@ impl Acme {
             // lens's own tag takes the lens away and leaves the window
             Some(w) if text == "Del" => ExecCtx::Window(first_base(&self.node, w)),
             Some(w) => ExecCtx::Window(w),
-            None if text == "New" || text.starts_with("New ") || ["Back", "Fwd", "Win", "Newterm"].contains(&text) => ExecCtx::Top,
+            // a word that needs no window (the table says which: New,
+            // Back, Putall, Exit) is the session's then
+            None if apex_core::words::word_of(text).is_some_and(|w| w.on == apex_core::words::On::Anywhere) => ExecCtx::Top,
             None => {
                 crate::attention::beep();
                 return;

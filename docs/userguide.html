@@ -77,7 +77,7 @@ differently, and what it adds.</p>
 
 <p>Build the app as described on the <a href="index.html">front page</a>,
 and move <code>target/Apex.app</code> to wherever you keep
-applications. Then choose <i>Apex ▸ Install apex Command…</i>, so that the
+applications. Then choose <i>Apex ▸ Install Command Line Tool…</i>, so that the
 <code>apex</code> command is on your path; you will want it.</p>
 
 <p>When Apex starts, it attaches to the daemon on this machine, starting
@@ -208,37 +208,60 @@ or <code>&gt;</code>: <code>|cmd</code> pipes the selection through
 to <code>cmd</code>, its output to <code>+Errors</code>.</p>
 
 <h3>Built-in commands</h3>
+<!-- Written by hand from the one table of Apex's words,
+     crates/apex-core/src/words.rs (WORDS): a word's row there is what
+     the command palette, the menus and Help ▸ Keys say of it. Keep this
+     in step with it; a test (keys.rs) fails when a word is missing. -->
 <table>
-<tr><td>Cut Paste Snarf</td><td>the usual; snarf is the system clipboard</td></tr>
+<tr><td>Put [file]</td><td>write the window's file; Putall writes every changed file</td></tr>
+<tr><td>Get</td><td>read the file, or the folder, again from disk; in a page, load it again. Asks once if there are unsaved changes, which it discards</td></tr>
 <tr><td>Undo Redo</td><td>undo or redo in the window</td></tr>
-<tr><td>Put [file]</td><td>write the window's file; Putall writes every dirty file</td></tr>
-<tr><td>Get</td><td>reload the file (or reload a page)</td></tr>
-<tr><td>Del</td><td>close the window; warns once if unsaved. Delete does not warn</td></tr>
-<tr><td>New [name]</td><td>a new window, empty or on a file</td></tr>
-<tr><td>Newcol Delcol</td><td>add or remove a column</td></tr>
-<tr><td>Zerox</td><td>another window on the same text</td></tr>
-<tr><td>Sort</td><td>sort a column's windows by name</td></tr>
+<tr><td>Cut Paste Snarf</td><td>the usual; snarf is the system clipboard. In a terminal, Snarf copies what is swept on its screen</td></tr>
 <tr><td>Look [text]</td><td>search the body for text, or the selection</td></tr>
 <tr><td>Edit cmd</td><td>run a sam command (see below)</td></tr>
-<tr><td>Tab [n]</td><td>set or show the tab width</td></tr>
-<tr><td>Indent on|off</td><td>automatic indentation</td></tr>
-<tr><td>Font</td><td>toggle between the proportional and fixed fonts</td></tr>
-<tr><td>ID</td><td>print the window's id</td></tr>
-<tr><td>Send</td><td>append the selection (or snarf) to the body; in a terminal, type it; in a window with an input strip, send what is typed there</td></tr>
+<tr><td>Send</td><td>three things, by where it is run. In a window of text: append the selection, or else what was last copied, to the end of the body. In a terminal: type that to the program there. In a window with an input strip: send what is typed in the strip to the window's tool</td></tr>
+<tr><td>New [name]</td><td>a new window, empty or on a file</td></tr>
+<tr><td>Newcol</td><td>a new column</td></tr>
+<tr><td>Newterm [cmd]</td><td>a new terminal, running a shell or cmd</td></tr>
+<tr><td>Win [cmd]</td><td>acme's win: a shell in a window of text</td></tr>
+<tr><td>Zerox</td><td>another window on the same text</td></tr>
 <tr><td>View</td><td>show the window another way, where a tool offers one; on a lens, take it away</td></tr>
+<tr><td>Stash</td><td>put the window in the stash, out of the tiling (see <a href="#layout">Arranging windows</a>)</td></tr>
+<tr><td>Del</td><td>close the window; warns once if unsaved. Delete does not warn. On a lens, Del takes the lens away and leaves the window under it</td></tr>
+<tr><td>Delcol</td><td>close a column and its windows; warns once for each that is unsaved</td></tr>
+<tr><td>Sort</td><td>sort a column's windows by name</td></tr>
+<tr><td>Back Fwd</td><td>back to where the last jump left from, and forward again; in a web page, its own history</td></tr>
 <tr><td>Addr</td><td>copy the address of this place: the window's file and line, or the window, in this session</td></tr>
 <tr><td>Reopen</td><td>open again the window closed last</td></tr>
 <tr><td>Open</td><td>in a web page: open the page in the Mac's browser</td></tr>
 <tr><td>Inspect</td><td>in a page: open the Web Inspector on it</td></tr>
-<tr><td>Stash</td><td>put the window away (see <a href="#layout">Arranging windows</a>)</td></tr>
-<tr><td>Newterm [cmd]</td><td>a new terminal, running a shell or cmd</td></tr>
-<tr><td>Win [cmd]</td><td>acme's win: a shell in a text window</td></tr>
-<tr><td>Web [url]</td><td>a web page</td></tr>
-<tr><td>Kill name</td><td>kill running commands by name</td></tr>
+<tr><td>Font</td><td>toggle between the proportional and fixed fonts</td></tr>
+<tr><td>Indent on|off</td><td>automatic indentation</td></tr>
+<tr><td>Tab [n]</td><td>set or show the tab width</td></tr>
+<tr><td>ID</td><td>print the window's id</td></tr>
+<tr><td>Kill name</td><td>stop running commands by name</td></tr>
+<tr><td>Seen</td><td>mark all seen: what is done or failed, in every session</td></tr>
 <tr><td>Dump [file]</td><td>write the session to a file, <code>~/apex.dump</code> by default; sessions are kept anyway, this is for keeping one as it is</td></tr>
 <tr><td>Load [file]</td><td>make a new session from a dump and go to it</td></tr>
-<tr><td>Exit</td><td>close Apex's window; the session keeps running</td></tr>
-<tr><td>End</td><td>end the session; warns once if anything is unsaved</td></tr>
+<tr><td>Exit</td><td>close Apex's window; the session keeps running on its host</td></tr>
+<tr><td>End</td><td>end the session on its host: its windows close and its commands stop. Warns once if anything is unsaved; <code>End -f</code> does not</td></tr>
+</table>
+
+<p>Get, Del, Delete, Delcol, Kill, Exit and End destroy something: a
+window, a running command, the session. The command palette (⌘⇧P) says
+so on their rows, lists them after everything else that matches, and
+never runs one because it happened to be the first match: type the
+whole name, or go to its row. The B4 menu never opens with one under
+the pointer.</p>
+
+<p>The tools that come with Apex add words of their own, through
+plumbing rules:</p>
+<table>
+<tr><td>Web [url]</td><td>a web page, at the address given or selected; Newweb always makes a new window</td></tr>
+<tr><td>Preview</td><td>a Markdown, HTML or SVG file drawn as a page</td></tr>
+<tr><td>Outline</td><td>the window's outline, beside it</td></tr>
+<tr><td>Snarfout</td><td>in a terminal: copy the last command's output; Snarfcmd copies the command the pointer is in, and its output</td></tr>
+<tr><td>Clear</td><td>in a terminal: drop the scrollback</td></tr>
 </table>
 
 <p><code>Edit</code> takes the sam command language, as in acme, with
@@ -341,7 +364,7 @@ colour and blinks; other carets are plain.</p>
 <table>
 <tr><td>^U ^W ^H</td><td>erase the line, word, or character before the caret</td></tr>
 <tr><td>^A ^E</td><td>start or end of line</td></tr>
-<tr><td>^F</td><td>complete the file name before the caret</td></tr>
+<tr><td>^F (⌃F)</td><td>complete the file name before the caret</td></tr>
 <tr><td>Escape</td><td>select what was just typed; on a selection, cut it (on a match Look found, end the search instead)</td></tr>
 <tr><td>↑ ↓</td><td>scroll the body; in a tag, expand or collapse it</td></tr>
 <tr><td>Home End</td><td>return to where you were typing, or go to the top or end</td></tr>
@@ -349,34 +372,53 @@ colour and blinks; other carets are plain.</p>
 <tr><td>⌘X ⌘C ⌘V ⌘A</td><td>cut, copy, paste, select all</td></tr>
 </table>
 
-<p>Menu commands act on the window under the pointer:</p>
+<p>Most keys run a word, in the window under the pointer, as B2 on the
+word there would. The menu bar lists each word with its key beside it,
+and <b>Help ▸ Keys</b> lists them all in a window.</p>
+<!-- Written by hand from the one list of keys,
+     crates/apex-client/src/keys.rs (KEYS), which the bindings, the
+     menus' key hints and Help ▸ Keys come from. Keep this in step with
+     it; a test there fails when a key is missing here. -->
 <table>
-<tr><td>⌘S ⌘R ⌘W</td><td>Put, Get, Del</td></tr>
-<tr><td>⌘N</td><td>a new window</td></tr>
-<tr><td>⌘⇧N ⌥⌘N</td><td>a new win (a shell in a text window), a new terminal, in that window's directory</td></tr>
+<tr><td>⌘N</td><td><code>New</code>: a new window</td></tr>
+<tr><td>⌥⌘N ⌘⇧N</td><td><code>Newterm</code>, <code>Win</code>: a new terminal, a new win (a shell in a window of text), in that window's directory</td></tr>
 <tr><td>⌘O</td><td>open a file or folder in the session's directory</td></tr>
-<tr><td>⌘⇧A</td><td>the windows' menu: go to a window of this session or one recently closed, or switch to another session</td></tr>
-<tr><td>⌘⇧T</td><td>open the last closed window again (a terminal: a new shell there, an agent resumed)</td></tr>
-<tr><td>⌘⇧O</td><td>go to a window in any session</td></tr>
+<tr><td>⌘S ⌘R</td><td><code>Put</code>, <code>Get</code></td></tr>
+<tr><td>⌘⇧T</td><td><code>Reopen</code>: open the last closed window again (a terminal: a new shell there, an agent resumed)</td></tr>
+<tr><td>⌘W</td><td><code>Del</code>: close the window the pointer is in; on a lens, the window and its lens</td></tr>
+<tr><td>⌘Z ⌘⇧Z</td><td><code>Undo</code>, <code>Redo</code></td></tr>
+<tr><td>⌘X ⌘C ⌘V</td><td><code>Cut</code>, <code>Snarf</code> (copy), <code>Paste</code></td></tr>
+<tr><td>⌘A</td><td>select all</td></tr>
+<tr><td>⌘F ⌘G ⌘⇧G</td><td><code>Look</code> as you type; look again forwards, backwards</td></tr>
 <tr><td>⌘⇧P</td><td>run a command</td></tr>
-<tr><td>⌘F ⌘G ⌘⇧G</td><td>look, look again forwards, backwards</td></tr>
-<tr><td>⌘[ ⌘]</td><td>back, forward</td></tr>
-<tr><td>⌘↩</td><td><code>View</code>: the window shown its other way, where a tool offers one (see <a href="#lenses">Lenses</a>); in an input strip with something typed, send it</td></tr>
-<tr><td>⌘E</td><td><code>View</code>, always</td></tr>
+<tr><td>⌘E</td><td><code>View</code>: the window shown its other way, where a tool offers one (see <a href="#lenses">Lenses</a>)</td></tr>
+<tr><td>⌘↩</td><td><code>View</code> too; in an input strip with something typed, <code>Send</code></td></tr>
 <tr><td>⌃⌥ held</td><td>look under a lens, at the window it stands in for</td></tr>
-<tr><td>⌘M</td><td>stash the window</td></tr>
-<tr><td>⌘J</td><td>go to the next window that wants you</td></tr>
-<tr><td>⌘T ⌘⇧W</td><td>open a session, close this session's tab</td></tr>
-<tr><td>⌃Tab</td><td>walk sessions, most recent first; tapped once, the session you were last in</td></tr>
-<tr><td>⌘⇧\ ⌘'</td><td>show all sessions</td></tr>
 <tr><td>⌃⌘S</td><td>show or hide the sidebar</td></tr>
+<tr><td>⌘⇧\ ⌘'</td><td>show all sessions</td></tr>
+<tr><td>⌘= ⌘- ⌘0</td><td>bigger text (⌘+ too), smaller, actual size; with the pointer over a web page, that page's zoom</td></tr>
 <tr><td>⌃⌘F</td><td>full screen</td></tr>
-<tr><td>⌘+ ⌘− ⌘0</td><td>bigger, smaller, actual size; with the pointer over a web page, that page's zoom</td></tr>
-<tr><td>⌘,</td><td>Settings</td></tr>
-<tr><td>⌘⇧,</td><td>edit your profile</td></tr>
+<tr><td>⌘⇧A</td><td>the windows' menu: go to a window of this session or one recently closed, or switch to another session</td></tr>
+<tr><td>⌘⇧O</td><td>go to a window in any session</td></tr>
+<tr><td>⌘[ ⌘]</td><td><code>Back</code>, <code>Fwd</code></td></tr>
+<tr><td>⌘J</td><td>go to the next window that wants you</td></tr>
+<tr><td>⌘T</td><td>open a session, or make one</td></tr>
+<tr><td>⌘⇧W</td><td>close this session here; it stays on its host</td></tr>
 <tr><td>⌘⇧R</td><td>reconnect</td></tr>
+<tr><td>⌃Tab ⌃⇧Tab</td><td>walk sessions, most recent first, or the other way; tapped once, the session you were last in</td></tr>
+<tr><td>⌘M</td><td><code>Stash</code>: put the window in the stash</td></tr>
+<tr><td>⌘,</td><td>Settings</td></tr>
+<tr><td>⌘&lt; (⌘⇧,)</td><td>edit your profile</td></tr>
 <tr><td>⌘H ⌘Q</td><td>hide Apex, quit</td></tr>
 </table>
+
+<p>Some words are in the menus with no key: <code>Putall</code> and
+<code>Web</code> (File), <code>Addr</code> (Edit ▸ Copy Address),
+<code>Outline</code> (View), <code>Seen</code> (Go ▸ Mark All Seen),
+<code>Exit</code> (Window). <b>Window ▸ Exit</b> closes the Mac's
+window and leaves the session running; <b>File ▸ Close Window</b> (⌘W)
+closes Apex's window, the one the pointer is in. <b>Session ▸ End
+Session…</b> is <code>End</code>, and asks first.</p>
 
 <h2 id="finding">Finding things</h2>
 
@@ -434,7 +476,7 @@ first, then what failed, then what is done. Press it again to go on to
 the next; a window that is still blocked stays in the round until its
 program goes on. It beeps when nothing wants you. Other sessions
 wanting attention are marked in the sidebar and the session menu.
-<b>File ▸ Mark All Seen</b> clears everything that is done or failed, in
+<b>Go ▸ Mark All Seen</b> clears everything that is done or failed, in
 every session, and leaves what is blocked.</p>
 
 <p>When apex is not in front, or the window is out of sight (stashed, or

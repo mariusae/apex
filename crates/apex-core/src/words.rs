@@ -203,6 +203,8 @@ pub const WORDS: &[Word] = &[
     word("Web", "A page at the address given, or selected", &["browse", "url"], &[Tool], Anywhere),
     word("Outline", "This window's outline, beside it", &["contents", "symbols"], &[Tool], Window),
     word("Preview", "This file drawn as a page", &["render", "markdown"], &[Tool], Kinds(&[Text])),
+    word("Newweb", "A page at the address given, in a window of its own", &["new page"], &[Tool], Anywhere),
+    word("Clear", "Drop the terminal's scrollback; the screen stays", &["clear scrollback"], &[Tool], Kinds(&[Term])),
     word("Snarfout", "Copy the last command's output", &["copy output"], &[Tool], Kinds(&[Term, Text])),
     word("Snarfcmd", "Copy the command the pointer is in, and its output", &["copy command"], &[Tool], Kinds(&[Term, Text])),
 ];

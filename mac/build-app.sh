@@ -27,6 +27,10 @@ cp target/rc-host/bin/rc "$app/Contents/MacOS/rc"
 mkdir -p "$app/Contents/Resources/remote/linux-amd64"
 cp target/x86_64-unknown-linux-musl/release/apex "$app/Contents/Resources/remote/linux-amd64/apex"
 cp target/rc-linux-amd64/bin/rc "$app/Contents/Resources/remote/linux-amd64/rc"
+# the user's guide and its pictures, for Help > Apex User's Guide
+# (crates/apex-client/src/help.rs looks for it here)
+mkdir -p "$app/Contents/Resources/guide"
+cp docs/userguide.html docs/index.html docs/*.png "$app/Contents/Resources/guide/"
 version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
 sed "s/VERSION/$version/g" mac/Info.plist > "$app/Contents/Info.plist"
 echo -n "APPL????" > "$app/Contents/PkgInfo"

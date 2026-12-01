@@ -617,6 +617,27 @@ proptest! {
 }
 
 #[test]
+fn what_the_app_says_of_itself_is_a_scratch_window_written_over_each_time() {
+    let (mut log, mut node, col) = session();
+    let c2 = node.new_column(&mut log, None).unwrap();
+    // made in the last column, a scratch window of that name
+    let w = node.written(&mut log, "+Keys", "one\ntwo\n").unwrap();
+    assert_eq!((node.window_path(w).as_str(), node.window_scratch(w)), ("+Keys", true));
+    assert_eq!(node.state.layout.column_of(w), Some(c2));
+    assert_eq!(text(&node, w), "one\ntwo\n");
+    // said again: the same window, what it held replaced, from its top
+    let again = node.written(&mut log, "+Keys", "three\n").unwrap();
+    assert_eq!(again, w);
+    assert_eq!(text(&node, w), "three\n");
+    assert_eq!(sel(&node, ViewId::Body(w)), (0, 0));
+    // it holds nothing a file has not had: Del asks nothing
+    assert!(!node.window_unsaved(w));
+    // another name, another window
+    assert_ne!(node.written(&mut log, "+About", "apex\n").unwrap(), w);
+    let _ = col;
+}
+
+#[test]
 fn errors_go_to_the_directory_window_in_the_last_column() {
     let (mut log, mut node, col) = session();
     let w = node.new_window(&mut log, col, "/tmp/proj/main.rs", "fn main() {}\n").unwrap();

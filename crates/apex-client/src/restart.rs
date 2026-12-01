@@ -102,8 +102,14 @@ pub fn host_name(url: &apex_server::providers::SessionUrl) -> String {
     if url.is_local() { "This Mac".into() } else { url.arg.clone() }
 }
 
+/// What the daemon at `dest` (this machine's: `None`) last said of
+/// itself this launch.
+pub fn said_of(dest: Option<&str>) -> Said {
+    HOSTS.lock().unwrap().iter().find(|h| h.0.as_deref() == dest).map_or(Said::Unknown, |h| h.2.clone())
+}
+
 /// How a daemon stands against this app, for the menu.
-fn standing(said: &Said) -> String {
+pub fn standing(said: &Said) -> String {
     let (ours_p, ours_id) = (apex_server::proto::PROTOCOL, apex_server::BUILD_ID);
     match said {
         Said::Unknown => "not attached".into(),

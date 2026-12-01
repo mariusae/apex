@@ -21,7 +21,15 @@ use apex_server::remote::{list_sessions, new_session};
 use crate::app::Acme;
 use crate::list::{List, Move, Which, ROWS};
 
-actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, MarkAllSeen, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
+// What a menu's item or a key does that is no word of apex's. (One
+// that runs a word is `keys::Run`, of that word.)
+actions!(
+    apex,
+    [
+        Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, Commands, NextNotification, FindNext, FindPrevious,
+        SelectAll, ToggleSidebar, ShowOverview, FontBigger, FontSmaller, FontActual, ToggleFullScreen, Minimize, Zoom, Guide, Keys, Logs, Note
+    ]
+);
 
 /// View ▸ Theme ▸ a palette chosen: kept, and everything in its colours
 /// again, as a change of appearance does.
@@ -147,155 +155,226 @@ pub const SIDEBAR_W: f32 = 236.;
 /// The top row's background (acme's tag colour): what the selected tab is.
 pub const BLINK: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// The menu bar, in the Mac's order. An item is a word of apex's with
+/// the key bound to it beside (`keys::word_item`: the word, and the key
+/// `keys::KEYS` gives it), or one of the app's own doings that is no
+/// word (`keys::act_item`). What an item is called is the Mac's name
+/// for it where the Mac has one (Copy, Close Window, Find); what it runs
+/// is the word (`Snarf`, `Del`, `Look`), which the palette finds by
+/// either.
+///
+/// "Close Window" is apex's window, the one ringed (`Del`, ⌘W); the
+/// Mac's window is closed by Window ▸ Exit, the word, which has no key.
+/// A session is a session here as everywhere, never a tab.
 pub fn menus() -> Vec<Menu> {
+    use crate::keys::{act_item as act, word_item as word, Act};
+    let sep = MenuItem::separator;
+    // an item that only says something: it does nothing, and is grey
+    let note = |says: &str| MenuItem::Action { name: says.to_string().into(), action: Box::new(Note), os_action: None, checked: false, disabled: true };
+    let side = if crate::theme::sidebar() { "Hide Sidebar" } else { "Show Sidebar" };
     vec![
         Menu {
             name: "Apex".into(),
             disabled: false,
             items: vec![
                 MenuItem::action("About Apex", About),
-                MenuItem::separator(),
-                MenuItem::action("Settings…", Settings),
-                MenuItem::action("Profile…", Profile),
-                MenuItem::separator(),
-                MenuItem::action("Install apex Command…", InstallCli),
+                sep(),
+                act("Settings…", Act::Settings),
+                act("Profile…", Act::Profile),
+                sep(),
+                MenuItem::action("Install Command Line Tool…", InstallCli),
                 MenuItem::submenu(Menu { name: crate::restart::RESTART.into(), disabled: false, items: crate::restart::menu_items() }),
-                MenuItem::separator(),
-                MenuItem::action("Hide Apex", HideApp),
-                MenuItem::separator(),
-                MenuItem::action("Quit Apex", Quit),
+                sep(),
+                act("Hide Apex", Act::Hide),
+                sep(),
+                act("Quit Apex", Act::Quit),
             ],
         },
         Menu {
             name: "File".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("New", NewFile),
-                MenuItem::action("New Win", NewWin),
-                MenuItem::action("New Terminal", NewTerm),
-                MenuItem::action("Open…", OpenPath),
-                MenuItem::action("New Tab", NewTab),
-                MenuItem::action("Close Tab", CloseTab),
-                MenuItem::action("Go to in All Tabs…", GotoAll),
-                MenuItem::action("Windows…", Windows),
-                MenuItem::action("Reopen Closed Window", ReopenClosed),
-                MenuItem::action("Run a Command…", Commands),
-                MenuItem::action("Next Notification", NextNotification),
-                MenuItem::action("Mark All Seen", MarkAllSeen),
-                MenuItem::action("Back", NavBack),
-                MenuItem::action("Forward", NavFwd),
-                MenuItem::action("View", Lens),
-                MenuItem::action("Reconnect", Reconnect),
-                MenuItem::separator(),
-                MenuItem::action("Enter Full Screen", ToggleFullScreen),
-                MenuItem::separator(),
-                MenuItem::action("Put", Put),
-                MenuItem::action("Get", Get),
-                MenuItem::action("Del", Del),
-                MenuItem::separator(),
-                MenuItem::action("Close Window", CloseWindow),
+                word("New", "New"),
+                word("New Terminal", "Newterm"),
+                word("New Win", "Win"),
+                word("New Web Page", "Web"),
+                act("Open…", Act::OpenPath),
+                sep(),
+                word("Put", "Put"),
+                word("Putall", "Putall"),
+                word("Get", "Get"),
+                sep(),
+                word("Reopen Closed Window", "Reopen"),
+                word("Close Window", "Del"),
             ],
         },
         Menu {
             name: "Edit".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("Undo", Undo),
-                MenuItem::action("Redo", Redo),
-                MenuItem::separator(),
-                MenuItem::action("Cut", Cut),
-                MenuItem::action("Copy", Copy),
-                MenuItem::action("Paste", Paste),
-                MenuItem::action("Select All", SelectAll),
-                MenuItem::separator(),
-                MenuItem::action("Find…", Find),
-                MenuItem::action("Find Next", FindNext),
-                MenuItem::action("Find Previous", FindPrevious),
+                word("Undo", "Undo"),
+                word("Redo", "Redo"),
+                sep(),
+                word("Cut", "Cut"),
+                word("Copy", "Snarf"),
+                word("Paste", "Paste"),
+                act("Select All", Act::SelectAll),
+                word("Copy Address", "Addr"),
+                sep(),
+                word("Find…", "Look"),
+                act("Find Next", Act::FindNext),
+                act("Find Previous", Act::FindPrevious),
+                sep(),
+                act("Run a Command…", Act::Commands),
             ],
         },
         Menu {
             name: "View".into(),
             disabled: false,
-            items: {
-                let side = if crate::theme::sidebar() { "Hide Sidebar" } else { "Show Sidebar" };
-                // the appearance, the theme, the fonts and the switches are
-                // Settings' now (⌘,); the text's size stays at hand here
-                vec![
-                    MenuItem::action("Bigger", FontBigger),
-                    MenuItem::action("Smaller", FontSmaller),
-                    MenuItem::action("Actual Size", FontActual),
-                    MenuItem::separator(),
-                    MenuItem::action(side, ToggleSidebar),
-                    MenuItem::action("Stash Window", StashWindow),
-                    MenuItem::action("Show All Sessions", ShowOverview),
-                ]
-            },
+            // the appearance, the theme, the fonts and the switches are
+            // Settings' (⌘,); the text's size stays at hand here
+            items: vec![
+                word("View Another Way", "View"),
+                MenuItem::action("Send What Is Typed, or View", crate::keys::Run { word: "View", strip: Some("Send") }),
+                word("Outline", "Outline"),
+                sep(),
+                act(side, Act::Sidebar),
+                act("Show All Sessions", Act::Overview),
+                sep(),
+                act("Bigger Text", Act::Bigger),
+                act("Smaller Text", Act::Smaller),
+                act("Actual Size", Act::ActualSize),
+                note("Over a web page, these zoom the page"),
+                sep(),
+                act("Enter Full Screen", Act::FullScreen),
+            ],
+        },
+        Menu {
+            name: "Go".into(),
+            disabled: false,
+            items: vec![
+                act("Windows…", Act::Windows),
+                act("All Sessions' Windows…", Act::GotoAll),
+                sep(),
+                word("Back", "Back"),
+                word("Forward", "Fwd"),
+                sep(),
+                act("Next Notification", Act::NextNotification),
+                word("Mark All Seen", "Seen"),
+            ],
+        },
+        Menu {
+            name: "Session".into(),
+            disabled: false,
+            items: vec![
+                act("New Session…", Act::NewSession),
+                MenuItem::action("Rename Session…", RenameSession),
+                act("Reconnect", Act::Reconnect),
+                sep(),
+                // let go: the session's place in the sidebar goes, and the
+                // session stays on its host, as the sidebar's × has it
+                act("Close Session (It Stays on Its Host)", Act::CloseSession),
+                // the word End, asked first here: it ends the session
+                MenuItem::action("End Session…", EndSession),
+            ],
+        },
+        Menu {
+            // (the name is the Mac's: it lists the app's windows under
+            // these, and its own items for arranging them)
+            name: "Window".into(),
+            disabled: false,
+            items: vec![
+                word("Stash Window", "Stash"),
+                sep(),
+                MenuItem::action("Minimize to Dock", Minimize),
+                MenuItem::action("Zoom", Zoom),
+                sep(),
+                word("Exit", "Exit"),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            disabled: false,
+            items: vec![MenuItem::action("Apex User's Guide", Guide), MenuItem::action("Keys", Keys), MenuItem::action("Show Logs", Logs)],
         },
     ]
 }
 
+/// The keys, as gpui binds them: `keys::KEYS`'s.
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-h", HideApp, None),
-        // acme's commands on the text under the pointer, the Mac way
-        KeyBinding::new("cmd-n", NewFile, None),
-        // acme's win, and a terminal: in the directory of the window
-        // under the pointer
-        KeyBinding::new("cmd-shift-n", NewWin, None),
-        KeyBinding::new("cmd-alt-n", NewTerm, None),
-        KeyBinding::new("cmd-o", OpenPath, None),
-        KeyBinding::new("cmd-s", Put, None),
-        KeyBinding::new("cmd-t", NewTab, None),
-        KeyBinding::new("cmd-w", Del, None),
-        KeyBinding::new("cmd-shift-w", CloseTab, None),
-        KeyBinding::new("cmd-j", NextNotification, None),
-        KeyBinding::new("cmd-f", Find, None),
-        KeyBinding::new("cmd-g", FindNext, None),
-        KeyBinding::new("cmd-shift-g", FindPrevious, None),
-        // Manifold's, and Xcode's: the sidebar
-        KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
-        // the Mac's Minimize: here, into the stash in the title bar
-        KeyBinding::new("cmd-m", StashWindow, None),
-        KeyBinding::new("cmd-=", FontBigger, None),
-        KeyBinding::new("cmd-+", FontBigger, None),
-        KeyBinding::new("cmd--", FontSmaller, None),
-        KeyBinding::new("cmd-0", FontActual, None),
-        KeyBinding::new("cmd-shift-\\", ShowOverview, None),
-        KeyBinding::new("cmd-|", ShowOverview, None),
-        KeyBinding::new("cmd-'", ShowOverview, None),
-        // Settings, the app's; the profile, the session's setup, beside it
-        // (shifted, macOS hands over the <)
-        KeyBinding::new("cmd-,", Settings, None),
-        KeyBinding::new("cmd-<", Profile, None),
-        KeyBinding::new("cmd-shift-,", Profile, None),
-        KeyBinding::new("cmd-r", Get, None),
-        KeyBinding::new("cmd-shift-r", Reconnect, None),
-        KeyBinding::new("cmd-shift-o", GotoAll, None),
-        // a browser's: the tab search (here the menu of the windows, open
-        // and closed, and of the other sessions), and the last one closed
-        // back again. (⌘P, the key the finder over this session had
-        // before the menu took its place, is no key now.)
-        KeyBinding::new("cmd-shift-a", Windows, None),
-        KeyBinding::new("cmd-shift-t", ReopenClosed, None),
-        KeyBinding::new("cmd-shift-p", Commands, None),
-        KeyBinding::new("cmd-[", NavBack, None),
-        KeyBinding::new("cmd-]", NavFwd, None),
-        // a window's other way of being seen, its tool's (DESIGN.md
-        // "Lenses"): the word View, run in the window under the pointer
-        KeyBinding::new("cmd-enter", View, None),
-        // ⌘E: View too, and only ever View -- ⌘↩ in a window with an input
-        // strip sends what is typed there, so the way from a conversation
-        // back to its terminal wants a key that means nothing else
-        KeyBinding::new("cmd-e", Lens, None),
-        KeyBinding::new("cmd-ctrl-f", ToggleFullScreen, None),
-        KeyBinding::new("cmd-z", Undo, None),
-        KeyBinding::new("cmd-shift-z", Redo, None),
-        KeyBinding::new("cmd-x", Cut, None),
-        KeyBinding::new("cmd-c", Copy, None),
-        KeyBinding::new("cmd-v", Paste, None),
-        KeyBinding::new("cmd-a", SelectAll, None),
-    ]
+    crate::keys::bindings()
+}
+
+/// The menu bar's items, flat: each menu's name, each item's name and
+/// its action (a separator and a submenu aside).
+#[cfg(test)]
+fn menu_items() -> Vec<(String, String, Box<dyn gpui::Action>)> {
+    let mut out = Vec::new();
+    for menu in menus() {
+        for item in menu.items {
+            if let MenuItem::Action { name, action, .. } = item {
+                out.push((menu.name.to_string(), name.to_string(), action));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+    use crate::keys::{Does, Run, KEYS};
+
+    #[test]
+    fn the_menus_are_in_the_macs_order_and_none_says_tab() {
+        let names: Vec<String> = menus().iter().map(|m| m.name.to_string()).collect();
+        assert_eq!(names, ["Apex", "File", "Edit", "View", "Go", "Session", "Window", "Help"]);
+        for (menu, item, _) in menu_items() {
+            assert!(!item.contains("Tab") && !item.contains("tab"), "{menu} ▸ {item}");
+        }
+        // an item is in one menu, under one name
+        let mut seen = std::collections::HashSet::new();
+        for (menu, item, _) in menu_items() {
+            assert!(seen.insert(item.clone()), "{menu} ▸ {item}: twice");
+        }
+    }
+
+    #[test]
+    fn an_item_that_runs_a_word_runs_a_row_of_the_table() {
+        let mut words = Vec::new();
+        for (menu, item, action) in menu_items() {
+            if let Some(run) = action.as_any().downcast_ref::<Run>() {
+                for w in std::iter::once(run.word).chain(run.strip) {
+                    assert!(apex_core::words::word_of(w).is_some_and(|row| row.name == w), "{menu} ▸ {item}: {w}");
+                }
+                words.push((item, run.word));
+            }
+        }
+        // the Mac's names for apex's words, and apex's own
+        for want in [("Close Window", "Del"), ("Copy", "Snarf"), ("Find…", "Look"), ("Put", "Put"), ("Forward", "Fwd"), ("Stash Window", "Stash"), ("Exit", "Exit"), ("Mark All Seen", "Seen"), ("Copy Address", "Addr")] {
+            assert!(words.iter().any(|(item, word)| (item.as_str(), *word) == want), "{want:?}");
+        }
+        // End is asked first, from the menu: its item is no bare word
+        assert!(!words.iter().any(|(_, word)| *word == "End"));
+    }
+
+    #[test]
+    fn every_key_that_is_bound_is_beside_an_item_of_a_menu() {
+        // gpui shows a key beside the item whose action is the key's
+        let items = menu_items();
+        for k in KEYS {
+            let Some(action) = k.action() else { continue };
+            assert!(items.iter().any(|(_, _, a)| a.partial_eq(action.as_ref())), "{:?} is in no menu", k.keys);
+        }
+        // those that are no bindings (ctrl-tab, ⌃⌥, ^F, a terminal's) have
+        // no item to stand beside: Help ▸ Keys lists them
+        let heard: Vec<&str> = KEYS.iter().filter(|k| matches!(k.does, Does::Heard(_))).map(|k| k.keys[0]).collect();
+        assert_eq!(heard, ["ctrl-tab", "ctrl-shift-tab", "ctrl-alt", "ctrl-f", "cmd-up", "cmd-down", "cmd-shift-c"]);
+        let keys = crate::keys::text();
+        for h in heard {
+            assert!(keys.contains(&crate::keys::keycap(h)), "{h}");
+        }
+    }
 }
 
 // ---- the login shell's environment ------------------------------------------------------

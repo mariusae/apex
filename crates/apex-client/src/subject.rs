@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(s.text(true), Some(ViewId::Input(W)));
         assert_eq!(s.text(false), Some(ViewId::Body(W)));
         // ⌘↩ sends from the strip itself whatever is in it; from the
-        // body only when something is typed (`view_key`)
+        // body only when something is typed (`strip_waiting`)
         assert_eq!(s.on_strip(), None);
         assert_eq!(at(text(ViewId::Input(W))).on_strip(), Some(W));
     }

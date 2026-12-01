@@ -44,7 +44,9 @@ mod look;
 mod outline;
 mod pictures;
 mod fullscreen;
+mod help;
 mod icons;
+mod keys;
 mod miniature;
 mod restart;
 mod runs;
@@ -191,54 +193,41 @@ impl Render for Acme {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &shell::Undo, window, cx| this.menu_edit("undo", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Redo, window, cx| this.menu_edit("redo", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Cut, window, cx| this.menu_edit("cut", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Copy, window, cx| this.menu_edit("copy", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Paste, window, cx| this.menu_edit("paste", window, cx)))
+            // a key or a menu's item that runs a word of apex's
+            .on_action(cx.listener(|this, run: &keys::Run, window, cx| this.run_word(run, window, cx)))
+            // and those that are no words
             .on_action(cx.listener(|this, _: &shell::SelectAll, window, cx| this.menu_edit("select-all", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Put, window, cx| this.menu_command("Put", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Get, window, cx| this.menu_command("Get", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Del, window, cx| this.menu_command("Del", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NewFile, window, cx| this.menu_command("New", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NewWin, window, cx| this.menu_command("Win", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NewTerm, window, cx| this.menu_command("Newterm", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NewTab, _, cx| this.open_selector(cx)))
-            .on_action(cx.listener(|this, _: &shell::CloseTab, window, cx| this.close_current_session(window, cx)))
+            .on_action(cx.listener(|this, _: &shell::NewSession, _, cx| this.open_selector(cx)))
+            .on_action(cx.listener(|this, _: &shell::RenameSession, _, cx| this.session_edit_start(cx)))
+            .on_action(cx.listener(|this, _: &shell::CloseSession, window, cx| this.close_current_session(window, cx)))
+            .on_action(cx.listener(|this, _: &shell::EndSession, window, cx| this.ask_end_session(window, cx)))
             // the host's profile, the session's setup: opened, or made
             .on_action(cx.listener(|this, _: &shell::Profile, window, cx| this.menu_command("New ~/.apex/profile", window, cx)))
             .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
             .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
             .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
-            .on_action(cx.listener(|this, _: &shell::ReopenClosed, _, cx| this.reopen_last(cx)))
             .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::MarkAllSeen, _, cx| this.mark_all_seen(cx)))
-            .on_action(cx.listener(|this, _: &shell::Find, window, cx| this.find_start(window, cx)))
             .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
             .on_action(cx.listener(|this, _: &shell::FindPrevious, window, cx| this.find_next(true, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::StashWindow, window, cx| this.stash_key(window, cx)))
             .on_action(cx.listener(|this, h: &restart::RestartHost, window, cx| this.restart_host_asked(h, window, cx)))
             .on_action(cx.listener(|this, _: &shell::Commands, _, cx| this.open_commands(cx)))
             .on_action(cx.listener(|this, _: &shell::ShowOverview, _, cx| this.toggle_overview(cx)))
-            // a UI hack, on purpose: the keys just say the verbs, which a
-            // tool answers
-            .on_action(cx.listener(|this, _: &shell::NavBack, window, cx| this.menu_command("Back", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::View, window, cx| this.view_key(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Lens, window, cx| this.menu_command("View", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NavFwd, window, cx| this.menu_command("Fwd", window, cx)))
             .on_action(cx.listener(|this, _: &shell::Reconnect, window, cx| {
                 this.ask_reconnect(window, cx);
                 cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &shell::CloseWindow, window, cx| {
-                // the session stays, parked: a window on it later is instant
-                this.park_into_pool(cx);
-                window.remove_window()
             }))
             .on_action(cx.listener(|this, _: &shell::ToggleFullScreen, window, cx| {
                 fullscreen::toggle(this, window);
                 cx.notify();
             }))
+            // the Mac's own, of the Mac's window
+            .on_action(cx.listener(|_, _: &shell::Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &shell::Zoom, window, _| window.zoom_window()))
+            // what apex says of itself (`help`)
+            .on_action(cx.listener(|this, _: &shell::About, _, cx| this.show_about(cx)))
+            .on_action(cx.listener(|this, _: &shell::Guide, _, cx| this.show_guide(cx)))
+            .on_action(cx.listener(|this, _: &shell::Keys, _, cx| this.show_keys(cx)))
+            .on_action(cx.listener(|this, _: &shell::Logs, _, cx| this.show_logs(cx)))
             .on_key_down(cx.listener(Self::key_down))
             // a click off the toasts puts them away, wherever it lands (the
             // sidebar and the title bar keep their clicks to themselves)
@@ -1099,7 +1088,6 @@ fn main() {
             });
         });
         cx.on_action(|_: &shell::HideApp, cx| cx.hide());
-        cx.on_action(|_: &shell::About, _| eprintln!("apex: acme, remade — https://github.com/apex"));
         cx.on_action(|_: &shell::InstallCli, cx| {
             let msg = match shell::install_cli() {
                 Ok(where_) => format!("apex command installed: {where_}\n"),

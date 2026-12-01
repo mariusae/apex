@@ -95,8 +95,11 @@ impl Render for Settings {
             .text_size(px(13.))
             .overflow_y_scroll()
             // ⌘W, and the window's own close: this window, not a session's
-            .on_action(cx.listener(|_, _: &crate::shell::Del, window, _| window.remove_window()))
-            .on_action(cx.listener(|_, _: &crate::shell::CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|_, run: &crate::keys::Run, window, _| {
+                if matches!(run.word, "Del" | "Exit") {
+                    window.remove_window()
+                }
+            }))
             .child(form)
     }
 }
