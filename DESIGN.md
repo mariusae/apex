@@ -1422,7 +1422,10 @@ this one (detach, attach).
 - Scroll origin is a `window` entry so re-attach lands where you were; it is
   cheap because it is coalesced per frame like everything else.
 - The system clipboard is client-side, so Snarf/Paste work remotely with no
-  protocol support.
+  protocol support. It is written only by what asks for it: Cut, Copy
+  (Snarf), a chord. A selection typed over or erased goes to the
+  session's snarf buffer, as acme's does, and the clipboard keeps what
+  was copied.
 - Fonts, geometry and colours are client-side. Colours follow plan9port
   exactly (`README.md`, Colours).
 - *As built:* `+Errors` behaves as acme's `flushwarnings`: new text is
@@ -1439,8 +1442,13 @@ this one (detach, attach).
   open, else leaves the place for whoever opens files (the app asks the
   server and lands when the window arrives; a headless daemon opens it
   itself). The lsp tool lands through `Goto`; plumbs to `file:line` and
-  `apex B` are `Goto`s; ⌘P picks are too. `Back` and `Fwd` are verbs the
-  lsp tool offers everywhere and answers with `Nav{back}`, which pops;
+  `apex B` are `Goto`s; ⌘P picks are too. `Back` and `Fwd` are words of
+  apex's own, which the leader performs as `Nav{back}`, which pops
+  (they were verbs of the lsp tool's, and so a shell command, or text
+  typed at a terminal's program, wherever its rule did not reach or the
+  tool was not running; a tool with a history of its own -- a web
+  page's, a preview's -- still claims them in its windows, and a claim
+  is asked first). With nowhere to go they do nothing and say nothing.
   ⌘[ and ⌘] are a UI hack that executes those words in the window under
   the pointer, on purpose: the keys are not the functionality.
 - *As built* (and since: the windows' menu, ⌘⇧A, has this
@@ -1708,10 +1716,9 @@ left of the connection mark, the heartbeat's round trip and the log's
   client's `Snarfout` is `-owner='win-.*' -kind=file` where it used to
   guess at `-file='/-[^/]+$'`. A window no tool owns is owned by nobody
   and its name is the empty one, so `-owner=''` is how a rule says it
-  is about real files and not any tool's windows: the lsp's `Back` and
-  `Fwd` are `-kind=file -owner=''`, the session's jump stack being for
-  going about the source and not for a terminal, an agent's window or a
-  win's, each of which has its own words in its menu. `Tool::set_clean`
+  is about real files and not any tool's windows (the lsp's `Back` and
+  `Fwd` were `-kind=file -owner=''` while they were its words; they are
+  apex's own now, in every window). `Tool::set_clean`
   is acme's `ctl clean`: the writing dirties a window, and this says the
   writing was the point, leaving *dirty* to mean what it means
   everywhere else -- your text, not acted on -- so a tool can spend the

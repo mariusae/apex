@@ -7006,7 +7006,7 @@ impl Acme {
                         let _ = self.node.redo(&mut self.log, v);
                     }
                     "cut" => self.cut(v, cx),
-                    "copy" => self.snarf(v, cx),
+                    "copy" => self.snarf(v, Snarfed::Asked, cx),
                     "paste" => self.paste(v, cx),
                     "select-all" => {
                         if let Some(t) = self.text_of(v) {
@@ -7047,7 +7047,7 @@ impl Acme {
                     let _ = self.node.redo(&mut self.log, v);
                 }
                 "x" => self.cut(v, cx),
-                "c" => self.snarf(v, cx),
+                "c" => self.snarf(v, Snarfed::Asked, cx),
                 "v" => self.paste(v, cx),
                 "a" => {
                     if let Some(t) = self.text_of(v) {
@@ -7065,7 +7065,7 @@ impl Acme {
                     }
                 }
                 "backspace" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.erase(&mut self.log, v, Erase::Line);
                 }
                 _ => {}
@@ -7122,23 +7122,24 @@ impl Acme {
         }
         // acme's texttype cuts a non-empty selection, with snarf, before
         // any key that is not a movement key. Here each editing key snarfs
-        // it (session snarf and clipboard) and then lets the edit delete
-        // it, so the replacement stays in the key's typing group: one Undo
-        // brings the selection back. (`cut` would start a new group.)
+        // it (into the session's snarf buffer, not the Mac's clipboard:
+        // `Snarfed::Lost`) and then lets the edit delete it, so the
+        // replacement stays in the key's typing group: one Undo brings
+        // the selection back. (`cut` would start a new group.)
         let mut typed = true;
         if m.control {
             match ks.key.as_str() {
                 // acme's textbswidth rules, exactly
                 "u" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.erase(&mut self.log, v, Erase::Line);
                 }
                 "w" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.erase(&mut self.log, v, Erase::Word);
                 }
                 "h" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.erase(&mut self.log, v, Erase::Char);
                 }
                 "a" => {
@@ -7165,12 +7166,12 @@ impl Acme {
                     let e = t.line_range(t.line_of(q1)).map(|(_, e)| e).unwrap_or(t.len());
                     if e > q0 {
                         let _ = self.node.select(&mut self.log, v, q0, e);
-                        self.snarf(v, cx);
+                        self.snarf(v, Snarfed::Lost, cx);
                         let _ = self.node.erase(&mut self.log, v, Erase::Char);
                     }
                 }
                 "d" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.delete_forward(&mut self.log, v);
                 }
                 "b" => {
@@ -7183,7 +7184,7 @@ impl Acme {
             match ks.key.as_str() {
                 // (⌥⌫: the word before the caret, as the Mac has it)
                 "backspace" => {
-                    self.snarf(v, cx);
+                    self.snarf(v, Snarfed::Lost, cx);
                     let _ = self.node.erase(&mut self.log, v, if m.alt { Erase::Word } else { Erase::Char });
                 }
                 "delete" => {
@@ -7195,7 +7196,7 @@ impl Acme {
                     if matches!(v, ViewId::Body(w) if self.node.window_live(w)) {
                         self.type_text(v, "\u{7f}", cx);
                     } else {
-                        self.snarf(v, cx);
+                        self.snarf(v, Snarfed::Lost, cx);
                         let _ = self.node.delete_forward(&mut self.log, v);
                     }
                 }
@@ -7218,6 +7219,8 @@ impl Acme {
                     // acme's texttype cuts a non-empty selection (with
                     // snarf) before Kesc, which then finds nothing typed;
                     // otherwise Esc selects what was typed
+                    // (a cut asked for, as acme's is: the clipboard has it,
+                    // which is where a paste would look for it)
                     if q0 < q1 {
                         self.typed_start.remove(&v);
                         self.cut(v, cx);
@@ -7321,9 +7324,10 @@ impl Acme {
         let _ = self.node.select(&mut self.log, v, anchor.min(to), anchor.max(to));
     }
 
-    /// Type `s` over the selection, which is snarfed first (see text_key).
+    /// Type `s` over the selection, which is snarfed first (see text_key)
+    /// -- and the clipboard left alone: what is typed over is not copied.
     fn type_text(&mut self, v: ViewId, s: &str, cx: &mut Context<Self>) {
-        self.snarf(v, cx);
+        self.snarf(v, Snarfed::Lost, cx);
         if let Ok((q0, _)) = self.node.selection(v) {
             let e = self.typed_start.entry(v).or_insert(q0);
             if *e > q0 {
@@ -7335,17 +7339,23 @@ impl Acme {
 
     // ---- editing with the system clipboard as snarf --------------------------
 
-    fn snarf(&mut self, v: ViewId, cx: &mut Context<Self>) {
+    /// The selection into the session's snarf buffer, and `why` says
+    /// whether the Mac's clipboard has it too: asked for -- Cut, Copy
+    /// (acme's Snarf), a chord -- it has; lost to a key that types over
+    /// it or erases it, as acme's texttype snarfs it, it has not, and
+    /// what the user copied is still there (⌘F's old word typed over,
+    /// most of all).
+    fn snarf(&mut self, v: ViewId, why: Snarfed, cx: &mut Context<Self>) {
         if let Ok(text) = self.node.selected_text(v) {
-            if !text.is_empty() {
-                let _ = self.node.snarf(&mut self.log, v);
+            let _ = self.node.snarf(&mut self.log, v);
+            if let Some(text) = why.clipboard(text) {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
         }
     }
 
     fn cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
-        self.snarf(v, cx);
+        self.snarf(v, Snarfed::Asked, cx);
         let _ = self.node.cut(&mut self.log, v);
         self.want_visible.insert(v);
     }
@@ -7775,6 +7785,49 @@ pub(crate) fn identified(url: &SessionUrl, node: &Node) -> SessionUrl {
         u.session = label.clone();
     }
     u
+}
+
+/// Why a selection went to the snarf buffer, which says whether the
+/// Mac's clipboard has it too. acme has one buffer, and everything cut
+/// goes there, what a key typed over included; the clipboard is other
+/// programs' as well, and there only what was asked for belongs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Snarfed {
+    /// Asked for: Cut, Copy, Snarf, a mouse chord.
+    Asked,
+    /// Lost to a key: typed over, or erased (⌫, ⌘⌫, ^U ^W ^H ^K ^D,
+    /// forward delete).
+    Lost,
+}
+
+impl Snarfed {
+    /// What the clipboard is given of `text`, if anything: what was
+    /// asked for, unless it is nothing (a copy of no selection leaves
+    /// the clipboard as it was).
+    fn clipboard(self, text: String) -> Option<String> {
+        (self == Snarfed::Asked && !text.is_empty()).then_some(text)
+    }
+}
+
+#[cfg(test)]
+mod snarfed_tests {
+    use super::Snarfed;
+
+    #[test]
+    fn what_is_cut_or_copied_is_on_the_clipboard() {
+        assert_eq!(Snarfed::Asked.clipboard("old query".into()).as_deref(), Some("old query"));
+    }
+
+    #[test]
+    fn what_a_key_typed_over_or_erased_leaves_the_clipboard_alone() {
+        assert_eq!(Snarfed::Lost.clipboard("old query".into()), None);
+    }
+
+    #[test]
+    fn a_copy_of_nothing_leaves_the_clipboard_alone() {
+        assert_eq!(Snarfed::Asked.clipboard(String::new()), None);
+        assert_eq!(Snarfed::Lost.clipboard(String::new()), None);
+    }
 }
 
 #[cfg(test)]
