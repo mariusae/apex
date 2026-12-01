@@ -6853,28 +6853,6 @@ impl Acme {
         cx.notify();
     }
 
-    /// The window acme would act on: the one under the pointer, else the
-    /// last selected text's.
-    pub(crate) fn window_at_pointer(&self, window: &Window) -> Option<WindowId> {
-        let pos = self.pointer(window);
-        if let Some(w) = self.webs.window_at(pos) {
-            return Some(w); // a page: the window is its
-        }
-        if let Some((w, _)) = self.web_heads.iter().find(|(_, b)| b.contains(&pos)).filter(|_| !self.over_overlay(pos)) {
-            return Some(*w); // a page's header
-        }
-        // on a toast or a panel: the window that had the keys before the
-        // pointer came there, which is the one ringed and typed into
-        if self.over_overlay(pos) {
-            return self.key_window().or_else(|| self.node.seltext.and_then(|s| s.window()));
-        }
-        match self.locate(pos) {
-            Some((Target::View(v), _)) => v.window().or_else(|| self.node.seltext.and_then(|s| s.window())),
-            Some((Target::Term(w, _), _)) | Some((Target::Web(w), _)) => Some(w),
-            None => self.node.seltext.and_then(|s| s.window()),
-        }
-    }
-
     /// ⌘↩: `View` in the subject's window (DESIGN.md "Lenses");
     /// in a window's input strip, `Send` -- the strip's text its tool's.
     pub fn view_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {

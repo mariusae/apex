@@ -202,13 +202,14 @@ impl Acme {
         true
     }
 
-    /// ⌘F: the caret in the Look's argument of the window acme would act
-    /// on, made `Look/…/` (`Look// ` typed first when its tag has none),
+    /// ⌘F: the caret in the Look's argument of the subject's window (the
+    /// one ringed, else the last selected in: a look changes nothing, and
+    /// may go there), made `Look/…/` (`Look// ` typed first when its tag has none),
     /// the argument selected to type over, and the pointer on it. With
     /// no window to look in, a beep: a key with nothing to do says so
     /// that way, and writes nothing.
     pub fn find_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(w) = self.window_at_pointer(window) else {
+        let Some(w) = self.subject(window, cx).window else {
             crate::attention::beep();
             return;
         };
@@ -228,11 +229,11 @@ impl Acme {
     }
 
     /// ⌘G (or ⌘⇧G, `reverse`): the Look's argument looked for again in
-    /// the window acme would act on, past the selection (or before it).
+    /// the subject's window, past the selection (or before it).
     /// With none, the selection is looked for, and is the argument then.
     /// No window, nothing to look for, or nowhere it is: a beep.
     pub fn find_next(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(w) = self.window_at_pointer(window) else {
+        let Some(w) = self.subject(window, cx).window else {
             crate::attention::beep();
             return;
         };

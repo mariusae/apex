@@ -263,12 +263,13 @@ impl Commands {
 }
 
 impl Acme {
-    /// ⌘⇧P: the palette, for the window under the pointer.
+    /// ⌘⇧P: the palette, for the subject's window -- the one ringed, a
+    /// page the pointer is on among them; else the last selected in.
     pub fn open_commands(&mut self, cx: &mut Context<Self>) {
         if self.again(Which::Commands, cx) {
             return;
         }
-        let w = self.command_target();
+        let w = self.subject.window;
         let ctx = w.map(ExecCtx::Window).unwrap_or(ExecCtx::Top);
         let target = w.map(|w| crate::sidebar::names(&self.node, w).0).unwrap_or_else(|| "the session".into());
         let mut items: Vec<(String, Origin)> = Vec::new();
@@ -313,18 +314,6 @@ impl Acme {
         }
         self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() });
         cx.notify();
-    }
-
-    /// The window under the pointer, else the one last selected in.
-    fn command_target(&self) -> Option<WindowId> {
-        // the window with the keys, which is the one ringed -- a page the
-        // pointer is on, which gpui last saw somewhere else, among them
-        if let Some(w) = self.key_window() {
-            return Some(w);
-        }
-        let (x, y) = self.row_pt(self.last_mouse);
-        let l = &self.node.state.layout;
-        l.cols.iter().enumerate().filter(|(ci, _)| l.shows(*ci)).flat_map(|(_, c)| c.wins.iter().filter(move |s| !c.hides(s.window))).find(|s| s.r.contains(x, y)).map(|s| s.window).or_else(|| self.node.seltext.and_then(|v| v.window()))
     }
 
     pub fn commands_key(&mut self, key: &str, ch: Option<&str>, mods: &gpui::Modifiers, cx: &mut Context<Self>) {
