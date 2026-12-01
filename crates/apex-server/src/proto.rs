@@ -175,7 +175,8 @@ pub enum ClientMsg {
     /// the server gave it, is applied to the session's; the answer is
     /// the whole environment.
     EnvImport { vars: Vec<(String, String)> },
-    /// The daemon exits, its sessions with it (to run a newer build).
+    /// The daemon exits (to run a newer build): its sessions written
+    /// down first, for the daemon that starts next (`persist`).
     Stop,
     /// A setting: the session's, or `attachment`'s (an attach script
     /// names the attaching client through `$apexattachment`).

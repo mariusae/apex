@@ -165,10 +165,15 @@ renamed. Anywhere a session is named, its id, a unique prefix of it
 named, a bare id or name is a window of the session at hand, and
 SESSION.N (the session by id or a prefix) a window of that session:
 the command works there." },
-    Cmd { name: "stop", usage: "apex stop", short: "stop the daemon, its sessions with it", flags: &[], run: stop, long: "\
-Stop asks the daemon to exit. Every session ends with it: unsaved text
-is lost, terminals are closed. Use it to let a daemon of an old build go
-before attaching with a new one (see apex help sessions)." },
+    Cmd { name: "stop", usage: "apex stop", short: "stop the daemon; its sessions are kept", flags: &[], run: stop, long: "\
+Stop asks the daemon to exit. Its sessions are written down first (in
+~/.apex/sessions) and are back when a daemon next starts on the socket:
+their windows, and the changes not saved in them. What ends is what was
+running: the programs in their terminals and the commands under way;
+each terminal comes back with a new shell. Use it to let a daemon of an
+old build go before attaching with a new one (see apex help sessions).
+A daemon from before apex kept its sessions ends them, and their changes
+not saved are lost." },
     Cmd { name: "shell-integration", usage: "apex shell-integration zsh|bash|fish", short: "print the lines by which a shell marks its prompts", flags: &[], run: shell_integration, long: "\
 In an apex terminal a shell marks each command (OSC 133, the semantic
 prompts): where its prompt begins, where its output begins and what was
@@ -744,8 +749,9 @@ destination (in ~/.apex/bin), starts a daemon there if none answers, and
 bridges frames through `apex attach -stdio` run there.
 
 A daemon says its build id first on every connection. A client of another
-build stops there and says what to do: when the daemon's sessions can be
-let go, apex stop on its machine, then attach again."),
+build stops there and says what to do: apex stop on its machine, then
+attach again. A daemon keeps its sessions across that (apex help stop);
+the programs running in their terminals end."),
     ("scripts", "the profile and attach scripts", "\
 Two scripts, named by what they configure. The host's ~/.apex/profile
 is the session's setup on the machine running the daemon; the client's

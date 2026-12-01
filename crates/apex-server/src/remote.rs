@@ -600,14 +600,14 @@ pub fn check_build(protocol: u32, id: &str) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         format!(
-            "the daemon speaks apex protocol {protocol} (build {id}), this is protocol {} (build {}); when its sessions can be let go, stop it (`apex stop` on its machine) and attach again",
+            "the daemon speaks apex protocol {protocol} (build {id}), this is protocol {} (build {}); stop it (`apex stop` on its machine: its sessions are kept, the programs in their terminals end) and attach again",
             crate::proto::PROTOCOL,
             crate::BUILD_ID
         ),
     ))
 }
 
-/// Stop the daemon at `path`: it exits, its sessions with it.
+/// Stop the daemon at `path`: it writes its sessions down and exits.
 pub fn stop(path: &Path) -> io::Result<()> {
     let mut s = UnixStream::connect(path)?;
     write_frame(&mut s, &ClientMsg::Stop)?;
