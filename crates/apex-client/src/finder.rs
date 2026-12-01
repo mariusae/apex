@@ -46,6 +46,16 @@
 //! together, open windows before closed files and this tab before the
 //! others at equal scores.
 //!
+//! Typed in, both end with what was typed itself, as ⌘⇧P's list does:
+//! "Open “x”", which plumbs the text as B3 on it would in the window the
+//! keys were in -- a path opens, an address goes, a word is looked for
+//! -- so Return with nothing matching does something, and ⇧↩ is that row
+//! from any other. It is always there and always last: a match does not
+//! take its place, and End is one key to it. In the menu a name that
+//! could be a session's and is none's on this session's host has "New
+//! session “x”" after it, which is ⌘T's making of one (`shell::Row::
+//! Create`); a name the picker would refuse is not offered.
+//!
 //! The rows of both are gone through as every picker's are (`list`): the
 //! cursor stops at the ends, over the menu's headings, and is kept in
 //! view; the wheel moves the rows; the pointer chooses a row once it has
@@ -187,9 +197,11 @@ impl SessionRow {
     }
 }
 
-/// A choice: a window or a file, or a section of a window; and, in the
-/// menu, another session, a part's heading (never chosen), the row that
-/// shows the rest of a part, and a row that leads on to another list.
+/// A choice: a window or a file, or a section of a window; what was
+/// typed, to be opened as it stands; and, in the menu, another session,
+/// a session to make by the name typed, a part's heading (never chosen),
+/// the row that shows the rest of a part, and a row that leads on to
+/// another list.
 #[derive(Clone, Debug)]
 pub enum Pick {
     Entry(Entry),
@@ -198,6 +210,10 @@ pub enum Pick {
     Head(Part),
     More(Part),
     Lead(Lead),
+    /// What was typed: plumbed, as B3 on it would be.
+    Typed(String),
+    /// A session to make, named by what was typed.
+    Create(SessionUrl),
 }
 
 impl Pick {
@@ -209,7 +225,8 @@ impl Pick {
             Pick::Session(s) if matches!(s.to, Switch::Open(_)) => "open",
             Pick::Session(_) => "switch to",
             Pick::More(part) => part.more(),
-            Pick::Lead(_) => "open",
+            Pick::Lead(_) | Pick::Typed(_) => "open",
+            Pick::Create(_) => "create",
             Pick::Head(_) => "",
         }
     }
@@ -307,13 +324,19 @@ pub struct Finder {
     here: Option<TabId>,
     /// The windows' menu, not the palette: its parts and where it leads.
     pub menu: Option<Menu>,
+    /// The window the keys were in when it opened: where what is typed
+    /// is plumbed from, as B3 there would (`Pick::Typed`).
+    pub from: Option<WindowId>,
+    /// In the menu, the session shown: a session made by the name typed
+    /// is made on its host (`Pick::Create`). None offers none.
+    pub shown: Option<SessionUrl>,
 }
 
 impl Finder {
     /// The finder across the tabs (⌘⇧O) over `entries`, with this
     /// session's windows' `sections`.
     pub fn new(entries: Vec<Entry>, sections: Vec<Rc<Section>>, within: Option<WindowId>, current: Option<usize>, here: Option<TabId>) -> Finder {
-        let mut f = Finder { filter: crate::field::LineEdit::new(), list: List::new(crate::list::ROWS), entries, sessions: Vec::new(), sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), here, menu: None };
+        let mut f = Finder { filter: crate::field::LineEdit::new(), list: List::new(crate::list::ROWS), entries, sessions: Vec::new(), sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), here, menu: None, from: None, shown: None };
         f.changed();
         f
     }
@@ -474,6 +497,33 @@ impl Finder {
         out
     }
 
+    /// What was typed, as the rows a list typed in ends with: itself, to
+    /// be opened as it stands; and in the menu, when it could be a
+    /// session's name (`valid_label`, as ⌘T's picker asks) and no
+    /// session on the host of the one shown has it, that session to
+    /// make.
+    fn typed(&self, q: &str) -> Vec<Pick> {
+        let mut out = vec![Pick::Typed(q.to_string())];
+        if let Some(u) = self.shown.as_ref().filter(|_| self.menu.is_some() && apex_server::providers::valid_label(q).is_ok()) {
+            let host = (!u.is_local()).then(|| u.arg.clone());
+            if u.session != q && !self.sessions.iter().any(|r| r.name == q && r.host == host) {
+                out.push(Pick::Create(crate::shell::Host::of(u).url(q)));
+            }
+        }
+        out
+    }
+
+    /// The rows the list shows (`ranked`), and, with something typed,
+    /// what was typed after them (`typed`).
+    fn rank(&self) -> Vec<Pick> {
+        let mut out = self.ranked();
+        let q = self.filter.trim();
+        if !q.is_empty() {
+            out.extend(self.typed(q));
+        }
+        out
+    }
+
     /// The menu: its parts with nothing typed (`parts`), what is found
     /// with a query (`found`). Across the tabs: with nothing typed, the
     /// open windows, the one the keys were in with its sections under
@@ -481,7 +531,7 @@ impl Finder {
     /// other windows' sections by title, not to be scrolled through.
     /// With a query, the windows, files and sections it matches, best
     /// first.
-    fn rank(&self) -> Vec<Pick> {
+    fn ranked(&self) -> Vec<Pick> {
         let q = self.filter.trim();
         if let Some(m) = self.menu {
             return if q.is_empty() { self.parts(m) } else { self.found(q) };
@@ -986,7 +1036,9 @@ impl Acme {
             }
             sections.extend(of);
         }
-        self.finder = Some(Finder::new(entries, sections, within, current, Some(self.tab)));
+        let mut f = Finder::new(entries, sections, within, current, Some(self.tab));
+        f.from = within;
+        self.finder = Some(f);
         self.finder_blink(cx);
     }
 
@@ -1020,7 +1072,10 @@ impl Acme {
         // (a window under a lens is its lens's row)
         let open: Vec<Entry> = open.into_iter().filter(|e| e.window.is_some_and(|w| self.node.state.layout.lens_of(w).is_none())).collect();
         let entries = by_recency(open, &self.win_recent).into_iter().chain(closed).collect();
-        self.finder = Some(Finder::menu(entries, self.menu_sessions(cx), sections, Menu::default()));
+        let mut f = Finder::menu(entries, self.menu_sessions(cx), sections, Menu::default());
+        f.from = within;
+        f.shown = Some(self.url.clone());
+        self.finder = Some(f);
         self.finder_blink(cx);
     }
 
@@ -1067,7 +1122,9 @@ impl Acme {
         match key {
             "escape" => self.close_finder(cx),
             "enter" => {
-                let pick = f.chosen().cloned();
+                // ⇧↩: what was typed, whatever is chosen
+                let typed = Some(f.filter.trim()).filter(|q| mods.shift && !q.is_empty()).map(|q| Pick::Typed(q.to_string()));
+                let pick = typed.or_else(|| f.chosen().cloned());
                 if let Some(p) = pick {
                     self.pick(p, window, cx);
                 }
@@ -1126,6 +1183,19 @@ impl Acme {
             Pick::Section(s) => {
                 self.finder = None;
                 return self.go_to_section(&s, cx);
+            }
+            // what was typed: plumbed from the window the keys were in
+            // when the list came up, as B3 on it there would be
+            Pick::Typed(text) => {
+                let from = self.finder.take().and_then(|f| f.from).filter(|w| self.node.state.window(*w).is_ok());
+                self.look(from.map(ExecCtx::Window).unwrap_or(ExecCtx::Top), &text);
+                return cx.notify();
+            }
+            // a session by the name typed: made as ⌘T's picker makes one
+            Pick::Create(url) => {
+                self.finder = None;
+                let host = crate::shell::Host::of(&url);
+                return self.choose(crate::shell::Row::Create(url, host), window, cx);
             }
             Pick::Entry(e) => e,
         };
@@ -1410,6 +1480,27 @@ impl Acme {
                     );
                     continue;
                 }
+                // what was typed, and a session to make of it: a line
+                // before them, as before where the menu leads
+                Pick::Typed(_) | Pick::Create(_) => {
+                    let (glyph, says, right) = match pick {
+                        Pick::Create(u) => ("+", format!("New session “{}”", u.session), (!u.is_local()).then(|| u.arg.clone()).unwrap_or_default()),
+                        Pick::Typed(text) => ("↩", format!("Open “{text}”"), "as typed  ⇧↩".to_string()),
+                        _ => unreachable!(),
+                    };
+                    if matches!(pick, Pick::Typed(_)) && i > 0 {
+                        list = list.child(crate::shell::divider());
+                    }
+                    list = list.child(
+                        row(picked, i)
+                            .id(("goto", i))
+                            .child(div().flex_none().w(px(if menu { 14. } else { 16. })).flex().justify_center().text_color(dim).child(glyph))
+                            .child(div().flex_1().min_w_0().truncate().child(says))
+                            .child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(right))
+                            .on_mouse_down(MouseButton::Left, go(pick.clone())),
+                    );
+                    continue;
+                }
                 // another session: its disc and initial as the sidebar
                 // draws them, small (a ring for one not open, and its
                 // name fainter), its one mark over the disc, its name,
@@ -1573,7 +1664,7 @@ impl Acme {
         // the foot every picker has: what Return does to the row chosen,
         // and the way out
         let does = f.chosen().map(|p| p.does().to_lowercase()).filter(|d| !d.is_empty());
-        let foot = crate::shell::foot(None, &crate::shell::foot_keys(does.as_deref(), None));
+        let foot = crate::shell::foot(None, &crate::shell::foot_keys(does.as_deref(), typed.then_some("⇧↩ open as typed")));
         if menu {
             let panel = crate::shell::popover()
                 .id("windows-menu")
@@ -1664,10 +1755,18 @@ mod tests {
             Pick::Head(part) => format!("# {}", part.heading()),
             Pick::More(part) => format!("… {}", part.more()),
             Pick::Lead(to) => format!("› {}", to.says().0),
+            Pick::Typed(text) => format!("↩ {text}"),
+            Pick::Create(u) => format!("+ {u}"),
         }
     }
 
+    /// The rows found or listed: all but what was typed itself, which
+    /// every list typed in ends with (`all` has those too).
     fn rows(f: &Finder) -> Vec<String> {
+        f.picks().iter().filter(|p| !matches!(p, Pick::Typed(_) | Pick::Create(_))).map(said).collect()
+    }
+
+    fn all(f: &Finder) -> Vec<String> {
         f.picks().iter().map(said).collect()
     }
 
@@ -1701,7 +1800,7 @@ mod tests {
         let mut f = Finder::new(vec![e("/src/apex/notes.md", None, 1), e("/src/apex/", Some("rust-analyzer"), 2), e("/src/apex/a/x.rs", None, 3)], Vec::new(), None, None, None);
         typed(&mut f, "analyzer");
         let picks = f.picks();
-        assert_eq!(picks.len(), 1, "{picks:?}");
+        assert_eq!(rows(&f).len(), 1, "{picks:?}");
         assert!(matches!(&picks[0], Pick::Entry(e) if e.window == Some(WindowId(2))));
         // a folder's last part with its slash, and the folder it is in
         assert_eq!(e("/src/apex/", None, 1).split(), ("apex/".to_string(), "/src/".to_string()));
@@ -1999,7 +2098,7 @@ mod tests {
         let mut f = Finder::menu(entries, sessions, Vec::new(), Menu::default());
         typed(&mut f, "main");
         // no headings and nowhere to lead: what matches, best first
-        assert!(f.picks().iter().all(|p| matches!(p, Pick::Entry(_) | Pick::Session(_))), "{:?}", f.picks());
+        assert!(f.picks().iter().all(|p| matches!(p, Pick::Entry(_) | Pick::Session(_) | Pick::Typed(_))), "{:?}", f.picks());
         let mut found = rows(&f);
         assert_eq!(f.cursor(), 0);
         found.sort();
@@ -2008,7 +2107,7 @@ mod tests {
         // before what was closed
         let mut same = Finder::menu(vec![gone(file("notes")), open("notes", 1)], vec![tabbed("notes", 2)], Vec::new(), Menu::default());
         typed(&mut same, "notes");
-        assert!(matches!(same.picks(), [Pick::Entry(a), Pick::Session(_), Pick::Entry(b)] if a.window.is_some() && b.closed.is_some()), "{:?}", same.picks());
+        assert!(matches!(same.picks(), [Pick::Entry(a), Pick::Session(_), Pick::Entry(b), Pick::Typed(_)] if a.window.is_some() && b.closed.is_some()), "{:?}", same.picks());
         // a session by its name, or its name and its host
         typed(&mut f, "work");
         assert_eq!(rows(&f), ["@work"]);
@@ -2016,10 +2115,10 @@ mod tests {
         assert_eq!(rows(&f), ["@main"]);
         // a window of another session's is not found
         typed(&mut f, "parser");
-        assert!(f.picks().is_empty(), "{:?}", f.picks());
+        assert!(rows(&f).is_empty(), "{:?}", f.picks());
         // a terminal by its label, a page by its name
         typed(&mut f, "example");
-        assert!(matches!(f.picks(), [Pick::Entry(e)] if matches!(e.closed, Some(Closed::Web { .. }))), "{:?}", f.picks());
+        assert!(matches!(f.picks(), [Pick::Entry(e), Pick::Typed(_)] if matches!(e.closed, Some(Closed::Web { .. }))), "{:?}", f.picks());
         // nothing typed again: the parts
         typed(&mut f, "");
         assert!(matches!(f.picks()[0], Pick::Head(Part::Open)));
@@ -2066,6 +2165,76 @@ mod tests {
         typed(&mut f, "p");
         assert_eq!(rows(&f), ["@play"]);
         f.sessions_now(Vec::new());
-        assert_eq!((f.filter.trim().to_string(), f.cursor(), f.picks().len()), ("p".to_string(), 0, 0));
+        assert_eq!((f.filter.trim().to_string(), f.cursor(), all(&f)), ("p".to_string(), 0, vec!["↩ p".to_string()]));
+    }
+
+    // ---- what was typed --------------------------------------------------------
+
+    #[test]
+    fn what_was_typed_is_always_the_last_row_to_be_opened_as_it_stands() {
+        // across the tabs: after what matches, and alone when nothing does
+        let mut f = Finder::new(vec![open("/x/main.rs", 1), open("/x/lib.rs", 2)], Vec::new(), None, None, None);
+        assert!(!f.picks().iter().any(|p| matches!(p, Pick::Typed(_))), "nothing typed, nothing to open");
+        typed(&mut f, "main");
+        assert_eq!(all(&f), ["/x/main.rs", "↩ main"]);
+        assert_eq!(f.cursor(), 0, "a match is what Return takes");
+        f.go(Move::Last);
+        assert!(matches!(f.chosen(), Some(Pick::Typed(t)) if t == "main"));
+        // nothing matching: Return has it, which had nothing
+        typed(&mut f, "  ~/notes/todo.md:12 ");
+        assert_eq!(all(&f), ["↩ ~/notes/todo.md:12"]);
+        assert!(matches!(f.chosen(), Some(Pick::Typed(t)) if t == "~/notes/todo.md:12"));
+        assert_eq!(f.chosen().map(|p| p.does()), Some("open"));
+        // no session is made from the finder across the tabs
+        f.shown = Some(SessionUrl::local("here"));
+        typed(&mut f, "scratch");
+        assert_eq!(all(&f), ["↩ scratch"]);
+        // in the menu: after the windows, the sessions, the closed and
+        // the sections
+        let sections = vec![section(1, 1, "fn main", 0, "main.rs")];
+        let mut f = Finder::menu(vec![open("/x/main.rs", 1), gone(file("/x/old/main.rs"))], vec![tabbed("mainline", 2)], sections, Menu::default());
+        typed(&mut f, "main");
+        assert_eq!(all(&f).last().map(String::as_str), Some("↩ main"));
+        assert_eq!(all(&f).len(), 5);
+        typed(&mut f, "");
+        assert!(matches!(f.picks().last(), Some(Pick::Lead(Lead::Files))));
+    }
+
+    #[test]
+    fn in_the_menu_a_name_typed_that_no_session_has_is_a_session_to_make_as_the_picker_makes_one() {
+        let dev = crate::shell::Host { provider: "ssh".into(), arg: "dev".into() };
+        let sessions = vec![tabbed("work", 2), SessionRow { host: Some("dev".into()), ..tabbed("api", 3) }, known("old")];
+        let mut f = Finder::menu(vec![open("/x/a.rs", 1)], sessions.clone(), Vec::new(), Menu::default());
+        // the menu not told what session it is in offers none
+        typed(&mut f, "scratch");
+        assert_eq!(all(&f), ["↩ scratch"]);
+        // told: after what was typed, on the host of the session shown
+        f.shown = Some(SessionUrl::local("main"));
+        typed(&mut f, "scratch");
+        assert_eq!(all(&f), ["↩ scratch", "+ local:///scratch"]);
+        assert!(matches!(f.picks().last(), Some(p @ Pick::Create(u)) if *u == SessionUrl::local("scratch") && p.does() == "create"));
+        // a name a session has there, open or only known, or this one's
+        // own, is that session's row and nothing to make
+        for name in ["work", "old", "main"] {
+            typed(&mut f, name);
+            assert!(!f.picks().iter().any(|p| matches!(p, Pick::Create(_))), "{name}: {:?}", all(&f));
+        }
+        // one that is another host's alone can be made here
+        typed(&mut f, "api");
+        assert_eq!(all(&f), ["@api", "↩ api", "+ local:///api"]);
+        // what the picker refuses as a name is not offered: it is still
+        // there to open
+        for no in ["Not A Label", "two words", "9lives", "x/y", "ends-"] {
+            typed(&mut f, no);
+            assert_eq!(all(&f).last().cloned(), Some(format!("↩ {no}")), "{no}");
+        }
+        // shown on another host, it is made there, and a name that host
+        // has is not
+        let mut f = Finder::menu(Vec::new(), sessions, Vec::new(), Menu::default());
+        f.shown = Some(dev.url("main"));
+        typed(&mut f, "work");
+        assert!(matches!(f.picks().last(), Some(Pick::Create(u)) if *u == dev.url("work")), "{:?}", all(&f));
+        typed(&mut f, "api");
+        assert!(!f.picks().iter().any(|p| matches!(p, Pick::Create(_))));
     }
 }
