@@ -8,11 +8,13 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// What markdown is read with besides CommonMark: tables, strikethrough,
-/// task lists, a heading's own name (`# Title {#name}`), and mathematics
-/// between dollars -- `$x$` in a line, `$$…$$` displayed -- which is
-/// read to be shown as the TeX it is written in, not set.
+/// task lists, a heading's own name (`# Title {#name}`), footnotes as
+/// GitHub has them (`[^label]`, and `[^label]: …` wherever it is
+/// written; a reference to none is text), and mathematics between
+/// dollars -- `$x$` in a line, `$$…$$` displayed -- which is read to be
+/// shown as the TeX it is written in, not set.
 pub fn options() -> Options {
-    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_MATH
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_FOOTNOTES | Options::ENABLE_MATH
 }
 
 /// The length of a front matter block at the top of `text`: a line of
@@ -133,6 +135,15 @@ mod tests {
         assert!(needs_page("<table><tr><td>x</td></tr></table>\n", &all), "HTML is asked here, of the table");
         assert!(!needs_page("<p align=\"center\">x</p>\n", &none));
         assert!(!needs_page("---\ntitle: <table>\n---\n# T\n", &none), "front matter is not read for it");
+    }
+
+    #[test]
+    fn footnotes_are_read_and_want_no_page() {
+        let src = "see[^1] and [^none]\n\n[^1]: one\n";
+        assert!(!needs_page(src, &|_| false));
+        let events: Vec<Event> = Parser::new_ext(src, options()).collect();
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::FootnoteReference(_))).count(), 1, "one with no definition is text");
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::Start(Tag::FootnoteDefinition(_)))).count(), 1);
     }
 
     #[test]

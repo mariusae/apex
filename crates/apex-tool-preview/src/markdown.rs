@@ -24,11 +24,10 @@ fn needs_page_by(text: &str, drawn: &dyn Fn(&str) -> bool) -> bool {
 
 /// Markdown as a whole page, with the stylesheet Preview pages get.
 pub fn markdown_page(text: &str) -> String {
-    use pulldown_cmark::{html, Options, Parser};
+    use pulldown_cmark::{html, Parser};
     // read as a document is (mathematics among it: shown as its TeX, as
-    // a document shows it), and footnotes besides, which a document
-    // does not draw yet
-    let opts = apex_html::markdown::options() | Options::ENABLE_FOOTNOTES;
+    // a document shows it)
+    let opts = apex_html::markdown::options();
     // a marker before every block with the source line it starts on, so
     // a preview can follow dot (WEB.md §3.3)
     let line_starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
@@ -254,6 +253,14 @@ mod front_matter_tests {
         assert!(page.contains("<span class=\"math math-inline\">x &lt; y</span>"), "{page}");
         assert!(page.contains("<span class=\"math math-display\">x = \\frac{a}{b}</span>"), "{page}");
         assert!(page.contains("it costs $5, or $10 for two"), "{page}");
+    }
+
+    #[test]
+    fn footnotes_want_no_page_and_the_page_has_them_too() {
+        let text = "see[^1]\n\n[^1]: one\n";
+        assert!(!needs_page(text));
+        let page = markdown_page(text);
+        assert!(page.contains("class=\"footnote-reference\"") && page.contains("class=\"footnote-definition\""), "{page}");
     }
 
     #[test]

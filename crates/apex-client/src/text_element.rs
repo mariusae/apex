@@ -2150,7 +2150,8 @@ struct Wash {
 }
 
 /// What is drawn in a line's indent, where: a list item's marker (a
-/// bullet's and a box's middle, a number's left), a fold's chevron.
+/// bullet's and a box's middle, a number's left -- and a footnote's
+/// label, drawn as a number is), a fold's chevron.
 enum Mark {
     Bullet(Pixels),
     Number(gpui::ShapedLine, Pixels),
@@ -2467,7 +2468,18 @@ impl<'a> DocSet<'a> {
             let run = TextRun { len: t.len(), font: f.clone(), color, background_color: None, underline: None, strikethrough: None };
             window.text_system().shape_line(SharedString::from(t), size, &[run], None)
         };
+        // a footnote's definition: its lines hang under its label, which
+        // is in their indent as an item's number is, in the brackets its
+        // references are drawn in
+        let mut label = None;
+        if let Some(note) = dl.note.and_then(|i| d.notes.get(i as usize)) {
+            let line = shaped_in(format!("[{}]", note.label), &face, rgb(th.text_dim));
+            let inset = (line.width + px(em * 0.5)).max(px((em * 1.7).round()));
+            label = Some((line, x));
+            x += inset;
+        }
         deco.mark = match dl.marker {
+            Some(Marker::Note(_)) => label.map(|(line, at)| Mark::Number(line, at)),
             Some(Marker::Bullet) => Some(Mark::Bullet(x - px(em * 0.75))),
             Some(Marker::Task(done)) => Some(Mark::Task(done, x - px(em * 0.75))),
             Some(Marker::Number(k)) => {

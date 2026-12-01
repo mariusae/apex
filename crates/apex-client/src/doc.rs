@@ -54,6 +54,9 @@ pub enum Marker {
     Number(u64),
     /// A task: its box, checked or not.
     Task(bool),
+    /// The first line of a footnote's definition, `Doc::notes[i]`: its
+    /// label.
+    Note(u32),
 }
 
 /// What a line is.
@@ -116,6 +119,9 @@ pub struct Line {
     pub container: Container,
     /// In the body of this fold: not drawn while it is closed.
     pub fold: Option<u32>,
+    /// In the definition of footnote `Doc::notes[i]`: set in under its
+    /// label.
+    pub note: Option<u32>,
     /// In a paragraph or a division that says `align="center"`.
     pub center: bool,
     pub spans: Vec<Span>,
@@ -160,11 +166,22 @@ pub struct Fold {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
     pub line: usize,
+    /// (0: no heading but a footnote's definition, which its references
+    /// go to as a link to `#name` goes to a heading. Its name is `^` and
+    /// its label, which no heading's can be.)
     pub level: u8,
     pub title: (usize, usize),
     /// The name it gives itself (`# Title {#name}`), which a link to
     /// `#name` goes to in place of its words' (`Doc::slugs`).
     pub name: Option<String>,
+}
+
+/// A footnote's definition (`[^label]: …`), drawn where it is written:
+/// the line it starts on, and its label as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub line: usize,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +263,8 @@ pub struct Doc {
     pub lists: Vec<List>,
     /// In the order they start.
     pub links: Vec<Link>,
+    /// The footnotes' definitions, in the order they are written.
+    pub notes: Vec<Note>,
 }
 
 const ZWSP: char = '\u{200b}';
@@ -699,7 +718,21 @@ impl Build<'_> {
                         h.alone();
                         block = Some((String::new(), Vec::new(), self.lines_of(&r), true));
                     }
-                    Tag::FootnoteDefinition(_) | Tag::MetadataBlock(_) => self.touch(&r),
+                    // a footnote's definition: its lines under its label,
+                    // `[^label]:` markup; and a place to go to by name
+                    Tag::FootnoteDefinition(label) => {
+                        self.touch(&r);
+                        let (a, z) = self.lines_of(&r);
+                        let i = self.doc.notes.len() as u32;
+                        self.doc.notes.push(Note { line: a, label: label.to_string() });
+                        for l in &mut self.doc.lines[a..=z] {
+                            l.note = Some(i);
+                        }
+                        self.doc.lines[a].marker = Some(Marker::Note(i));
+                        let at = self.doc.lines[a].start;
+                        self.doc.headings.push(Heading { line: a, level: 0, title: (at, at), name: Some(note_name(&label)) });
+                    }
+                    Tag::MetadataBlock(_) => self.touch(&r),
                     _ => {}
                 },
                 Event::End(tag) => match tag {
@@ -834,6 +867,19 @@ impl Build<'_> {
                         self.label(&h.links, &inner);
                         h.texty.push(self.line_of(r.start));
                     }
+                }
+                // a footnote's reference, `[^label]`: its label in its
+                // brackets, a link to its definition (`note_name`); the
+                // `^` is markup
+                Event::FootnoteReference(ref label) if src[r.clone()].starts_with("[^") && src[r.clone()].ends_with(']') && r.len() > 3 => {
+                    let whole = (self.rune_at(r.start), self.rune_at(r.end));
+                    let inner = (whole.0 + 2, whole.1 - 1);
+                    let i = self.doc.links.len() as u32;
+                    self.doc.links.push(Link { whole, label: inner, dest: inner, to: format!("#{}", note_name(label)) });
+                    let st = Style { link: Some(i), ..style(false) };
+                    self.content(&(r.start..r.start + 1), st);
+                    self.content(&(r.start + 2..r.end), st);
+                    h.texty.push(self.line_of(r.start));
                 }
                 Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) => {
                     let st = if code.is_some() { Style::default() } else { style(false) };
@@ -1135,7 +1181,7 @@ impl Doc {
     /// otherwise the code block it is written as.
     pub fn parse_by(src: &str, reads: &dyn Fn(&str) -> bool) -> Doc {
         let raw = split(src);
-        let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, center: false, spans: Vec::new(), owner: n, last: n }).collect();
+        let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, note: None, center: false, spans: Vec::new(), owner: n, last: n }).collect();
         let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], hard: vec![false; raw.len()], raw, reads, doc: Doc { lines, ..Doc::default() } };
         // front matter: the file's first lines, between a line of `---`
         // or `+++` and its like. Never markdown's to read -- it would
@@ -1453,6 +1499,13 @@ impl Doc {
         let want = fragment.trim().to_lowercase();
         self.slugs(src).iter().position(|s| *s == want)
     }
+}
+
+/// The name a footnote's definition is gone to by, of its label: what
+/// its references say after `#` (`Link::to`), and `Doc::slugs` has for
+/// it. No heading's name has a `^` (`slug`).
+pub fn note_name(label: &str) -> String {
+    format!("^{}", label.to_lowercase())
 }
 
 /// A heading's words as a link's fragment names them, by GitHub's rule:
@@ -2022,6 +2075,63 @@ mod tests {
         // never closed: a rule and a paragraph
         let d = Doc::parse("---\ntitle: x\n\nbody");
         assert_eq!(blocks(&d), vec![Block::Rule, Block::Paragraph, Block::Blank, Block::Paragraph]);
+    }
+
+    #[test]
+    fn a_footnotes_reference_is_its_label_in_brackets_a_link_to_its_definition() {
+        let src = "see this[^1] and that[^Why].\n\n[^1]: one\n[^Why]: because";
+        let d = Doc::parse(src);
+        assert_eq!(shaped(src, &d, 0).text, "see this[1] and that[Why].");
+        let at = |word: &str| src.find(word).unwrap();
+        // the caret is not drawn; the brackets and the label are the link
+        assert_eq!(d.lines[0].hidden(), vec![(at("^1"), at("^1") + 1), (at("^Why"), at("^Why") + 1)]);
+        let l = d.link_of(at("1]")).unwrap();
+        assert_eq!((runes(src, l.whole.0, l.whole.1), runes(src, l.label.0, l.label.1), l.to.as_str()), ("[^1]".into(), "1".into(), "#^1"));
+        assert!(d.lines[0].spans.iter().filter(|s| s.style.link.is_some()).count() == 4);
+        // B3 on it goes to its definition, as a link to a heading goes
+        // to the heading: by the name `heading_named` finds its line by
+        let goes = |word: &str| match d.follows(at(word), false, "/w/") {
+            Some(Dest::Heading(name)) => d.heading_named(src, &name).map(|h| d.headings[h].line),
+            _ => None,
+        };
+        assert_eq!((goes("1]"), goes("Why]"), goes("[^Why]")), (Some(2), Some(3), Some(3)));
+        assert_eq!(d.follows(at("this"), false, "/w/"), None);
+    }
+
+    #[test]
+    fn a_footnotes_definition_is_its_lines_under_its_label_where_it_is_written() {
+        let src = "text[^n]\n\n[^n]: one\n    more of it\n\n    second *para*\n\nafter";
+        let d = Doc::parse(src);
+        assert_eq!(d.notes, vec![Note { line: 2, label: "n".into() }]);
+        assert_eq!(d.lines.iter().map(|l| l.note).collect::<Vec<_>>(), vec![None, None, Some(0), Some(0), Some(0), Some(0), Some(0), None]);
+        assert_eq!(d.lines[2].marker, Some(Marker::Note(0)));
+        assert_eq!(d.lines[5].marker, None);
+        // `[^n]: ` is markup, and its paragraph flows as any does
+        assert_eq!((shaped(src, &d, 2).text, drawn(src, &d, 5)), ("one more of it".into(), "second |para".into()));
+        assert_eq!(owners(&d)[2..6], [2, 2, 4, 5]);
+        assert_eq!(blocks(&d)[2..8], [Block::Paragraph, Block::Paragraph, Block::Blank, Block::Paragraph, Block::Blank, Block::Paragraph]);
+        // it is no heading of the document's by any name but its own
+        assert_eq!(d.slugs(src), vec!["^n"]);
+        assert_eq!(d.headings[0].level, 0);
+    }
+
+    #[test]
+    fn a_reference_to_no_definition_is_the_text_it_is_and_a_heading_keeps_its_name() {
+        let src = "# 1\n\nnone[^none] and one[^1]\n\n[^1]: one";
+        let d = Doc::parse(src);
+        assert_eq!(shaped(src, &d, 2).text, "none[^none] and one[1]");
+        assert_eq!(d.links.len(), 1);
+        let line = |f: &str| d.heading_named(src, f).map(|h| d.headings[h].line);
+        assert_eq!((line("1"), line("^1"), line("^none")), (Some(0), Some(4), None));
+    }
+
+    #[test]
+    fn a_footnote_in_a_conversations_turn_is_read_there() {
+        let src = ":::prompt\nwhy?\n:::\nbecause[^1] of it\n\n[^1]: the *reason*\n";
+        let d = Doc::parse(src);
+        assert_eq!(shaped(src, &d, 3).text, "because[1] of it");
+        assert_eq!((d.notes.len(), d.lines[5].note, d.lines[5].marker), (1, Some(0), Some(Marker::Note(0))));
+        assert_eq!(d.heading_named(src, "^1").map(|h| d.headings[h].line), Some(5));
     }
 
     #[test]
