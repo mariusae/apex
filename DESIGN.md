@@ -2856,9 +2856,8 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Documents
 
-*Built (protocol 73), and not yet seen running: what is drawn has
-been checked only by its tests, never by eye.* A window's body can be **drawn as the
-document its text describes**: markdown shown as what it says --
+*Built (protocol 73), and in use.* A window's body can be **drawn as
+the document its text describes**: markdown shown as what it says --
 headings, lists, tables, code -- in the text's place, by apex's own
 text drawing, not a web view. An agent's conversation and a markdown
 file's preview are documents. MODEL.md says why.
@@ -2883,12 +2882,24 @@ file's preview are documents. MODEL.md says why.
 
 ### What is drawn
 
-CommonMark, with GitHub's tables, strikethrough and task lists.
+CommonMark, with GitHub's tables, strikethrough, task lists and
+footnotes, a heading's own name (`# Title {#name}`), and mathematics
+between dollars. What it is read with is said once
+(`apex_html::markdown`), for the drawing, for Preview's choice
+between a document and a page, and for the page (`apex md`): the
+three read a file alike.
 
 - **A paragraph is set whole.** Its source lines are joined, a
-  newline within it a space as markdown has it, and it wraps to the
-  window; two spaces or a backslash at a line's end is a break. The
-  runes drawn are still the source's, the space a newline's.
+  newline within it a space as markdown has it, and it wraps; two
+  spaces or a backslash at a line's end is a break. The runes drawn
+  are still the source's, the space a newline's.
+- **Running text is set to a measure.** A paragraph, a list's item,
+  a quote and a heading wrap at 36 ems of the prose face at the
+  text's size -- about 75 characters -- from the document's left,
+  however wide the window: a line longer than that is not read with
+  ease. A narrower window is all the text's. Code, a table, a figure,
+  a rule and a fold's summary have the whole room; a prompt has its
+  own share of it; what is centred is centred in the room.
 - **Markup is not drawn.** A line's markup is left out (`**`, `#`, backticks, a list's marker, which is drawn as a
   bullet or its number) and what is left is set as what it is: a
   heading larger and heavier, by its level; emphasis and strong in the
@@ -2905,7 +2916,14 @@ CommonMark, with GitHub's tables, strikethrough and task lists.
   up as its document.** From a conversation it opens as a file does.
 - **A list's and a quote's lines** hang under their first rune.
 - **A code block** is its lines in the fixed face on a wash the
-  block's width; its fences are not drawn.
+  block's width; its fences are not drawn, and a line longer than the
+  room wraps. Its language -- its fence's info word -- is said on the
+  wash's first row at the right, small and dim, left of where the
+  copy handle comes, where that is clear of the code.
+- **A diff** (a block called `diff` or `patch`) has its added lines
+  (`+`) and its removed ones (`-`) on the tints `apex diff` has
+  them on, a blue and an orange; the lines naming its files, and
+  context, plain.
 - **A code block has a copy handle** at its wash's top right while the
   pointer is on the block, as a page's had: B1 on it puts the block's
   code -- what is drawn of it, no fence and none of the indent of a
@@ -2914,16 +2932,33 @@ CommonMark, with GitHub's tables, strikethrough and task lists.
   of it is selected, addressed or looked for. A diagram and an image
   have none.
 - **A table** is a grid: its columns as wide as their widest cell, its
-  head heavier, a rule under it. Cells do not wrap; a table wider than
-  the window is cut at its edge. The delimiter row is not drawn.
+  head heavier, a rule under it, each column's cells at its left, in
+  its middle or at its right as the delimiter row says (`:--`,
+  `:--:`, `--:`). The delimiter row is not drawn. Cells do not wrap.
+  **A table wider than its room is drawn as its source**: each row
+  as written, pipes and all, in the fixed face, wrapping as code
+  does -- all of it there to read, where a grid would be cut at the
+  window's edge.
+- **Front matter** -- a block at a file's very top between two lines
+  of `---` or `+++` -- is drawn as written, in the fixed face and the
+  secondary ink, the two lines not. It is no markdown (not a rule
+  and a heading), and it is not left out: it is text of the file.
+- **A footnote's reference** (`[^1]`) is its label in its brackets, a
+  link: B3 on it goes to its definition. **Its definition**
+  (`[^1]: …`) is drawn where it is written, its lines hung under its
+  label. A reference with no definition is the text it is.
 - **A blank line** is half a line's space.
 - **A diagram** (a fenced block called `mermaid`) is drawn as a
   figure where it stands, by `apex-mermaid`: flowcharts, sequence,
   state and class diagrams. Wider than its room it is drawn smaller,
   to half its size at the least. One that does not read, or is of a
   kind not drawn, is the code it is.
-- **Mathematics** is not drawn: a document with display mathematics
-  is a page (`Preview`), as before.
+- **Mathematics is shown as its TeX**, and is not set: there is no
+  TeX layout here, and none in a page. `$x$` and a `$$…$$` among
+  words are drawn as inline code is, without their dollars; a
+  displayed one with its lines to itself is a block on code's wash,
+  with code's copy handle, the lines of dollars not drawn. It makes
+  no file a page.
 
 ### Figures and a little HTML
 
@@ -2967,7 +3002,10 @@ document is text, set by apex.
   frames: those are a page's.
 - Whether a block is of the table is one function, asked by the
   drawing and by Preview's choice between a document and a page, so
-  that the two never disagree.
+  that the two never disagree; and what makes a file a page at all
+  is one more (`apex_html::markdown::needs_page`): a block of HTML
+  not of the table, or a diagram a document does not draw. Nothing
+  else does.
 
 ### Containers
 
@@ -3090,8 +3128,17 @@ status says it here too, and there is one account of it.
     is by the path's name: a file that opens under another (through a
     symbolic link, `~/`) is left as it opens.
   - **A reference with no definition is no link**: its words are
-    words. Footnotes are not read (the option is off), so `[^1]` is
-    whatever markdown makes of it without them.
+    words.
+  - **A footnote's reference is a link to `#^label`**, and its
+    definition is among what a fragment names (`Doc::headings`, at
+    level 0, named `^` and its label in lower case -- which no
+    heading's name can be, a slug having no `^`). So it is gone to as
+    a heading is, by `goto_heading`, with nothing of its own in the
+    client; the hint under ⌘ says `Go to #^label`. The reference is
+    not drawn smaller: a line is shaped at one size. A reference and
+    its definition are found together only within one piece of a
+    conversation (between two `:::` fences), as markdown reads each
+    piece by itself.
   - **The hint under ⌘** asks the host the same thing a click would
     send -- the destination, dry -- so the badge and the words are the
     destination's; for a heading of the document it says `Go to #name`
@@ -3115,9 +3162,35 @@ status says it here too, and there is one account of it.
   the keyboard.
 - **A click on a word with markup round it takes the word**, not the
   markup: `**main.rs**` is `main.rs`.
-- **Code lines wrap**, which the account above does not say; a code
-  block's wash is as wide as its longest line is reckoned, not
-  measured.
+- **A code block's wash is as wide as its longest line is reckoned**
+  (its columns, the face being fixed), not measured; and wide enough
+  to clear its copy handle and its language of its first line where
+  there is the room. The language is not said where it would be over
+  code (`doc::lang_start`), and never in a prompt, whose code has no
+  wash.
+- **The measure is one constant** (`doc::MEASURE`, 36 ems of the
+  prose face's size; `text_element::measured` says which lines it
+  holds), reckoned from the document's left and not from a line's
+  indent, so every level of a list ends at one edge. No setting yet.
+- **A table is its source when its columns and the gaps between them
+  are more than its rows' room** (`DocSet::cramped`), asked alike for
+  every row, so it is a grid or its source whole; its delimiter row
+  stays undrawn either way. Its cells were not wrapped in their
+  columns instead because a line's rows are runs of its runes, one
+  after another, and a click finds a rune by that.
+- **Displayed mathematics is a block** where its opening dollars have
+  nothing before them on their line but a quote's `>` and its closing
+  ones nothing after: so too between a paragraph's lines. In a
+  heading, a cell or an item's first line it is in the line.
+- **A heading's braces are its name only where they say one**
+  (`{#name}`, `.class`es with it). The reading takes anything in
+  braces at a heading's end for its attributes, and `### POST
+  /users/{id}` would lose its last word: such braces are the
+  heading's text, in the document and in the page
+  (`apex_html::markdown::heading_braces`, `names`).
+- **Front matter is found by one function** (`apex_html::markdown::
+  front_matter_len`), the document's and the page's; the page still
+  leaves it out, its line markers counting its lines.
 - **Look opens a fold** it lands in. Output arriving does not.
 - **The foot** is one line after the last, from the status of the
   window's place (an agent's is said on its terminal, under the

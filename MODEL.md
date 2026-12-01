@@ -187,8 +187,9 @@ source; that is the idea taken, and none of its code (it is GPL).
 What goes when the conversation is a document: pages that do not take
 their own keys and the strips over them; the scripts put in a page for
 its scroll, selection and the pill to its end; the page built again on
-a change of session. A page stays for the web, and for a document that
-needs diagrams or mathematics.
+a change of session. A page stays for the web, and for a markdown file
+with what a document does not draw: HTML beyond the little it has, a
+diagram of a kind it does not read.
 
 ### A Del that loses nothing
 

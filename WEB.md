@@ -265,7 +265,10 @@ Lucida Grande for text and Menlo for code, code blocks on a grey
 ground (inline code only in the fixed-width face), headings unruled.
 Front matter (a `---` or `+++` block at the top) is left out of the
 page; the line markers still count its lines, so following dot stays
-right. The stylesheet takes its colours from `--apex-*` variables
+right. (A document draws it, quietly: DESIGN.md "Documents".) The page
+reads markdown as a document does (`apex_html::markdown`), mathematics
+among it: shown as its TeX, not set. The stylesheet takes its colours
+from `--apex-*` variables
 that the client sets on every page rendered from a buffer (a
 `<style id="apex-theme">` it adds, rewritten in place when the theme
 changes, so Dark and Light follow the View menu without a reload); a

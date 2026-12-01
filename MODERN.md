@@ -781,6 +781,15 @@ windows put away out of the tiling, which is the core's
   is there). A code block shows a copy handle at its top right while
   the pointer is on it: B1 there snarfs the block's code, to the
   clipboard too, and the handle is a tick for a moment.
+- **What a document draws besides** (DESIGN.md "Documents"). Running
+  text is set to a measure, 36 ems of the prose face, however wide the
+  window. A table's columns are set as its delimiter row says, and a
+  table wider than its room is its source in the fixed face. A code
+  block says its language at its wash's top right, and a diff's added
+  and removed lines are on `apex diff`'s tints. Footnotes are drawn, a
+  reference a link to its definition; mathematics is shown as its TeX
+  and no longer makes a file a page; front matter is drawn quietly, as
+  written.
 - **An input strip** (`Window::input`): a window's second text, a
   tool's, afloat at its body's foot in a box of its own -- rounded,
   bordered, no shadow, in from the sides -- so it reads as a

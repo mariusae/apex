@@ -112,7 +112,7 @@ A body drawn as a document (DESIGN.md "Documents"; `doc.rs` is the model and `te
 | Destination | What happens |
 |---|---|
 | `Dest::File` (a relative or absolute path, with an optional `:LINE` or `#L12`, and an optional `#heading`) | The path is resolved against the document's directory (`node::base_of` of the window's path, the base its images use) by `apex_html::resolve`, percent-decoded, and sent through `look_at` as `path` or `path:LINE`. No `at` span is sent, because the server would expand from it and find the link's words. |
-| `Dest::Heading` (`#name` alone) | `goto_heading` selects the heading's source line and puts it at the top. Names follow GitHub's slug rule (`doc::slug`, `Doc::slugs`). An unknown name goes to the top of the text. |
+| `Dest::Heading` (`#name` alone) | `goto_heading` selects the heading's source line and puts it at the top. Names follow GitHub's slug rule (`doc::slug`, `Doc::slugs`). An unknown name goes to the top of the text. A footnote's reference (`[^1]`) is this kind too: its destination is `#^label`, and its definition is in `Doc::headings` under that name (level 0), so the same call goes to it. |
 | `Dest::Plumbed` (any scheme, including `apex://`, or `//host`) | Sent through `look_at` as written. |
 
 When the destination is a markdown file and the link was in a document of a file (not a live window such as an agent's conversation), `follow_doc_link` records a `Followed`. `follow_tick`, called from `sync`, waits up to ten seconds for a window on that path, runs `View` on it once with `node.exec`, and goes to the fragment's heading when the document is there. A link with a fragment to any other file uses the same wait to select the heading in the file's own window.
