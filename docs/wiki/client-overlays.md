@@ -11,7 +11,7 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 | Windows' menu | ⌘⇧A (`Windows`), the sidebar foot's chevron | `finder: Option<Finder>`, `menu: Some(Menu)` | this session's open windows, latest used first; the other sessions, one row each by name; this session's recently closed windows; when typed in, the sections of the window with the keys | `apex_core::fuzzy` (via `finder::score`) | goes to an open window; switches to a session (`switch_to`, or `switch_to_url` for one not open); opens a closed window again (`Acme::reopen`); or leads on to ⌘⇧O or ⌘O |
 | Finder, all tabs | ⌘⇧O (`GotoAll`) | same field, `menu: None` | every tab's replica (the current one and parked ones): open windows in layout order, plus windows closed lately; this session's windows' sections | same | `Proposal::Goto` by window id or path, switching tab first if needed |
 | Quick open | ⌘O (`OpenPath`) | `quick: Option<QuickOpen>` | host-side `find::Job` walk of the session's cwd | `apex_core::fuzzy`, run on the host | `Acme::goto` on the file, or the folder with its slash |
-| Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | window verbs, tag words, rule verbs, recent execs, `plumb::BUILTINS` | `commands::score` | `Acme::execute` as B2 in the target window |
+| Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | window verbs, tag words, rule verbs, recent execs, `plumb::BUILTINS` | `apex_core::fuzzy` (through `commands::rows`) | `Acme::execute` as B2 in the target window |
 | ^F completion | ^F or Insert in text | `completion: Option<Completion>` | `Server::candidates` for the fragment | prefix (`starts_with`) | replaces the name, adding `/` after a folder or a space after a file |
 | Tag field | double-click on path or label | `tag_edit: Option<TagEdit>` | none | none | `Proposal::SetPath` / `SetLabel` |
 | Tag path picker | click on a folder or name in the tag | `picker: Option<tagedit::Picker>` | associated windows plus `candidates` folder listing | `apex_core::fuzzy` | goto window or entry; ⌥↩ replaces in place |
@@ -102,6 +102,27 @@ The Edit menu's actions (⌘X ⌘C ⌘V ⌘A ⌘Z) arrive as actions before any 
 
 Sources: [app.rs:4961-5115](crates/apex-client/src/app.rs#L4961-L5115), [app.rs:3339-3387](crates/apex-client/src/app.rs#L3339-L3387), [app.rs:5177-5183](crates/apex-client/src/app.rs#L5177-L5183), [app.rs:4427-4431](crates/apex-client/src/app.rs#L4427-L4431), [shell.rs:1420-1500](crates/apex-client/src/shell.rs#L1420-L1500)
 
+### The list under the pickers
+
+The windows' menu, the finder, quick open, the command palette and the session selector go through their rows with one type, `list::List` ([list.rs](crates/apex-client/src/list.rs)). It holds the cursor, the first row in view, how many rows are in view, the wheel's fraction of a row and where the pointer was last heeded. It has no gpui in it: a picker passes how many rows it has (`n`) and a closure saying which rows the cursor may rest on (`can`), because its rows change as it is typed in.
+
+| Rule | Where |
+|---|---|
+| The cursor stops at the ends; ⌘↑ ⌘↓, Home and End go to the first and last row | `List::go`, `Move::First`, `Move::Last` |
+| ↑ ↓, ^P ^N and ⇧Tab Tab move by one; PageUp and PageDown by the rows in view | `Move::of` maps a key to a `Move` |
+| A row that cannot be chosen (the menu's headings, the selector's note) is stepped over | the `can` closure |
+| The keys keep the cursor in view; a heading directly over it comes into view with it | `List::show` |
+| The wheel moves the rows and leaves the cursor | `List::wheel`, fed by `shell::wheel_rows` |
+| The pointer chooses the row it is on only when it has moved two points since it was last heeded | `List::pointer`, `List::heeds`, `list::moved` (the ctrl-tab walk uses `moved` too) |
+| A picker's own key closes it; another picker's key replaces it | `list::closes`, `Acme::again` in `shell.rs` |
+| A palette shows 12 rows; the windows' menu, a popover, 18 | `list::ROWS`, `finder::MENU_ROWS` |
+
+Each picker's state has a `list: List` and three small methods, `go(Move)`, `wheel(rows)` and `pointer(at, i)`, which its key handler and its panel call. Only the rows in `List::view(n)` are drawn. All five draw the same foot, `shell::foot` with `shell::foot_keys`: what Return does to the chosen row, a key of the picker's own if it has one (⇧↩), and `esc close`.
+
+A test in `list.rs` builds the four palettes with thirty rows each and runs one script of moves, the wheel and the pointer through them, asserting the same cursor and first row after every step.
+
+^F's list and the two folder pickers are not on `List`.
+
 ## ⌘⇧O: the finder, and ⌘⇧A: the windows' menu
 
 `Finder` is one type with two forms. With `menu: None` it is the finder across the tabs, a palette. With `menu: Some(Menu)` it is the windows' menu, a popover. It holds a `LineEdit` filter, a cursor, its `entries`, the menu's `sessions`, its `sections`, and `here`, the tab the window shows.
@@ -126,7 +147,9 @@ Entries are gathered once, when the finder opens, by `finder_entries`, which cal
 
 `finder::score` passes through to `apex_core::fuzzy::score`, the Zed-style scorer that the host's ⌘O listing also uses. Every query character must appear in order. Each scores 1.0 at the start of the file name or when it continues the previous match, 0.9 after `/`, 0.8 at a word start, and 0.55 otherwise. A case mismatch halves the score, and matches inside the file name get a bonus ([fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14)).
 
-↑ and ↓ wrap around (`rem_euclid`). Typing resets the cursor to the first row.
+The cursor is `list::List`'s (see above): it stops at the ends. Typing resets it to the first row.
+
+With a query, `Finder::rank` appends `Finder::typed(q)` to what was found: a `Pick::Typed(q)` row, drawn as "Open “q”", always last. Picking it (or ⇧↩ from any row) calls `Acme::look` with the text, from the window the keys were in when the finder opened (`Finder::from`), which is what B3 on that text does.
 
 ### Picking
 
@@ -164,7 +187,7 @@ A window that has gone is passed to `note_closed`, which keeps the 50 most recen
 
 With nothing typed, `Finder::parts` lays out the rows: *Open windows*, *Sessions*, *Recently closed*, each with a `Pick::Head`, up to `FEW` (five) rows and a `Pick::More` row ("Show all", "Show more") that `show_all` expands in place, and then two `Pick::Lead` rows: all sessions' windows (⌘⇧O) and files (⌘O). A part with nothing in it is left out. The cursor skips headings. Sections are not listed.
 
-With a query, `Finder::found` scores the entries and the sessions (a session by its name, or by `"name host"`) and sorts them by score, then open windows before sessions before closed windows, then gathered order. After them come the matching sections of the window with the keys, sorted by score.
+With a query, `Finder::found` scores the entries and the sessions (a session by its name, or by `"name host"`) and sorts them by score, then open windows before sessions before closed windows, then gathered order. After them come the matching sections of the window with the keys, sorted by score. Last come the typed rows (`Finder::typed`): "Open “q”", as in the finder, and, when `providers::valid_label(q)` accepts the text and no session on the shown session's host has that name, a `Pick::Create(url)` row, "New session “q”". Picking that calls the selector's `choose(Row::Create(url, host))`, so it makes the session exactly as ⌘T does.
 
 Picking a `Pick::Session` calls `switch_to(id)` for a tab, as a click on its sidebar row does, or `switch_to_url(url)` and `save_open` for a session not open.
 
@@ -203,7 +226,7 @@ sequenceDiagram
     L->>J: "job dropped, threads end"
 ```
 
-`open_quick` toggles: if quick open is already up, it closes it. If `cwd` is empty it shows a notice and stops. Otherwise it closes the finder and palette, assigns a new request id (`next_find`), and starts the listing:
+`open_quick` toggles through `Acme::again`: if quick open is already up, it closes it, and any other picker that is up is closed. If `cwd` is empty it shows a notice and stops. Otherwise it assigns a new request id (`next_find`), and starts the listing:
 
 - With `Backend::Remote`, it clears `link.found` and sends `ClientMsg::FindStart`.
 - With `Backend::Local`, it starts `apex_server::find::Job` in-process, with a sink that pushes into an `Arc<Mutex<Vec<ServerMsg>>>`.
@@ -218,7 +241,7 @@ Each query carries a generation, `gen`. `quick_query(fresh)` increments `gen`. A
 
 `quick_take` accepts a `Found` message only if its id matches and `shown <= gen <= q.gen`. An answer to an older query can therefore still be shown until the newest one arrives, but never after. A larger page of the same query keeps the cursor where it is, clamped to the new length ([quickopen.rs:143-171](crates/apex-client/src/quickopen.rs#L143-L171)).
 
-`quick_moved` asks for another page when more matches exist than have arrived, the cursor is within `ROWS` (12) of the end, and the previous page came back full ([quickopen.rs:183-192](crates/apex-client/src/quickopen.rs#L183-L192)). The cursor clamps at both ends instead of wrapping, and PageUp/PageDown move 12 rows.
+`quick_moved` asks for another page when more matches exist than have arrived, the cursor is within `ROWS` (12) of the end, and the previous page came back full ([quickopen.rs:183-192](crates/apex-client/src/quickopen.rs#L183-L192)). The wheel counts too: the test is on the larger of the cursor and the first row in view. The cursor is `list::List`'s, and Tab moves down as it does in the other pickers.
 
 `quick_pick` closes the overlay and calls `Acme::goto` with `root + rel`, adding a trailing `/` for a folder so it opens as a directory window ([quickopen.rs:231-240](crates/apex-client/src/quickopen.rs#L231-L240)). `close_quick` sends `FindStop` for a remote job; an in-process job ends when it is dropped. The footer shows "Indexing… N" or "N entries", the match count, and a note when the walk was capped ([quickopen.rs:283-306](crates/apex-client/src/quickopen.rs#L283-L306)).
 
@@ -235,7 +258,7 @@ Sources: [quickopen.rs:1-315](crates/apex-client/src/quickopen.rs#L1-L315), [pro
 | `Recent` | ↺ | up to 40 exec texts from every window's `execs` and the layout's, newest first by `Seq` |
 | `Apex` | ▸ | `apex_core::plumb::BUILTINS` |
 
-`commands::score(text, q)` is a separate, simpler matcher. It matches a case-insensitive subsequence and scores +1 per character, +8 at index 0, +4 after a non-alphanumeric, and +5 for a run. The total is multiplied by 10 and reduced by `len/4` ([commands.rs:57-83](crates/apex-client/src/commands.rs#L57-L83)). `matches()` sorts by score, keeps gathering order for ties, and returns at most 12 items.
+`commands::rows(items, q)` matches with `apex_core::fuzzy`, the scorer the other pickers use. The scorer is written for paths and prefers a match after the last `/`, so `flat` replaces `/` with a space in both the command and the query before scoring. One of apex's own commands is scored three ways and the best is kept: by its name; by each of its other names in `ABOUT`, less `BY_ANOTHER_NAME` (0.15); and, for queries of three characters or more, by what it says, less `BY_WHAT_IT_SAYS` (1.0), which puts it after every command found by a name. Ties keep gathering order. Every match is returned, followed by a `Row::Typed` for the text itself unless a command is exactly that text; the panel draws the twelve in `List::view`. Until something is typed or a move key is pressed no row is chosen (`Commands::chosen`), and the first move key only chooses the row the cursor is on.
 
 Return runs the selected item, or the typed text if nothing matches, through `Acme::execute(ctx, text)`, the same path B2 uses ([commands.rs:155-184](crates/apex-client/src/commands.rs#L155-L184)). `ctx` is `ExecCtx::Window(w)`, or `ExecCtx::Top` if there was no target. Rows are drawn with `Act::Exec` colours, and the panel has a higher deferred priority (2) than the finder's (1; [finder.rs:438](crates/apex-client/src/finder.rs#L438)).
 
@@ -328,8 +351,8 @@ Sources: [cwdbar.rs:1-392](crates/apex-client/src/cwdbar.rs#L1-L392)
 - **Stale answers are dropped.** ^F checks that the caret is still at `at`. The folder pickers check `p.dir == c.prefix` (and, for the tag picker, also the view). Quick open checks the request id and the generation window.
 - **Goto by id.** The finder and the path picker go to open windows by `WindowId`, written as a string, because two windows can share a path (a file and its preview).
 - **Two navigation paths.** The finder (through `go_in_tab`) and the window rows of the path picker use `Proposal::Goto`, which pushes onto the back stack. Quick open and the path picker's entries use `Acme::goto` → `node.land`, which does not ([app.rs:4296-4301](crates/apex-client/src/app.rs#L4296-L4301)). So ⌘[ cannot go back from a ⌘O pick. When the place belongs to another tab, `goto` parks it in `pending_switch` instead.
-- **Cursor behaviour differs.** The finder and ^F wrap at the ends. The palette, quick open and both folder pickers clamp. Most overlays reset the cursor to 0 on `Edited::Changed`.
-- **Closing only some overlays.** `open_quick` closes the finder and palette, `open_finder` closes the selector, and `open_cwd_picker` closes the tag picker and tag field. No single function closes all of them.
+- **Cursor behaviour.** The five pickers on `list::List` stop at the ends. ^F still wraps, and both folder pickers clamp with code of their own. Most overlays reset the cursor to 0 on `Edited::Changed`.
+- **Closing only some overlays.** `Acme::again` closes whichever of the five pickers is up before another opens. `open_cwd_picker` closes the tag picker and tag field. No single function closes all the overlays.
 
 Sources: [completion.rs:67-71](crates/apex-client/src/completion.rs#L67-L71), [tagedit.rs:365-374](crates/apex-client/src/tagedit.rs#L365-L374), [quickopen.rs:153-157](crates/apex-client/src/quickopen.rs#L153-L157), [app.rs:4296-4323](crates/apex-client/src/app.rs#L4296-L4323), [finder.rs:311-329](crates/apex-client/src/finder.rs#L311-L329)
 
@@ -337,8 +360,8 @@ Sources: [completion.rs:67-71](crates/apex-client/src/completion.rs#L67-L71), [t
 
 The client section of ARCHITECTURE.md's review counts "about nine" list pickers. These are the six on this page plus the session selector, the title bar's session dropdown and the B4 menu. It notes:
 
-- They use **four matchers**: `apex_core::fuzzy`, `commands::score`, substring (the session selector) and prefix (^F).
-- Cursor wrapping and clamping differ between them.
+- They use **four matchers**: `apex_core::fuzzy`, `commands::score`, substring (the session selector) and prefix (^F). Since then the palette and the selector have moved to `apex_core::fuzzy`, which leaves two: fuzzy and ^F's prefix.
+- Cursor wrapping and clamping differ between them. Since then five of them share `list::List`; ^F and the folder pickers do not.
 - The cwd picker is nearly a copy of the tag path picker.
 - The `shell::palette_*` helpers are only a partial shared primitive.
 

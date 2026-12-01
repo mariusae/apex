@@ -207,14 +207,26 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   up); every key and click while looking under a lens;
   the click that dismisses a palette; keys on a held window. A beep,
   at least. Small each.
-- **The palettes do not behave alike.** ⌘⇧O, the windows' menu (⌘⇧A,
+- ~~**The palettes do not behave alike.** ⌘⇧O, the windows' menu (⌘⇧A,
   ⌘P) and ^F wrap at the ends, the rest stop; three matchers; page
   keys in two; ⌘⇧O and ⌘T open again where the others close. One palette type owning cursor,
-  scroll, keys and wheel. Medium.
-- **The finder (⌘⇧O) and the windows' menu (⌘⇧A) with nothing
+  scroll, keys and wheel. Medium.~~ Done: one list (`list.rs`) under
+  the windows' menu, ⌘⇧O, ⌘O, ⌘⇧P and ⌘T. The cursor stops at the
+  ends in all of them (⌘↑ ⌘↓, Home and End are the first and last);
+  ↑ ↓, ^P ^N, ⇧Tab Tab and the page keys move it; the wheel moves the
+  rows; the pointer chooses a row once it has moved; each one's key
+  again closes it; one matcher (`apex_core::fuzzy`); twelve rows in a
+  palette; and ⌘⇧P's matches past the twelfth, which were counted and
+  could not be come to, are listed. A test holds the four palettes to
+  one script. Left: ^F's list and the folder pickers under a path and
+  the directory, which are not on it (^F wraps, and matches by
+  prefix).
+- ~~**The finder (⌘⇧O) and the windows' menu (⌘⇧A) with nothing
   matching do nothing on Return.** (The finder's comment said a path
   could be opened as typed; it never was.) A typed row, as ⌘⇧P has.
-  Small.
+  Small.~~ Done: "Open “x”", always the last row, plumbed as B3 on
+  the text would be; ⇧↩ from any row; and in the menu "New session
+  “x”" for a name ⌘T would make.
 - **The host form opens on the provider**, its hint saying to type the
   host; ⌘T never shows that a host failed. Small.
 - **The standing banner covers tags and cannot be put away.** Small.
@@ -233,8 +245,10 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - **No Help menu, no first run.** INTERFACE.md's tutorial workspace is
   the proposal.
 - **Bound and in no menu**: ctrl-tab, ^F, the B4 menu, ⌃⌥.
-- **Feet with their keys** on ⌘⇧O, the windows' menu, ⌘T and the
-  overview, as ⌘⇧P and ⌘O have.
+- **Feet with their keys** on ~~⌘⇧O, the windows' menu, ⌘T and~~ the
+  overview, as ⌘⇧P and ⌘O have. Done for the pickers: each foot says
+  what Return does to the row chosen, and escape. The overview has
+  none still.
 - **Words.** "Tab" and "session" for one thing; Find and Look, Copy
   and Snarf, Close and Del, in different menus; "Close Window" is the
   Mac's and "Close this window" is Del's; server and daemon.

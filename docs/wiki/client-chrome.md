@@ -129,7 +129,7 @@ Sources: [app.rs:905-1010](crates/apex-client/src/app.rs#L905-L1010), [app.rs:10
 
 ## The session picker
 
-⌘T, the sidebar's "New Session" row and the title menu's "New Session…" all call `open_selector`, which calls `open_picker`. At launch with nothing to reopen, `main.rs` opens it too. The picker's state is a `Selector` holding:
+⌘T, the sidebar's "New Session" row and the title menu's "New Session…" all call `open_selector`, which calls `open_picker`, or closes the picker when it is already up (`Acme::again`, as every picker's key does). At launch with nothing to reopen, `main.rs` opens it too. The picker's state is a `Selector` holding:
 
 - the open tabs, and recently closed sessions not open here (from the `recent-sessions` file, one per host and label);
 - the known hosts, with this Mac first (`known_hosts` reads the `known-hosts` file, and `open_picker` adds the window's own host if missing);
@@ -137,7 +137,7 @@ Sources: [app.rs:905-1010](crates/apex-client/src/app.rs#L905-L1010), [app.rs:10
 
 Each host is asked in the background by `ask_host`. A remote host with no apex yet gets one via `providers::deploy` and is asked again. An `epoch` counter drops answers meant for an earlier opening of the picker.
 
-`Selector::rows` builds one list, filtered by the typed text matched (case-insensitively, as a substring) against session label and host argument. The list is the same whatever the way in:
+`Selector::rows` builds one list, filtered by the typed text. A session matches by `apex_core::fuzzy`, the other pickers' scorer, against its label, or against `"label host"` for one on another host. The `GoTo` and `Open` rows that match are sorted best first, a `GoTo` before an `Open` at equal scores; with nothing typed they keep their order. The cursor, the rows in view, the keys, the wheel and the pointer are `list::List`'s (see [Pickers and Overlays](client-overlays.md)). The list is the same whatever the way in:
 
 | Row | Meaning |
 |---|---|

@@ -93,8 +93,15 @@ the text behind two of them.
 session's windows is the windows' menu (⌘⇧A; `finder.rs`,
 MODERN.md), a popover and not a palette, which lists the other
 sessions too, by name; and ⌘⇧J's list of what waits is no more -- the
-sidebar shows what waits. The palettes are four: ⌘⇧O, ⌘O, ⌘T and ⌘⇧P,
-and they are four implementations still.
+sidebar shows what waits. The palettes are four: ⌘⇧O, ⌘O, ⌘T and ⌘⇧P.
+
+*And since:* they are one list under four contents. `list.rs` holds
+the cursor, the rows in view, the keys, the wheel and the pointer's
+rule, and the four and the windows' menu use it: all stop at the ends,
+all have the page keys, all match with `apex_core::fuzzy`, none lets
+the wheel past, and each one's key again closes it. What each lists,
+how it ranks beyond the score, and how it is drawn stay its own; they
+are not yet one box with scopes.
 
 ### "Tab"
 

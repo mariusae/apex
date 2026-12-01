@@ -238,7 +238,13 @@ windows put away out of the tiling, which is the core's
   outline, by title, or the window's name and the title: `lib
   parse`). The sessions are the sidebar's own rows, read when the
   menu opens and again as its caret blinks; a keystroke only ranks,
-  and no session is walked. ⌘P was the finder over this session
+  and no session is walked. Typed in, its last row is what was typed
+  itself, "Open “x”": plumbed as B3 on the text would be in the window
+  the keys were in -- a path opens, an address goes -- so Return with
+  nothing matching does something (⇧↩ is that row from any other; ⌘⇧O
+  ends the same way); and after it, for a name that could be a
+  session's and is none's on this session's host, "New session “x”",
+  which makes one as ⌘T's picker does. ⌘P was the finder over this session
   alone, a palette of its own: the menu has its place, and the key
   is no key now. A window
   closed -- Del, ⌘W, a tool's delete: noticed as the layout loses it --
@@ -267,7 +273,18 @@ windows put away out of the tiling, which is the core's
   at its left where it runs a command (⌘⇧P), B3's where it goes to a
   place or opens a thing (the windows' menu, ⌘⇧O, ⌘O, the picker, the folder and path
   pickers, ^F's list, the session menu, the outline by a scrollbar);
-  in a list with no keys, the row under the pointer. Where a list
+  in a list with no keys, the row under the pointer. The pickers'
+  rows -- these four and the windows' menu -- are gone through one
+  way (`list.rs`): the cursor stops at the ends, and ⌘↑ ⌘↓ or Home
+  and End are the first and the last; ↑ ↓, ^P ^N and ⇧Tab Tab move by
+  one, PageUp and PageDown by a view (twelve rows in a palette,
+  eighteen in the menu); a heading or a note is stepped over; the
+  wheel moves the rows and nothing behind them; the pointer chooses
+  the row it is on once it has moved, so a list that comes up under it
+  chooses nothing; the key that brought a picker up puts it away, and
+  another's brings that other in its place; what is typed is matched
+  by one scorer (`apex_core::fuzzy`); and a foot says what Return does
+  to the row chosen, and escape. Where a list
   already is (the session shown, ⌘⇧O's tab) is a ✓ in the quiet ink;
   the heading being read, in the outline by a scrollbar, has the chosen
   row's bar at its left, and the pill naming it there is a popover
@@ -535,8 +552,10 @@ windows put away out of the tiling, which is the core's
 - **⌘⇧P** (`commands.rs`) is a palette of commands to run in the window
   under the pointer: the words in its tag, its tools (the B4 menu's),
   what was run lately anywhere in the session, and apex's own, fuzzy-
-  matched; return runs one there as B2 would, or what was typed. Go to
-  in All Tabs moves to ⌘⇧O.
+  matched (the pickers' scorer; apex's own by their other names a
+  little behind, and by what they say after every name); return runs
+  one there as B2 would, or what was typed. Every match is listed,
+  twelve in view. Go to in All Tabs moves to ⌘⇧O.
 - **Windows glide** (`glide.rs`): what the tiling moves -- a grow, a
   stash or a recall, a drag, a close -- is drawn part of the way from
   where it was to where it is, for a sixth of a second; one that appears
