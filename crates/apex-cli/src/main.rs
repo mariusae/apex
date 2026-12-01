@@ -471,7 +471,14 @@ owner. Settings in use:
 	lsp.root MARKER   an overriding workspace-root marker for every language;
 	lsp.LANG.root MARKER overrides it for one language
 	Newterm.shell SH  the shell Newterm runs (a path, or a name on the
-	                  daemon's PATH); the daemon's $SHELL otherwise" },
+	                  daemon's PATH); the daemon's $SHELL otherwise
+	Tag.top WORDS     the words the top row begins with; Tag.column
+	Tag.column WORDS  and Tag.window, a column's tag and a new window's.
+	Tag.window WORDS  A tag still as it was made takes them (so a profile
+	                  sets its session's); one typed into is left alone.
+	                  Empty, apex's own: 'Newcol Newterm Win Web Kill
+	                  Putall', 'New Cut Paste Snarf Sort Zerox Delcol',
+	                  'Look'" },
     Cmd { name: "cat", usage: "apex cat PATH", short: "the bytes of a file on the host", flags: &[], run: cat, long: "\
 Cat prints the file PATH as it is on the session's host, whatever machine
 the command runs on (apex io GET file://PATH)." },

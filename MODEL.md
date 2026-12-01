@@ -120,6 +120,16 @@ apex's, not the user's. What is left to settle is small:
 - `End` and `Exit` are not among the defaults: a word that ends the
   session is not one ⌥-click from `Newcol`.
 
+*As built:* three settings of the session's, made with `apex set` in
+the profile: `Tag.top`, `Tag.column` and `Tag.window`, the words the
+top row, a column's tag and a new window's tag begin with. A tag is
+given its words when it is made, and is the user's after: a setting
+changed rewrites only the top row and the column tags that still read
+as they were made, which is how a profile, run once the session is
+laid out, sets the tags of the session it is making. A session there
+already keeps its text. The top row's own words are `Newcol Newterm
+Win Web Kill Putall`; `Exit` and `End` do what they did, typed.
+
 ### The trackpad chord's accident, not the chord
 
 *Decided: the chords stay.*

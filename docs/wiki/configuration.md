@@ -170,6 +170,13 @@ Sources: [crates/apex-core/src/state.rs:436-438](crates/apex-core/src/state.rs#L
 | `lsp.LANG.root`, then `lsp.root` | `apex tool lsp` | the same | A workspace-root marker that takes precedence over the language's built-in markers |
 | `Newterm.shell` | `Newterm`, `apex term new` | the session's only (`setting(SERVER, …)`) | The shell a terminal runs; otherwise the daemon's `$SHELL`, otherwise `/bin/sh` |
 | `Newterm.scrollback` | new terminals | the session's only | Lines of history kept; `DEFAULT_SCROLLBACK` is 10000; a value that does not parse as a number is ignored |
+| `Tag.top`, `Tag.column`, `Tag.window` | `Node::tag_words`, when a session's top row, a column or a window is made | the session's only | The words that tag begins with. Unset or empty, apex's own: `Newcol Newterm Win Web Kill Putall`, `New Cut Paste Snarf Sort Zerox Delcol`, `Look` |
+
+### The words tags begin with
+
+A tag is text the user types into, so its first words are only where it starts. They are read when the tag is made (`Node::tag_words`, from `init_session`, `new_column`, a column made by dragging, and `make_window_shards`), and the tag is the user's after that. The top row and the first two columns exist before the profile runs, so the daemon's `Set` handler does one more thing for `Tag.top` and `Tag.column` (`Server::tags_follow`): the top row, or each column's tag, whose text is still exactly what the setting made of it before the change is rewritten to the new words. A tag anyone has typed in is left alone, and so is every window's tag. A restored session therefore keeps its text, whatever its profile sets.
+
+The top row's own words do not include `Exit` and `End`: a word that ends the session is not one ⌥-click from `Newcol`. Both still run when typed.
 
 The `apex help set` text lists `Preview.EXT`, `Preview`, `lsp.LANG`, `lsp.root`, `lsp.LANG.root` and `Newterm.shell`, but not `Newterm.scrollback`; that one is documented under `apex help term`. Because both `Newterm` keys are read with `SERVER` as the attachment, setting them from an attach script has no effect.
 

@@ -1708,6 +1708,68 @@ fn a_ui_kills_a_process_by_its_pid() {
     assert!(!ui.node.state.layout.execs.values().any(|(_, e)| e.text.starts_with("Kill")));
 }
 
+/// The words the top row, a column's tag and a new window's tag begin
+/// with are settings: a tag still as apex made it follows its setting,
+/// one typed into is the user's, and what is made later begins with
+/// what the setting says then.
+#[test]
+fn the_words_tags_begin_with_are_settings() {
+    use apex_core::node::{COL_TAG, TOP_TAG, WIN_TAG};
+    let sock = daemon();
+    let mut c = Remote::connect_as(&sock, "main", "viewer", AttachmentKind::Tool).unwrap();
+    let text = |n: &Node, b: apex_core::BufferId| n.state.buffer(b).map(|b| b.text.to_string()).unwrap_or_default();
+    let top = |n: &Node| n.state.layout.top.map(|b| text(n, b)).unwrap_or_default();
+    let cols = |n: &Node| n.state.layout.cols.iter().map(|c| text(n, c.tag)).collect::<Vec<_>>();
+    let until = |c: &mut Remote, done: &dyn Fn(&Node) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(&c.node) && Instant::now() < deadline {
+            let _ = c.step(Duration::from_millis(20));
+        }
+        done(&c.node)
+    };
+    // as apex makes them: and no word that ends the session in the top row
+    assert_eq!(top(&c.node), TOP_TAG);
+    assert!(!TOP_TAG.contains("Exit") && !TOP_TAG.contains("End"));
+    assert_eq!(cols(&c.node), vec![COL_TAG, COL_TAG]);
+    // set, as a profile sets them once the session is laid out: the row
+    // and the columns there, untouched, take the words
+    ok(&sock, &["set", "Tag.top", "Newcol  Putall Mine"]);
+    assert!(until(&mut c, &|n| top(n) == "Newcol Putall Mine "), "{:?}", top(&c.node));
+    ok(&sock, &["set", "Tag.column", "New Zerox"]);
+    assert!(until(&mut c, &|n| cols(n) == ["New Zerox ", "New Zerox "]), "{:?}", cols(&c.node));
+    // a column made now begins with them
+    ok(&sock, &["exec", "Newcol"]);
+    assert!(until(&mut c, &|n| cols(n) == ["New Zerox "; 3]), "{:?}", cols(&c.node));
+    // typed into, a tag is the user's: the setting changed leaves it,
+    // and changes the ones still as they were made
+    let b = c.node.state.layout.cols[0].tag;
+    let (version, len) = c.node.state.buffer(b).map(|b| (b.version, b.text.len())).unwrap();
+    c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: len, q1: len, text: "make".into() }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, &|n| cols(n)[0] == "New Zerox make"));
+    ok(&sock, &["set", "Tag.column", "New"]);
+    assert!(until(&mut c, &|n| cols(n) == ["New Zerox make", "New ", "New "]), "{:?}", cols(&c.node));
+    // a window's tag: apex's word, then the setting's for one made after
+    let dir = std::env::temp_dir().join(format!("apex-cli-tags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["a.txt", "b.txt"] {
+        std::fs::write(dir.join(f), "x\n").unwrap();
+    }
+    let tag_of = |n: &Node, name: &str| n.state.windows.values().find(|w| n.window_path(w.id).ends_with(name)).map(|w| text(n, w.tag));
+    ok(&sock, &["open", &dir.join("a.txt").display().to_string()]);
+    assert!(until(&mut c, &|n| tag_of(n, "a.txt").is_some()));
+    assert_eq!(tag_of(&c.node, "a.txt").as_deref(), Some(WIN_TAG));
+    ok(&sock, &["set", "Tag.window", "Look Edit"]);
+    assert!(until(&mut c, &|n| n.tag_words("Tag.window") == "Look Edit "));
+    ok(&sock, &["open", &dir.join("b.txt").display().to_string()]);
+    assert!(until(&mut c, &|n| tag_of(n, "b.txt").is_some()));
+    assert_eq!(tag_of(&c.node, "b.txt").as_deref(), Some("Look Edit "));
+    assert_eq!(tag_of(&c.node, "a.txt").as_deref(), Some(WIN_TAG), "a window there keeps its tag");
+    // an empty setting is apex's own words again
+    ok(&sock, &["set", "Tag.top", ""]);
+    assert!(until(&mut c, &|n| top(n) == TOP_TAG), "{:?}", top(&c.node));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The session's current directory: said, changed, refused where there is
 /// no directory, and where commands from the session's tag and a column's
 /// run.

@@ -1163,6 +1163,10 @@ impl Daemon {
                     }
                     None => SERVER,
                 };
+                // a tag still as its words made it follows them
+                if owner == SERVER {
+                    props.extend(Server::tags_follow(&s.view, &key, &value));
+                }
                 let e = s.log.set(owner, &key, &value);
                 let _ = s.view.state.apply(Shard::Meta, &e);
             }

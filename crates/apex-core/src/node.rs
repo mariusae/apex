@@ -16,7 +16,8 @@ use crate::tiling::{self, Rect, Warp};
 
 /// What a new window's tag holds: the user's words alone. Its path,
 /// label and apex's own words (Del, Snarf, Put...) are no text in it but
-/// the window's state, drawn before it (`Node::window_verbs`).
+/// the window's state, drawn before it (`Node::window_verbs`). The
+/// words unless the session's `Tag.window` setting names others.
 pub const WIN_TAG: &str = "Look ";
 
 /// Where a window's `Look` and its argument are in its tag (runes): the
@@ -62,8 +63,34 @@ fn look_spaced(text: &str) -> std::borrow::Cow<'_, str> {
         None => text.into(),
     }
 }
+/// The words a column's tag and the top row begin with, unless the
+/// session's settings name others (`Tag.column`, `Tag.top`). The top
+/// row's are without `Exit` and `End`: a word that ends the session is
+/// not one ⌥-click from `Newcol`. Both work typed, there or anywhere.
 pub const COL_TAG: &str = "New Cut Paste Snarf Sort Zerox Delcol ";
-pub const TOP_TAG: &str = "Newcol Newterm Win Web Kill Putall Exit End ";
+pub const TOP_TAG: &str = "Newcol Newterm Win Web Kill Putall ";
+
+/// The settings that say what tags begin with (`apex set`, in the
+/// profile): the top row's, a column's, a new window's.
+pub const TAG_TOP: &str = "Tag.top";
+pub const TAG_COLUMN: &str = "Tag.column";
+pub const TAG_WINDOW: &str = "Tag.window";
+
+/// The words a tag begins with when its setting is `value`: those,
+/// ending in the one space that what is typed next goes after; apex's
+/// own when the setting is unset, empty, or no tag's.
+pub fn tag_text(key: &str, value: Option<&str>) -> String {
+    let own = match key {
+        TAG_TOP => TOP_TAG,
+        TAG_COLUMN => COL_TAG,
+        _ => WIN_TAG,
+    };
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        // (one line: a tag is)
+        Some(v) => format!("{} ", v.split_whitespace().collect::<Vec<_>>().join(" ")),
+        None => own.to_string(),
+    }
+}
 
 /// What a new text window is, beyond its path: its kind, whether it is
 /// scratch (no file behind it), and a label beside its path.
@@ -417,13 +444,20 @@ impl Node {
         Ok(id)
     }
 
+    /// The words a tag made now begins with: the session's setting
+    /// (`TAG_TOP`, `TAG_COLUMN`, `TAG_WINDOW`), else apex's own. A tag
+    /// that is there keeps its text; it is the user's.
+    pub fn tag_words(&self, key: &str) -> String {
+        tag_text(key, self.state.meta.setting(crate::ids::SERVER, key))
+    }
+
     /// Set up a fresh session's layout: the top row and one column. The
     /// row's rectangle is a guess until a client resizes it.
     /// The session laid out as acme starts: the top row and two columns
     /// (acme's `-c` defaults to 2). Returns the last column, where acme
     /// puts the files it was started with.
     pub fn init_session(&mut self, log: &mut Log) -> Result<ColumnId> {
-        let top = self.create_buffer(log, "", TOP_TAG, None)?;
+        let top = self.create_buffer(log, "", &self.tag_words(TAG_TOP), None)?;
         self.append(log, Shard::Buffer(top), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Top }))?;
         self.create_shard(log, Shard::Layout)?;
         self.append(log, Shard::Layout, Op::Layout(LayoutOp::Init { top, r: Rect::new(0, 0, 1100, 700) }))?;
@@ -435,7 +469,7 @@ impl Node {
     /// the last column.
     pub fn new_column(&mut self, log: &mut Log, x: Option<i32>) -> Result<ColumnId> {
         let id = ColumnId(self.alloc());
-        let tag = self.create_buffer(log, "", COL_TAG, None)?;
+        let tag = self.create_buffer(log, "", &self.tag_words(TAG_COLUMN), None)?;
         self.append(log, Shard::Buffer(tag), Op::Buffer(BufferOp::ViewAdd { view: ViewId::ColTag(id) }))?;
         let mut l = self.state.layout.clone();
         if tiling::rowadd(&mut l, tiling::AddingCol::New { id, tag }, x, &*self.tiling).is_none() {
@@ -506,7 +540,7 @@ impl Node {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn make_window_shards(&mut self, log: &mut Log, body: Body, path: String, label: Option<String>, diagnostic: bool, via: Via, base: String) -> Result<WindowId> {
         let id = WindowId(self.alloc());
-        let tag = self.create_buffer(log, "", WIN_TAG, None)?;
+        let tag = self.create_buffer(log, "", &self.tag_words(TAG_WINDOW), None)?;
         self.create_shard(log, Shard::Window(id))?;
         self.append(log, Shard::Window(id), Op::Window(WindowOp::Create { tag, body, path, label, via, base }))?;
         if diagnostic {
@@ -988,7 +1022,7 @@ impl Node {
         let (ci, wi) = self.place_of(w)?;
         if let Some((tc, side)) = tiling::split_at(&self.state.layout, ci, wi, op, p) {
             let id = ColumnId(self.alloc());
-            let tag = self.create_buffer(log, "", COL_TAG, None)?;
+            let tag = self.create_buffer(log, "", &self.tag_words(TAG_COLUMN), None)?;
             self.append(log, Shard::Buffer(tag), Op::Buffer(BufferOp::ViewAdd { view: ViewId::ColTag(id) }))?;
             let mut l = self.state.layout.clone();
             match tiling::coldragsplit(&mut l, ci, wi, tc, side, tiling::AddingCol::New { id, tag }, &*self.tiling) {

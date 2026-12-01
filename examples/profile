@@ -23,6 +23,13 @@
 # The shell Newterm runs: the daemon's $SHELL unless a setting names one.
 # apex set Newterm.shell zsh
 
+# The words tags begin with: the top row's, a column's, a new window's.
+# A tag you have typed in is yours and is left alone; these are apex's
+# own, which an empty value gives back.
+# apex set Tag.top 'Newcol Newterm Win Web Kill Putall'
+# apex set Tag.column 'New Cut Paste Snarf Sort Zerox Delcol'
+# apex set Tag.window 'Look'
+
 # Preview: a converter per extension (stdin to HTML on stdout). Markdown
 # has `apex md` and HTML and SVG `cat` already; more, or others:
 # apex set Preview.rst 'pandoc -f rst -t html5'

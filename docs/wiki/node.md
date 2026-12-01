@@ -86,7 +86,7 @@ Sources: [crates/apex-core/src/node.rs:290-403](crates/apex-core/src/node.rs#L29
 A buffer is its own shard. `create_buffer_as` allocates a `BufferId`, creates `Shard::Buffer(id)` and appends `BufferOp::Create` with name, text, disk hash, `WinKind` and the scratch flag ([node.rs:413-418](crates/apex-core/src/node.rs#L413-L418)).
 
 `init_session` sets up a new session ([node.rs:425](crates/apex-core/src/node.rs#L425)):
-1. It makes the top row's tag buffer, holding `TOP_TAG` (`"Newcol Newterm Win Web Kill Putall Exit End "`), with the `ViewId::Top` view.
+1. It makes the top row's tag buffer, holding the session's `Tag.top` setting or else `TOP_TAG` (`"Newcol Newterm Win Web Kill Putall "`; `Node::tag_words`, which a column's tag and a new window's tag ask too, for `Tag.column` and `Tag.window`), with the `ViewId::Top` view.
 2. It creates the layout shard with `LayoutOp::Init` and a guessed 1100×700 rectangle.
 3. It makes two columns with `new_column`, as acme's `-c 2` does, and returns the last one.
 

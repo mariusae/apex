@@ -1126,6 +1126,32 @@ impl Server {
         props
     }
 
+    /// A setting of the session's is about to change from what makes
+    /// `was` of it: for one that names a tag's first words (`Tag.top`,
+    /// `Tag.column`), the top row, or each column's tag, that still reads
+    /// as those words made it -- nothing typed into it -- is given the
+    /// new ones. So a profile, which runs once the session is laid out,
+    /// sets the tags of the session it is making; and a tag anyone has
+    /// typed in is theirs and stays. A window's tag is made when the
+    /// window is, after the profile, and is never rewritten.
+    pub fn tags_follow(view: &Node, key: &str, value: &str) -> Vec<Proposal> {
+        use apex_core::node::{tag_text, TAG_COLUMN, TAG_TOP};
+        let tags: Vec<BufferId> = match key {
+            TAG_TOP => view.state.layout.top.into_iter().collect(),
+            TAG_COLUMN => view.state.layout.cols.iter().map(|c| c.tag).collect(),
+            _ => return Vec::new(),
+        };
+        let (was, now) = (view.tag_words(key), tag_text(key, Some(value)));
+        if was == now {
+            return Vec::new();
+        }
+        tags.into_iter()
+            .filter_map(|b| view.state.buffer(b).ok())
+            .filter(|b| b.text.to_string() == was)
+            .map(|b| Proposal::ReplaceRange { select: false, dir: None, buffer: b.id, version: b.version, q0: 0, q1: b.text.len(), text: now.clone() })
+            .collect()
+    }
+
     /// Keep the directory watches in step with the files open in `view`.
     /// Watch `path` for a subscriber (beyond the buffers).
     pub fn subscribe(&mut self, view: &Node, path: &Path) {

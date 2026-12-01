@@ -603,7 +603,15 @@ windows put away out of the tiling, which is the core's
   on a chip (a terminal's title, a tool's name for its pane; an errors
   window's or a preview's kind when it has none); apex's verbs as
   icons, faint until the pointer is on the tag; a hairline. Then the
-  user's words, a step stronger: all the tag's text holds.
+  user's words, a step stronger: all the tag's text holds. The words
+  it begins with are the session's settings, in the profile (`apex set
+  Tag.window`, and `Tag.column` and `Tag.top` for a column's tag and
+  the top row), apex's own when unset: `Look`; `New Cut Paste Snarf
+  Sort Zerox Delcol`; `Newcol Newterm Win Web Kill Putall` -- without
+  `Exit` and `End`, which end things and are typed by who means them.
+  A tag is given its words when it is made and keeps what is typed in
+  it; a setting changed rewrites only a top row or a column's tag
+  still as it was made.
 - **The session's place in the title bar**: the host, dim, and the
   session's directory as crumbs; a crumb clicked lists the folders in it
   to cd into (`./` for the folder itself). Paths inside the directory
