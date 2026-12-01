@@ -203,22 +203,26 @@ impl List {
     }
 
     /// The pointer at `at`, over row `i`, which the cursor may rest on:
-    /// the row chosen, when the pointer has moved since it was last
-    /// heeded. The first it is seen it is only seen: a list come up
-    /// under it is no choice, and neither are rows the keys or the wheel
-    /// move under it. Whether the cursor moved.
+    /// the row chosen, when the pointer is heeded (`heeds`). Whether the
+    /// cursor moved.
     pub fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
-        let Some(seen) = self.seen else {
-            self.seen = Some(at);
-            return false;
-        };
-        if !moved(seen, at) {
-            return false;
-        }
-        self.seen = Some(at);
         let was = self.cursor;
-        self.cursor = i;
+        if self.heeds(at) {
+            self.cursor = i;
+        }
         self.cursor != was
+    }
+
+    /// Is the pointer, now at `at`, to be heeded: has it moved since it
+    /// last was? The first it is seen it is only seen: a list come up
+    /// under it is no choice, and neither are rows the keys or the wheel
+    /// move under it.
+    pub fn heeds(&mut self, at: (f32, f32)) -> bool {
+        let heeded = self.seen.is_some_and(|seen| moved(seen, at));
+        if heeded || self.seen.is_none() {
+            self.seen = Some(at);
+        }
+        heeded
     }
 }
 

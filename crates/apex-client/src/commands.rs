@@ -1,10 +1,13 @@
 //! ⌘⇧P: a palette of commands to run in the window under the pointer
 //! (where it was when the palette came up) -- the words in its tag, the
 //! tools that apply to it (the B4 menu's), the commands run lately
-//! anywhere in the session, and apex's own -- fuzzy-matched as typed,
-//! apex's own by the words people look for them by too (`save` finds
-//! `Put`), each saying what it does. Return runs the one chosen as B2
-//! would run it there; the last row, and ⇧↩ from any, what was typed.
+//! anywhere in the session, and apex's own -- fuzzy-matched as typed, by
+//! the scorer the other pickers match with (`apex_core::fuzzy`), apex's
+//! own by the words people look for them by too (`save` finds `Put`),
+//! each saying what it does. Return runs the one chosen as B2 would run
+//! it there; the last row, and ⇧↩ from any, what was typed. Every match
+//! is listed and its rows are gone through as every picker's are
+//! (`list`), a view at a time.
 
 use std::time::Instant;
 
@@ -15,6 +18,7 @@ use apex_core::*;
 
 use crate::app::Acme;
 use crate::field::{Edited, LineEdit};
+use crate::list::{List, Move, Which, ROWS};
 
 /// Where a command in the palette comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,9 +123,6 @@ impl Row {
     }
 }
 
-/// How many commands are shown at once (what was typed is one more).
-const MOST: usize = 12;
-
 /// The whole commands in a tag's text: its words taken together between
 /// bars standing alone (acme's `Del Snarf | Look`) and between gaps of
 /// two spaces or more, where there are two words or more -- `git diff`,
@@ -142,32 +143,53 @@ pub fn tag_commands(tag: &str) -> Vec<String> {
     out
 }
 
-/// The rows for `q` typed over `items`: the commands matching, best
-/// first (ties in the order they were gathered), `MOST` at most, and
-/// then what was typed, unless it is one of them as it stands. A
-/// command of apex's own is matched by its name, by its other names a
-/// little behind, and by what it says well behind those (and only by
-/// three letters or more, which a sentence matches too easily).
-pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
-    rows_and_more(items, q).0
+/// What one of apex's own commands found by another of its names gives
+/// up to one found by its own: a little, so `Put` typed is Put before it
+/// is anything `put` is another word for.
+const BY_ANOTHER_NAME: f64 = 0.15;
+/// And one found by what it says: all that a name has over a path's
+/// folders in the scorer, which is more than any match can make up -- it
+/// comes after every command found by a name.
+const BY_WHAT_IT_SAYS: f64 = 1.0;
+
+/// A command as the scorer is to read it. The scorer reads paths, and
+/// likes a match in what follows the last `/` a whole step over one
+/// before it; a command is no path -- `cargo test -p crates/apex-core`
+/// is not named `apex-core` -- so its slashes are read as spaces, in the
+/// command and in what is typed alike, and all of it is its name.
+fn flat(s: &str) -> String {
+    s.replace('/', " ")
 }
 
-/// `rows`, and how many commands matched beyond those shown.
-pub fn rows_and_more(items: &[(String, Origin)], q: &str) -> (Vec<Row>, usize) {
+/// The rows for `q` typed over `items`: every command matching, best
+/// first (ties in the order they were gathered: the tag's, the tools',
+/// those run lately, apex's own), and then what was typed, unless it is
+/// one of them as it stands. With nothing typed, all of them as
+/// gathered. Matched by `apex_core::fuzzy`, as every picker matches. A
+/// command of apex's own is matched by its name, by its other names a
+/// little behind (`BY_ANOTHER_NAME`), and by what it says behind all of
+/// those (`BY_WHAT_IT_SAYS`; and only by three letters or more, which a
+/// sentence matches too easily).
+pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
     let q = q.trim();
-    let mut m: Vec<(i32, usize, Row)> = Vec::new();
+    if q.is_empty() {
+        return items.iter().map(|(text, from)| Row::Command(text.clone(), *from, None)).collect();
+    }
+    let query = apex_core::fuzzy::Query::new(&flat(q));
+    let mut scorer = apex_core::fuzzy::Scorer::default();
+    let mut m: Vec<(f64, usize, Row)> = Vec::new();
     for (i, (text, from)) in items.iter().enumerate() {
-        let mut best = score(text, q).map(|s| (s, None));
-        if let Some((says, also)) = about(text).filter(|_| !q.is_empty()) {
+        let mut best = scorer.score(&query, &flat(text)).map(|s| (s, None));
+        if let Some((says, also)) = about(text) {
             for a in also {
-                if let Some(s) = score(a, q).map(|s| s - 5) {
+                if let Some(s) = scorer.score(&query, a).map(|s| s - BY_ANOTHER_NAME) {
                     if best.is_none_or(|(b, _)| s > b) {
                         best = Some((s, Some(*a)));
                     }
                 }
             }
             if q.chars().count() >= 3 {
-                if let Some(s) = score(says, q).map(|s| s / 2 - 20) {
+                if let Some(s) = scorer.score(&query, says).map(|s| s - BY_WHAT_IT_SAYS) {
                     if best.is_none_or(|(b, _)| s > b) {
                         best = Some((s, None));
                     }
@@ -178,13 +200,12 @@ pub fn rows_and_more(items: &[(String, Origin)], q: &str) -> (Vec<Row>, usize) {
             m.push((s, i, Row::Command(text.clone(), *from, by)));
         }
     }
-    m.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let more = m.len().saturating_sub(MOST);
-    let mut out: Vec<Row> = m.into_iter().take(MOST).map(|(_, _, r)| r).collect();
-    if !q.is_empty() && !out.iter().any(|r| r.text() == q) {
+    m.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+    let mut out: Vec<Row> = m.into_iter().map(|(_, _, r)| r).collect();
+    if !out.iter().any(|r| r.text() == q) {
         out.push(Row::Typed(q.to_string()));
     }
-    (out, more)
+    out
 }
 
 pub struct Commands {
@@ -194,40 +215,13 @@ pub struct Commands {
     pub target: String,
     pub items: Vec<(String, Origin)>,
     pub filter: LineEdit,
-    pub cursor: usize,
+    /// The cursor and the rows in view (`List`: every picker's).
+    pub list: List,
     /// A row has been chosen: something typed, or the cursor moved. Until
     /// then Return runs nothing -- the palette opened and Return pressed
     /// is not a wish for whatever happens to be first.
     pub chosen: bool,
     pub caret_since: Instant,
-}
-
-/// How well `text` matches `q` as a subsequence, case aside: None when
-/// it does not; higher for matches at the start, at word starts and in
-/// runs.
-pub fn score(text: &str, q: &str) -> Option<i32> {
-    if q.is_empty() {
-        return Some(0);
-    }
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut score = 0;
-    let mut at = 0;
-    let mut last: Option<usize> = None;
-    for qc in q.to_lowercase().chars() {
-        let i = (at..t.len()).find(|&i| t[i] == qc)?;
-        score += 1;
-        if i == 0 {
-            score += 8;
-        } else if !t[i - 1].is_alphanumeric() {
-            score += 4;
-        }
-        if last == Some(i.wrapping_sub(1)) {
-            score += 5;
-        }
-        last = Some(i);
-        at = i + 1;
-    }
-    Some(score * 10 - t.len() as i32 / 4)
 }
 
 impl Commands {
@@ -239,14 +233,39 @@ impl Commands {
     fn caret_on(&self) -> bool {
         (self.caret_since.elapsed().as_millis() / 530) % 2 == 0
     }
+
+    /// The cursor moved as `m` says (`List::go`) -- but the first move
+    /// of any kind only chooses the row the cursor is on: until then no
+    /// row was chosen.
+    pub fn go(&mut self, m: Move) {
+        if std::mem::replace(&mut self.chosen, true) {
+            self.list.go(m, self.matches().len(), |_| true);
+        }
+    }
+
+    /// The wheel turned `rows` rows: the rows in view moved. Whether
+    /// they did.
+    pub fn wheel(&mut self, rows: f32) -> bool {
+        self.list.wheel(rows, self.matches().len())
+    }
+
+    /// The pointer at `at` over row `i`: chosen, once it has moved --
+    /// the row the cursor was on too, which until then was not. Whether
+    /// anything changed.
+    pub fn pointer(&mut self, at: (f32, f32), i: usize) -> bool {
+        let was = (self.list.cursor, self.chosen);
+        if self.list.heeds(at) {
+            self.list.cursor = i;
+            self.chosen = true;
+        }
+        (self.list.cursor, self.chosen) != was
+    }
 }
 
 impl Acme {
     /// ⌘⇧P: the palette, for the window under the pointer.
     pub fn open_commands(&mut self, cx: &mut Context<Self>) {
-        if self.commands.is_some() {
-            self.commands = None;
-            cx.notify();
+        if self.again(Which::Commands, cx) {
             return;
         }
         let w = self.command_target();
@@ -292,7 +311,7 @@ impl Acme {
         for b in apex_core::plumb::BUILTINS.iter().chain(OWN).filter(|b| !PAGE.contains(b) || at_address || (page && **b == "Inspect")) {
             add(&mut items, b, Origin::Apex);
         }
-        self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, chosen: false, caret_since: Instant::now() });
+        self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() });
         cx.notify();
     }
 
@@ -313,15 +332,6 @@ impl Acme {
         c.caret_since = Instant::now();
         match key {
             "escape" => self.commands = None,
-            // (the first press of either chooses the row the cursor is on)
-            "up" => {
-                c.cursor = if c.chosen { c.cursor.saturating_sub(1) } else { c.cursor };
-                c.chosen = true;
-            }
-            "down" => {
-                c.cursor = if c.chosen { (c.cursor + 1).min(c.matches().len().saturating_sub(1)) } else { c.cursor };
-                c.chosen = true;
-            }
             "enter" => {
                 // nothing typed and no row gone to: nothing is asked for
                 if !c.chosen {
@@ -330,17 +340,21 @@ impl Acme {
                 }
                 // ⇧↩: what was typed, whatever is chosen
                 let typed = c.filter.trim().to_string();
-                let text = if mods.shift { typed } else { c.matches().get(c.cursor).map(|r| r.text().to_string()).unwrap_or(typed) };
+                let text = if mods.shift { typed } else { c.matches().get(c.list.cursor).map(|r| r.text().to_string()).unwrap_or(typed) };
                 self.run_command(text, cx);
                 return;
             }
-            _ => match c.filter.key(key, ch, mods) {
-                Edited::Changed => {
-                    c.cursor = 0;
-                    c.chosen = !c.filter.trim().is_empty();
-                }
-                Edited::Moved => {}
-                Edited::No => return,
+            _ => match Move::of(key, mods.control, mods.platform, mods.shift) {
+                // (the first of these chooses the row the cursor is on)
+                Some(m) => c.go(m),
+                None => match c.filter.key(key, ch, mods) {
+                    Edited::Changed => {
+                        c.list.start();
+                        c.chosen = !c.filter.trim().is_empty();
+                    }
+                    Edited::Moved => {}
+                    Edited::No => return,
+                },
             },
         }
         cx.notify();
@@ -365,11 +379,18 @@ impl Acme {
         let c = self.commands.as_ref()?;
         let hint = format!("Run a command in {}…", c.target);
         let field = crate::shell::palette_field(crate::field::field_view(&c.filter, c.caret_on(), &hint, true));
-        let mut list = div().id("command-rows").flex().flex_col().px(px(6.)).pb(px(6.));
-        let (matches, more) = rows_and_more(&c.items, c.filter.trim());
-        for (i, row) in matches.iter().enumerate() {
+        let mut list = div().id("command-rows").flex().flex_col().px(px(6.)).pb(px(6.)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            if this.commands.as_mut().is_some_and(|c| c.wheel(crate::shell::wheel_rows(e))) {
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }));
+        let matches = c.matches();
+        // the rows in view alone: the keys and the wheel reach the rest
+        let view = c.list.view(matches.len());
+        for (i, row) in matches.iter().enumerate().skip(view.start).take(view.len()) {
             // (no row is chosen until something is typed or the cursor moved)
-            let picked = c.chosen && i == c.cursor;
+            let picked = c.chosen && i == c.list.cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Exec);
             let t = row.text().to_string();
             // its glyph, what it runs, and what that is: what one of apex's
@@ -393,6 +414,12 @@ impl Acme {
                     .child(div().flex_none().w(px(16.)).flex().justify_center().text_size(px(12.)).text_color(dim).child(glyph))
                     .child(div().flex_none().max_w(px(360.)).truncate().child(text))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(dim).child(says))
+                    // the pointer on a row chooses it, once it has moved
+                    .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                        if this.commands.as_mut().is_some_and(|c| c.pointer(crate::shell::pointer_at(e), i)) {
+                            cx.notify();
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -406,9 +433,11 @@ impl Acme {
         if matches.is_empty() {
             list = list.child(crate::shell::empty(crate::shell::NOTHING));
         }
-        // what the keys do here, and that there is more than is shown
-        let left = (more > 0).then(|| div().child(format!("{more} more: type to narrow")).into_any_element());
-        let foot = crate::shell::foot(left, "↩ run   ⇧↩ run as typed   esc close");
+        // how many there are, when not all are in view, and what the
+        // keys do here
+        let commands = matches.iter().filter(|r| matches!(r, Row::Command(..))).count();
+        let left = (matches.len() > view.len()).then(|| div().child(if c.filter.trim().is_empty() { format!("{commands} commands") } else { format!("{commands} matching") }).into_any_element());
+        let foot = crate::shell::foot(left, &crate::shell::foot_keys((!matches.is_empty()).then_some("run"), Some("⇧↩ run as typed")));
         // (a press in the panel, off its rows, is not a press off it)
         let panel = crate::shell::palette_panel().child(self.overlay_mark()).child(field).child(list).child(foot).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         Some(deferred(crate::shell::palette_place(panel)).with_priority(2).into_any_element())
@@ -416,8 +445,25 @@ impl Acme {
 }
 
 #[cfg(test)]
+impl Commands {
+    /// The palette over `items`, for no window, as it opens.
+    pub(crate) fn with(items: Vec<(String, Origin)>) -> Commands {
+        Commands { ctx: ExecCtx::Top, target: "the session".into(), items, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() }
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{about, rows, score, tag_commands, Origin, Row, ABOUT};
+    use super::{about, rows, tag_commands, Commands, Origin, Row, ABOUT};
+    use crate::list::{Move, ROWS};
+
+    /// The palette over `items` with `q` typed, in no window.
+    fn palette(items: Vec<(String, Origin)>, q: &str) -> Commands {
+        let mut c = Commands::with(items);
+        c.filter = q.into();
+        c.chosen = !q.is_empty();
+        c
+    }
 
     fn items() -> Vec<(String, Origin)> {
         let mut v = vec![("make".to_string(), Origin::Recent)];
@@ -463,12 +509,43 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_shown_is_counted() {
-        let many: Vec<(String, Origin)> = (0..30).map(|i| (format!("cmd{i}"), Origin::Recent)).collect();
-        let (shown, more) = super::rows_and_more(&many, "");
-        assert_eq!((shown.len(), more), (super::MOST, 30 - super::MOST));
-        let (shown, more) = super::rows_and_more(&many, "cmd29");
-        assert_eq!((shown.len(), more), (1, 0));
+    fn every_match_is_listed_and_the_fortieth_of_sixty_is_come_to() {
+        let many: Vec<(String, Origin)> = (0..60).map(|i| (format!("cmd{i}"), Origin::Recent)).collect();
+        // nothing typed: all of them, as gathered
+        assert_eq!(rows(&many, "").len(), 60);
+        // typed: all sixty match, and what was typed after them
+        let mut c = palette(many.clone(), "cmd");
+        assert_eq!((c.matches().len(), c.matches().last().cloned()), (61, Some(Row::Typed("cmd".into()))));
+        // twelve in view, and the keys go through the rest: the first
+        // press chooses the row the cursor is on, each after moves it
+        assert_eq!(c.list.view(61), 0..ROWS);
+        c.chosen = false;
+        c.go(Move::Down);
+        assert_eq!((c.chosen, c.list.cursor), (true, 0));
+        for _ in 0..39 {
+            c.go(Move::Down);
+        }
+        assert_eq!(c.list.cursor, 39);
+        assert!(c.list.view(61).contains(&39), "{:?}", c.list.view(61));
+        assert!(matches!(&c.matches()[39], Row::Command(t, _, _) if t.starts_with("cmd")));
+        // by pages, to the end: what was typed, which is the last row
+        for _ in 0..3 {
+            c.go(Move::PageDown);
+        }
+        assert_eq!((c.list.cursor, c.list.view(61)), (60, 61 - ROWS..61));
+        c.go(Move::Down);
+        assert_eq!(c.list.cursor, 60);
+        // the wheel moves the rows and not the cursor
+        assert!(c.wheel(-20.));
+        assert_eq!((c.list.cursor, c.list.top), (60, 29));
+        // the pointer, moved onto a row, chooses it -- and before any
+        // key, the row the cursor is already on
+        let mut c = palette(many, "");
+        assert!(!c.chosen);
+        assert!(!c.pointer((10., 10.), 0), "the palette came up under it");
+        assert!(c.pointer((10., 14.), 0));
+        assert!(c.chosen && c.list.cursor == 0);
+        assert!(c.pointer((10., 80.), 2) && c.list.cursor == 2);
     }
 
     #[test]
@@ -481,12 +558,32 @@ mod tests {
     }
 
     #[test]
-    fn fuzzy_scores() {
-        assert!(score("Putall", "pa").is_some());
-        assert!(score("Put", "x").is_none());
-        // the start of the name beats a match inside it
-        assert!(score("Put", "p").unwrap() > score("Snarf|Up", "p").unwrap());
-        // a run beats scattered letters
-        assert!(score("Newcol", "new").unwrap() > score("N e w", "new").unwrap());
+    fn commands_are_matched_as_every_picker_matches_with_their_own_order_at_equal_scores() {
+        let from = |names: &[&str], o: Origin| names.iter().map(|n| (n.to_string(), o)).collect::<Vec<_>>();
+        let texts = |r: Vec<Row>| r.iter().filter(|r| matches!(r, Row::Command(..))).map(|r| r.text().to_string()).collect::<Vec<_>>();
+        // letters in order, case aside; what holds none of them is not listed
+        assert_eq!(texts(rows(&from(&["Putall", "Put", "Snarf"], Origin::Apex), "pa")), ["Putall"]);
+        // the start of a word beats the middle of one, a run beats
+        // scattered letters, and the whole of a name beats a part
+        assert_eq!(texts(rows(&from(&["Snarf|Up", "Put"], Origin::Tag), "p")), ["Put", "Snarf|Up"]);
+        assert_eq!(texts(rows(&from(&["N e w", "Newcol", "New"], Origin::Tag), "new")), ["New", "Newcol", "N e w"]);
+        // equal scores: as gathered, so one run lately is before apex's own
+        let mut items = from(&["Look"], Origin::Tag);
+        items.extend(from(&["make test"], Origin::Recent));
+        items.extend(from(&["make test"], Origin::Apex));
+        let r = rows(&items, "test");
+        assert!(matches!(&r[0], Row::Command(t, Origin::Recent, None) if t == "make test"), "{r:?}");
+        // a command is no path: one with a slash in it is found by its
+        // first word as well as by its last, and by a slash typed
+        let items = from(&["cargo test -p crates/apex-core", "Cut"], Origin::Recent);
+        assert_eq!(texts(rows(&items, "cargo")), ["cargo test -p crates/apex-core"]);
+        assert_eq!(texts(rows(&items, "c")), ["Cut", "cargo test -p crates/apex-core"], "the more of the name the better, not the last part's");
+        assert_eq!(texts(rows(&items, "crates/apex")), ["cargo test -p crates/apex-core"]);
+        // what apex's own says finds it after every name that matches
+        let mut items = from(&["Putall"], Origin::Apex);
+        items.extend(from(&["exchanged"], Origin::Recent));
+        assert_eq!(texts(rows(&items, "changed")), ["exchanged", "Putall"]);
+        // and never by fewer than three letters
+        assert_eq!(texts(rows(&from(&["Putall"], Origin::Apex), "ch")), Vec::<String>::new());
     }
 }
