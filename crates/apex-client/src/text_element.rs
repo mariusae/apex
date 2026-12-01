@@ -2129,6 +2129,9 @@ pub struct Deco {
     /// And on a block's first line, its fence's info word (its
     /// language), where it is drawn: on that row, left of the handle.
     lang: Option<(gpui::ShapedLine, Pixels)>,
+    /// A line of a diff that is added or removed: its tint, on the wash
+    /// under its rows.
+    tint: Option<Hsla>,
 }
 
 /// A document's figure as its line draws it. A diagram: laid out (kept
@@ -2473,7 +2476,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2569,6 +2572,13 @@ impl<'a> DocSet<'a> {
                         let run = TextRun { len: w.len(), font: self.mono.font.clone(), color: rgb(th.text_dim), background_color: None, underline: None, strikethrough: None };
                         (window.text_system().shape_line(SharedString::from(w.to_string()), small, &[run], None), px(at))
                     });
+                }
+                // a diff's lines added and removed, on the tints `apex
+                // diff` has them on (the theme's: a blue and an orange,
+                // apart to an eye that does not tell red from green, and
+                // each line says which it is by its `+` or `-` besides)
+                if c.is_some_and(|c| crate::doc::is_diff(&c.lang)) {
+                    deco.tint = crate::doc::change(&disp.text).map(|c| rgb(if c == crate::doc::Change::Added { th.diff_add } else { th.diff_del }));
                 }
                 deco.code = Some((i, top));
                 (above, below) = (if top { px(CODE_PAD_V) } else { px(0.) }, if bottom { px(CODE_PAD_V) } else { px(0.) });
@@ -2986,6 +2996,13 @@ fn paint_deco(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixe
         let r = |on: bool| if on { px(w.radius) } else { px(0.) };
         let b = Bounds::from_corners(point(origin.x + w.x0, top - w.up), point(origin.x + w.x1, top + high + w.down));
         window.paint_quad(fill(b, wash).corner_radii(gpui::Corners { top_left: r(w.top), top_right: r(w.top), bottom_left: r(w.bottom), bottom_right: r(w.bottom) }));
+    }
+    // (inside the wash's round corners, where it is the block's first
+    // line or its last)
+    if let (Some(tint), Some(w)) = (d.tint, &d.wash) {
+        let r = |on: bool, pad: Pixels| if on { (px(w.radius) - pad).max(px(0.)) } else { px(0.) };
+        let b = Bounds::from_corners(point(origin.x + w.x0, top), point(origin.x + w.x1, top + high));
+        window.paint_quad(fill(b, tint).corner_radii(gpui::Corners { top_left: r(w.top, w.up), top_right: r(w.top, w.up), bottom_left: r(w.bottom, w.down), bottom_right: r(w.bottom, w.down) }));
     }
     if let Some((word, at)) = &d.lang {
         let _ = word.paint(point(origin.x + *at, top - d.lift), line.lh, gpui::TextAlign::Left, None, window, cx);
@@ -4059,7 +4076,7 @@ mod doc_tests {
         let mut l = line(start, 1, 18., up, 0.);
         l.y = px(y + up);
         let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
-        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None }));
+        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None }));
         l
     }
 
@@ -4248,7 +4265,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None })
     }
 
     #[test]

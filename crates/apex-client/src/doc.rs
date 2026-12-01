@@ -1797,6 +1797,30 @@ pub fn cell_start(x: f32, col: f32, wide: f32, align: Align) -> f32 {
     }
 }
 
+/// What a line of a diff says of itself by its first rune.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Added,
+    Removed,
+}
+
+/// Is a block in this language a diff: `diff` or `patch`, in any case.
+pub fn is_diff(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("diff") || lang.eq_ignore_ascii_case("patch")
+}
+
+/// What `line` of a diff is: added where it begins with `+`, removed
+/// with `-`; neither for the lines that name the two files (`+++ b/x`,
+/// `--- a/x`), for context, and for a hunk's head.
+pub fn change(line: &str) -> Option<Change> {
+    let names = |mark: &str| line == mark || line.strip_prefix(mark).is_some_and(|rest| rest.starts_with([' ', '\t']));
+    match line.chars().next()? {
+        '+' if !names("+++") => Some(Change::Added),
+        '-' if !names("---") => Some(Change::Removed),
+        _ => None,
+    }
+}
+
 /// Where a code block's info word, `wide`, starts on its wash's first
 /// row: its end `gap` left of the copy handle, which has `handle` of the
 /// wash's right (`x1`) -- or none where that is not `gap` clear of the
@@ -3278,6 +3302,19 @@ mod tests {
         assert_eq!(lang_start(300., 242., 24., 23., 6.), None);
         assert_eq!(lang_start(60., 10., 24., 23., 6.), None, "nor in a wash too narrow");
         assert_eq!(lang_start(300., 100., 0., 23., 6.), None, "and no word is none");
+    }
+
+    #[test]
+    fn a_diffs_lines_are_added_or_removed_by_their_first_rune_and_its_files_names_are_neither() {
+        assert_eq!((change("+let x = 1;"), change("-let x = 0;")), (Some(Change::Added), Some(Change::Removed)));
+        assert_eq!((change("+"), change("-")), (Some(Change::Added), Some(Change::Removed)), "a blank line added, and one removed");
+        assert_eq!((change("+++ b/src/main.rs"), change("--- a/src/main.rs"), change("+++"), change("---")), (None, None, None, None));
+        assert_eq!((change("+++\tb/x\t2026"), change("--- /dev/null")), (None, None));
+        assert_eq!((change(" context"), change("@@ -1,3 +1,4 @@"), change(""), change("diff --git a/x b/x")), (None, None, None, None));
+        // a line added that itself begins with pluses, or removed with dashes
+        assert_eq!((change("+++i;"), change("--x;"), change("---x")), (Some(Change::Added), Some(Change::Removed), Some(Change::Removed)));
+        assert!(is_diff("diff") && is_diff("Diff") && is_diff("patch"));
+        assert!(!is_diff("") && !is_diff("rust") && !is_diff("differ"));
     }
 
     #[test]
