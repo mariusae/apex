@@ -8,6 +8,17 @@
 //! it there; the last row, and ⇧↩ from any, what was typed. Every match
 //! is listed and its rows are gone through as every picker's are
 //! (`list`), a view at a time.
+//!
+//! What a word of apex's says, its other names and whether it destroys
+//! something are its row's in the table of apex's words
+//! (`apex_core::words`); a tool's verb says what its rule says. The
+//! rows are `Acme::rows_for`'s, which the B4 menu lists from too.
+//!
+//! A word that destroys something (Del, End, Kill) says so after what
+//! it does, and is never what Return runs by default: unless what is
+//! typed is its name whole, or another name of it whole, it is listed
+//! after every match that destroys nothing, and where it is the first
+//! row all the same no row is chosen until the cursor goes to one.
 
 use std::time::Instant;
 
@@ -23,9 +34,15 @@ use crate::list::{List, Move, Which, ROWS};
 /// Where a command in the palette comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
+    /// A word the user has in the window's tag.
     Tag,
+    /// A tool's verb, offered by a rule.
     Tool,
+    /// One of the window's own words, which its tag draws as icons
+    /// (`Node::window_verbs`).
+    Own,
     Recent,
+    /// One of apex's words (`apex_core::words`).
     Apex,
 }
 
@@ -35,7 +52,7 @@ impl Origin {
     /// the bolt for apex's own.
     fn glyph(self) -> &'static str {
         match self {
-            Origin::Tag => crate::icons::CHEVRON,
+            Origin::Tag | Origin::Own => crate::icons::CHEVRON,
             Origin::Tool => "gear",
             Origin::Recent => "recent",
             Origin::Apex => "bolt",
@@ -43,7 +60,7 @@ impl Origin {
     }
     fn word(self) -> &'static str {
         match self {
-            Origin::Tag => "in its tag",
+            Origin::Tag | Origin::Own => "in its tag",
             Origin::Tool => "tool",
             Origin::Recent => "run lately",
             Origin::Apex => "apex",
@@ -51,61 +68,19 @@ impl Origin {
     }
 }
 
-/// What apex's own commands do, and the words they are looked for by
-/// besides their names: the name, what it says, its other names.
-pub const ABOUT: &[(&str, &str, &[&str])] = &[
-    ("Put", "Save this window's file", &["save", "write"]),
-    ("Putall", "Save every changed file", &["save all", "write all"]),
-    ("Get", "Read the file again from disk", &["reload", "revert", "refresh"]),
-    ("Del", "Close this window", &["close"]),
-    ("Delete", "Close this window, changed or not", &["force close"]),
-    ("Delcol", "Close this column", &["close column"]),
-    ("Snarf", "Copy the selection", &["copy"]),
-    ("Cut", "Cut the selection", &[]),
-    ("Paste", "Paste over the selection", &[]),
-    ("Undo", "Undo the last change", &[]),
-    ("Redo", "Do again what was undone", &[]),
-    ("Look", "Find the selection, or the word given", &["find", "search"]),
-    ("Edit", "Run an Edit command", &["sam", "replace", "substitute"]),
-    ("New", "A new window", &["open", "create"]),
-    ("Newcol", "A new column", &["split", "column"]),
-    ("Newterm", "A new terminal", &["shell", "terminal"]),
-    ("Win", "A new terminal", &["shell", "terminal"]),
-    ("Zerox", "Another window on this text", &["duplicate", "clone"]),
-    ("Stash", "Put this window in the stash", &["minimize", "hide"]),
-    ("Kill", "Stop a running command", &["stop", "cancel"]),
-    ("Sort", "Sort the column's windows by name", &[]),
-    ("Font", "Switch between the proportional and fixed faces", &["monospace"]),
-    ("Indent", "Autoindent on or off", &["autoindent"]),
-    ("Tab", "The tab's width", &["tab width"]),
-    ("ID", "Say this window's number", &["window id"]),
-    ("Dump", "Write the session's layout to a file", &[]),
-    ("Load", "Read a session's layout from a file", &[]),
-    ("View", "Show this window another way, where a tool offers one", &["preview"]),
-    ("Send", "Send what is in the input strip", &["submit"]),
-    ("Back", "Go back to where the last jump left from", &["previous", "return"]),
-    ("Fwd", "Go forward again after going back", &["forward", "next"]),
-    ("Exit", "Close apex's window; the session stays", &["quit"]),
-    ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
-    ("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"]),
-    ("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"]),
-    ("Inspect", "Open the Web Inspector on this page", &["devtools", "developer tools", "web inspector", "console", "debug"]),
-    ("Seen", "Mark all seen: what is done or failed, in every session", &["mark all seen", "mark all read", "read", "dismiss"]),
-];
-
-/// The commands that are this client's own to run, beside the session's
-/// (`plumb::BUILTINS`).
-pub const OWN: &[&str] = &["Addr", "Reopen", "Seen", "Open", "Inspect"];
-
-/// Those of them that are a page's: offered only there -- Open on a page
-/// at an address, Inspect on any page.
-pub const PAGE: &[&str] = &["Open", "Inspect"];
-
-/// What a command says it does and its other names, if it is apex's own
-/// (by its first word: `Edit ,d` is `Edit`).
+/// What a command says it does and its other names, if its first word is
+/// a row of the table of apex's words (`Edit ,d` is `Edit`).
 pub fn about(command: &str) -> Option<(&'static str, &'static [&'static str])> {
-    let word = command.split_whitespace().next()?;
-    ABOUT.iter().find(|(n, _, _)| *n == word).map(|(_, says, also)| (*says, *also))
+    apex_core::words::word_of(command).map(|w| (w.says, w.also))
+}
+
+/// Whether `command` destroys something and `q`, what is typed, does not
+/// ask for it whole -- by all of it, or, for the bare word, by another
+/// of its names -- case aside. Such a row is no list's default.
+pub fn held_back(command: &str, q: &str) -> bool {
+    let Some(w) = apex_core::words::word_of(command).filter(|w| w.destroys.is_some()) else { return false };
+    let asked = |name: &str| name.eq_ignore_ascii_case(q.trim());
+    !(asked(command) || (command == w.name && w.also.iter().any(|a| asked(a))))
 }
 
 /// A row of the palette: a command gathered (and the other name of it
@@ -172,7 +147,9 @@ fn flat(s: &str) -> String {
 /// command of apex's own is matched by its name, by its other names a
 /// little behind (`BY_ANOTHER_NAME`), and by what it says behind all of
 /// those (`BY_WHAT_IT_SAYS`; and only by three letters or more, which a
-/// sentence matches too easily).
+/// sentence matches too easily). A command that destroys something is
+/// after every one that does not, unless it was asked for whole
+/// (`held_back`).
 pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
     let q = q.trim();
     if q.is_empty() {
@@ -204,7 +181,9 @@ pub fn rows(items: &[(String, Origin)], q: &str) -> Vec<Row> {
         }
     }
     m.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
-    let mut out: Vec<Row> = m.into_iter().map(|(_, _, r)| r).collect();
+    // what destroys, and was not asked for whole, after all that does not
+    let (kept, held): (Vec<Row>, Vec<Row>) = m.into_iter().map(|(_, _, r)| r).partition(|r| !held_back(r.text(), q));
+    let mut out: Vec<Row> = kept.into_iter().chain(held).collect();
     if !out.iter().any(|r| r.text() == q) {
         out.push(Row::Typed(q.to_string()));
     }
@@ -217,6 +196,9 @@ pub struct Commands {
     /// What that is called, for the field's hint.
     pub target: String,
     pub items: Vec<(String, Origin)>,
+    /// What the tools' verbs among them say, by their rules
+    /// (`plumb::says`).
+    pub said: std::collections::HashMap<String, String>,
     pub filter: LineEdit,
     /// The cursor and the rows in view (`List`: every picker's).
     pub list: List,
@@ -231,6 +213,29 @@ impl Commands {
     /// The palette's rows for what is typed (`rows`).
     pub fn matches(&self) -> Vec<Row> {
         rows(&self.items, self.filter.trim())
+    }
+
+    /// Whether what is typed chooses the first row, for Return to run:
+    /// it does, unless that row destroys something and was not asked
+    /// for whole (`held_back`) -- then no row is chosen until the cursor
+    /// goes to one.
+    pub fn typed_chooses(&self) -> bool {
+        let q = self.filter.trim();
+        !q.is_empty() && !self.matches().first().is_some_and(|r| matches!(r, Row::Command(..)) && held_back(r.text(), q))
+    }
+
+    /// What row `row` says beside its command: what one of apex's words
+    /// does and destroys (after the name it was found by, when not its
+    /// own), what a tool's verb's rule says, else where it came from.
+    pub fn says(&self, row: &Row) -> String {
+        match row {
+            Row::Command(text, from, by) => match (apex_core::words::word_of(text), by) {
+                (Some(w), Some(by)) => format!("{by} — {}", apex_core::words::says(w)),
+                (Some(w), None) => apex_core::words::says(w),
+                (None, _) => self.said.get(text).cloned().unwrap_or_else(|| from.word().to_string()),
+            },
+            Row::Typed(_) => "run as typed  ⇧↩".to_string(),
+        }
     }
 
     fn caret_on(&self) -> bool {
@@ -265,16 +270,36 @@ impl Commands {
     }
 }
 
+/// The B4 menu's items of a window's rows (`Acme::rows_for`): the tools'
+/// verbs for it, or, where no tool offers one, the window's own words --
+/// those that destroy nothing first.
+pub fn menu_items(rows: &[(String, Origin)]) -> Vec<String> {
+    let of = |o: Origin| rows.iter().filter(|(_, from)| *from == o).map(|(t, _)| t.clone()).collect::<Vec<_>>();
+    let tools = of(Origin::Tool);
+    if !tools.is_empty() {
+        return tools;
+    }
+    let (kept, held): (Vec<String>, Vec<String>) = of(Origin::Own).into_iter().partition(|t| !held_back(t, ""));
+    kept.into_iter().chain(held).collect()
+}
+
+/// The item the B4 menu opens with under the pointer, where a click
+/// alone runs it: the one chosen last, unless that destroys something --
+/// then, and with none chosen yet, the first, if that destroys nothing.
+pub fn menu_start(items: &[String], last: Option<&str>) -> Option<usize> {
+    let safe = |i: &usize| !held_back(&items[*i], "");
+    last.and_then(|l| items.iter().position(|i| i == l)).filter(safe).or(Some(0).filter(|i| *i < items.len()).filter(safe))
+}
+
 impl Acme {
-    /// ⌘⇧P: the palette, for the subject's window -- the one ringed, a
-    /// page the pointer is on among them; else the last selected in.
-    pub fn open_commands(&mut self, cx: &mut Context<Self>) {
-        if self.again(Which::Commands, cx) {
-            return;
-        }
-        let w = self.subject.window;
-        let ctx = w.map(ExecCtx::Window).unwrap_or(ExecCtx::Top);
-        let target = w.map(|w| crate::sidebar::names(&self.node, w).0).unwrap_or_else(|| "the session".into());
+    /// The commands there are to run in window `w`, or in none, each
+    /// with where it comes from: the words of its tag (its commands of
+    /// several words whole, then its words), its tools' verbs, its own
+    /// words, what was run lately anywhere in the session, and apex's
+    /// words that apply to a window of its kind (`words::WORDS`). Once
+    /// each, in that order. What ⌘⇧P lists, and what the B4 menu lists
+    /// from (`menu_items`).
+    pub fn rows_for(&self, w: Option<WindowId>) -> Vec<(String, Origin)> {
         let mut items: Vec<(String, Origin)> = Vec::new();
         let add = |items: &mut Vec<(String, Origin)>, s: &str, f: Origin| {
             let s = s.trim();
@@ -301,7 +326,7 @@ impl Acme {
                 add(&mut items, &v, Origin::Tool);
             }
             for v in self.node.window_verbs(w) {
-                add(&mut items, v, Origin::Tag);
+                add(&mut items, v, Origin::Own);
             }
         }
         // what was run lately, anywhere: the newest first
@@ -311,11 +336,38 @@ impl Acme {
         for (_, t) in recent.into_iter().take(40) {
             add(&mut items, &t, Origin::Recent);
         }
-        let (at_address, page) = w.map_or((false, false), |w| (self.node.is_url_page(w), self.node.is_url_page(w) || self.node.is_buffer_page(w)));
-        for b in apex_core::plumb::BUILTINS.iter().chain(OWN).filter(|b| !PAGE.contains(b) || at_address || (page && **b == "Inspect")) {
-            add(&mut items, b, Origin::Apex);
+        // apex's own that are for this kind of window, or for none
+        let kind = w.map(|w| self.node.window_sort(w));
+        for word in apex_core::words::WORDS.iter().filter(|word| word.own() && word.applies(kind)) {
+            add(&mut items, word.name, Origin::Apex);
         }
-        self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() });
+        items
+    }
+
+    /// What the rule that offers each tool's verb among `items` in `w`
+    /// says of it.
+    fn rules_say(&self, w: Option<WindowId>, items: &[(String, Origin)]) -> std::collections::HashMap<String, String> {
+        let Some(w) = w else { return Default::default() };
+        let (path, kind, owner) = (self.node.window_path(w), self.node.window_kind(w), self.node.window_owner(w));
+        items
+            .iter()
+            .filter(|(_, from)| *from == Origin::Tool)
+            .filter_map(|(verb, _)| apex_core::plumb::rule_of(&self.node.state.meta.rules, verb, &path, kind, Some(w), owner).map(|r| (verb.clone(), apex_core::plumb::says(r))))
+            .collect()
+    }
+
+    /// ⌘⇧P: the palette, for the subject's window -- the one ringed, a
+    /// page the pointer is on among them; else the last selected in.
+    pub fn open_commands(&mut self, cx: &mut Context<Self>) {
+        if self.again(Which::Commands, cx) {
+            return;
+        }
+        let w = self.subject.window;
+        let ctx = w.map(ExecCtx::Window).unwrap_or(ExecCtx::Top);
+        let target = w.map(|w| crate::sidebar::names(&self.node, w).0).unwrap_or_else(|| "the session".into());
+        let items = self.rows_for(w);
+        let said = self.rules_say(w, &items);
+        self.commands = Some(Commands { ctx, target, items, said, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() });
         cx.notify();
     }
 
@@ -342,7 +394,7 @@ impl Acme {
                 None => match c.filter.key(key, ch, mods) {
                     Edited::Changed => {
                         c.list.start();
-                        c.chosen = !c.filter.trim().is_empty();
+                        c.chosen = c.typed_chooses();
                     }
                     Edited::Moved => {}
                     Edited::No => return,
@@ -385,19 +437,11 @@ impl Acme {
             let picked = c.chosen && i == c.list.cursor;
             let dim = crate::shell::palette_dim(picked, crate::shell::Act::Exec);
             let t = row.text().to_string();
-            // its glyph, what it runs, and what that is: what one of apex's
-            // own does (after the name it was found by, when not its own),
-            // else where it came from
-            let (glyph, text, says) = match row {
-                Row::Command(text, from, by) => {
-                    let says = match (about(text), by) {
-                        (Some((says, _)), Some(by)) => format!("{by} — {says}"),
-                        (Some((says, _)), None) => says.to_string(),
-                        (None, _) => from.word().to_string(),
-                    };
-                    (from.glyph(), text.clone(), says)
-                }
-                Row::Typed(text) => ("return", text.clone(), "run as typed  ⇧↩".to_string()),
+            // its glyph, what it runs, and what that is (`says`)
+            let says = c.says(row);
+            let (glyph, text) = match row {
+                Row::Command(text, from, _) => (from.glyph(), text.clone()),
+                Row::Typed(text) => ("return", text.clone()),
             };
             list = list.child(
                 crate::shell::palette_row(picked, crate::shell::Act::Exec)
@@ -440,13 +484,13 @@ impl Acme {
 impl Commands {
     /// The palette over `items`, for no window, as it opens.
     pub(crate) fn with(items: Vec<(String, Origin)>) -> Commands {
-        Commands { ctx: ExecCtx::Top, target: "the session".into(), items, filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() }
+        Commands { ctx: ExecCtx::Top, target: "the session".into(), items, said: Default::default(), filter: LineEdit::new(), list: List::new(ROWS), chosen: false, caret_since: Instant::now() }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{about, rows, tag_commands, Commands, Origin, Row, ABOUT};
+    use super::{about, held_back, menu_items, menu_start, rows, tag_commands, Commands, Origin, Row};
     use crate::list::{Move, ROWS};
 
     /// The palette over `items` with `q` typed, in no window.
@@ -459,7 +503,7 @@ mod tests {
 
     fn items() -> Vec<(String, Origin)> {
         let mut v = vec![("make".to_string(), Origin::Recent)];
-        v.extend(apex_core::plumb::BUILTINS.iter().map(|b| (b.to_string(), Origin::Apex)));
+        v.extend(apex_core::words::WORDS.iter().filter(|w| w.own()).map(|w| (w.name.to_string(), Origin::Apex)));
         v
     }
 
@@ -475,14 +519,86 @@ mod tests {
         assert_eq!(rows(&items(), "Put")[0], Row::Command("Put".into(), Origin::Apex, None));
         // and what it says finds it, behind names
         assert!(rows(&items(), "changed").iter().any(|r| r.text() == "Putall"));
-        // every one of apex's own says what it does, and only they do
+        // every one of apex's own says what it does: its row's line in
+        // the table of apex's words, which is where these come from
         for b in apex_core::plumb::BUILTINS {
-            assert!(about(b).is_some(), "{b}");
-        }
-        for (n, _, _) in ABOUT {
-            assert!(apex_core::plumb::is_builtin(n) || super::OWN.contains(n), "{n}");
+            assert_eq!(about(b).map(|a| a.0), apex_core::words::word_of(b).map(|w| w.says), "{b}");
         }
         assert!(about("Edit ,d").is_some() && about("make").is_none());
+        // End, which no list had: found by its name and by what it is
+        // looked for by, and it says what it does
+        assert_eq!(rows(&items(), "End")[0].text(), "End");
+        assert_eq!(rows(&items(), "end session")[0].text(), "End");
+        assert!(about("End").is_some_and(|(says, _)| says.contains("session")));
+        // Send says it is not one thing, and a tool's verb what its rule
+        // says, where the table has no row for it
+        let mut c = palette(vec![("Send".into(), Origin::Own), ("Shout".into(), Origin::Tool), ("Hum".into(), Origin::Tool)], "");
+        c.said.insert("Shout".into(), "the agent tool's".into());
+        let says: Vec<String> = c.matches().iter().map(|r| c.says(r)).collect();
+        assert!(says[0].contains("by where it is run"), "{says:?}");
+        assert_eq!(&says[1..], ["the agent tool's", "tool"]);
+    }
+
+    #[test]
+    fn a_word_that_destroys_says_so_and_is_never_what_return_runs_by_default() {
+        let destroys = |r: &Row| apex_core::words::word_of(r.text()).is_some_and(|w| w.destroys.is_some());
+        // a letter or two that begin End, Exit, Del and Kill: every
+        // match that destroys nothing is before any that does
+        for q in ["e", "en", "ex", "d", "de", "k", "ki", "dele", "g", "clos", "qui"] {
+            let r = rows(&items(), q);
+            let commands: Vec<&Row> = r.iter().filter(|r| matches!(r, Row::Command(..))).collect();
+            let first = commands.iter().position(|r| destroys(r)).unwrap_or(commands.len());
+            assert!(commands[first..].iter().all(|r| destroys(r)), "{q}: {commands:?}");
+            // and Return, with nothing gone to, runs none of them
+            let c = palette(items(), q);
+            assert!(!c.typed_chooses() || !destroys(&r[0]), "{q}: {:?}", r[0]);
+        }
+        // its name whole, or another name of it whole, asks for it
+        for (q, want) in [("End", "End"), ("end", "End"), ("del", "Del"), ("close", "Del"), ("quit", "Exit"), ("kill", "Kill"), ("Delcol", "Delcol"), ("reload", "Get")] {
+            assert_eq!(rows(&items(), q)[0].text(), want, "{q}");
+            assert!(palette(items(), q).typed_chooses(), "{q}");
+        }
+        // where only what destroys matches, it is the first row, and no
+        // row is chosen until the cursor goes to one
+        let mut c = palette(vec![("Del".into(), Origin::Own), ("Delcol".into(), Origin::Apex)], "delc");
+        assert_eq!(c.matches(), [Row::Command("Delcol".into(), Origin::Apex, None), Row::Typed("delc".into())]);
+        c.chosen = c.typed_chooses();
+        assert!(!c.chosen);
+        c.go(Move::Down);
+        assert_eq!((c.chosen, c.list.cursor), (true, 0));
+        // a command run lately that begins with such a word is one too,
+        // and asked for by all of it
+        assert!(held_back("Kill make", "kill") && !held_back("Kill make", "kill make") && !held_back("make", "m"));
+        assert!(held_back("Del", "") && !held_back("Put", ""));
+        // and it says what it destroys after what it does
+        let c = palette(items(), "");
+        let says = |name: &str| c.says(&Row::Command(name.into(), Origin::Apex, None));
+        assert!(says("Del").starts_with("Close this window · destroys the window"), "{}", says("Del"));
+        assert!(says("End").contains("destroys the session"));
+        assert_eq!(says("Put"), "Save this window's file");
+        assert!(c.says(&Row::Command("Del".into(), Origin::Apex, Some("close"))).starts_with("close — Close this window · destroys"));
+    }
+
+    #[test]
+    fn the_b4_menu_is_a_windows_tools_verbs_or_else_its_own_words() {
+        let from = |names: &[&str], o: Origin| names.iter().map(|n| (n.to_string(), o)).collect::<Vec<_>>();
+        let mut rows = from(&["Look", "make"], Origin::Tag);
+        rows.extend(from(&["Del", "Snarf", "Undo", "Put"], Origin::Own));
+        rows.extend(from(&["New", "Exit"], Origin::Apex));
+        // no tool offers a verb: its own words, what destroys last
+        let own = menu_items(&rows);
+        assert_eq!(own, ["Snarf", "Undo", "Put", "Del"]);
+        // with tools' verbs, those alone, as it was
+        let mut with = rows.clone();
+        with.extend(from(&["Preview", "Outline"], Origin::Tool));
+        assert_eq!(menu_items(&with), ["Preview", "Outline"]);
+        assert!(menu_items(&from(&["Look"], Origin::Tag)).is_empty());
+        // a click alone repeats the last choice, but never Del
+        assert_eq!(menu_start(&own, Some("Put")), Some(2));
+        assert_eq!(menu_start(&own, Some("Del")), Some(0));
+        assert_eq!(menu_start(&own, None), Some(0));
+        assert_eq!(menu_start(&["Del".to_string()], None), None, "nothing under the pointer");
+        assert_eq!(menu_start(&[], None), None);
     }
 
     #[test]

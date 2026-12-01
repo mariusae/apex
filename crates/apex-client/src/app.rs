@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use apex_core::node::Erase;
 use apex_core::tiling::{self, Info, SCROLLWID};
+use apex_core::words::ClientWord;
 use apex_core::*;
 use apex_server::proto::{ClientMsg, FileFrame, IoFrame, WindowEvent as PageEvent};
 use apex_server::providers::SessionUrl;
@@ -6446,12 +6447,16 @@ impl Acme {
 
     /// B4 on a window: the tools menu (libdraw's `menuhit`, as the
     /// mariusae/plan9port acme uses it): the verbs the rules offer this
-    /// window, popped up so the last one chosen is under the pointer,
-    /// which is warped onto it; tracked while the button is held; the
-    /// item under the pointer on release runs as B2 would, none if it is
-    /// released outside.
+    /// window -- or, where no tool offers one, the window's own words
+    /// (`commands::menu_items`, of the rows ⌘⇧P lists from) -- popped up
+    /// so the last one chosen is under the pointer, which is warped onto
+    /// it; tracked while the button is held; the item under the pointer
+    /// on release runs as B2 would, none if it is released outside. It
+    /// never opens with a word that destroys something under the
+    /// pointer (`commands::menu_start`): a click alone does not close a
+    /// window.
     fn menu_open(&mut self, w: WindowId, at: Point<Pixels>, window: &mut Window) {
-        let items = apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(w), self.node.window_owner(w));
+        let items = crate::commands::menu_items(&self.rows_for(Some(w)));
         if items.is_empty() {
             return;
         }
@@ -6459,11 +6464,16 @@ impl Acme {
         let fs = menu::face();
         let run = |len: usize| gpui::TextRun { len, font: fs.font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
         let maxwid = items.iter().map(|i| f32::from(window.text_system().shape_line(i.clone().into(), fs.size, &[run(i.len())], None).width).ceil() as i32).max().unwrap_or(0);
-        let checked = self.menu_last.as_ref().and_then(|l| items.iter().position(|i| i == l));
+        let checked = crate::commands::menu_start(&items, self.menu_last.as_deref());
         // the screen, for menuhit, acme's area
-        let m = menu::Menu::place(w, items, checked, maxwid, menu::ROW_H, self.row_pt(at), self.node.state.layout.r);
+        let mut m = menu::Menu::place(w, items, checked, maxwid, menu::ROW_H, self.row_pt(at), self.node.state.layout.r);
         // moveto: the pointer onto the item, so a click alone repeats it
-        let ir = m.item_rect(m.lasti);
+        // -- or, with no item it may open on, just above the rows, where
+        // a click alone chooses nothing
+        if checked.is_none() {
+            m.lasti = -1;
+        }
+        let ir = if checked.is_some() { m.item_rect(m.lasti) } else { apex_core::tiling::Rect::new(m.textr.x0, m.menur.y0, m.textr.x1, m.textr.y0) };
         let center = point(px(((ir.x0 + ir.x1) / 2) as f32 + self.left()), px(((ir.y0 + ir.y1) / 2) as f32 + self.top()));
         crate::warp::move_to(window, center);
         self.pointer = Some(center);
@@ -7477,83 +7487,11 @@ impl Acme {
     }
 
     /// `execute`, B2 having taken `text` from `from` in a window's text.
+    /// A word a page says it answers is the page's; a word the client
+    /// has a hand in is done here first (`client_word`), and that may be
+    /// all of it; the rest is the session's (`Node::exec_from`).
     pub fn execute_from(&mut self, ctx: ExecCtx, text: &str, from: Option<Span>, cx: &mut Context<Self>) {
         let word = text.trim().split_whitespace().next().unwrap_or("").to_string();
-        // End: the session ended (as apex end-session does), the window
-        // closed -- as Del closes a window: a modified file warns first
-        // (Del's rule, `Node::session_clean`), and End again with nothing
-        // changed ends it all the same. -f ends it at once.
-        if word == "End" {
-            let force = text.split_whitespace().any(|w| w == "-f");
-            if !force {
-                match self.node.session_clean(&mut self.log) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        self.after();
-                        cx.notify();
-                        return;
-                    }
-                    Err(e) => {
-                        self.notice(&format!("End: {e}\n"));
-                        return;
-                    }
-                }
-            }
-            // asked already: the daemon's own check (another rule) is not
-            // asked again
-            self.end_session(true, cx);
-            return;
-        }
-        // Addr: the address of where this is (`apex_server::address`), on
-        // the clipboard -- the window's file at the line of its selection,
-        // or the window by its number where it has no file. B3 on it, in
-        // any session on any host the app knows, comes back here.
-        // That it was taken is said as a path run by B2 says it ran: the
-        // window's path in its tag swept for a moment (`head_ran`).
-        if word == "Addr" {
-            match (self.address_of(ctx), ctx) {
-                (Some(a), ExecCtx::Window(w)) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(a));
-                    self.head_ran = Some((w, std::time::Instant::now()));
-                    self.ran_frames(cx);
-                }
-                _ => self.notice("Addr: no window here to name\n"),
-            }
-            return;
-        }
-        // Reopen: the window closed last in this session, opened again
-        // (⌘⇧T; `finder::Closed`)
-        if word == "Reopen" {
-            self.reopen_last(cx);
-            return;
-        }
-        // Seen: everything done or failed, in every session, marked seen
-        // (File ▸ Mark All Seen)
-        if word == "Seen" {
-            self.mark_all_seen(cx);
-            return;
-        }
-        // Send in a terminal, as win's: the selection (swept with B1),
-        // typed into the shell with a newline; without one, the server
-        // sends the snarf buffer
-        if word == "Send" {
-            if let ExecCtx::Window(w) = ctx {
-                if let (Some(t), Some((sw, a, b))) = (self.term_of(w), self.term_sel) {
-                    if sw == w && a != b {
-                        if let Some(mut text) = self.term_grid_text(w, a, b) {
-                            let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            if !text.ends_with('\n') {
-                                text.push('\n');
-                            }
-                            self.term_type(t, text);
-                            self.after();
-                            return;
-                        }
-                    }
-                }
-            }
-        }
         // a word a page from a buffer says it answers (apex diff's Prev and
         // Next): run in the page, not as a command
         if let ExecCtx::Window(w) = ctx {
@@ -7566,52 +7504,9 @@ impl Acme {
                 }
             }
         }
-        // Open in a page at an address: the page in the Mac's browser
-        // (`webbar::outside`); anywhere else the word is whatever it is
-        if let ExecCtx::Window(w) = ctx {
-            if word == "Open" && self.node.is_url_page(w) {
-                self.open_outside(w);
-                return;
-            }
-        }
-        // Inspect in a page: WebKit's inspector on it (`Webs::inspect`)
-        if let ExecCtx::Window(w) = ctx {
-            if word == "Inspect" && (self.node.is_url_page(w) || self.node.is_buffer_page(w)) {
-                if let Err(e) = self.webs.inspect(w) {
-                    self.notice(&format!("Inspect: {e}\n"));
-                }
-                return;
-            }
-        }
-        // a page's own history and reload: Back, Fwd, Get in a web window
-        if let ExecCtx::Window(w) = ctx {
-            // a page nobody owns keeps its history in the view; one a tool
-            // owns (Web) has its words answered by that tool
-            if self.node.state.window(w).is_ok_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none()) {
-                let nav = match word.as_str() {
-                    "Back" => Some(Nav::Back),
-                    "Fwd" => Some(Nav::Fwd),
-                    "Get" => Some(Nav::Reload),
-                    _ => None,
-                };
-                if let Some(nav) = nav {
-                    self.page_nav(w, nav);
-                    return;
-                }
-            }
-        }
-        if word == "Snarf" {
-            if let ExecCtx::Window(w) = ctx {
-                if matches!(self.node.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
-                    self.term_copy(w, cx);
-                    return;
-                }
-            }
-        }
-        if word == "Paste" {
-            if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: t }));
-            }
+        let own = ClientWord::of(&word);
+        if own.is_some_and(|own| self.client_word(own, ctx, text, cx)) {
+            return;
         }
         match self.node.exec_from(&mut self.log, ctx, text, from) {
             Ok(Executed::Quit(_)) => match self.backend {
@@ -7622,7 +7517,8 @@ impl Acme {
             Ok(_) => {}
             Err(e) => self.report(ctx, &e.to_string()),
         }
-        if word == "Cut" || word == "Snarf" {
+        // what the leader cut or copied, to the Mac's clipboard
+        if matches!(own, Some(ClientWord::Cut | ClientWord::Snarf)) {
             let s = self.node.state.layout.snarf.clone();
             if !s.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(s));
@@ -7632,6 +7528,150 @@ impl Acme {
             self.want_visible.insert(v);
         }
         self.after();
+    }
+
+    /// The client's hand in a word of apex's, before the session's:
+    /// whether that was all of it. The words are `ClientWord`'s, and the
+    /// match is over them all: a word the table of apex's words
+    /// (`apex_core::words`) gives the client has an arm here, or this
+    /// does not compile.
+    fn client_word(&mut self, word: ClientWord, ctx: ExecCtx, text: &str, cx: &mut Context<Self>) -> bool {
+        let win = match ctx {
+            ExecCtx::Window(w) => Some(w),
+            _ => None,
+        };
+        match word {
+            // End: the session ended (as apex end-session does), the window
+            // closed -- as Del closes a window: a modified file warns first
+            // (Del's rule, `Node::session_clean`), and End again with nothing
+            // changed ends it all the same. -f ends it at once.
+            ClientWord::End => {
+                let force = text.split_whitespace().any(|w| w == "-f");
+                if !force {
+                    match self.node.session_clean(&mut self.log) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.after();
+                            cx.notify();
+                            return true;
+                        }
+                        Err(e) => {
+                            self.notice(&format!("End: {e}\n"));
+                            return true;
+                        }
+                    }
+                }
+                // asked already: the daemon's own check (another rule) is not
+                // asked again
+                self.end_session(true, cx);
+                true
+            }
+            // Addr: the address of where this is (`apex_server::address`), on
+            // the clipboard -- the window's file at the line of its selection,
+            // or the window by its number where it has no file. B3 on it, in
+            // any session on any host the app knows, comes back here.
+            // That it was taken is said as a path run by B2 says it ran: the
+            // window's path in its tag swept for a moment (`head_ran`).
+            ClientWord::Addr => {
+                match (self.address_of(ctx), win) {
+                    (Some(a), Some(w)) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(a));
+                        self.head_ran = Some((w, std::time::Instant::now()));
+                        self.ran_frames(cx);
+                    }
+                    _ => self.notice("Addr: no window here to name\n"),
+                }
+                true
+            }
+            // Reopen: the window closed last in this session, opened again
+            // (⌘⇧T; `finder::Closed`)
+            ClientWord::Reopen => {
+                self.reopen_last(cx);
+                true
+            }
+            // Seen: everything done or failed, in every session, marked seen
+            // (Go ▸ Mark All Seen)
+            ClientWord::Seen => {
+                self.mark_all_seen(cx);
+                true
+            }
+            // Send in a terminal, as win's: the selection (swept with B1),
+            // typed into the shell with a newline; without one, the server
+            // sends the snarf buffer. (In a window of text it is the
+            // leader's, and in an input strip the tool's that claims it.)
+            ClientWord::Send => {
+                let Some(w) = win else { return false };
+                let (Some(t), Some((sw, a, b))) = (self.term_of(w), self.term_sel) else { return false };
+                if sw != w || a == b {
+                    return false;
+                }
+                let Some(mut text) = self.term_grid_text(w, a, b) else { return false };
+                let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                self.term_type(t, text);
+                self.after();
+                true
+            }
+            // Open in a page at an address: the page in the Mac's browser
+            // (`webbar::outside`); anywhere else the word is whatever it is
+            ClientWord::Open => match win.filter(|w| self.node.is_url_page(*w)) {
+                Some(w) => {
+                    self.open_outside(w);
+                    true
+                }
+                None => false,
+            },
+            // Inspect in a page: WebKit's inspector on it (`Webs::inspect`)
+            ClientWord::Inspect => match win.filter(|w| self.node.is_url_page(*w) || self.node.is_buffer_page(*w)) {
+                Some(w) => {
+                    if let Err(e) = self.webs.inspect(w) {
+                        self.notice(&format!("Inspect: {e}\n"));
+                    }
+                    true
+                }
+                None => false,
+            },
+            // a page's own history and reload: Back, Fwd, Get in a web
+            // window. A page nobody owns keeps its history in the view; one
+            // a tool owns (Web) has its words answered by that tool
+            ClientWord::Back | ClientWord::Fwd | ClientWord::Get => {
+                let own_page = |x: &apex_core::state::Window| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none();
+                match win.filter(|w| self.node.state.window(*w).is_ok_and(own_page)) {
+                    Some(w) => {
+                        let nav = match word {
+                            ClientWord::Back => Nav::Back,
+                            ClientWord::Fwd => Nav::Fwd,
+                            _ => Nav::Reload,
+                        };
+                        self.page_nav(w, nav);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            // Snarf in a terminal: what is swept on its screen
+            ClientWord::Snarf => match win.filter(|w| matches!(self.node.state.window(*w).map(|x| x.body), Ok(Body::Term(_)))) {
+                Some(w) => {
+                    self.term_copy(w, cx);
+                    true
+                }
+                None => false,
+            },
+            // Paste: what the Mac's clipboard holds is the snarf buffer's
+            // first, and the leader pastes that
+            ClientWord::Paste => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: t }));
+                }
+                false
+            }
+            // Cut: the leader's; what it cut goes to the Mac's clipboard
+            // after (`execute_from`)
+            ClientWord::Cut => false,
+        }
     }
 
     /// Frames while what just ran fades (`RAN`): for a word that changes

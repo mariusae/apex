@@ -71,7 +71,8 @@ pub const CHEVRON: &str = "chevron";
 pub const CHEVRON_DOWN: &str = "chevron:down";
 
 /// Every icon. The first are apex's verbs in a window's tag
-/// (`Node::window_verbs`, and `VERBS`), under the words they stand for.
+/// (`Node::window_verbs`), under the names their words' rows give them
+/// (`apex_core::words`: a word's icon is called what the word is).
 pub const ICONS: &[Icon] = &[
     drawn!("Del", "IconX"),
     drawn!("Snarf", "IconCopy"),
@@ -127,18 +128,20 @@ pub const ICONS: &[Icon] = &[
     drawn!("file", "IconFile"),
 ];
 
-/// apex's verbs that a tag draws as icons: the words `Node::window_verbs`
-/// gives a window, and Del's two on a lens.
-pub const VERBS: &[&str] = &["Del", "Snarf", "Undo", "Redo", "Put", "Get", "Send", "Back", "Fwd", DEL_TO_TERM, DEL_TO_PAGE];
-
 /// Where an icon is in `ICONS`.
 pub fn index(name: &str) -> usize {
     ICONS.iter().position(|i| i.name == name).unwrap_or(0)
 }
 
-/// A tag's verb's icon, for a word that has one.
+/// A tag's verb's icon, for a word that has one: the icon its row in
+/// the table of apex's words names (`apex_core::words`; the drawings
+/// are here) -- the words `Node::window_verbs` gives a window -- and
+/// Del's two on a lens, which are drawings and no words.
 pub fn verb(word: &str) -> Option<usize> {
-    VERBS.contains(&word).then(|| index(word))
+    match word {
+        DEL_TO_TERM | DEL_TO_PAGE => Some(index(word)),
+        _ => apex_core::words::WORDS.iter().find(|w| w.name == word).and_then(|w| w.icon).map(index),
+    }
 }
 
 /// The command an icon in the tag runs: its name, but for a variant's.
@@ -286,9 +289,12 @@ mod tests {
         }
         let names: std::collections::HashSet<&str> = ICONS.iter().map(|i| i.name).collect();
         assert_eq!(names.len(), ICONS.len(), "an icon has one name");
-        // the verbs are in the table, where the tag's atoms index them
-        for v in VERBS {
-            assert_eq!(ICONS[verb(v).unwrap()].name, *v);
+        // the icons the table of apex's words names are in this one,
+        // where the tag's atoms index them, and so are Del's two
+        let named: Vec<&str> = apex_core::words::WORDS.iter().filter_map(|w| w.icon).collect();
+        assert_eq!(named, ["Put", "Get", "Undo", "Redo", "Snarf", "Send", "Del", "Back", "Fwd"]);
+        for v in named.into_iter().chain([DEL_TO_TERM, DEL_TO_PAGE]) {
+            assert_eq!(ICONS[verb(v).unwrap()].name, v);
         }
         assert_eq!(verb("status:done"), None, "not every icon is a verb");
         assert_eq!(verb("Look"), None);
