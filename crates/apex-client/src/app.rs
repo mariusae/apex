@@ -7590,15 +7590,31 @@ impl Acme {
         if own.is_some_and(|own| self.client_word(own, ctx, text, cx)) {
             return;
         }
-        match self.node.exec_from(&mut self.log, ctx, text, from) {
-            Ok(Executed::Quit(_)) => match self.backend {
-                Backend::Local(_) => cx.quit(),
-                Backend::Remote(_) => self.close_now(cx), // Exit: the session lives on, parked
-            },
-            Ok(Executed::Failed(_, reason)) => self.report(ctx, &reason),
-            Ok(_) => {}
-            Err(e) => self.report(ctx, &e.to_string()),
-        }
+        // dot, where the command edits, as it was: shown after only if the
+        // command moved it, as acme shows it after Undo or an Edit -- not
+        // after every command, a tool's in its own window above all, which
+        // would scroll a window read far down back to where dot was left
+        let target = self.node.edit_target(ctx);
+        let dot = target.and_then(|v| self.node.selection(v).ok());
+        let ran_here = match self.node.exec_from(&mut self.log, ctx, text, from) {
+            Ok(Executed::Quit(_)) => {
+                match self.backend {
+                    Backend::Local(_) => cx.quit(),
+                    Backend::Remote(_) => self.close_now(cx), // Exit: the session lives on, parked
+                }
+                false
+            }
+            Ok(Executed::Failed(_, reason)) => {
+                self.report(ctx, &reason);
+                false
+            }
+            Ok(Executed::Done(_)) => true,
+            Ok(Executed::Deferred(_)) => false,
+            Err(e) => {
+                self.report(ctx, &e.to_string());
+                false
+            }
+        };
         // what the leader cut or copied, to the Mac's clipboard
         if matches!(own, Some(ClientWord::Cut | ClientWord::Snarf)) {
             let s = self.node.state.layout.snarf.clone();
@@ -7606,7 +7622,7 @@ impl Acme {
                 cx.write_to_clipboard(ClipboardItem::new_string(s));
             }
         }
-        if let Some(v) = self.node.edit_target(ctx) {
+        if let Some(v) = self.node.edit_target(ctx).filter(|v| ran_here && (Some(*v) != target || self.node.selection(*v).ok() != dot)) {
             self.want_visible.insert(v);
         }
         self.after();
