@@ -11,6 +11,14 @@
 //! is a file on the host (§2.4), fetched on the plane and watched, so
 //! the page reloads when it changes. Without a link (an in-process
 //! server) the view uses its own network and reads files directly.
+//!
+//! A page stands on the editor's paper where it can (`canvas`): the view
+//! is told the theme's light or dark as its appearance, which is what a
+//! page's `prefers-color-scheme` answers from, and a page drawn in the
+//! scheme the paper is has no canvas of WebKit's under it, so one that
+//! paints no background shows the paper. A page in the other scheme
+//! keeps WebKit's canvas, as a browser shows it. No page's styles are
+//! touched.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -494,6 +502,9 @@ pub struct WebHost {
     /// The veil laid over the page while a dialog has the window (`set_veils`):
     /// its colour, and the layer that draws it.
     veil: Option<(u32, VeilLayer)>,
+    /// What the page last said of its canvas (`CANVAS_SCRIPT`): none
+    /// until a page has, then the last page's until the next one says.
+    says: Option<Says>,
 }
 
 /// A CALayer over a page, retained while it is there.
@@ -782,6 +793,233 @@ const CURSOR_SCRIPT: &str = r#"(function () {
   document.addEventListener('mousedown', function () { try { window.ipc.postMessage('down:'); } catch (e) {} }, { capture: true, passive: true });
 })();"#;
 
+/// Run in every page: what the page says of its canvas, for `canvas` to
+/// decide by -- whether its root or its body paints a background, the
+/// root's `color-scheme`, and its `<meta name="color-scheme">` -- said
+/// when it changes. Nothing is said while a stylesheet is still coming
+/// (WebKit paints nothing of the page until they are in, and a page
+/// asked before its sheet has come says nothing of a scheme the sheet
+/// declares: the canvas would go white and back); once the page has
+/// loaded it is said whatever is still out. A page that changes its
+/// scheme under a class or an attribute of its root or body (a site's
+/// own light and dark switch) says so again, as does one come back from
+/// the history whole. Nothing of the page is changed.
+const CANVAS_SCRIPT: &str = r#"(function () {
+  if (window.top !== window || window.__apexCanvas) return;
+  window.__apexCanvas = true;
+  let last = null, body = null;
+  function paints(e) {
+    if (!e) return false;
+    const s = getComputedStyle(e);
+    if (s.backgroundImage && s.backgroundImage !== 'none') return true;
+    const c = s.backgroundColor;
+    return !!c && c !== 'transparent' && !/[,\/]\s*0\)$/.test(c);
+  }
+  function coming() {
+    const links = document.querySelectorAll('link[rel~="stylesheet" i]');
+    for (let i = 0; i < links.length; i++) if (!links[i].sheet && !links[i].disabled && !links[i].__apexDone) return true;
+    return false;
+  }
+  function say(anyway) {
+    const root = document.documentElement;
+    if (!root || (anyway !== true && document.readyState !== 'complete' && coming())) return;
+    const meta = document.querySelector('meta[name="color-scheme" i]');
+    const now = (paints(root) || paints(document.body) ? '1' : '0') + '|' + (getComputedStyle(root).colorScheme || '') + '|' + (meta ? meta.content : '');
+    if (now !== last) { last = now; try { window.ipc.postMessage('canvas:' + now); } catch (x) {} }
+  }
+  const seen = new MutationObserver(function () {
+    // the body, when it comes: its attributes watched as the root's are
+    if (document.body && document.body !== body) { body = document.body; seen.observe(body, { attributes: true }); }
+    say();
+  });
+  function watch() {
+    const root = document.documentElement;
+    if (!root) return false;
+    seen.observe(root, { attributes: true, childList: true });
+    return true;
+  }
+  if (!watch()) {
+    const first = new MutationObserver(function () { if (watch()) first.disconnect(); });
+    first.observe(document, { childList: true });
+  }
+  // a stylesheet come, or failed: loads do not bubble, but are heard on
+  // their way down
+  function sheet(e) { const t = e.target; if (t && t.tagName === 'LINK') { t.__apexDone = true; say(); } }
+  document.addEventListener('load', sheet, true);
+  document.addEventListener('error', sheet, true);
+  document.addEventListener('DOMContentLoaded', function () { say(); });
+  addEventListener('load', function () { say(true); });
+  addEventListener('pageshow', function (e) { if (e.persisted) { last = null; say(true); } });
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { say(); }); } catch (x) {}
+})();"#;
+
+/// What a page says of its canvas (`CANVAS_SCRIPT`).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Says {
+    /// Its root or its body paints a background of its own.
+    paints: bool,
+    /// Its root's computed `color-scheme`: `normal` when it sets none.
+    root: String,
+    /// Its `<meta name="color-scheme">`, empty when it has none.
+    meta: String,
+}
+
+impl Says {
+    /// As the script says it: `1|light dark|dark`.
+    fn parse(text: &str) -> Option<Says> {
+        let mut parts = text.splitn(3, '|');
+        let paints = match parts.next()? {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        };
+        Some(Says { paints, root: parts.next()?.trim().to_string(), meta: parts.next()?.trim().to_string() })
+    }
+
+    /// Whether the page is drawn in its dark scheme where dark is
+    /// `preferred`: the scheme CSS calls used, which its default canvas
+    /// and default text follow. The root's `color-scheme` says, else the
+    /// meta tag; a page that names both light and dark takes the one
+    /// preferred, one that names one has that one whatever is preferred,
+    /// and one that names neither is light, as every page was before
+    /// there was a choice.
+    fn dark(&self, preferred: bool) -> bool {
+        let named = |list: &str| {
+            let has = |name: &str| list.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case(name));
+            Some((has("light"), has("dark"))).filter(|(light, dark)| *light || *dark)
+        };
+        let (light, dark) = named(&self.root).or_else(|| named(&self.meta)).unwrap_or((true, false));
+        dark && (preferred || !light)
+    }
+}
+
+/// How a view is set for its page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Canvas {
+    /// The appearance the view is given, dark or light: what the page's
+    /// `prefers-color-scheme` answers from.
+    dark: bool,
+    /// No canvas of WebKit's under the page: what the editor paints
+    /// behind the view shows wherever the page paints nothing.
+    clear: bool,
+    /// The colour past the page's ends when it is pulled beyond them;
+    /// `None` is WebKit's own choice, made from the page's background.
+    under: Option<u32>,
+}
+
+/// WebKit's own canvas under a light page and under a dark one (what
+/// CSS's `Canvas` reads as in each scheme).
+const WEBKIT_CANVAS: (u32, u32) = (0xFFFFFF, 0x1E1E1E);
+
+/// Whether a paper is a dark one: by how light it is, not by the
+/// appearance chosen, since Acme's paper is the same pale yellow in
+/// either.
+fn dark_paper(paper: u32) -> bool {
+    let (r, g, b) = ((paper >> 16) & 0xFF, (paper >> 8) & 0xFF, paper & 0xFF);
+    299 * r + 587 * g + 114 * b < 128_000
+}
+
+/// How the view over `paper` (what the editor paints behind it) is set
+/// for a page that has said `says` of itself, or nothing yet.
+///
+/// The view's appearance is always the paper's, so a page with a light
+/// and a dark takes the one the editor is in, whatever the system's is.
+/// The canvas is clear exactly when the page is drawn in the scheme the
+/// paper is: its default text is then ink that reads on the paper (dark
+/// on light, light on dark), and a page that paints no background of its
+/// own stands on the paper. A page in the other scheme keeps WebKit's
+/// canvas, as a browser shows it: a plain page that declares nothing is
+/// light, its text the default black, and on dark paper it stays black
+/// on white rather than black on dark; a page that is dark only stays
+/// light on dark over light paper. A page that paints its own background
+/// covers the canvas either way.
+///
+/// Before a page has said anything the canvas is clear, so a view just
+/// made shows paper and not a white slab; a page gone to from another
+/// keeps what the other had until it says, pages of one site being
+/// mostly alike.
+fn canvas(paper: u32, says: Option<&Says>) -> Canvas {
+    let dark = dark_paper(paper);
+    match says {
+        None => Canvas { dark, clear: true, under: Some(paper) },
+        Some(s) => {
+            let page_dark = s.dark(dark);
+            let clear = page_dark == dark;
+            // past the ends of a page, more of what it stands on: the
+            // paper, or WebKit's canvas; a page with a background of its
+            // own has what WebKit makes of that
+            let ground = if clear {
+                paper
+            } else if page_dark {
+                WEBKIT_CANVAS.1
+            } else {
+                WEBKIT_CANVAS.0
+            };
+            Canvas { dark, clear, under: Some(ground).filter(|_| !s.paints) }
+        }
+    }
+}
+
+/// What the editor paints behind a page's view (`main.rs`, the paper
+/// under the view): the body's paper for a page from a buffer, the
+/// column's ground for one from the web.
+fn paper_behind(from_buffer: bool) -> u32 {
+    let t = crate::theme::theme();
+    if from_buffer { t.body_bg } else { t.column }
+}
+
+/// Set a view as `canvas` says. The appearance is AppKit's own property
+/// of a view; the colour past the page's ends is WebKit's
+/// `underPageBackgroundColor` (macOS 12); whether the view draws a
+/// canvas is `_drawsBackground`, which is not in WebKit's headers -- it
+/// is what `wry`'s transparent option sets by its key, and is asked for
+/// before it is used.
+#[cfg(target_os = "macos")]
+fn wear(view: &wry::WebView, c: Canvas) {
+    use objc::runtime::{Object, BOOL, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    use wry::WebViewExtMacOS;
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        static NSAppearanceNameAqua: *mut Object;
+        static NSAppearanceNameDarkAqua: *mut Object;
+    }
+    let nil: *mut Object = std::ptr::null_mut();
+    let wk = view.webview();
+    let v = &*wk as *const _ as *mut Object;
+    // SAFETY: the WKWebView is alive while its host is; AppKit on the
+    // main thread, each selector WebKit's own asked for before it is sent.
+    unsafe {
+        let name = if c.dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua };
+        let look: *mut Object = msg_send![class!(NSAppearance), appearanceNamed: name];
+        if !look.is_null() {
+            let _: () = msg_send![v, setAppearance: look];
+        }
+        let can: bool = msg_send![v, respondsToSelector: sel!(_setDrawsBackground:)];
+        if can {
+            let draws: BOOL = if c.clear { NO } else { YES };
+            let _: () = msg_send![v, _setDrawsBackground: draws];
+        }
+        let can: bool = msg_send![v, respondsToSelector: sel!(setUnderPageBackgroundColor:)];
+        if can {
+            let color: *mut Object = match c.under {
+                Some(rgb) => {
+                    let part = |shift: u32| ((rgb >> shift) & 0xFF) as f64 / 255.;
+                    msg_send![class!(NSColor), colorWithSRGBRed: part(16) green: part(8) blue: part(0) alpha: 1.0_f64]
+                }
+                // nil gives the choice back to WebKit
+                None => nil,
+            };
+            let _: () = msg_send![v, setUnderPageBackgroundColor: color];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wear(_view: &wry::WebView, c: Canvas) {
+    let Canvas { dark: _, clear: _, under: _ } = c;
+}
+
 pub struct Webs {
     hosts: HashMap<WindowId, WebHost>,
     tx: Sender<(WindowId, WebEvent)>,
@@ -791,6 +1029,9 @@ pub struct Webs {
     proxy: Option<u16>,
     /// Wakes the UI when a page reports something.
     wake: Option<Wake>,
+    /// What pages have said of their canvases (`CANVAS_SCRIPT`) since
+    /// the last `drain`, which sets their views by it.
+    said: Arc<Mutex<Vec<(WindowId, String)>>>,
     /// The page the keyboard was given to, the pointer being over it.
     focused: Option<WindowId>,
     /// The cursor each page last asked for.
@@ -841,7 +1082,7 @@ impl Webs {
         if std::env::var_os("APEX_WEB_DEBUG").is_some() {
             eprintln!("web: views over a plane: {}, proxy port {proxy:?}", plane.is_some());
         }
-        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, focused: None, cursors: HashMap::new(), cut: Vec::new(), under: None }
+        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, said: Arc::new(Mutex::new(Vec::new())), focused: None, cursors: HashMap::new(), cut: Vec::new(), under: None }
     }
 
     /// The shown page under `pos`, if any.
@@ -1066,10 +1307,12 @@ impl Webs {
     }
 
     /// The theme changed: every page from a buffer takes the new colours
-    /// in place (its `#apex-theme` style rewritten; nothing reloads).
+    /// in place (its `#apex-theme` style rewritten; nothing reloads), and
+    /// every view the new paper's appearance and canvas (`canvas`).
     pub fn restyle(&self) {
         let css = js_string(&theme_css());
         for h in self.hosts.values() {
+            wear(&h.view, canvas(paper_behind(h.html.is_some()), h.says.as_ref()));
             if h.html.is_some() {
                 let _ = h.view.evaluate_script(&format!("(function(){{var s=document.getElementById('apex-theme');if(s){{s.textContent={css};}}window.__apexMermaid&&window.__apexMermaid();}})();"));
             }
@@ -1218,12 +1461,16 @@ impl Webs {
         let watches: Arc<Mutex<HashMap<String, u32>>> = Arc::new(Mutex::new(HashMap::new()));
         let (tx1, tx2, tx3, tx4) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.tx.clone());
         let (wake1, wake2, wake3, wake4) = (self.wake.clone(), self.wake.clone(), self.wake.clone(), self.wake.clone());
+        let said = self.said.clone();
         let from_buffer = matches!(page, Page::Html { .. });
         // fetched by this machine: not through the host's proxy (a page
         // from a buffer still has the host's files by apexfile://)
         let own_network = matches!(page, Page::Url { client: true, .. } | Page::Html { client: true, .. });
         let mut b = wry::WebViewBuilder::new()
             .with_bounds(rect)
+            // no canvas of WebKit's to begin with: paper until the page
+            // says what it is (`canvas`)
+            .with_transparent(true)
             .with_on_page_load_handler(move |ev, url| {
                 let _ = tx3.send((w, WebEvent::Loading(matches!(ev, wry::PageLoadEvent::Started))));
                 // where the page is: the view's own URL, the main frame's
@@ -1242,8 +1489,14 @@ impl Webs {
             .with_initialization_script(SCROLL_SCRIPT)
             .with_initialization_script(NAV_SCRIPT)
             .with_initialization_script(BRIDGE_SCRIPT)
+            .with_initialization_script(CANVAS_SCRIPT)
             .with_ipc_handler(move |req| {
-                if req.body() == "down:" {
+                if let Some(text) = req.body().strip_prefix("canvas:") {
+                    said.lock().unwrap().push((w, text.to_string()));
+                    if let Some(k) = &wake4 {
+                        k();
+                    }
+                } else if req.body() == "down:" {
                     let _ = tx4.send((w, WebEvent::Down));
                     if let Some(k) = &wake4 {
                         k();
@@ -1389,8 +1642,9 @@ impl Webs {
             Ok(view) => {
                 let _ = view.set_visible(visible);
                 round_foot(&view);
+                wear(&view, canvas(paper_behind(from_buffer), None));
                 let loading = if from_buffer { None } else { Some(std::time::Instant::now()) };
-                self.hosts.insert(w, WebHost { view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None });
+                self.hosts.insert(w, WebHost { view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }
@@ -1827,6 +2081,15 @@ if (best) {{
 
     /// What the pages reported since the last call.
     pub fn drain(&mut self) -> Vec<(WindowId, WebEvent)> {
+        // what pages said of their canvases is acted on here and goes no
+        // further: each view set for the page it now has
+        let said: Vec<(WindowId, String)> = self.said.lock().unwrap().drain(..).collect();
+        for (w, text) in said {
+            if let (Some(h), Some(says)) = (self.hosts.get_mut(&w), Says::parse(&text)) {
+                wear(&h.view, canvas(paper_behind(h.html.is_some()), Some(&says)));
+                h.says = Some(says);
+            }
+        }
         let mut out = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             out.push(ev);
@@ -2560,6 +2823,85 @@ mod tests {
         assert_eq!(head_start("<html><body><header>"), 6);
         assert_eq!(head_start("<p>bare</p>"), 0);
         assert_eq!(head_start("<header>x</header><head >"), 25);
+    }
+
+    const LIGHT_PAPER: u32 = 0xF6F8FA;
+    const DARK_PAPER: u32 = 0x22272E;
+
+    fn says(text: &str) -> Says {
+        Says::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_page_is_light_unless_it_says_it_can_be_dark() {
+        // nothing declared: light, whatever is preferred
+        assert!(!says("0|normal|").dark(true));
+        // both named: the one preferred; the order and `only` change nothing
+        for both in ["0|light dark|", "0|dark light|", "0|normal|light dark", "0|normal|Dark Light", "0|only light dark|"] {
+            assert!(says(both).dark(true), "{both}");
+            assert!(!says(both).dark(false), "{both}");
+        }
+        // one named: that one, whatever is preferred
+        assert!(says("0|dark|").dark(false) && says("0|only dark|").dark(false) && says("0|normal|dark").dark(false));
+        assert!(!says("0|light|").dark(true) && !says("0|normal|only light").dark(true));
+        // the root's own word outweighs the meta tag's; a root naming
+        // neither (a custom scheme) leaves it to the tag
+        assert!(!says("0|light|light dark").dark(true));
+        assert!(says("0|sepia|light dark").dark(true));
+        // what the script did not say is not guessed at
+        assert_eq!(Says::parse("yes|normal|"), None);
+        assert_eq!(Says::parse("1|normal"), None);
+        assert_eq!(says("1| light dark |dark"), Says { paints: true, root: "light dark".into(), meta: "dark".into() });
+    }
+
+    #[test]
+    fn a_page_in_the_papers_scheme_stands_on_the_paper() {
+        // light paper: a plain page, and one with both schemes, are light
+        // and clear; past their ends, more paper
+        for page in ["0|normal|", "0|light dark|", "0|normal|light dark", "0|light|"] {
+            assert_eq!(canvas(LIGHT_PAPER, Some(&says(page))), Canvas { dark: false, clear: true, under: Some(LIGHT_PAPER) }, "{page}");
+        }
+        // dark paper: a page that can be dark is, and is clear
+        for page in ["0|light dark|", "0|normal|light dark", "0|dark|", "0|normal|dark"] {
+            assert_eq!(canvas(DARK_PAPER, Some(&says(page))), Canvas { dark: true, clear: true, under: Some(DARK_PAPER) }, "{page}");
+        }
+        // one that paints its own background covers the paper anyway, and
+        // what is past its ends is WebKit's to make of that background
+        assert_eq!(canvas(LIGHT_PAPER, Some(&says("1|normal|"))), Canvas { dark: false, clear: true, under: None });
+        assert_eq!(canvas(DARK_PAPER, Some(&says("1|light dark|"))), Canvas { dark: true, clear: true, under: None });
+    }
+
+    #[test]
+    fn a_plain_page_is_never_black_on_dark_paper() {
+        // declares nothing, paints nothing, its text the default black:
+        // on dark paper it keeps WebKit's white canvas, as a browser has it
+        let plain = canvas(DARK_PAPER, Some(&says("0|normal|")));
+        assert_eq!(plain, Canvas { dark: true, clear: false, under: Some(0xFFFFFF) });
+        // so too one that says light only, and one with a background of
+        // its own under default text, past whose ends is WebKit's to say
+        assert!(!canvas(DARK_PAPER, Some(&says("0|only light|"))).clear);
+        assert_eq!(canvas(DARK_PAPER, Some(&says("1|normal|"))), Canvas { dark: true, clear: false, under: None });
+        // the other way about: a page dark only, its default text white,
+        // keeps its dark canvas over light paper
+        assert_eq!(canvas(LIGHT_PAPER, Some(&says("0|dark|"))), Canvas { dark: false, clear: false, under: Some(0x1E1E1E) });
+        // every page is told the paper's light or dark all the same
+        assert!(plain.dark && !canvas(LIGHT_PAPER, Some(&says("0|dark|"))).dark);
+    }
+
+    #[test]
+    fn a_view_shows_paper_until_its_page_has_said() {
+        assert_eq!(canvas(DARK_PAPER, None), Canvas { dark: true, clear: true, under: Some(DARK_PAPER) });
+        assert_eq!(canvas(LIGHT_PAPER, None), Canvas { dark: false, clear: true, under: Some(LIGHT_PAPER) });
+    }
+
+    #[test]
+    fn dark_is_the_papers_to_say_not_the_appearances() {
+        // every theme's paper and column ground, light and dark
+        assert!(!dark_paper(crate::theme::LIGHT.body_bg) && !dark_paper(crate::theme::LIGHT.column));
+        assert!(dark_paper(crate::theme::DARK.body_bg) && dark_paper(crate::theme::DARK.column));
+        // Acme's pale yellow is light paper in either appearance
+        assert!(!dark_paper(crate::theme::ACME.body_bg) && !dark_paper(crate::theme::ACME.column));
+        assert!(!canvas(crate::theme::ACME.body_bg, Some(&says("0|light dark|"))).dark);
     }
 
     #[test]

@@ -341,6 +341,25 @@ A `WKWebView` draws above everything gpui paints and keeps pointer events to its
 - **Keys follow the pointer.** `focus_tick` runs on a timer. It asks AppKit where the pointer is (`native_mouse`) and gives the keyboard to the page under it, or back to gpui's view (`focus_ui`) when the pointer is elsewhere, saving and restoring the page's selection as it goes ([web.rs:1068-1098](crates/apex-client/src/web.rs#L1068-L1098)). With the pointer over a page, the Edit menu's Copy, Cut, Paste and Select All go to WebKit's own selectors (`Webs::edit`).
 - **Find in a page.** Look in a page's tag runs `LOOK_SCRIPT`. It uses `window.find` and marks matches with CSS custom highlights, so a morph neither drops the marks nor diffs against them ([web.rs:109-194](crates/apex-client/src/web.rs#L109-L194)). See [Mouse, Keyboard and Look](client-input.md).
 
+### The canvas and the colour scheme
+
+A page that sets no background shows the browser's default canvas, which is white beside the editor's ground in a light theme and a white slab in a dark one. `web.rs` deals with this with standard pieces only, and changes no page's styles.
+
+- **The scheme signal.** Each view's `appearance` (AppKit's `NSAppearance`, Aqua or DarkAqua) is set from the editor's theme, not left to the system's. WebKit answers `prefers-color-scheme` from it, so a page with a light and a dark shows the one the editor is in. Dark is asked of the ground's colour (`dark_paper`), not of the appearance chosen, because Acme's palette is the same pale yellow in either.
+- **What the page says.** `CANVAS_SCRIPT` runs in every page and reports three things over IPC (`canvas:`): whether the root or the body paints a background, the root's computed `color-scheme`, and the `<meta name="color-scheme">` content. It waits for stylesheets that are still loading, and says again when the root's or the body's attributes change, when the preferred scheme changes, and when a page comes back whole from the history.
+- **The rule.** `canvas(paper, says)` is a pure function. `Says::dark` works out the page's used scheme as CSS defines it: both named, the preferred one; one named, that one; none named, light. The canvas is clear (`_drawsBackground` off, as `wry`'s transparent option sets it) exactly when the page's used scheme is the ground's, so its default text reads on the ground. Otherwise WebKit's own canvas is kept, as a browser shows it. A plain page that declares nothing therefore stays black on white in a dark theme, never black on dark.
+- **Past the page's ends.** `underPageBackgroundColor` (macOS 12) is set to what the page stands on (the ground, or WebKit's canvas colour), and given back to WebKit (`nil`) for a page that paints its own background.
+
+| Page | Light theme | Dark theme |
+| --- | --- | --- |
+| Declares `light dark` (root or meta), no background | Light, on the ground | Dark, on the ground |
+| Declares `dark` only, no background | Dark, on WebKit's dark canvas | Dark, on the ground |
+| Declares nothing, no background | Light, on the ground | Light, on WebKit's white canvas |
+| Declares nothing, own background | Its own background | Its own background |
+| From a buffer (`dress`) | The paper, from `html{background}` in the theme's style | The same |
+
+The ground is what the client paints behind the view (`paper_behind`): `column` for a page from the web, `body_bg` for a page from a buffer. A view starts clear, so it shows the ground before its page has said anything; on a navigation it keeps the last page's setting until the new page reports. `Webs::drain` applies the reports, and `Webs::restyle` applies the rule again to every view when the theme changes.
+
 Linux (WebKitGTK) placement and its proxy configuration are open questions. Most of the AppKit-specific code above is compiled out or stubbed off macOS.
 
 Sources: [crates/apex-client/src/web.rs:794-1098](crates/apex-client/src/web.rs#L794-L1098), [WEB.md:38-51](WEB.md#L38-L51), [WEB.md:653-661](WEB.md#L653-L661)
