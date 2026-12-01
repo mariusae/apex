@@ -4174,20 +4174,10 @@ impl Acme {
 
     /// Is `pos` on an overlay (a toast, a panel, a list) other than the
     /// stash's preview, which is a window to work in? The pointer there
-    /// leaves the keys and the ring where they were.
+    /// leaves the keys and the ring where they were (`Place::Overlay`).
     pub(crate) fn over_overlay(&self, pos: Point<Pixels>) -> bool {
         let peeked = self.shelf.peeking().is_some() && self.shelf.preview_at.get().is_some_and(|b| b.contains(&pos));
         !peeked && self.overlay_bounds.borrow().iter().any(|(b, _)| b.contains(&pos))
-    }
-
-    /// Where the keys go with the pointer on an overlay: where they went
-    /// before it came there (the ringed window's text or terminal).
-    fn kept_target(&self) -> Option<Target> {
-        if let Some(t) = self.caret_term {
-            let w = self.node.state.windows.values().find(|x| x.body == Body::Term(t)).map(|x| x.id)?;
-            return Some(Target::Term(w, t));
-        }
-        self.caret_view.or(self.node.seltext).map(Target::View)
     }
 
     fn ctx_of(&self, view: ViewId) -> ExecCtx {
@@ -6645,7 +6635,8 @@ impl Acme {
 
     // ---- keyboard ------------------------------------------------------------
 
-    /// Keys go to the text under the pointer, as in acme.
+    /// Keys go to the text under the pointer, as in acme: the subject's
+    /// (`key_typed`).
     pub fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // looking under a lens: what shows takes no keys
         if self.peeked().is_some() {
@@ -6773,37 +6764,22 @@ impl Acme {
             self.selector_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
             return;
         }
+        let s = self.subject(window, cx);
         // the pointer on a page: the key was the page's, which let it go
         // (an arrow at its top or foot) and WebKit passed it up to us --
         // not the last selected text's, a window beside it
-        let page = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p));
-        if !e.keystroke.modifiers.platform && page.is_some() {
+        if !e.keystroke.modifiers.platform && s.page {
             return;
         }
-        let pos = self.pointer(window);
-        let target = match self.locate(pos) {
-            // on a toast or a panel: where the keys went before
-            None if self.over_overlay(pos) => match self.kept_target() {
-                Some(t) => t,
-                None => return,
-            },
-            // a page's scrollbar holds no text: the last selected does
-            Some((Target::Web(_), _)) => match self.node.seltext {
-                Some(v) => Target::View(v),
-                None => return,
-            },
-            // on no window (the ground between them, a gap): nowhere, as
-            // acme's rowtype has it -- and no ring says otherwise
-            None => return,
-            Some((t, _)) => t,
-        };
-        // over a read-only body (an agent lens's transcript): the keys are
-        // its input strip's, wherever in the window the pointer is, but for
-        // those that move through the body or copy from it
-        let target = match target {
-            Target::View(v) if !Self::body_keeps(&e.keystroke) => Target::View(self.strip_of(v).unwrap_or(v)),
-            t => t,
-        };
+        // the terminal with the keys, or the text with the caret: over a
+        // read-only body (an agent lens's transcript) its input strip's,
+        // wherever in the window the pointer is, but for the keys that
+        // move through the body or copy from it. With neither -- the
+        // pointer on no window (the ground between them, a gap), on a
+        // page's header or its scrollbar -- the key goes nowhere, as
+        // acme's rowtype has it, and no caret says otherwise
+        let term = s.term.zip(s.window).map(|(t, w)| Target::Term(w, t));
+        let Some(target) = term.or(s.text(!Self::body_keeps(&e.keystroke)).map(Target::View)) else { return };
         // a window held while a drop goes to the host: its keys thrown
         // away, Escape stopping the drop (`drops`)
         if let Some(h) = target.window().and_then(|w| self.held.get(&w)) {
@@ -6899,21 +6875,20 @@ impl Acme {
         }
     }
 
-    /// ⌘↩: `View` in the window under the pointer (DESIGN.md "Lenses");
+    /// ⌘↩: `View` in the subject's window (DESIGN.md "Lenses");
     /// in a window's input strip, `Send` -- the strip's text its tool's.
     pub fn view_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // where the caret is, which is where the keys go (`key_view`): a
+        // where the caret is, which is where the keys go (`subject`): a
         // strip has them with the pointer anywhere on its window, not only
         // on the strip, and ⌘↩ typed there sends what was typed
         // -- when there is something typed to send. With nothing in the
         // strip and the pointer off it, ⌘↩ is View still: it is how a
         // conversation is flipped back to its terminal, and the caret is
         // in the strip the whole time the pointer is on the window
-        let pos = self.pointer(window);
+        let s = self.subject(window, cx);
         let typed = |a: &Self, w: WindowId| a.node.state.window(w).ok().and_then(|x| x.input).and_then(|b| a.node.state.buffer(b).ok()).is_some_and(|b| !b.text.to_string().trim().is_empty());
-        let strip = match (self.locate(pos), self.caret_view) {
-            (Some((Target::View(ViewId::Input(w)), _)), _) => Some(w),
-            (_, Some(ViewId::Input(w))) if typed(self, w) => Some(w),
+        let strip = match s.view {
+            Some(ViewId::Input(w)) if s.on_strip().is_some() || typed(self, w) => Some(w),
             _ => None,
         };
         if let Some(w) = strip {

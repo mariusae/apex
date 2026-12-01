@@ -109,6 +109,15 @@ impl Subject {
             self.over.or(self.view)
         }
     }
+
+    /// The pointer is on the strip that has the caret, not on the body
+    /// above it (nor on a toast over either).
+    pub fn on_strip(&self) -> Option<WindowId> {
+        match self.view {
+            Some(ViewId::Input(w)) if self.over.is_none() && !self.kept => Some(w),
+            _ => None,
+        }
+    }
 }
 
 /// The subject, from where things are.
@@ -246,6 +255,10 @@ mod tests {
         let s = at(Place::Text { view: ViewId::Body(W), strip: Some(ViewId::Input(W)) });
         assert_eq!(s.text(true), Some(ViewId::Input(W)));
         assert_eq!(s.text(false), Some(ViewId::Body(W)));
+        // ⌘↩ sends from the strip itself whatever is in it; from the
+        // body only when something is typed (`view_key`)
+        assert_eq!(s.on_strip(), None);
+        assert_eq!(at(text(ViewId::Input(W))).on_strip(), Some(W));
     }
 
     #[test]
@@ -256,6 +269,9 @@ mod tests {
         // from the ground onto a toast: still nothing ringed
         let s = decide(Inputs { place: Place::Overlay, heading: None, field: false, was: at(Place::Ground), last: Some(LAST) });
         assert_eq!((s.ringed(), s.window, s.view), (None, Some(OTHER), None));
+        // a strip's toast is not its strip
+        let s = decide(Inputs { place: Place::Overlay, heading: None, field: false, was: at(text(ViewId::Input(W))), last: None });
+        assert_eq!((s.view, s.on_strip()), (Some(ViewId::Input(W)), None));
     }
 
     #[test]
