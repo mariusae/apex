@@ -505,7 +505,15 @@ pub struct WebHost {
     /// What the page last said of its canvas (`CANVAS_SCRIPT`): none
     /// until a page has, then the last page's until the next one says.
     says: Option<Says>,
+    /// How big the page is drawn (`zoom`): 1 its own size.
+    zoom: f64,
+    /// When that was last changed by hand: said in the header for a
+    /// moment (`Webs::zoom_said`).
+    zoomed: Option<std::time::Instant>,
 }
+
+/// How long a page's header says its zoom after it has changed.
+pub const ZOOM_SAID: Duration = Duration::from_millis(1500);
 
 /// A CALayer over a page, retained while it is there.
 pub struct VeilLayer(*mut objc::runtime::Object);
@@ -1644,7 +1652,12 @@ impl Webs {
                 round_foot(&view);
                 wear(&view, canvas(paper_behind(from_buffer), None));
                 let loading = if from_buffer { None } else { Some(std::time::Instant::now()) };
-                self.hosts.insert(w, WebHost { view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
+                // a page of a site that was zoomed: as it was left
+                let zoom = crate::zoom::site(&url).map_or(1.0, |s| crate::zoom::kept(&s));
+                if zoom != 1.0 {
+                    let _ = view.zoom(zoom);
+                }
+                self.hosts.insert(w, WebHost { zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }
@@ -1970,10 +1983,51 @@ impl Webs {
     /// half a minute after it had come.)
     pub fn navigated(&mut self, w: WindowId, url: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
+            // gone to another site: at the size that site was left at. A
+            // view keeps its zoom from page to page, so it is set either
+            // way, back to the page's own size too
+            let (was, now) = (crate::zoom::site(&h.url), crate::zoom::site(url));
+            if h.html.is_none() && was != now {
+                let zoom = now.map_or(1.0, |s| crate::zoom::kept(&s));
+                if zoom != h.zoom {
+                    h.zoom = zoom;
+                    let _ = h.view.zoom(zoom);
+                }
+            }
             h.url = url.to_string();
             // a new document: whether a tool owns it is to be said again
             h.owned = None;
         }
+    }
+
+    /// ⌘+ ⌘− ⌘0 over window `w`'s page: a step bigger (`by` over
+    /// nothing) or smaller, or its own size again -- and every other page
+    /// of its site here with it, the site kept at that (`zoom`). The size
+    /// it is at now; none for a page from a buffer, which is set in the
+    /// editor's own faces and follows the text's size.
+    pub fn zoom(&mut self, w: WindowId, by: i8) -> Option<f64> {
+        let h = self.hosts.get_mut(&w).filter(|h| h.html.is_none())?;
+        let zoom = crate::zoom::step(h.zoom, by);
+        h.zoomed = Some(std::time::Instant::now());
+        let site = crate::zoom::site(&h.url);
+        if let Some(site) = &site {
+            crate::zoom::keep(site, zoom);
+        }
+        for (other, h) in self.hosts.iter_mut() {
+            let same = *other == w || (site.is_some() && h.html.is_none() && crate::zoom::site(&h.url) == site);
+            if same && h.zoom != zoom {
+                h.zoom = zoom;
+                let _ = h.view.zoom(zoom);
+            }
+        }
+        Some(zoom)
+    }
+
+    /// Window `w`'s page's zoom as a percentage, for the moment after it
+    /// was changed (`ZOOM_SAID`): what its header says then.
+    pub fn zoom_said(&self, w: WindowId) -> Option<u32> {
+        let h = self.hosts.get(&w)?;
+        h.zoomed.filter(|at| at.elapsed() < ZOOM_SAID).map(|_| crate::zoom::percent(h.zoom))
     }
 
     /// A message from the page's owner, handed to its script's

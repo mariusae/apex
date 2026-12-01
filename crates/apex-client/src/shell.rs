@@ -46,6 +46,19 @@ pub fn resize_fonts(by: i8, cx: &mut App) {
     }
 }
 
+/// ⌘+ ⌘− ⌘0 as they are pressed: over a page at an address they are
+/// that page's (`Acme::zoom_page`), anywhere else the text's. (Deferred:
+/// the action comes while the window is mid-update, where it cannot be
+/// asked where the pointer is.)
+pub fn zoom_or_resize(by: i8, cx: &mut App) {
+    cx.defer(move |cx| {
+        let page = cx.active_window().and_then(|w| w.downcast::<crate::app::Acme>()).and_then(|h| h.update(cx, |acme, window, cx| acme.zoom_page(by, window, cx)).ok());
+        if page != Some(true) {
+            resize_fonts(by, cx);
+        }
+    });
+}
+
 /// View ▸ Show Sidebar toggled: kept, the menus remade with the mark,
 /// every window laid out again.
 pub fn toggle_sidebar(cx: &mut App) {

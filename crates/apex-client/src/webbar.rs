@@ -460,6 +460,9 @@ impl Acme {
             // (the arrow, as over any text: MODERN.md, "Pointers")
             .cursor_default()
             .child(address)
+            // its zoom, just changed (⌘+ ⌘− ⌘0 over the page): said dim
+            // for a moment, where the eye is
+            .children(self.webs.zoom_said(w).map(|pct| div().flex_none().pl(px(8.)).text_color(rgb(t.text_dim)).child(format!("{pct}%"))))
             .children(after);
         // Del, as any tag's × after its name (a lens's saying what it goes
         // back to, a terminal or a page of text, as `tag_head` has it): B1
@@ -507,6 +510,25 @@ impl Acme {
             // (`window_at_pointer`): ^W here is this window's Del
             .child(gpui::canvas(move |b, _, cx| me.update(cx, |acme, _| acme.web_heads.insert(w, b)), |_, _, _, _| {}).absolute().size_full())
             .into_any_element()
+    }
+
+    /// ⌘+ ⌘− ⌘0 with the pointer over a page at an address: that page a
+    /// step bigger or smaller, or its own size again (`zoom`), said in
+    /// its header for a moment. False when the pointer is on no such
+    /// page: the keys are the text's then, as everywhere else.
+    pub fn zoom_page(&mut self, by: i8, window: &gpui::Window, cx: &mut Context<Self>) -> bool {
+        let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) else { return false };
+        if self.webs.zoom(w, by).is_none() {
+            return false;
+        }
+        cx.notify();
+        // and drawn again when what the header says of it is over
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::web::ZOOM_SAID + Duration::from_millis(50)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        true
     }
 
     /// The address clicked: where its page has been and could go on to,

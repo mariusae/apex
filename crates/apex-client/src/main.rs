@@ -63,6 +63,7 @@ mod text_element;
 mod theme;
 mod warp;
 mod web;
+mod zoom;
 
 use gpui::{
     canvas, div, point, prelude::*, px, size, App, Bounds, Context, MouseButton, TitlebarOptions,
@@ -1023,9 +1024,9 @@ fn main() {
         cx.on_action(|_: &shell::ToggleSidebar, cx| shell::toggle_sidebar(cx));
         // ⌘,: Settings, a window of the app's, whichever window has the keys
         cx.on_action(|_: &shell::Settings, cx| settings::open(cx));
-        cx.on_action(|_: &shell::FontBigger, cx| shell::resize_fonts(1, cx));
-        cx.on_action(|_: &shell::FontSmaller, cx| shell::resize_fonts(-1, cx));
-        cx.on_action(|_: &shell::FontActual, cx| shell::resize_fonts(0, cx));
+        cx.on_action(|_: &shell::FontBigger, cx| shell::zoom_or_resize(1, cx));
+        cx.on_action(|_: &shell::FontSmaller, cx| shell::zoom_or_resize(-1, cx));
+        cx.on_action(|_: &shell::FontActual, cx| shell::zoom_or_resize(0, cx));
         cx.bind_keys(shell::bindings());
         // every key, before it is a binding's or a text's: the trackpad's
         // chord hears of it (`Acme::key_before`), since ⌘C pressed with
