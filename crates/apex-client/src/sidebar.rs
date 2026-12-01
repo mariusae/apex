@@ -248,7 +248,8 @@ pub fn waiting_rows(node: &Node) -> Vec<WinRow> {
 
 /// A window as its row names it, in `room` runes: a page by what it
 /// calls itself; a file or a directory by its path from the session's
-/// directory, its folders given up before its name is (`fit_path`); a
+/// directory, its folders given up before its name is (`fit_path`) --
+/// the session's directory itself by its last part (`apex/`); a
 /// window with a label by the label -- a terminal's or a transcript's
 /// with its directory's last part after it, which tells one shell from
 /// the next.
@@ -261,7 +262,13 @@ pub(crate) fn title(node: &Node, w: WindowId, page: Option<&str>, room: usize) -
     // (its own label, or the one its kind gives it: `names`)
     let labelled = node.window_label(w).is_some() || node.window_kind(w) == apex_core::WinKind::Errors || node.is_buffer_page(w);
     match labelled {
-        false if path.starts_with('/') => fit_path(&shown(&path, &node.state.meta.cwd), room),
+        // (the session's directory itself by its own name: its mark is a
+        // tag's, where a path follows it -- alone in a row, beside the
+        // row's own folder, it named nothing)
+        false if path.starts_with('/') => match shown(&path, &node.state.meta.cwd) {
+            here if here == "./" => split_name(&path).0,
+            said => fit_path(&said, room),
+        },
         true if path.ends_with('/') && place != "./" => {
             let folder = split_name(&path).0;
             if what.chars().count() + folder.chars().count() + 3 <= room { format!("{what} · {folder}") } else { what }
@@ -1386,6 +1393,12 @@ mod tests {
         assert_eq!(name(web), "Example Domain");
         assert_eq!(name(file), "/tmp/⋯/src/sidebar.rs");
         assert_eq!(name(shell), "zsh · proj/");
+        // the session's directory's own window: its name, not the mark
+        // a tag starts a path with; a file in it from there on, as ever
+        let dir = node.new_window_as(&mut log, col, "/tmp/proj/", "a.rs\n", &apex_core::node::Spec { kind: WinKind::Dir, ..Default::default() }).unwrap();
+        node.state.meta.cwd = "/tmp/proj/".into();
+        assert_eq!(title(&node, dir, None, 24), "proj/");
+        assert_eq!(title(&node, file, None, 40), "crates/apex-client/src/sidebar.rs");
     }
 
     #[test]
