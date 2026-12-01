@@ -344,10 +344,12 @@ fn an_agents_log_is_a_block_and_b3_on_it_opens_the_transcript() {
     event::append(&logs, &Event { text: Some("Left it.".into()), ..ev("Stop") }).unwrap();
     wait_text(&mut c, &pane_name, |t| t.contains("Left it."));
 
-    // Send with nothing to type into is said too; with somewhere, it wants apex
+    // Send with nothing to type into is said too: the agent's window is
+    // one of this session's, typed into by the tool itself, and here it
+    // is no terminal
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "Send 0b1c hello".into() }, Duration::from_secs(5)).unwrap();
     let said = wait_text(&mut c, "errors ", |t| t.contains("Send:"));
-    assert!(said.contains("Send: ") && (said.contains("apex term send") || said.contains("no apex command") || said.contains("session")), "{said:?}");
+    assert!(said.contains(&format!("Send: window {} is not a terminal", tw.0)), "{said:?}");
 
     // CopyContext in a file's window: its selection, or the line at dot
     // with no selection, with where it is, into the snarf buffer

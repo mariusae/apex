@@ -18,8 +18,9 @@
 //!
 //! What the pane says back to an agent goes the way apex already has:
 //! a decision is an event in the agent's log, which its hook is
-//! waiting to read; a prompt is typed into the agent's terminal by
-//! `apex term send`; an agent is started by `Newterm`.
+//! waiting to read; a prompt is typed into the agent's terminal, by
+//! the tool itself in its own session and by `apex term send` in
+//! another; an agent is started by `Newterm`.
 //!
 //! An agent running in a terminal of this very session is known by
 //! the session and window its hooks recorded, and the tool offers its
@@ -1070,8 +1071,7 @@ impl Pane {
     }
 
     /// `Send TEXT` in the pane: typed into the agent's terminal, Enter
-    /// after it, by `apex term send`, which reaches a terminal in any
-    /// session. With no text, the snarf buffer is not ours to read:
+    /// after it (`send_to`). With no text, the snarf buffer is not ours to read:
     /// +Errors says to say it.
     fn send_verb(&mut self, args: &str, at: Option<Range>) -> apex_tool::Result<bool> {
         // the agent first, when the first word names one and more follows
@@ -1107,7 +1107,11 @@ impl Pane {
         Ok(true)
     }
 
-    /// Text into the agent's terminal; whether it went.
+    /// Text into the agent's terminal, Enter after it; whether it went.
+    /// A terminal of this session is typed into as the tool types into
+    /// any (`type_prompt`); one in another session (an agent elsewhere,
+    /// with `-all`) is not ours to type into, and `apex term send` does
+    /// it, which finds the session by its id.
     fn send_to(&mut self, key: &str, text: &str) -> apex_tool::Result<bool> {
         let Some(a) = self.agents.get(key) else { return Ok(false) };
         let (kind, short) = (a.kind.clone(), a.short());
@@ -1115,12 +1119,31 @@ impl Pane {
             self.t.errors(None, &format!("Send: {kind} {short} was not started in an apex terminal; there is nowhere to type\n"))?;
             return Ok(false);
         };
-        match term_send(&session, win, text) {
+        let sent = if session == self.session { self.type_prompt(WindowId(win), kind == "claude", text).map_err(|e| e.0) } else { term_send(&session, win, text) };
+        match sent {
             Ok(()) => Ok(true),
             Err(e) => {
                 self.t.errors(None, &format!("Send: {e}\n"))?;
                 Ok(false)
             }
+        }
+    }
+
+    /// A prompt typed into terminal `w` of this session, and entered.
+    fn type_prompt(&mut self, w: WindowId, claude: bool, text: &str) -> apex_tool::Result<()> {
+        if claude && text.contains('\n') {
+            // typed, its lines broken with ^J, then Enter: Claude
+            // Code takes a paste of several lines for pasted
+            // material (`<pasted_content>`, whose instructions
+            // the model is not to follow), and this is the
+            // user's own prompt
+            self.t.term_keys(w, &text.replace("\r\n", "\n"))?;
+            // Enter apart from the typing, or Claude Code takes
+            // it for part of it
+            self.t.term_enter(w)
+        } else {
+            // pasted, then Enter: a prompt of several lines is one
+            self.t.term_send(w, &format!("{text}\n"))
         }
     }
 
@@ -1324,20 +1347,7 @@ impl Pane {
             let text = text.trim_end();
             if !text.is_empty() {
                 let claude = self.agents.get(&key).is_some_and(|a| a.kind == "claude");
-                if claude && text.contains('\n') {
-                    // typed, its lines broken with ^J, then Enter: Claude
-                    // Code takes a paste of several lines for pasted
-                    // material (`<pasted_content>`, whose instructions
-                    // the model is not to follow), and this is the
-                    // user's own prompt
-                    self.t.term_keys(base, &text.replace("\r\n", "\n"))?;
-                    // Enter apart from the typing, or Claude Code takes
-                    // it for part of it
-                    self.t.term_enter(base)?;
-                } else {
-                    // pasted, then Enter: a prompt of several lines is one
-                    self.t.term_send(base, &format!("{text}\n"))?;
-                }
+                self.type_prompt(base, claude, text)?;
                 // what comes of it is at the end
                 self.show_end(w);
             }
@@ -1703,9 +1713,10 @@ pub fn apex_bin() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".apex/bin/apex")).filter(|p| p.is_file())
 }
 
-/// Text typed into the terminal `win` of `session`, Enter after it:
-/// `apex term send`, which finds the session by its id and the terminal
-/// by its window.
+/// Text typed into the terminal `win` of another session, Enter after
+/// it: `apex term send`, which finds the session by its id and the
+/// terminal by its window. (A terminal of the tool's own session is
+/// typed into by the tool: `Pane::type_prompt`.)
 pub fn term_send(session: &str, win: u64, text: &str) -> Result<(), String> {
     let apex = apex_bin().ok_or("no apex command to type with: put apex on PATH")?;
     let out = std::process::Command::new(&apex).arg(format!("-session={session}")).args(["term", "send", &win.to_string(), &format!("{text}\n")]).output().map_err(|e| format!("{}: {e}", apex.display()))?;
