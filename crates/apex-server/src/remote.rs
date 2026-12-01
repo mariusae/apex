@@ -542,6 +542,22 @@ pub fn list_sessions(path: &Path) -> io::Result<Vec<SessionInfo>> {
     }
 }
 
+/// What the daemon at `path` says it is, without attaching: its protocol
+/// and its build id, the first thing it says on any connection. One that
+/// is not there, or says nothing in a couple of seconds, is an error.
+pub fn daemon_build(path: &Path) -> io::Result<(u32, String)> {
+    let s = UnixStream::connect(path)?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+    let mut r = BufReader::new(s);
+    loop {
+        match read_frame::<_, ServerMsg>(&mut r)? {
+            Some(ServerMsg::Build { protocol, id }) => return Ok((protocol, id)),
+            Some(_) => {}
+            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no answer")),
+        }
+    }
+}
+
 /// The bridge command (`ssh host apex attach --stdio`, a provider's
 /// equivalent) as a child with piped stdin and stdout, in a process group
 /// of its own, and the closer that ends that whole group: the shell, the
@@ -1144,6 +1160,17 @@ mod tests {
         // the process at the far end is this test, no apex server: left be
         let e = stop_any(&path).unwrap_err();
         assert!(e.to_string().contains("not an apex server"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_daemon_says_what_it_is_to_one_that_only_asks() {
+        let dir = std::env::temp_dir().join(format!("apex-says-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // one of another version too: asking is not attaching
+        let path = stale_daemon(&dir);
+        assert_eq!(daemon_build(&path).unwrap(), (crate::proto::PROTOCOL - 1, "old".to_string()));
+        assert!(daemon_build(&dir.join("nobody.sock")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -726,10 +726,13 @@ Awd reports the terminal's working directory (OSC 7) and titles the
 window LABEL (the host's name unless given), so the window is named
 PWD/-LABEL, as plan9port's awd names it. rc does this on every cd in an
 apex terminal; for zsh, bash and fish see examples/profile." },
-    Cmd { name: "version", usage: "apex version", short: "print the build id", flags: &[], run: version, long: "\
-Version prints this build's id, a hash of the sources it was built from.
-A daemon says its own on every connection; a client of another build
-refuses to go on and says so." },
+    Cmd { name: "version", usage: "apex version", short: "print the build id, and the daemon's", flags: &[], run: version, long: "\
+Version prints this build's id, a hash of the sources it was built from,
+and the protocol it speaks; then, when a daemon answers on the socket,
+a second line with the daemon's own, and a note when they differ. A
+daemon says its own on every connection; a client of another protocol
+refuses to go on and says so, and one of another build with the same
+protocol carries on." },
 ];
 
 /// Help topics beyond the commands.
@@ -1193,9 +1196,27 @@ fn cd(ctx: &Ctx, p: &Parsed) -> R {
     }
 }
 
-fn version(_: &Ctx, _: &Parsed) -> R {
+fn version(ctx: &Ctx, _: &Parsed) -> R {
     println!("apex build {} protocol {}", apex_server::BUILD_ID, apex_server::proto::PROTOCOL);
+    // the daemon on the socket too, when one answers: whether the two
+    // can talk is the question the command is usually asked for
+    if let Ok((protocol, id)) = apex_server::remote::daemon_build(&ctx.socket) {
+        println!("{}", daemon_line(protocol, &id));
+    }
     Ok(())
+}
+
+/// `apex version`'s second line: the daemon's build and protocol, and how
+/// they stand against this command's.
+fn daemon_line(protocol: u32, id: &str) -> String {
+    let note = if protocol != apex_server::proto::PROTOCOL {
+        " (another protocol: this apex cannot attach to it; apex stop, then attach again)"
+    } else if id != apex_server::BUILD_ID {
+        " (another build, the same protocol)"
+    } else {
+        ""
+    };
+    format!("daemon build {id} protocol {protocol}{note}")
 }
 
 fn tool_cmd(ctx: &Ctx, p: &Parsed) -> R {
@@ -2349,6 +2370,20 @@ fn cat(ctx: &Ctx, p: &Parsed) -> R {
     Ok(())
 }
 
+
+#[cfg(test)]
+mod version_tests {
+    use super::daemon_line;
+
+    #[test]
+    fn the_daemons_line_says_how_it_stands_against_this_command() {
+        let (p, id) = (apex_server::proto::PROTOCOL, apex_server::BUILD_ID);
+        assert_eq!(daemon_line(p, id), format!("daemon build {id} protocol {p}"));
+        assert!(daemon_line(p, "0123456789ab").ends_with("(another build, the same protocol)"));
+        let other = daemon_line(p - 1, "0123456789ab");
+        assert!(other.starts_with(&format!("daemon build 0123456789ab protocol {}", p - 1)) && other.contains("cannot attach"), "{other}");
+    }
+}
 
 #[cfg(test)]
 mod status_tests {
