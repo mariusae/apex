@@ -53,6 +53,38 @@ pub fn address(typed: &str) -> String {
     format!("https://{t}")
 }
 
+/// What `Open` hands the Mac for the page at `url`, or why it cannot:
+/// a page this Mac's browser could not reach is not sent there to fail.
+/// `client` is a page this machine fetches itself (`Via::Client`);
+/// `local`, a session whose host is this Mac. A loopback address on
+/// another host is that host's own, which only apex reaches (through the
+/// session's proxy); a file there is the host's file; and a tool's page
+/// is served to apex alone.
+pub fn outside(url: &str, client: bool, local: bool) -> Result<String, String> {
+    if url.is_empty() {
+        return Err("Open: this page has no address yet".into());
+    }
+    let Some((scheme, rest)) = url.split_once("://") else { return Err(format!("Open: {url} is no address a browser can be sent to")) };
+    match scheme {
+        "http" | "https" => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+            if !client && !local && apex_server::plane::alias_loopback_url(url) != url {
+                return Err(format!("Open: {host} is the session's host's own address, reached through apex; this Mac's browser cannot reach it"));
+            }
+            Ok(url.to_string())
+        }
+        "apexfile" | "file" => {
+            let path = rest.strip_prefix("localhost").unwrap_or(rest);
+            if !local {
+                return Err(format!("Open: {path} is a file on the session's host; this Mac's browser cannot read it"));
+            }
+            Ok(format!("file://{path}"))
+        }
+        "tool" => Err(format!("Open: {url} is a tool's page, served to apex alone")),
+        _ => Err(format!("Open: {url} is no address a browser can be sent to")),
+    }
+}
+
 /// One part of an address as its header draws it: the words, whether
 /// they are the bright ones (the host; a file's name), and the address
 /// that part stands for -- where B3 on it goes: the site, the page so
@@ -344,7 +376,9 @@ impl Acme {
         let face = crate::text_element::font_for(false);
         // the room the address may take, in runes of the face (about):
         // the header less its handle, its icons and a little air
-        let icons = 1 + usize::from(back) + usize::from(fwd);
+        // Open only where the Mac's browser could reach the page
+        let out = self.outside_of(w).is_ok();
+        let icons = 1 + usize::from(back) + usize::from(fwd) + usize::from(out);
         let room = ((wide - lane - icons as f32 * (ICON + 2.) - 24.) / (f32::from(face.size) * 0.52)).max(8.) as usize;
         // a part of it: one click brings down where the page has been
         // and the way up from it (`open_web_picker`); B3 (⌘-click) goes
@@ -506,10 +540,37 @@ impl Acme {
             // tag has Undo only with something to undo
             .when(back, |d| d.child(nav("web-back", "Back", Nav::Back)))
             .when(fwd, |d| d.child(nav("web-fwd", "Fwd", Nav::Fwd)))
+            .when(out, |d| {
+                d.child(icon("web-open", crate::text_element::OPEN_OUT).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.execute(ExecCtx::Window(w), "Open", cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ))
+            })
             // where it is, for the window under the pointer
             // (`window_at_pointer`): ^W here is this window's Del
             .child(gpui::canvas(move |b, _, cx| me.update(cx, |acme, _| acme.web_heads.insert(w, b)), |_, _, _, _| {}).absolute().size_full())
             .into_any_element()
+    }
+
+    /// What `Open` would hand the Mac for window `w`'s page (`outside`).
+    fn outside_of(&self, w: WindowId) -> Result<String, String> {
+        let client = self.node.state.window(w).is_ok_and(|x| x.via == apex_core::Via::Client);
+        let local = matches!(self.backend, crate::app::Backend::Local(_)) || self.url.is_local();
+        outside(&self.node.window_path(w), client, local)
+    }
+
+    /// `Open` in a web window: its page in the Mac's browser, by the way
+    /// a plumbed address goes there (`client_do`). One the browser could
+    /// not reach is said in +Errors instead.
+    pub fn open_outside(&mut self, w: WindowId) {
+        match self.outside_of(w).and_then(|url| crate::app::client_do("open", &url).map(|_| url)) {
+            Ok(url) => crate::shell::log_line(&format!("Open {url}: the system's browser")),
+            Err(e) => self.notice(&format!("{e}\n")),
+        }
     }
 
     /// ⌘+ ⌘− ⌘0 with the pointer over a page at an address: that page a
@@ -730,6 +791,30 @@ mod tests {
         assert_eq!(picks(&up, &past, "").len(), 3);
         assert_eq!(picks(&up, &past, "rust"), vec![Pick::Past(past[1].clone())]);
         assert_eq!(picks(&up, &past, "zombo.com"), vec![Pick::Typed("https://zombo.com".into())]);
+    }
+
+    #[test]
+    fn open_sends_the_mac_only_what_its_browser_can_reach() {
+        use super::outside;
+        // the web is the web from anywhere
+        assert_eq!(outside("https://docs.rs/gpui", false, false).as_deref(), Ok("https://docs.rs/gpui"));
+        // this Mac's own dev server: a local session's, or a page this
+        // machine fetches itself
+        assert_eq!(outside("http://localhost:3000/a", false, true).as_deref(), Ok("http://localhost:3000/a"));
+        assert_eq!(outside("http://127.0.0.1:8080/", true, false).as_deref(), Ok("http://127.0.0.1:8080/"));
+        // another host's loopback, come through the proxy: said, not opened
+        for url in ["http://localhost:3000/a", "http://127.0.0.1:8080/", "https://localhost/x"] {
+            let e = outside(url, false, false).unwrap_err();
+            assert!(e.starts_with("Open: ") && e.contains("cannot reach"), "{url}: {e}");
+        }
+        assert!(outside("http://localhost:3000/a", false, false).unwrap_err().contains("localhost:3000 "));
+        // a file is this Mac's only in a session here
+        assert_eq!(outside("apexfile:///tmp/x.html", false, true).as_deref(), Ok("file:///tmp/x.html"));
+        assert!(outside("apexfile:///tmp/x.html", false, false).unwrap_err().contains("/tmp/x.html is a file on the session's host"));
+        // and what no browser has
+        for url in ["tool://agent/run/3", "about:blank", ""] {
+            assert!(outside(url, true, true).is_err(), "{url}");
+        }
     }
 
     #[test]

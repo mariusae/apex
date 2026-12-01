@@ -81,12 +81,16 @@ pub const ABOUT: &[(&str, &str, &[&str])] = &[
     ("Exit", "Close apex's window; the session stays", &["quit"]),
     ("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"]),
     ("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"]),
+    ("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"]),
     ("Seen", "Mark all seen: what is done or failed, in every session", &["mark all seen", "mark all read", "read", "dismiss"]),
 ];
 
 /// The commands that are this client's own to run, beside the session's
 /// (`plumb::BUILTINS`).
-pub const OWN: &[&str] = &["Addr", "Reopen", "Seen"];
+pub const OWN: &[&str] = &["Addr", "Reopen", "Seen", "Open"];
+
+/// Those of them that are a page's (a web window's): offered only there.
+pub const PAGE: &[&str] = &["Open"];
 
 /// What a command says it does and its other names, if it is apex's own
 /// (by its first word: `Edit ,d` is `Edit`).
@@ -282,7 +286,8 @@ impl Acme {
         for (_, t) in recent.into_iter().take(40) {
             add(&mut items, &t, Origin::Recent);
         }
-        for b in apex_core::plumb::BUILTINS.iter().chain(OWN) {
+        let page = w.is_some_and(|w| self.node.is_url_page(w));
+        for b in apex_core::plumb::BUILTINS.iter().chain(OWN).filter(|b| page || !PAGE.contains(b)) {
             add(&mut items, b, Origin::Apex);
         }
         self.commands = Some(Commands { ctx, target, items, filter: LineEdit::new(), cursor: 0, chosen: false, caret_since: Instant::now() });

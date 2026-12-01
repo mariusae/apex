@@ -7673,6 +7673,14 @@ impl Acme {
                 }
             }
         }
+        // Open in a page at an address: the page in the Mac's browser
+        // (`webbar::outside`); anywhere else the word is whatever it is
+        if let ExecCtx::Window(w) = ctx {
+            if word == "Open" && self.node.is_url_page(w) {
+                self.open_outside(w);
+                return;
+            }
+        }
         // a page's own history and reload: Back, Fwd, Get in a web window
         if let ExecCtx::Window(w) = ctx {
             // a page nobody owns keeps its history in the view; one a tool

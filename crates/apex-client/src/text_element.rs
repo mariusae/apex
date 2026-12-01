@@ -163,6 +163,9 @@ pub const VERB_ICONS: &[(&str, &str)] = &[
     ("kind:errors", r#"<path d="M21.7 18l-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/>"#),
     ("kind:page", r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>"#),
     ("kind:agent", r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
+    // a page's Open (`webbar`), under a name no tag's word has: out to
+    // the Mac's browser, after Lucide's external-link
+    (OPEN_OUT, r#"<path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#),
     // not a verb: a code block's copy handle just after it has copied
     // (`paint_handle`), after Lucide's check
     (COPIED, r#"<path d="M20 6L9 17l-5-5"/>"#),
@@ -177,6 +180,8 @@ const NARROW_CELL: char = '\u{2007}';
 pub const HERE: &str = "./";
 /// And the tick's, a copy handle's when it has copied.
 pub const COPIED: &str = "doc:copied";
+/// A page's Open's, in its header (the command is `Open`, in a page).
+pub const OPEN_OUT: &str = "page:open";
 /// Del on a lens (`state::Lens`): back to what is under it, a terminal or
 /// a page of text, its icon saying which; the command still Del
 /// (`verb_command`).
