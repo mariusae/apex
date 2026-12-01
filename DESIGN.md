@@ -2804,8 +2804,10 @@ mark alone, the window's name.
 
 The mark is `IconFolder`'s solid drawing from the icons' set
 (*Icons*, above), filled as only it and a modified window's kind in
-the sidebar are. It is at the left of its cell, in the middle of the
-line's height as a verb's icon is, a step under the text's size (11
+the sidebar are. It is at the left of its cell, its middle the
+middle of the capitals beside it -- half a capital over the baseline,
+which is higher than the line's middle, where it looked to sit on the
+baseline with the letters -- and two steps under the text's size (10
 points beside text of 13: a folder as tall as the letters read larger
 than they did), in the folders' dim ink. (It stood on the baseline at
 12 with a slash after it, first.) Before it the directory was `./` set as one mark, a

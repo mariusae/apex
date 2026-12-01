@@ -690,6 +690,7 @@ thread_local! {
     /// (none for most): looked for once per font.
     static ZEROS: RefCell<std::collections::HashMap<FontId, Option<(GlyphId, GlyphId)>>> = RefCell::new(std::collections::HashMap::new());
     static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32)>> = RefCell::new(std::collections::HashMap::new());
+    static CAPS: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// How far a line's glyphs are lifted so their ink sits in the middle of
@@ -1867,14 +1868,31 @@ fn elide_from(head: &Head) -> usize {
 }
 
 /// Where the session's directory's mark is drawn in its cell, whose left
-/// is `x`, in a line whose middle is at `middle`, beside text `text`
-/// high: a box a step under the text's size (11 points beside text of
-/// 13 -- a folder as tall as the letters reads larger than they do), on
-/// whole points, in the middle of the line's height as a verb's icon is.
+/// is `x`, its middle at `middle` -- the middle of the capitals of the
+/// text beside it, `text` high: a box two steps under the text's size
+/// (10 points beside text of 13: a folder as tall as the letters reads
+/// larger than they do), on whole points. The folder is in the middle
+/// of its drawing's box (from 1 to 11 of its 12), so the box's middle is
+/// the folder's.
 fn here_box(x: Pixels, middle: Pixels, text: Pixels) -> Bounds<Pixels> {
-    let side = (f32::from(text) * 11. / 13.).round().max(6.);
+    let side = (f32::from(text) * 10. / 13.).round().max(6.);
     let top = (f32::from(middle) - side / 2.).round();
     Bounds::new(point(x, px(top)), size(px(side), px(side)))
+}
+
+/// How tall a capital of the face is at its size, from the baseline:
+/// what an icon set among capitals is centred on. Measured once per face
+/// and size.
+fn cap_height(window: &Window, fs: &FontSpec) -> Pixels {
+    let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
+    let h = CAPS.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
+        let ts = window.text_system();
+        let id = ts.resolve_font(&fs.font);
+        let h = ts.typographic_bounds(id, fs.size, 'H').map(|b| f32::from(b.origin.y + b.size.height)).ok().filter(|h| *h > 0.).unwrap_or(f32::from(fs.size) * 0.72);
+        CAPS.with(|m| m.borrow_mut().insert(key, h));
+        h
+    });
+    px(h)
 }
 
 fn shape(
@@ -3889,8 +3907,14 @@ impl Element for TextElement {
                         let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
                         if i == here {
                             // the session's directory's mark: at the
-                            // left of its cell, in the line's middle
-                            crate::icons::paint(window, i, here_box(x0, c.y, pp.fontspec.size), ink, cx);
+                            // left of its cell, its middle the middle
+                            // of the capitals beside it -- not of the
+                            // line, which is lower: half a capital over
+                            // the baseline (`paint_glyphs`' baseline)
+                            let lay = &line.layout.unwrapped_layout;
+                            let baseline = ly + lh * sub as f32 + (lh - lay.ascent - lay.descent) / 2. + lay.ascent - lift;
+                            let middle = baseline - cap_height(window, &pp.fontspec) / 2.;
+                            crate::icons::paint(window, i, here_box(x0, middle, pp.fontspec.size), ink, cx);
                             continue;
                         }
                         crate::icons::paint_at(window, i, c, side, ink, cx);
@@ -4621,16 +4645,16 @@ mod head_tests {
     }
 
     #[test]
-    fn the_mark_is_in_the_lines_middle_and_is_not_put_away_alone() {
+    fn the_mark_is_centred_where_it_is_told_and_is_not_put_away_alone() {
         use gpui::px;
-        // beside text of 13: 11 points, on whole points, as much of the
-        // line over it as under
+        // beside text of 13: 10 points, on whole points, its middle
+        // where it is told (the capitals' middle, the caller's to say)
         let b = super::here_box(px(40.), px(100.), px(13.));
-        assert_eq!((b.origin.x, b.size.width, b.size.height), (px(40.), px(11.), px(11.)));
-        assert!((f32::from(b.origin.y) + 5.5 - 100.).abs() <= 0.5, "{b:?}");
-        assert!(crate::icons::drawing(icon_index(HERE), 11.).key.contains("fill-12"));
-        // larger text, a larger mark, always under the text's size
-        for (text, side) in [(11., 9.), (12., 10.), (14., 12.), (16., 14.), (20., 17.)] {
+        assert_eq!((b.origin.x, b.size.width, b.size.height), (px(40.), px(10.), px(10.)));
+        assert!((f32::from(b.origin.y) + 5. - 100.).abs() <= 0.5, "{b:?}");
+        assert!(crate::icons::drawing(icon_index(HERE), 10.).key.contains("fill-12"));
+        // larger text, a larger mark, always well under the text's size
+        for (text, side) in [(11., 8.), (12., 9.), (14., 11.), (16., 12.), (20., 15.)] {
             let b = super::here_box(px(0.), px(50.), px(text));
             assert_eq!(f32::from(b.size.width), side, "{text}");
             assert!(side < text && (f32::from(b.origin.y) + side / 2. - 50.).abs() <= 0.5, "{text}");
