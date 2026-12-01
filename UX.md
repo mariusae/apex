@@ -66,7 +66,7 @@ file's.
 - **A terminal the pointer is warped onto is told it has the keys.**
 - **Nothing left up outlives a change of session**: a palette, a field
   being typed, the hints' questions.
-- **⌘W and the wheel do not reach under ⌘⇧P and ⌘⇧J.**
+- **⌘W and the wheel do not reach under ⌘⇧P.**
 - **⌥ held and let go arms no compose sequence**; only a tap does.
 - **⌘O's Return waits for the query's answer.**
 - **Modifiers are taken as they are when apex is back in front**: a
@@ -124,7 +124,8 @@ another pins Acme's colours.
 
 ### What was built the day before, unseen
 
-- **⌘⇧J**: its cursor is the row it is on, not a number into a list
+- **⌘⇧J** (gone since, the list and its key: the sidebar shows what
+  waits): its cursor is the row it is on, not a number into a list
   that changes under it; page keys; a count; a foot.
 - **⌘⇧P**: says how many more match and what its keys do.
 - **A hint's label** stays in the window, and its questions are
@@ -202,12 +203,14 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   up); every key and click while looking under a lens;
   the click that dismisses a palette; keys on a held window. A beep,
   at least. Small each.
-- **The palettes do not behave alike.** ⌘P and ^F wrap at the ends,
-  the rest stop; three matchers; page keys in two of six; ⌘P and ⌘T
-  open again where the others close. One palette type owning cursor,
+- **The palettes do not behave alike.** ⌘⇧O, the windows' menu (⌘⇧A,
+  ⌘P) and ^F wrap at the ends, the rest stop; three matchers; page
+  keys in two; ⌘⇧O and ⌘T open again where the others close. One palette type owning cursor,
   scroll, keys and wheel. Medium.
-- **⌘P with nothing matching does nothing on Return**, though it says
-  a path can be opened as typed. A typed row, as ⌘⇧P has. Small.
+- **The finder (⌘⇧O) and the windows' menu (⌘⇧A) with nothing
+  matching do nothing on Return.** (The finder's comment said a path
+  could be opened as typed; it never was.) A typed row, as ⌘⇧P has.
+  Small.
 - **The host form opens on the provider**, its hint saying to type the
   host; ⌘T never shows that a host failed. Small.
 - **The standing banner covers tags and cannot be put away.** Small.
@@ -226,14 +229,14 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - **No Help menu, no first run.** INTERFACE.md's tutorial workspace is
   the proposal.
 - **Bound and in no menu**: ⌘⇧K, ctrl-tab, ^F, the B4 menu, ⌃⌥.
-- **Feet with their keys** on ⌘P, ⌘T and the overview, as ⌘⇧P, ⌘⇧J and
-  ⌘O have.
+- **Feet with their keys** on ⌘⇧O, the windows' menu, ⌘T and the
+  overview, as ⌘⇧P and ⌘O have.
 - **Words.** "Tab" and "session" for one thing; Find and Look, Copy
   and Snarf, Close and Del, in different menus; "Close Window" is the
   Mac's and "Close this window" is Del's; server and daemon.
 - **The guide and MODERN.md disagree with the code** in a dozen small
   places: ⌘, is Settings, not Profile; four palettes, not six; ⌘\`
-  is not bound; Enter Full Screen is under File; ⌘⇧J and ⌃⌥ are in
+  is not bound; Enter Full Screen is under File; ⌃⌥ is in
   neither.
 
 ### Larger

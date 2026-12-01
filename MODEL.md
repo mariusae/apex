@@ -89,9 +89,12 @@ scopes. Today they are six implementations: some wrap at the ends and
 some stop, three matchers, page keys in two, and a wheel that scrolls
 the text behind two of them.
 
-One palette, with a scope that can be switched as it is typed in. One
-set of keys, one matcher, one foot. The differences cannot come back,
-because there is nothing to differ.
+*As built, since:* two of the six are gone. ⌘P's list of this
+session's windows is the windows' menu (⌘⇧A; `finder.rs`,
+MODERN.md), a popover and not a palette, which lists the other
+sessions too, by name; and ⌘⇧J's list of what waits is no more -- the
+sidebar shows what waits. The palettes are four: ⌘⇧O, ⌘O, ⌘T and ⌘⇧P,
+and they are four implementations still.
 
 ### "Tab"
 
@@ -166,8 +169,8 @@ says, by apex's own text drawing.
   has not: a prompt, an aside, a fold.
 - **The status is not in the text.** A document ends with how the
   work behind its window stands, drawn from the window's status: one
-  account of it, for the pill, the sidebar, the list of what waits and
-  the foot of the conversation. Any tool that says its status has it.
+  account of it, for the pill, the sidebar and the foot of the
+  conversation. Any tool that says its status has it.
 - **By the agent tool, from general parts**: a document body, the
   status at its foot, an input strip. No agent's panel in the client.
 
@@ -197,7 +200,7 @@ empties in time. Then:
 - undo for the layout is the same idea, one step on.
 
 *As built, a part of it:* there is now a list of what was lately
-closed (the sidebar's menu, ⌘⇧A; ⌘⇧T opens the last again;
+closed (the windows' menu, ⌘⇧A; ⌘⇧T opens the last again;
 `finder::Closed`, MODERN.md). It remembers where a window was, not what
 was in it: a file comes back at the line it showed, from the disk; a
 directory and a page as they are now; a terminal as a new shell where
@@ -248,6 +251,10 @@ happened, and something needs you.
 
 One kind of event, with how pressing it is and where it came from.
 Shown once where it happened, and once in the list.
+
+*As built, since:* ⌘⇧J's list is gone, and the list is the sidebar: a
+session's mark on its disc, and its windows that want the user coming
+out under it (MODERN.md). Five surfaces.
 
 ---
 

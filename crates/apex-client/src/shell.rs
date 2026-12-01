@@ -20,7 +20,7 @@ use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
 
-actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, PreviousSession, Profile, PrevTab, NextTab, Goto, GotoAll, NextNotification, Waiting, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
+actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, PreviousSession, Profile, PrevTab, NextTab, GotoAll, NextNotification, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
 
 /// View ▸ Theme ▸ a palette chosen: kept, and everything in its colours
 /// again, as a change of appearance does.
@@ -156,13 +156,11 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Close Tab", CloseTab),
                 MenuItem::action("Previous Tab", PrevTab),
                 MenuItem::action("Next Tab", NextTab),
-                MenuItem::action("Go to…", Goto),
                 MenuItem::action("Go to in All Tabs…", GotoAll),
                 MenuItem::action("Windows…", Windows),
                 MenuItem::action("Reopen Closed Window", ReopenClosed),
                 MenuItem::action("Run a Command…", Commands),
                 MenuItem::action("Next Notification", NextNotification),
-                MenuItem::action("Waiting for You…", Waiting),
                 MenuItem::action("Back", NavBack),
                 MenuItem::action("Forward", NavFwd),
                 MenuItem::action("View", Lens),
@@ -232,7 +230,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-w", CloseTab, None),
         KeyBinding::new("cmd-shift-k", PreviousSession, None),
         KeyBinding::new("cmd-j", NextNotification, None),
-        KeyBinding::new("cmd-shift-j", Waiting, None),
         KeyBinding::new("cmd-f", Find, None),
         KeyBinding::new("cmd-g", FindNext, None),
         KeyBinding::new("cmd-shift-g", FindPrevious, None),
@@ -258,10 +255,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-,", Profile, None),
         KeyBinding::new("cmd-r", Get, None),
         KeyBinding::new("cmd-shift-r", Reconnect, None),
-        KeyBinding::new("cmd-p", Goto, None),
         KeyBinding::new("cmd-shift-o", GotoAll, None),
-        // a browser's: the tab search (here the sidebar's menu of the
-        // windows, open and closed), and the last one closed back again
+        // a browser's: the tab search (here the menu of the windows, open
+        // and closed, and of the other sessions), and the last one closed
+        // back again. (⌘P, the key the finder over this session had
+        // before the menu took its place, is no key now.)
         KeyBinding::new("cmd-shift-a", Windows, None),
         KeyBinding::new("cmd-shift-t", ReopenClosed, None),
         KeyBinding::new("cmd-shift-p", Commands, None),
@@ -1527,7 +1525,7 @@ impl Acme {
     /// being renamed, the path's or the directory's picker's query, the
     /// session's name).
     pub fn has_field(&self) -> bool {
-        self.selector.is_some() || self.finder.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.quick.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.session_edit.is_some()
+        self.selector.is_some() || self.finder.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.quick.is_some() || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.session_edit.is_some()
     }
 
     /// The field that has the keyboard while an overlay is up: the
@@ -1549,10 +1547,6 @@ impl Acme {
         if let Some(c) = self.commands.as_mut() {
             c.caret_since = std::time::Instant::now();
             return Some(&mut c.filter);
-        }
-        if let Some(w) = self.waits.as_mut() {
-            w.caret_since = std::time::Instant::now();
-            return Some(&mut w.filter);
         }
         if let Some(f) = self.finder.as_mut() {
             f.caret_since = std::time::Instant::now();

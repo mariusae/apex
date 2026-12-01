@@ -163,6 +163,9 @@ pub const VERB_ICONS: &[(&str, &str)] = &[
     ("kind:errors", r#"<path d="M21.7 18l-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/>"#),
     ("kind:page", r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>"#),
     ("kind:agent", r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
+    // not a verb: a code block's copy handle just after it has copied
+    // (`paint_handle`), after Lucide's check
+    (COPIED, r#"<path d="M20 6L9 17l-5-5"/>"#),
     // not a verb: the session's directory, where a path is drawn from
     // when it is inside it (`Head::here`), and the title bar's crumbs'
 ];
@@ -172,6 +175,8 @@ pub const VERB_ICONS: &[(&str, &str)] = &[
 const NARROW_CELL: char = '\u{2007}';
 /// The session's directory's icon's name in `VERB_ICONS`.
 pub const HERE: &str = "./";
+/// And the tick's, a copy handle's when it has copied.
+pub const COPIED: &str = "doc:copied";
 /// Del on a lens (`state::Lens`): back to what is under it, a terminal or
 /// a page of text, its icon saying which; the command still Del
 /// (`verb_command`).
@@ -1114,6 +1119,16 @@ impl TextLayout {
         self.text_origin.y + last.y + last.height() + room <= self.bounds.bottom() + px(0.5)
     }
 
+    /// The code block of a document `pos` is on, by its wash: which of
+    /// `Doc::codes`, and whether `pos` is on its copy handle. Asked when
+    /// the pointer moves or a button goes down, of what was last drawn.
+    pub fn code_at(&self, pos: Point<Pixels>) -> Option<(u32, bool)> {
+        if !self.doc || !self.bounds.contains(&pos) {
+            return None;
+        }
+        code_under(&self.lines, self.text_origin, pos)
+    }
+
     pub fn lines_that_fit(&self) -> usize {
         if self.doc {
             // a document's rows are of many heights: those from the top
@@ -1694,6 +1709,10 @@ pub struct Prepaint {
     foot_room: Pixels,
     span: Option<usize>,
     foot: Option<Foot>,
+    /// The pointer, when it is on a code block of this document, whose
+    /// copy handle then shows; and the block whose handle says it has
+    /// copied, until when (`Acme::code_handle`).
+    handle: Option<(Point<Pixels>, Option<(u32, std::time::Instant)>)>,
 }
 
 /// How wide the fade is where a line that does not wrap goes on out of
@@ -2104,6 +2123,9 @@ pub struct Deco {
     entry: bool,
     /// A figure, drawn in the line's place: the line has no glyphs.
     figure: Option<Figure>,
+    /// A line of a code block on its wash: which of `Doc::codes`, and
+    /// whether it is the block's first, where its copy handle is.
+    code: Option<(u32, bool)>,
 }
 
 /// A document's figure as its line draws it. A diagram: laid out (kept
@@ -2146,6 +2168,14 @@ const CODE_PAD_V: f32 = 4.;
 const PROMPT_PAD: f32 = 11.;
 const PROMPT_PAD_V: f32 = 6.;
 const COL_GAP: f32 = 18.;
+/// A code block's copy handle: its box's side, how far in it is from
+/// its wash's top and right, and the room kept between the block's first
+/// line and it.
+const HANDLE: f32 = 20.;
+const HANDLE_IN: f32 = 3.;
+const HANDLE_GAP: f32 = 6.;
+/// How long a handle that has copied says so.
+pub const HANDLE_SAYS: std::time::Duration = std::time::Duration::from_millis(1200);
 /// A list's entry: its indent a level, the room right of what is said
 /// of it, and its row's corners when it is the chosen one.
 const ENTRY_IN: f32 = 16.;
@@ -2414,7 +2444,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2473,10 +2503,14 @@ impl<'a> DocSet<'a> {
             // room (in a prompt, which is a wash, none)
             Block::Code(i) if !prompt => {
                 let (n, c) = (d.line_at(s), d.codes.get(i as usize));
-                let (a, z, cols) = c.map_or((n, n + 1, 0), |c| (c.lines.0, c.lines.1, c.cols));
+                let (a, z, cols, first) = c.map_or((n, n + 1, 0, 0), |c| (c.lines.0, c.lines.1, c.cols, c.first));
                 let pad = px(CODE_PAD);
-                let x1 = (x + self.cell * cols as f32 + pad * 2.).min(right).max(x + pad * 2.);
+                // (and wide enough that its copy handle is clear of its
+                // first line, where there is the room)
+                let clear = x + pad + self.cell * first as f32 + px(HANDLE_GAP + HANDLE + HANDLE_IN);
+                let x1 = (x + self.cell * cols as f32 + pad * 2.).max(clear).min(right).max(x + pad * 2.);
                 let (top, bottom) = (n == a, n + 1 == z);
+                deco.code = Some((i, top));
                 (above, below) = (if top { px(CODE_PAD_V) } else { px(0.) }, if bottom { px(CODE_PAD_V) } else { px(0.) });
                 deco.wash = Some(Wash { x0: x, x1, up: above, down: below, top, bottom, radius: 6. });
                 x += pad;
@@ -2937,6 +2971,49 @@ fn paint_deco_over(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point
     }
 }
 
+/// The code block whose wash `pos` is on, among a document's `lines`
+/// drawn from `origin`, and whether `pos` is on its copy handle.
+fn code_under(lines: &[LineInfo], origin: Point<Pixels>, pos: Point<Pixels>) -> Option<(u32, bool)> {
+    lines.iter().filter(|l| !l.gone).find_map(|line| {
+        let d = line.deco.as_ref()?;
+        let ((code, _), w) = (d.code?, d.wash.as_ref()?);
+        let top = origin.y + line.y;
+        let b = Bounds::from_corners(point(origin.x + w.x0, top - w.up), point(origin.x + w.x1, top + line.lh * line.subs.len() as f32 + w.down));
+        b.contains(&pos).then(|| (code, handle_box(line, origin).is_some_and(|h| h.contains(&pos))))
+    })
+}
+
+/// Where the copy handle of the code block whose first line is `line`
+/// is, `origin` the text's: a small box at the top right of the block's
+/// wash, inside it. None for a line that is no block's first.
+fn handle_box(line: &LineInfo, origin: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    let d = line.deco.as_ref().filter(|d| !line.gone && matches!(d.code, Some((_, true))))?;
+    let w = d.wash.as_ref()?;
+    let top = origin.y + line.y - w.up;
+    Some(Bounds::new(point(origin.x + w.x1 - px(HANDLE_IN + HANDLE), top + px(HANDLE_IN)), size(px(HANDLE), px(HANDLE))))
+}
+
+/// A code block's copy handle (DESIGN.md "Documents"), drawn over the
+/// block's first line `line` while the pointer is on the block: the icon
+/// Snarf has in a tag, in the secondary ink, on the wash; in the ink and
+/// on a step of it when the pointer is on the handle (`on`); a tick
+/// while it says it has copied (`copied`). It is no part of the text: no
+/// line is set for it, and no rune is under it but the code's.
+fn paint_handle(window: &mut Window, line: &LineInfo, origin: Point<Pixels>, on: bool, copied: bool, cx: &mut App) {
+    let Some(b) = handle_box(line, origin) else { return };
+    let th = crate::theme::theme();
+    let wash = doc_wash_hue();
+    // (on the wash's own colour, so that code under it does not show
+    // through the icon where a line wraps as far as the handle)
+    window.paint_quad(fill(b, rgb(if on { mix(wash, th.text, 0.1) } else { wash })).corner_radii(px(5.)));
+    let i = icon_index(if copied { COPIED } else { "Snarf" });
+    let side = px(14.);
+    let name: SharedString = format!("apex-verb-{i}.svg").into();
+    let ink = rgb(if on || copied { th.text } else { th.text_dim });
+    let c = b.center();
+    let _ = window.paint_svg(Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), name, Some(verb_svg(i)), gpui::TransformationMatrix::unit(), ink, cx);
+}
+
 /// The status at a document's foot, under its last line (`at`: the
 /// text's left, the line's bottom): the spinner every handle has while
 /// it works, with what it says it is doing and how far along; what it is
@@ -3330,6 +3407,10 @@ impl Element for TextElement {
                 foot_room,
                 span,
                 foot: src.doc.as_ref().and_then(|d| d.foot.clone()),
+                handle: match view {
+                    ViewId::Body(w) if src.doc.is_some() => acme.code_handle(w),
+                    _ => None,
+                },
             })
         })
     }
@@ -3759,6 +3840,20 @@ impl Element for TextElement {
                         }
                     }
                 }
+                // the copy handle of the code block the pointer is on, over
+                // the block's first line -- the block under it as the
+                // lines are now, which a scroll may have moved since the
+                // pointer did. Drawn again when it has said it copied
+                // for long enough, and not otherwise
+                if let Some((code, on)) = pp.handle.and_then(|(pos, _)| code_under(&pp.lines, origin, pos)) {
+                    if let Some(line) = pp.lines.iter().find(|l| l.deco.as_ref().is_some_and(|d| d.code == Some((code, true)))) {
+                        let says = pp.handle.and_then(|h| h.1).filter(|c| c.0 == code).map(|c| c.1);
+                        paint_handle(window, line, origin, on, says.is_some(), cx);
+                        if let Some(until) = says {
+                            draw_again_at(window, until);
+                        }
+                    }
+                }
                 // a document's foot: how the work behind it stands, after
                 // its last line (and so only when that is laid out)
                 if let (Some(f), true, Some(last)) = (&pp.foot, pp.rows_end, pp.lines.last()) {
@@ -3844,6 +3939,90 @@ mod doc_tests {
         assert_eq!((gone.row_of(12), gone.to_disp(15), gone.to_src(0)), (0, 0, 7));
     }
 
+    /// A line of code block `code` on a wash from 10 to `x1`, the
+    /// block's first (with its room over it) or not.
+    fn code_line(start: usize, y: f32, code: u32, first: bool, x1: f32) -> LineInfo {
+        let up = if first { CODE_PAD_V } else { 0. };
+        let mut l = line(start, 1, 18., up, 0.);
+        l.y = px(y + up);
+        let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
+        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)) }));
+        l
+    }
+
+    /// A paragraph's line, then a code block of two lines, then another
+    /// block's first line: a document scrolled to where its text starts
+    /// at (100, 50).
+    fn with_code() -> TextLayout {
+        let lines = vec![line(0, 1, 20., 0., 0.), code_line(20, 20., 0, true, 210.), code_line(40, 42., 0, false, 210.), code_line(60, 60., 1, true, 150.)];
+        TextLayout { bounds: Bounds::new(point(px(90.), px(50.)), size(px(400.), px(300.))), text_origin: point(px(100.), px(50.)), line_height: px(20.), lines, rows: vec![0, 20, 40, 60], rows_end: true, text_len: 71, total_lines: 4, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20., 22., 18., 22.], top_row: 0, foot: px(0.), span: None }
+    }
+
+    #[test]
+    fn a_code_blocks_handle_is_a_box_inside_its_washs_top_right_and_its_first_lines_alone() {
+        let l = with_code();
+        // the wash's top is the room over the first line; its right, x1
+        let b = handle_box(&l.lines[1], l.text_origin).unwrap();
+        assert_eq!((b.right(), b.top()), (px(100. + 210. - HANDLE_IN), px(50. + 20. + HANDLE_IN)));
+        assert_eq!(b.size, size(px(HANDLE), px(HANDLE)));
+        assert!(handle_box(&l.lines[0], l.text_origin).is_none(), "a paragraph has none");
+        assert!(handle_box(&l.lines[2], l.text_origin).is_none(), "nor a block's second line");
+        // it goes with its block: the text scrolled, it is as far up
+        let up = handle_box(&l.lines[1], point(px(100.), px(20.))).unwrap();
+        assert_eq!((up.left(), up.top()), (b.left(), b.top() - px(30.)));
+    }
+
+    #[test]
+    fn the_pointer_is_on_a_block_anywhere_on_its_wash_and_on_its_handle_only_in_its_box() {
+        let l = with_code();
+        let at = |x: f32, y: f32| l.code_at(point(px(100. + x), px(50. + y)));
+        assert_eq!(at(20., 10.), None, "on the paragraph");
+        assert_eq!(at(20., 30.), Some((0, false)));
+        assert_eq!(at(20., 21.), Some((0, false)), "in the room over its first line");
+        assert_eq!(at(20., 50.), Some((0, false)), "on its second line");
+        assert_eq!(at(215., 30.), None, "past its wash's right");
+        assert_eq!(at(5., 30.), None, "and before its left");
+        // its handle: the box, and no more of the line
+        assert_eq!(at(210. - HANDLE_IN - 1., 20. + HANDLE_IN + 1.), Some((0, true)));
+        assert_eq!(at(210. - HANDLE_IN - HANDLE - 2., 30.), Some((0, false)));
+        // the block after it is another, with a handle of its own
+        assert_eq!(at(20., 70.), Some((1, false)));
+        assert_eq!(at(150. - HANDLE_IN - 1., 62. + HANDLE_IN + 1.), Some((1, true)));
+        assert_eq!(at(200., 70.), None, "under the first block's handle, past the second's wash");
+        // off the body, nothing; and a text that is no document has none
+        assert_eq!(l.code_at(point(px(50.), px(80.))), None);
+        let mut plain = with_code();
+        plain.doc = false;
+        assert_eq!(plain.code_at(point(px(120.), px(80.))), None);
+    }
+
+    #[test]
+    fn a_handle_is_no_line_and_changes_no_lines_height_and_no_click() {
+        let (with, mut without) = (with_code(), with_code());
+        for l in &mut without.lines {
+            if let Some(d) = l.deco.as_mut() {
+                d.code = None;
+            }
+        }
+        assert_eq!(with.lines.len(), 4, "a line a source line, and none the handle's");
+        assert_eq!(with.lines.iter().map(|l| (l.y, l.height())).collect::<Vec<_>>(), without.lines.iter().map(|l| (l.y, l.height())).collect::<Vec<_>>());
+        assert_eq!(without.code_at(point(px(120.), px(80.))), None);
+        // a click anywhere, the handle's box among it, is on the rune it
+        // was on: the handle has none of its own
+        for (x, y) in [(120., 80.), (100. + 210. - HANDLE_IN - 1., 50. + 20. + HANDLE_IN + 1.), (120., 95.), (120., 115.)] {
+            let p = point(px(x), px(y));
+            assert_eq!(with.offset_at(p), without.offset_at(p));
+            assert!(with.lines.iter().any(|l| l.start <= with.offset_at(p) && with.offset_at(p) <= l.end));
+        }
+    }
+
+    #[test]
+    fn the_handles_icons_are_of_the_set() {
+        assert_eq!(VERB_ICONS[icon_index("Snarf")].0, "Snarf");
+        assert_eq!(VERB_ICONS[icon_index(COPIED)].0, COPIED);
+        assert!(std::str::from_utf8(verb_svg(icon_index(COPIED))).unwrap().contains("stroke-linecap=\"round\""));
+    }
+
     #[test]
     fn a_page_of_a_document_is_the_rows_that_fit_whatever_their_heights() {
         let mut l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))), text_origin: point(px(0.), px(0.)), line_height: px(17.), lines: Vec::new(), rows: vec![0, 10, 20, 30, 40, 50], rows_end: true, text_len: 60, total_lines: 6, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![30., 30., 40., 10., 50., 20.], top_row: 1, foot: px(0.), span: None };
@@ -3908,7 +4087,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig) })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None })
     }
 
     #[test]

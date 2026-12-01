@@ -1,6 +1,6 @@
 # Pickers and Overlays
 
-Besides acme's tiled windows, the apex client draws a set of short-lived overlays. They are list pickers and one-line fields that take the keyboard for a moment and then go away. There are six of them: the ⌘P finder (and the same finder across all tabs), ⌘O quick open, the ⌘⇧P command palette, ^F inline file-name completion, the editing and folder picker on a window tag's head, and the folder picker under the title bar's working-directory crumbs. The session selector (⌘T) is built from the same parts but belongs on [Sessions, Tabs and Window Chrome](client-chrome.md).
+Besides acme's tiled windows, the apex client draws a set of short-lived overlays. They are list pickers and one-line fields that take the keyboard for a moment and then go away. There are seven of them: the windows' menu (⌘⇧A, ⌘P), the finder across all tabs (⌘⇧O), ⌘O quick open, the ⌘⇧P command palette, ^F inline file-name completion, the editing and folder picker on a window tag's head, and the folder picker under the title bar's working-directory crumbs. The session selector (⌘T) is built from the same parts but belongs on [Sessions, Tabs and Window Chrome](client-chrome.md).
 
 None of these overlays is replicated state. Each is an `Option<…>` field on the `Acme` app (see [The UI Client](client.md)), and none of them shows up in the log until the user picks something. A pick then goes through the normal paths: a `Proposal::Goto`, `Acme::goto`, `Acme::execute` (B2), `apex_server::perform` with `SetPath`/`SetLabel`, or a `cd`. Some overlays get their contents from the host. Quick open streams results from a find job, and the folder pickers and ^F use the server's `candidates` listing. That way a remote session's file system is listed where it lives (see [The Server](server.md) and [The Attach Protocol](attach-protocol.md)). Mouse and keyboard handling outside the overlays is covered on [Mouse, Keyboard and Look](client-input.md).
 
@@ -8,9 +8,8 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 
 | Overlay | Opened by | State field / type | Items come from | Matcher | A pick does |
 |---|---|---|---|---|---|
-| Finder | ⌘P (`Goto`) | `finder: Option<Finder>` | open windows in layout order, plus windows closed lately | `apex_core::fuzzy` (via `finder::score`) | `Proposal::Goto` by window id or path, switching tab first if needed |
-| Finder, all tabs | ⌘⇧O (`GotoAll`) | same, `all: true` | every tab's replica (the current one and parked ones) | same | as above |
-| Windows' menu | ⌘⇧A (`Windows`), the sidebar foot's chevron | same, `menu: Some(Menu)` | this session's open windows, latest used first, and its recently closed windows | same | goes to an open window; opens a closed one again (`Acme::reopen`); or leads on to ⌘⇧O, ⌘O or ⌘⇧J |
+| Windows' menu | ⌘⇧A (`Windows`), the sidebar foot's chevron | `finder: Option<Finder>`, `menu: Some(Menu)` | this session's open windows, latest used first; the other sessions, one row each by name; this session's recently closed windows; when typed in, the sections of the window with the keys | `apex_core::fuzzy` (via `finder::score`) | goes to an open window; switches to a session (`switch_to`, or `switch_to_url` for one not open); opens a closed window again (`Acme::reopen`); or leads on to ⌘⇧O or ⌘O |
+| Finder, all tabs | ⌘⇧O (`GotoAll`) | same field, `menu: None` | every tab's replica (the current one and parked ones): open windows in layout order, plus windows closed lately; this session's windows' sections | same | `Proposal::Goto` by window id or path, switching tab first if needed |
 | Quick open | ⌘O (`OpenPath`) | `quick: Option<QuickOpen>` | host-side `find::Job` walk of the session's cwd | `apex_core::fuzzy`, run on the host | `Acme::goto` on the file, or the folder with its slash |
 | Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | window verbs, tag words, rule verbs, recent execs, `plumb::BUILTINS` | `commands::score` | `Acme::execute` as B2 in the target window |
 | ^F completion | ^F or Insert in text | `completion: Option<Completion>` | `Server::candidates` for the fragment | prefix (`starts_with`) | replaces the name, adding `/` after a folder or a space after a file |
@@ -18,7 +17,7 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 | Tag path picker | click on a folder or name in the tag | `picker: Option<tagedit::Picker>` | associated windows plus `candidates` folder listing | `apex_core::fuzzy` | goto window or entry; ⌥↩ replaces in place |
 | cwd picker | click on a title-bar crumb | `cwd_picker: Option<CwdPicker>` | `candidates` listing, folders only | `apex_core::fuzzy` | `Acme::cd` |
 
-The key bindings are in `shell::bindings`: `cmd-o` → `OpenPath`, `cmd-p` → `Goto`, `cmd-shift-o` → `GotoAll`, `cmd-shift-p` → `Commands` ([shell.rs:270](crates/apex-client/src/shell.rs#L270), [shell.rs:307-309](crates/apex-client/src/shell.rs#L307-L309)). `main.rs` connects these actions to `open_finder(false)`, `open_quick`, `open_finder(true)` and `open_commands` ([main.rs:167-176](crates/apex-client/src/main.rs#L167-L176)). The module comment at the top of `finder.rs` still calls the all-tabs finder ⌘⇧P ([finder.rs:14](crates/apex-client/src/finder.rs#L14)). That comment is out of date: the binding is ⌘⇧O, and ⌘⇧P opens the command palette.
+The key bindings are in `shell::bindings`: `cmd-o` → `OpenPath`, `cmd-shift-a` → `Windows`, `cmd-shift-o` → `GotoAll`, `cmd-shift-p` → `Commands`. `main.rs` connects these actions to `open_quick`, `open_windows_menu`, `open_finder` and `open_commands`. `Windows` has two keys and one menu item (File ▸ Windows…): the menu bar shows an action's first binding, so `cmd-shift-a` is bound before `cmd-p`. ⌘P once opened a finder of its own over this session (`Goto`, File ▸ Go to…); that action is gone and the key opens the windows' menu. There was also a list of what waits (⌘⇧J, `waiting.rs`); it is gone too, and the sidebar is where what waits is shown (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
 
 Sources: [shell.rs:270](crates/apex-client/src/shell.rs#L270), [shell.rs:307-309](crates/apex-client/src/shell.rs#L307-L309), [main.rs:167-176](crates/apex-client/src/main.rs#L167-L176), [finder.rs:1-18](crates/apex-client/src/finder.rs#L1-L18)
 
@@ -103,30 +102,35 @@ The Edit menu's actions (⌘X ⌘C ⌘V ⌘A ⌘Z) arrive as actions before any 
 
 Sources: [app.rs:4961-5115](crates/apex-client/src/app.rs#L4961-L5115), [app.rs:3339-3387](crates/apex-client/src/app.rs#L3339-L3387), [app.rs:5177-5183](crates/apex-client/src/app.rs#L5177-L5183), [app.rs:4427-4431](crates/apex-client/src/app.rs#L4427-L4431), [shell.rs:1420-1500](crates/apex-client/src/shell.rs#L1420-L1500)
 
-## ⌘P: the finder
+## ⌘⇧O: the finder, and ⌘⇧A: the windows' menu
 
-`Finder` holds a `LineEdit` filter, a cursor, its `entries`, the `all` flag and `here`, the tab the window shows ([finder.rs:76-86](crates/apex-client/src/finder.rs#L76-L86)). Entries are gathered once, when the finder opens, by `session_entries` ([finder.rs:175-204](crates/apex-client/src/finder.rs#L175-L204)):
+`Finder` is one type with two forms. With `menu: None` it is the finder across the tabs, a palette. With `menu: Some(Menu)` it is the windows' menu, a popover. It holds a `LineEdit` filter, a cursor, its `entries`, the menu's `sessions`, its `sections`, and `here`, the tab the window shows.
 
-- The open windows come in layout order. Within each column, `tiling::stash_order` puts stashed windows where they stood, and stashed windows whose column is gone ("orphans") follow. Each window is followed by the windows it covers (`layout.stack(w)`), so picking a covered window brings it up.
+### The finder across the tabs
+
+Entries are gathered once, when the finder opens, by `finder_entries`, which calls `session_entries` for every tab in `Pool::tabs`. It uses this window's `node` for the current tab and the parked `Node` replica for each other tab.
+
+- The open windows come in layout order. Within each column, `tiling::stash_order` puts stashed windows where they stood, and stashed windows whose column is gone ("orphans") follow. Each window is followed by the windows it covers, so picking a covered window brings it up.
 - Each window gets a `label`: its own label, or `"Errors"` for an Errors window, or `"Preview"` for a page fed from a buffer. Windows with neither a name nor a label are skipped.
-- Next come the session's recently closed windows (`Closed`, below). A closed file, directory or page that is open now is left out.
+- Next come the session's recently closed windows (`Closed`, below). A closed file, directory or page that is open now is left out. For a tab other than the current one, only closed files and directories are kept, because a `Loc` can name those.
+- Every entry gets `tab: Some((TabId, label))`, and `tab_label` appends ` @ host` for remote sessions.
 
-With `all` set, `finder_entries` does the same for every tab in `Pool::tabs`. It uses this window's `node` for the current tab and the parked `Node` replica for each other tab. Every entry gets `tab: Some((TabId, label))`, and `tab_label` appends ` @ host` for remote sessions ([finder.rs:206-232](crates/apex-client/src/finder.rs#L206-L232)).
+`open_finder` also gathers the outline of each of this session's open windows as `Section`s (`sections_of`, `window_sections`), and notes which section the window with the keys is showing.
 
 ### Ranking
 
-`Finder::picks` ([finder.rs:96-114](crates/apex-client/src/finder.rs#L96-L114)):
+`Finder::rank`, in the finder across the tabs:
 
-- With nothing typed, it shows only open windows, in gathered order. Closed files are there to be found by name, not scrolled through.
-- With a query, every entry is scored by `Entry::score`. That is the best of three scores: the path alone, the label alone, and `"path label"` together, so a query like `rust-analyzer` finds a window by its label ([finder.rs:53-57](crates/apex-client/src/finder.rs#L53-L57)). Results are sorted by score, then open before closed, then this tab before others, then gathered order.
+- With nothing typed, it shows only open windows, in gathered order. The window the keys were in has its sections listed under it, and the cursor starts on the section it is showing. Closed files are there to be found by name, not scrolled through.
+- With a query, every entry is scored by `Entry::score`. That is the best of three scores: the path alone, the label alone, and `"path label"` together, so a query like `rust-analyzer` finds a window by its label. Sections are scored by title, or by `"file title"`. Results are sorted by score, then windows before sections, then open before closed, then this tab before others, then gathered order.
 
-`finder::score` passes through to `apex_core::fuzzy::score`, the Zed-style scorer that the host's ⌘O listing also uses. Every query character must appear in order. Each scores 1.0 at the start of the file name or when it continues the previous match, 0.9 after `/`, 0.8 at a word start, and 0.55 otherwise. A case mismatch halves the score, and matches inside the file name get a bonus ([fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14), [finder.rs:125-135](crates/apex-client/src/finder.rs#L125-L135)).
+`finder::score` passes through to `apex_core::fuzzy::score`, the Zed-style scorer that the host's ⌘O listing also uses. Every query character must appear in order. Each scores 1.0 at the start of the file name or when it continues the previous match, 0.9 after `/`, 0.8 at a word start, and 0.55 otherwise. A case mismatch halves the score, and matches inside the file name get a bonus ([fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14)).
 
-↑ and ↓ wrap around (`rem_euclid`). Typing resets the cursor to 0 ([finder.rs:116-122](crates/apex-client/src/finder.rs#L116-L122), [finder.rs:265-293](crates/apex-client/src/finder.rs#L265-L293)).
+↑ and ↓ wrap around (`rem_euclid`). Typing resets the cursor to the first row.
 
 ### Picking
 
-`Acme::pick` goes to an open window **by its id**, not its path, because a file and its preview share a path. It builds a `Loc` and hands it to `go_in_tab` with the entry's tab ([finder.rs:299-307](crates/apex-client/src/finder.rs#L299-L307)). If the entry is in another tab, `go_in_tab` calls `switch_to` first. If that tab is still attaching (not connected, or its session id is empty), the `Loc` is kept in `pending_goto` and used once the tab arrives. Otherwise it applies `Proposal::Goto { loc }` through `apex_server::proposal::apply`, which records the origin on the back stack, as a jump should ([finder.rs:311-329](crates/apex-client/src/finder.rs#L311-L329); see [Proposals](proposals.md)).
+`Acme::pick` asks an entry what picking it does (`Entry::goes`). A window closed in this session is opened again (`Goes::Reopen`, `Acme::reopen`). Anything else is a place (`Goes::Place { tab, name }`): an open window **by its id**, not its path, because a file and its preview share a path, or a file or directory closed in another tab by its path. `pick` builds a `Loc` and hands it to `go_in_tab`. If the entry is in another tab, `go_in_tab` calls `switch_to` first. If that tab is still attaching (not connected, or its session id is empty), the `Loc` is kept in `pending_goto` and used once the tab arrives. Otherwise it applies `Proposal::Goto { loc }` through `apex_server::proposal::apply`, which records the origin on the back stack, as a jump should (see [Proposals](proposals.md)). A section is gone to by `go_to_section`, which shows the window at the entry.
 
 ### Recently closed windows
 
@@ -152,11 +156,23 @@ A window that has gone is passed to `note_closed`, which keeps the 50 most recen
 
 ### The windows' menu
 
-`open_windows_menu` builds a `Finder` with `menu: Some(Menu)` and no sections. `Acme::win_recent` records the window with the keys each frame, and `by_recency` sorts the open entries by it. With nothing typed, `Finder::parts` lays out the rows: a `Pick::Head` for each part that has entries, up to `FEW` (five) entries, a `Pick::More` row ("Show all", "Show more") that `show_all` expands in place, and then three `Pick::Lead` rows: all sessions' windows (⌘⇧O), files (⌘O) and waiting (⌘⇧J, with its count). The cursor skips headings. With a query, the menu ranks the open and closed entries as ⌘P does.
+`open_windows_menu` builds a `Finder` with `menu: Some(Menu)`, and closes it when it is already up.
 
-The panel is a popover (`shell::popover`, 360 px wide) anchored above the sidebar's foot, with a full-window catcher behind it so a press anywhere else closes it. Each row shows the kind's icon, the name and, for a closed entry, where it was at the right; a closed terminal also says "resumes" or "new shell".
+- **This session's windows.** `session_entries` for this session only, with windows under a lens left out. `Acme::win_recent` records the window with the keys each frame, and `by_recency` sorts the open entries by it.
+- **The other sessions.** `menu_sessions` calls the pure `session_rows` with the sidebar's own rows (`sidebar_entries`), `Pool::by_recency` and the looks the sidebar has cached (`other_sessions`). The result is one `SessionRow` per session: the app's other tabs, most recently settled first, then the sessions known on their hosts and not open. A row holds the name, the host when it is not this Mac, the session's look, and a `Switch` (`Tab(TabId)` or `Open(SessionUrl)`). No host is asked and no replica is walked. A session's windows are not gathered, listed or matched; ⌘⇧O does that.
+- **Sections.** The outline of the window with the keys only (`window_sections`).
 
-In the ⌘P palette each row is marked: ▶ for an open terminal, ● for another open window, ○ for a closed one. It shows the label as a chip, the folder in the dim ink, "closed" for closed entries, and a tab badge for the current tab. Across tabs (⌘⇧O) another tab's closed entries are limited to files and directories, which a `Loc` can name.
+With nothing typed, `Finder::parts` lays out the rows: *Open windows*, *Sessions*, *Recently closed*, each with a `Pick::Head`, up to `FEW` (five) rows and a `Pick::More` row ("Show all", "Show more") that `show_all` expands in place, and then two `Pick::Lead` rows: all sessions' windows (⌘⇧O) and files (⌘O). A part with nothing in it is left out. The cursor skips headings. Sections are not listed.
+
+With a query, `Finder::found` scores the entries and the sessions (a session by its name, or by `"name host"`) and sorts them by score, then open windows before sessions before closed windows, then gathered order. After them come the matching sections of the window with the keys, sorted by score.
+
+Picking a `Pick::Session` calls `switch_to(id)` for a tab, as a click on its sidebar row does, or `switch_to_url(url)` and `save_open` for a session not open.
+
+Nothing is gathered on a keystroke. While the menu is up, `finder_blink` (the caret's half-second timer) calls `menu_sessions` again and `Finder::sessions_now` replaces the rows if they differ, keeping the query, the parts shown whole and the cursor's row.
+
+The panel is a popover (`shell::popover`, 360 px wide) anchored above the sidebar's foot, with a full-window catcher behind it so a press anywhere else closes it. When the sidebar is hidden there is no foot, and the same panel is placed where the palettes are (`shell::palette_place`: centred, 30% down, over the veil). A window's row shows the kind's icon, the name and, for a closed entry, where it was at the right; a closed terminal also says "resumes" or "new shell". A session's row shows a small disc with its initial (a ring for one not open), the session's mark over the disc (`activity::corner`), its name and its host at the right. A section's row shows its title and its window's name at the right.
+
+In the ⌘⇧O palette each row is marked: ▶ for an open terminal, ● for another open window, ○ for a closed one. It shows the label as a chip, the folder in the dim ink, "closed" for closed entries, and a badge naming the tab, with a ✓ for the current one.
 
 Sources: [finder.rs](crates/apex-client/src/finder.rs), [fuzzy.rs:1-14](crates/apex-core/src/fuzzy.rs#L1-L14), [sidebar.rs](crates/apex-client/src/sidebar.rs), [lib.rs](crates/apex-server/src/lib.rs), [proto.rs](crates/apex-server/src/proto.rs)
 

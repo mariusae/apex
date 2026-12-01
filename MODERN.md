@@ -216,12 +216,30 @@ windows put away out of the tiling, which is the core's
   window's edge once did, over the content, on Liquid Glass): the button
   is always there. There is no tab strip.
 - **The windows' menu and what was closed** (`finder.rs`): the
-  sidebar's foot's chevron, or ⌘⇧A, opens the finder as a browser's
-  tab search, a popover over the foot: a search field, then *Open
-  windows* (this session's, the latest used first, five and Show all),
-  *Recently closed* (five and Show more), and rows leading on -- All
-  sessions' windows (⌘⇧O), Files (⌘O), Waiting (⌘⇧J) with how many
-  wait. Typed in, it finds among the open and the closed. A window
+  sidebar's foot's chevron or ⌘⇧A (File ▸ Windows…) opens a
+  browser's tab search, a popover over the foot (in the middle of the
+  window, where the palettes come, when the sidebar is hidden): a
+  search field, then *Open windows* (this session's, the latest used
+  first, five and Show all), *Sessions* (the other sessions, a row
+  each by name -- its disc and its one mark as the sidebar draws
+  them, its host at the right when it is elsewhere -- to switch to:
+  the app's other tabs, the latest settled on first, then those known
+  on their hosts and not open, fainter, which picking opens; five and
+  Show all; nothing of a session's windows), *Recently closed* (this
+  session's, five and Show more), and rows leading on -- All
+  sessions' windows (⌘⇧O), Files (⌘O). What is here before what is
+  elsewhere, the open before what would have to be opened again.
+  Typed in, it is one list over this session's windows, the sessions'
+  names and the closed, ranked by the fuzzy score, a window before a
+  session and a session before the closed at equal scores; a window
+  of another session is not found here (that is ⌘⇧O). After those,
+  the sections it matches of the window the keys were in (its
+  outline, by title, or the window's name and the title: `lib
+  parse`). The sessions are the sidebar's own rows, read when the
+  menu opens and again as its caret blinks; a keystroke only ranks,
+  and no session is walked. ⌘P was the finder over this session
+  alone, a palette of its own: the menu has its place, and the key
+  is no key now. A window
   closed -- Del, ⌘W, a tool's delete: noticed as the layout loses it --
   is remembered per session on this machine (`recent-files`, the last
   fifty, each once by what would be opened): a file with the line it
@@ -236,9 +254,9 @@ windows put away out of the tiling, which is the core's
   is a new terminal there running that, as a restored one does (its
   row says "resumes"); any other terminal a new shell where it was
   ("new shell" -- its last command is never run again); a transcript,
-  Win there. What is open again is closed no longer. ⌘P finds the
-  closed too, by name.
-- **Palettes.** The picker (⌘T) and the finder are Manifold's command
+  Win there. What is open again is closed no longer.
+- **Palettes.** The picker (⌘T) and the lists that come with it in the
+  middle of the window (⌘⇧O, ⌘O, ⌘⇧P) are Manifold's command
   palette: a card 560 wide centred across the window, its top 30% of
   the way down, rounded 12 with a hairline and a soft shadow, over a
   light scrim; a 48-point search row with a magnifying glass, rows 34
@@ -246,10 +264,10 @@ windows put away out of the tiling, which is the core's
   chosen row, in every list, wears the colours of what choosing it does,
   as the B4 menu's does (`shell::chosen`): B2's faint wash, ink and a bar
   at its left where it runs a command (⌘⇧P), B3's where it goes to a
-  place or opens a thing (⌘P, ⌘O, the picker, the folder and path
+  place or opens a thing (the windows' menu, ⌘⇧O, ⌘O, the picker, the folder and path
   pickers, ^F's list, the session menu, the outline by a scrollbar);
   in a list with no keys, the row under the pointer. Where a list
-  already is (the session shown, ⌘P's tab) is a ✓ in the quiet ink;
+  already is (the session shown, ⌘⇧O's tab) is a ✓ in the quiet ink;
   the heading being read, in the outline by a scrollbar, has the chosen
   row's bar at its left, and the pill naming it there is a popover
   row's height at 13, a target the pointer finds. What is anchored to a thing -- the B4 menu, the
@@ -366,6 +384,20 @@ windows put away out of the tiling, which is the core's
   the address the page follows -- only not drawn. `Web` with nothing
   given or selected makes a blank page, its address field ready to type
   in (the core allows a web window with no address for it).
+  A page stands on the editor's own ground where it can (`web.rs`,
+  `canvas`). Its view is told the theme's light or dark as its
+  appearance, whatever the system's is, so a page with both
+  (`prefers-color-scheme`) shows the one the editor is in; and a page
+  drawn in that scheme has no white canvas of WebKit's under it, so one
+  that sets no background shows what the editor paints behind it (the
+  column's ground for a page from the web, the paper for one from a
+  buffer), before it has loaded and past its ends as well. A page in
+  the other scheme keeps WebKit's canvas, as a browser shows it: a
+  plain page that declares no `color-scheme` is light and its text
+  black, so in a dark theme it stays black on white, not black on
+  dark; a page that is dark only stays dark in a light theme. A page
+  with a background of its own is as it is anywhere. Nothing of a
+  page's styles is changed, and none is made dark that did not ask.
 - **Letting a session go.** The pointer on a session's row in the
   sidebar shows an ×, as the
   tabs had: the tab goes, the session stays on its host.
@@ -449,6 +481,15 @@ windows put away out of the tiling, which is the core's
   there is as much air over the ascenders as under the descenders, in a
   pill as in a line; a folded window's card, a little shorter than the
   line, has its line and handle centred in it.
+- **No list of what waits.** There was one (⌘⇧J, File ▸ Waiting for
+  You…, `waiting.rs`: every window wanting the user, in every session,
+  most pressing first, and a row of the windows' menu leading to it).
+  It is gone, with its key: the sidebar is where what waits is seen --
+  a session's one mark on its disc, and under a session not shown its
+  windows that want the user, each saying what it waits for and since
+  when, a click going there. ⌘J still goes to the oldest notification
+  in any session; the Dock's mark and the sidebar button's badge are
+  as they were.
 - **⌘⇧P** (`commands.rs`) is a palette of commands to run in the window
   under the pointer: the words in its tag, its tools (the B4 menu's),
   what was run lately anywhere in the session, and apex's own, fuzzy-
@@ -461,7 +502,7 @@ windows put away out of the tiling, which is the core's
   snaps. A gliding window's terminal keeps its size, and its text its
   scroll, until it lands.
 - **Empty columns** say what to do there, faintly, in the middle of
-  them (where there is room): ⌘P to go to a file, ⌘N for a new window,
+  them (where there is room): ⌘⇧A to go to a window, ⌘N for a new window,
   ⌥⌘N for a terminal (Newterm), ⇧⌘N for win, ⌘⇧P for every command. Drawing only: the
   column's ground takes the buttons as ever.
 - **Errors as toasts** (`toasts.rs`): a command's errors still go to its
@@ -731,6 +772,15 @@ windows put away out of the tiling, which is the core's
   lens away, the window put at the line the page had at its top (the
   client tells a page's owner that line as it scrolls,
   `WindowEvent::Scrolled`; `Proposal::Origin` puts a window there).
+- **A document's links and its code's copy handle** (DESIGN.md
+  "Documents"). B3 on a link drawn in a document goes where the link
+  goes -- a file by its path from the document's directory, a heading
+  by its name, a URL -- through the plumbing, and the hint under ⌘
+  says what that will do. A markdown file linked from a file's
+  document comes up as its document (`View` run on it once its window
+  is there). A code block shows a copy handle at its top right while
+  the pointer is on it: B1 there snarfs the block's code, to the
+  clipboard too, and the handle is a tick for a moment.
 - **An input strip** (`Window::input`): a window's second text, a
   tool's, afloat at its body's foot in a box of its own -- rounded,
   bordered, no shadow, in from the sides -- so it reads as a
@@ -790,7 +840,7 @@ windows put away out of the tiling, which is the core's
   as typed (a block of lines one), with when it ran, how long it took
   and its status (`OutlineItem::started`, `ended`, `exit`, protocol
   67), said as a terminal's: "18m ago › failed after 2.0s (exit 2)". So
-  the scrollbar's stops, its pill and list, ⌘P's sections and the
+  the scrollbar's stops, its pill and list, the finder's sections and the
   Outline lens have win's commands as they have a terminal's. A
   command's `cmdline=` is the rest of its mark, semicolons and all.
 - **A command is a thing to act on** (`runs.rs`, `outline::run_of`):
@@ -808,9 +858,9 @@ windows put away out of the tiling, which is the core's
   heading, a symbol) takes no B2. The command
   itself is its dot -- at the end of its prompt's row while the pointer
   is on that row, and always at the end of its row in the outline's
-  list by the scrollbar, in ⌘P's sections and at the end of its line in
+  list by the scrollbar, in the finder's sections and at the end of its line in
   the Outline lens while the pointer is on it (where B1 on it goes there
-  too, as choosing does, the lens or ⌘P going) -- quiet, blue while it runs, orange when it
+  too, as choosing does, the lens or the finder going) -- quiet, blue while it runs, orange when it
   failed: B1 there selects the command and its output, B2 after it (B1
   still held) copies them, B2 runs it again (typed to its shell), B3
   opens its output in a window of its own (`dir/+make`, the command its
@@ -818,7 +868,7 @@ windows put away out of the tiling, which is the core's
   start of its line) selects the command and its output as B1 on its
   dot does, as one by a bracket selects to its match; a selection
   copies as it reads, its prompt and all. ⌘C with the pointer on a dot
-  or a command's row in the list, ⌘C in ⌘P with a command's section
+  or a command's row in the list, ⌘C in the finder with a command's section
   chosen, or `Snarfcmd` (B4, in a terminal or a
   win window: the command the pointer is in, else the last), copies it
   and its output: `$ ` and the command, then
@@ -889,13 +939,17 @@ windows put away out of the tiling, which is the core's
   (`TOC_SCRIPT`), by its headings, files or turns: past the last, its
   end, kept there as it grows. A window without one keeps its keys as
   they were (a page, WebKit's top and bottom).
-- **⌘P goes to sections too** (`finder.rs`): every open window's
-  outline, from the same source as the scrollbar's and Outline's. With
-  nothing typed, the window the keys are in has its sections under it
-  and the list starts on the one it is showing: ⌘P ↑ ↩ is the section
-  before, ⌘P ↓ ↩ the one after. Typed, sections of every window match
-  by title, or by the window's name and the title (`lib parse`), a
-  window first at equal scores. Ranked once a keystroke and only the
+- **The finder goes to sections too** (`finder.rs`): every open
+  window's outline, from the same source as the scrollbar's and
+  Outline's. Across the tabs (⌘⇧O), with nothing typed, the window the
+  keys are in has its sections under it and the list starts on the one
+  it is showing: ↑ ↩ is the section before, ↓ ↩ the one after. Typed,
+  sections of every window of this session match by title, or by the
+  window's name and the title (`lib parse`), a window first at equal
+  scores. In the windows' menu (⌘⇧A), which has ⌘P's place, they
+  are found and not listed: nothing typed, none (Outline and the
+  scrollbar's stops show them); typed, those of the window the keys
+  were in, after the windows. Ranked once a keystroke and only the
   rows in view drawn; a page not shown parsed once a version.
 - **The ssh agent survives its connection** (`apex_server::agent`, after
   Manifold's): a daemon on a host gives its terminals and commands
@@ -924,8 +978,8 @@ windows put away out of the tiling, which is the core's
   never a count. Everything asks the one function: a window's row
   (the dots; the dot), a session's disc and a card's label (the dot;
   the ring), what comes out from under a session not shown, a
-  sketch's tiles, a strip's head, the sidebar button's badge, ⌘⇧J's
-  list, a tag's pill (the dots or the dot before its words). The
+  sketch's tiles, a strip's head, the sidebar button's badge, the
+  windows' menu's sessions, a tag's pill (the dots or the dot before its words). The
   tones are the theme's (`Theme::tone`): a gold, a blue, a dark red,
   chosen under a simulation of red-green colour blindness and apart
   in lightness as well as hue, each a mark on every ground. Where

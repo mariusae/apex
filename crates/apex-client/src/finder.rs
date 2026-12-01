@@ -1,43 +1,56 @@
-//! ⌘P: go to anything. Every open window of the session (files,
-//! directories, terminals, win, errors) and the windows closed lately
-//! (the last fifty, each once, kept per session on this machine: `Closed`
-//! -- a file, a directory, a page, a terminal, a transcript, and how each
-//! is opened again, `Reopen`), ranked
-//! the way Zed's file finder ranks: with nothing typed, what is open in
-//! layout order, then the closed ones by recency; with a query, a fuzzy
-//! score over the whole path that likes the file name best, matches at
-//! word starts and after `/` next, runs of consecutive matches, and pays
-//! for gaps and for the wrong case; open windows before closed files at
-//! equal scores. A path that matches nothing can still be opened as
-//! typed. A window's label (its own, or Errors and Preview, as its tag
-//! has it) is beside its name in its row, a chip, and is matched too, on
-//! its own as a name; windows under a lens are listed after it.
+//! Going to a window: the windows' menu (⌘⇧A; the chevron at the
+//! sidebar's foot) and the finder over every session (⌘⇧O).
 //!
-//! Sections too: each open window's outline (`apex_server::outline`, as
-//! its scrollbar shows it -- a file's symbols, a terminal's commands, a
-//! page's headings or an agent's turns). With nothing typed, the window
-//! the keys are in has its outline under it, and the list starts on the
-//! entry it is showing, so ↑↩ goes to the section before and ↓↩ to the
-//! one after; with a query, every window's entries are matched with the
-//! windows (by their titles, or the window's name and the title). Picked,
-//! the window is shown at the entry.
+//! The menu is a browser's tab search: a popover over the foot, its field
+//! at the top, then this session's open windows (files, directories,
+//! terminals, win, pages), the latest used first, a handful and the rest
+//! behind "Show all"; the other sessions, a row each by name, to switch
+//! to -- the ones open in the app, the latest settled on first, then
+//! those known on their hosts and not open, fainter, as the sidebar has
+//! them; the windows closed lately in this session (the last fifty, each
+//! once, kept per session on this machine: `Closed` -- a file, a
+//! directory, a page, a terminal, a transcript, and how each is opened
+//! again, `Reopen`); and rows that lead on -- every session's windows
+//! (⌘⇧O), files (⌘O). What is here comes before what
+//! is elsewhere, and what is open before what would have to be opened
+//! again. A session is its name alone: its windows are not listed and
+//! not found from the menu, which is what ⌘⇧O is for.
 //!
-//! The rows are ranked once a keystroke, not a frame, and only those in
-//! view are made.
+//! Typed in, the menu is one list over this session's windows, the
+//! sessions' names and what was closed, ranked the way Zed's file finder
+//! ranks: a fuzzy score over the whole path that likes the file name
+//! best, matches at word starts and after `/` next, runs of consecutive
+//! matches, and pays for gaps and for the wrong case; a window before a
+//! session and a session before what was closed at equal scores. A
+//! window's label (its own, or Errors and Preview, as its tag has it) is
+//! matched too, on its own as a name. After those, the sections it
+//! matches of the window the keys were in when the menu opened: its
+//! outline (`apex_server::outline`, as its scrollbar shows it -- a
+//! file's symbols, a terminal's commands, a page's headings or an
+//! agent's turns), by title, or the window's name and the title. Picked,
+//! the window is shown at the entry. With nothing typed they are not
+//! listed: the Outline command and the scrollbar's stops show an outline.
 //!
-//! ⌘⇧P is the same across every tab of the window: the windows open in
-//! each session the tabs hold (this one's and the parked ones', from
-//! each one's replica), and each one's files closed lately; each row
-//! says which tab it is in, this one marked so, and a pick in another
-//! tab switches there first.
+//! ⌘P was a list of its own once, the finder over this session alone: the
+//! menu has its place, and the key is no key now.
 //!
-//! The sidebar's foot has the same finder as a menu (its chevron, ⌘⇧A),
-//! a browser's tab search: a popover over the foot, its field at the top,
-//! then this session's open windows, the latest used first, a handful
-//! and the rest behind "Show all"; the windows closed lately, the same
-//! way; and rows that lead on -- every session's windows (⌘⇧O), files
-//! (⌘O), what waits (⌘⇧J). Typed in, it is the finder over the open and
-//! the closed. ⌘⇧T opens the last one closed again.
+//! ⌘⇧O is the finder, a palette, across every tab of the window: the
+//! windows open in each session the tabs hold (this one's and the parked
+//! ones', from each one's replica), and each one's files closed lately;
+//! each row says which tab it is in, this one marked so, and a pick in
+//! another tab switches there first. With nothing typed, what is open in
+//! layout order, the window the keys are in with its outline under it,
+//! and the list starts on the entry it is showing, so ↑↩ goes to the
+//! section before and ↓↩ to the one after; with a query, the windows,
+//! the closed, and the sections of every window of this session, ranked
+//! together, open windows before closed files and this tab before the
+//! others at equal scores.
+//!
+//! What either lists is gathered when it opens (the menu's sessions
+//! again as the caret blinks, from what the sidebar already has in
+//! hand); the rows are ranked once a keystroke, not a frame, and no
+//! session is walked for one. Only the rows in view are made.
+//! ⌘⇧T opens the last window closed again.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -48,7 +61,9 @@ use gpui::{deferred, div, prelude::*, px, rgb, Context, MouseButton};
 use apex_core::*;
 use apex_server::providers::SessionUrl;
 
+use crate::activity::Look;
 use crate::app::Acme;
+use crate::pool::TabId;
 use crate::shell::BLINK;
 
 /// How many closed files a session remembers.
@@ -64,11 +79,24 @@ pub struct Entry {
     /// The window, when one is open on it.
     pub window: Option<WindowId>,
     pub kind: WinKind,
-    /// The tab it is in, across the tabs (⌘⇧P): the tab and its label;
-    /// none for this session in the plain finder.
-    pub tab: Option<(crate::pool::TabId, String)>,
+    /// The tab it is in, across the tabs (⌘⇧O): the tab and its label;
+    /// none in the menu, which lists this session's alone.
+    pub tab: Option<(TabId, String)>,
     /// A window closed lately, not open now: what is opened again.
     pub closed: Option<Closed>,
+}
+
+/// What picking an entry does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Goes {
+    /// One closed in this session: opened again as its kind is.
+    Reopen(Closed),
+    /// A place gone to -- an open window by its id (its path may be
+    /// another's too: a file's and its preview's), a file or a directory
+    /// closed in another session by its path -- in tab `tab` first, when
+    /// that is another: that session is switched to, and the place gone
+    /// to once it is shown.
+    Place { tab: Option<TabId>, name: String },
 }
 
 impl Entry {
@@ -90,6 +118,15 @@ impl Entry {
             _ => (self.name.clone(), String::new()),
         }
     }
+
+    /// What picking it does (`Goes`), in a window showing tab `here`.
+    pub fn goes(&self, here: TabId) -> Goes {
+        let tab = self.tab.as_ref().map(|(id, _)| *id).filter(|id| *id != here);
+        match (&self.closed, self.window, tab) {
+            (Some(c), None, None) => Goes::Reopen(c.clone()),
+            _ => Goes::Place { tab, name: self.window.map(|w| w.0.to_string()).unwrap_or_else(|| self.name.clone()) },
+        }
+    }
 }
 
 /// One of an open window's outline's entries: a section to go to.
@@ -109,22 +146,58 @@ pub struct Section {
     pub entry: usize,
 }
 
+/// Another session, as its row in the menu has it: its name, to switch
+/// to. Nothing of what is in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRow {
+    pub name: String,
+    /// Its host, when it is not on this Mac.
+    pub host: Option<String>,
+    /// How picking it gets there.
+    pub to: Switch,
+    /// How its work stands (`activity::session_look`), for one attached
+    /// here: its one mark.
+    pub look: Option<Look>,
+}
+
+/// How a session's row gets to its session.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Switch {
+    /// One of the app's tabs: shown, as a click on its row in the
+    /// sidebar shows it.
+    Tab(TabId),
+    /// One known on its host and not open in the app: opened, as a click
+    /// on its fainter row in the sidebar opens it.
+    Open(SessionUrl),
+}
+
+impl SessionRow {
+    /// `query`'s score against it: its name, or its name and its host.
+    fn score(&self, query: &str) -> Option<f64> {
+        let name = score(query, &self.name);
+        let Some(h) = self.host.as_deref() else { return name };
+        [name, score(query, &format!("{} {h}", self.name))].into_iter().flatten().reduce(f64::max)
+    }
+}
+
 /// A choice: a window or a file, or a section of a window; and, in the
-/// sidebar's menu, a part's heading (never chosen), the row that shows
-/// the rest of a part, and a row that leads on to another list.
+/// menu, another session, a part's heading (never chosen), the row that
+/// shows the rest of a part, and a row that leads on to another list.
 #[derive(Clone, Debug)]
 pub enum Pick {
     Entry(Entry),
     Section(Rc<Section>),
+    Session(SessionRow),
     Head(Part),
     More(Part),
     Lead(Lead),
 }
 
-/// The sidebar's menu's parts.
+/// The menu's parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Open,
+    Sessions,
     Closed,
 }
 
@@ -132,26 +205,25 @@ impl Part {
     fn heading(self) -> &'static str {
         match self {
             Part::Open => "Open windows",
+            Part::Sessions => "Sessions",
             Part::Closed => "Recently closed",
         }
     }
     fn more(self) -> &'static str {
         match self {
-            Part::Open => "Show all",
+            Part::Open | Part::Sessions => "Show all",
             Part::Closed => "Show more",
         }
     }
 }
 
-/// Where the sidebar's menu leads on: the lists there already are.
+/// Where the menu leads on: the lists there already are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lead {
     /// Every session's windows (⌘⇧O).
     Sessions,
     /// Files, by name (⌘O).
     Files,
-    /// What waits for the user (⌘⇧J), and how many do.
-    Waiting(usize),
 }
 
 impl Lead {
@@ -159,25 +231,33 @@ impl Lead {
         match self {
             Lead::Sessions => ("All sessions' windows", "⌘⇧O"),
             Lead::Files => ("Files", "⌘O"),
-            Lead::Waiting(_) => ("Waiting", "⌘⇧J"),
         }
     }
 }
 
-/// The sidebar's menu, as the finder holds it: which of its parts show
-/// all they have, and how many windows wait.
+/// The menu, as the finder holds it: which of its parts show all they
+/// have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Menu {
     pub all_open: bool,
+    pub all_sessions: bool,
     pub all_closed: bool,
-    pub waiting: usize,
 }
 
-/// The rows shown at once; in the sidebar's menu, which shows its parts
-/// whole.
+impl Menu {
+    fn all(&self, part: Part) -> bool {
+        match part {
+            Part::Open => self.all_open,
+            Part::Sessions => self.all_sessions,
+            Part::Closed => self.all_closed,
+        }
+    }
+}
+
+/// The rows shown at once; in the menu, which shows its parts whole.
 pub const ROWS: usize = 10;
 const MENU_ROWS: usize = 18;
-/// How many of a part the sidebar's menu shows before "Show all".
+/// How many of a part the menu shows before "Show all".
 pub const FEW: usize = 5;
 
 pub struct Finder {
@@ -185,39 +265,46 @@ pub struct Finder {
     pub cursor: usize,
     /// The first row in view.
     pub top: usize,
-    /// Open windows in layout order, then closed files by recency.
+    /// Open windows in layout order (in the menu, the latest used
+    /// first), then closed files by recency.
     entries: Vec<Entry>,
-    /// The open windows' outlines' entries, a window's together, the
-    /// windows in layout order.
+    /// The other sessions, in the menu: as they are to be listed.
+    sessions: Vec<SessionRow>,
+    /// Outlines' entries, a window's together, the windows in layout
+    /// order: this session's open windows' (⌘⇧O), or those of the window
+    /// the keys were in alone (the menu).
     sections: Vec<Rc<Section>>,
     /// The window the keys were in, and the one of its sections it was
-    /// showing (into `sections`).
+    /// showing (into `sections`): where ⌘⇧O's list starts.
     within: Option<WindowId>,
     current: Option<usize>,
     /// What the list shows, ranked for the query as it is.
     picked: Vec<Pick>,
     pub caret_since: std::time::Instant,
-    /// Across every tab (⌘⇧P), not this session alone.
-    pub all: bool,
     /// This window's session, whose windows come first at equal scores.
-    here: Option<crate::pool::TabId>,
+    here: Option<TabId>,
     /// The wheel's turn not yet a whole row.
     pub wheel: f32,
-    /// The sidebar's menu, not the palette: its parts and where it leads.
+    /// The windows' menu, not the palette: its parts and where it leads.
     pub menu: Option<Menu>,
 }
 
 impl Finder {
-    pub fn new(entries: Vec<Entry>, sections: Vec<Rc<Section>>, within: Option<WindowId>, current: Option<usize>, all: bool, here: Option<crate::pool::TabId>) -> Finder {
-        let mut f = Finder { filter: crate::field::LineEdit::new(), cursor: 0, top: 0, entries, sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), all, here, wheel: 0., menu: None };
+    /// The finder across the tabs (⌘⇧O) over `entries`, with this
+    /// session's windows' `sections`.
+    pub fn new(entries: Vec<Entry>, sections: Vec<Rc<Section>>, within: Option<WindowId>, current: Option<usize>, here: Option<TabId>) -> Finder {
+        let mut f = Finder { filter: crate::field::LineEdit::new(), cursor: 0, top: 0, entries, sessions: Vec::new(), sections, within, current, picked: Vec::new(), caret_since: std::time::Instant::now(), here, wheel: 0., menu: None };
         f.changed();
         f
     }
 
-    /// The sidebar's menu over `entries` -- the open windows as they are
-    /// to be listed (the latest used first), then the closed.
-    pub fn menu(entries: Vec<Entry>, menu: Menu, here: Option<crate::pool::TabId>) -> Finder {
-        let mut f = Finder::new(entries, Vec::new(), None, None, false, here);
+    /// The windows' menu over `entries` -- this session's open windows
+    /// as they are to be listed (the latest used first), then the closed
+    /// -- the other `sessions`, and the `sections` of the window the keys
+    /// are in.
+    pub fn menu(entries: Vec<Entry>, sessions: Vec<SessionRow>, sections: Vec<Rc<Section>>, menu: Menu) -> Finder {
+        let mut f = Finder::new(entries, sections, None, None, None);
+        f.sessions = sessions;
         f.menu = Some(menu);
         f.changed();
         f
@@ -234,8 +321,25 @@ impl Finder {
         let Some(m) = self.menu.as_mut() else { return };
         match part {
             Part::Open => m.all_open = true,
+            Part::Sessions => m.all_sessions = true,
             Part::Closed => m.all_closed = true,
         }
+        self.again();
+    }
+
+    /// The sessions are not as they were when the menu last looked (one
+    /// came or went, or its work stands otherwise): its rows of them
+    /// anew, what is typed and the cursor's place as they were.
+    pub fn sessions_now(&mut self, sessions: Vec<SessionRow>) {
+        if self.sessions != sessions {
+            self.sessions = sessions;
+            self.again();
+        }
+    }
+
+    /// The list ranked again where it stands, not from its start: the
+    /// cursor on the row it was on, or the last there is, and in view.
+    fn again(&mut self) {
         let at = self.cursor;
         self.picked = self.rank();
         self.cursor = at.min(self.picked.len().saturating_sub(1));
@@ -269,8 +373,9 @@ impl Finder {
     }
 
     /// The query changed (or the finder opened): the list ranked anew,
-    /// the cursor at its start -- with nothing typed, on the section the
-    /// window the keys were in is showing, the rows before it in view.
+    /// the cursor at its start -- across the tabs with nothing typed, on
+    /// the section the window the keys were in is showing, the rows
+    /// before it in view.
     pub fn changed(&mut self) {
         self.picked = self.rank();
         self.cursor = 0;
@@ -287,36 +392,88 @@ impl Finder {
         self.clamp_top();
     }
 
-    /// The sidebar's menu with nothing typed: its parts under their
-    /// headings, a few of each and the row that shows the rest, then
-    /// where it leads on. A part with nothing in it is left out.
+    /// The menu with nothing typed: its parts under their headings --
+    /// this session's open windows, the other sessions, what was closed
+    /// -- a few of each and the row that shows the rest, then where it
+    /// leads on. A part with nothing in it is left out.
     fn parts(&self, m: Menu) -> Vec<Pick> {
         let mut out = Vec::new();
-        for (part, all) in [(Part::Open, m.all_open), (Part::Closed, m.all_closed)] {
-            let of: Vec<&Entry> = self.entries.iter().filter(|e| e.window.is_some() == (part == Part::Open)).collect();
+        for part in [Part::Open, Part::Sessions, Part::Closed] {
+            let of: Vec<Pick> = match part {
+                Part::Sessions => self.sessions.iter().cloned().map(Pick::Session).collect(),
+                _ => self.entries.iter().filter(|e| e.window.is_some() == (part == Part::Open)).cloned().map(Pick::Entry).collect(),
+            };
             if of.is_empty() {
                 continue;
             }
             out.push(Pick::Head(part));
-            let shown = if all { of.len() } else { of.len().min(FEW) };
-            out.extend(of[..shown].iter().map(|e| Pick::Entry((*e).clone())));
-            if shown < of.len() {
+            let n = of.len();
+            let shown = if m.all(part) { n } else { n.min(FEW) };
+            out.extend(of.into_iter().take(shown));
+            if shown < n {
                 out.push(Pick::More(part));
             }
         }
-        out.extend([Lead::Sessions, Lead::Files, Lead::Waiting(m.waiting)].map(Pick::Lead));
+        out.extend([Lead::Sessions, Lead::Files].map(Pick::Lead));
         out
     }
 
-    /// With nothing typed, the open windows, the one the keys were in
-    /// with its sections under it: the files closed lately are there to
-    /// be found by name, and other windows' sections by title, not to be
-    /// scrolled through. With a query, the windows, files and sections
-    /// it matches, best first.
+    /// The menu with a query: this session's windows, the sessions and
+    /// the closed it matches, best first -- a window before a session and
+    /// a session before what was closed at equal scores, then the order
+    /// they were in; after them the sections it matches of the window the
+    /// keys were in, best first.
+    fn found(&self, q: &str) -> Vec<Pick> {
+        // (score, a window's 0, a session's 1, a closed one's 2, order, pick)
+        let mut scored: Vec<(f64, u8, usize, Pick)> = Vec::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if let Some(s) = e.score(q) {
+                scored.push((s, if e.window.is_some() { 0 } else { 2 }, i, Pick::Entry(e.clone())));
+            }
+        }
+        for (i, r) in self.sessions.iter().enumerate() {
+            if let Some(s) = r.score(q) {
+                scored.push((s, 1, i, Pick::Session(r.clone())));
+            }
+        }
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut sections = self.sections_found(q);
+        sections.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|x| x.3).chain(sections.into_iter().map(|x| Pick::Section(x.2))).collect()
+    }
+
+    /// The sections `q` matches, each with its score and its place: by
+    /// the title, or the window's name and the title ("lib parse").
+    fn sections_found(&self, q: &str) -> Vec<(f64, usize, Rc<Section>)> {
+        let query = apex_core::fuzzy::Query::new(q);
+        let mut scorer = apex_core::fuzzy::Scorer::default();
+        let mut both = String::new();
+        let mut out = Vec::new();
+        for (i, s) in self.sections.iter().enumerate() {
+            let title = scorer.score(&query, &s.title);
+            both.clear();
+            both.push_str(&s.file);
+            both.push(' ');
+            both.push_str(&s.title);
+            let with_file = scorer.score(&query, &both);
+            if let Some(v) = [title, with_file].into_iter().flatten().reduce(f64::max) {
+                out.push((v, i, s.clone()));
+            }
+        }
+        out
+    }
+
+    /// The menu: its parts with nothing typed (`parts`), what is found
+    /// with a query (`found`). Across the tabs: with nothing typed, the
+    /// open windows, the one the keys were in with its sections under
+    /// it: the files closed lately are there to be found by name, and
+    /// other windows' sections by title, not to be scrolled through.
+    /// With a query, the windows, files and sections it matches, best
+    /// first.
     fn rank(&self) -> Vec<Pick> {
         let q = self.filter.trim();
-        if let Some(m) = self.menu.filter(|_| q.is_empty()) {
-            return self.parts(m);
+        if let Some(m) = self.menu {
+            return if q.is_empty() { self.parts(m) } else { self.found(q) };
         }
         if q.is_empty() {
             let mut out = Vec::new();
@@ -328,8 +485,6 @@ impl Finder {
             }
             return out;
         }
-        let query = apex_core::fuzzy::Query::new(q);
-        let mut scorer = apex_core::fuzzy::Scorer::default();
         // (score, a window's or file's, this tab's, open, order, pick)
         let mut scored: Vec<(f64, bool, bool, bool, usize, Pick)> = Vec::new();
         let here = |e: &Entry| e.tab.as_ref().map(|(id, _)| Some(*id) == self.here).unwrap_or(true);
@@ -338,18 +493,8 @@ impl Finder {
                 scored.push((s, true, here(e), e.window.is_some(), i, Pick::Entry(e.clone())));
             }
         }
-        let mut both = String::new();
-        for (i, s) in self.sections.iter().enumerate() {
-            // the title, or the window's name and the title ("lib parse")
-            let title = scorer.score(&query, &s.title);
-            both.clear();
-            both.push_str(&s.file);
-            both.push(' ');
-            both.push_str(&s.title);
-            let with_file = scorer.score(&query, &both);
-            if let Some(v) = [title, with_file].into_iter().flatten().reduce(f64::max) {
-                scored.push((v, false, true, true, self.entries.len() + i, Pick::Section(s.clone())));
-            }
+        for (v, i, s) in self.sections_found(q) {
+            scored.push((v, false, true, true, self.entries.len() + i, Pick::Section(s)));
         }
         // best first; windows and files before sections, open before
         // closed, this tab before others, at equal scores; then the order
@@ -713,7 +858,7 @@ pub fn forget_closed(url: &SessionUrl, open: &[Reopen]) {
 /// closed in it lately (`closed`, the latest first) and is not open now;
 /// each said to be in `tab` when given (the label it goes by in the
 /// strip).
-fn session_entries(node: &Node, closed: Vec<Closed>, id: crate::pool::TabId, label: Option<String>) -> Vec<Entry> {
+fn session_entries(node: &Node, closed: Vec<Closed>, id: TabId, label: Option<String>) -> Vec<Entry> {
     let tab = label.map(|l| (id, l));
     let mut out = Vec::new();
     let l = &node.state.layout;
@@ -765,14 +910,28 @@ fn tab_label(u: &SessionUrl, here: Option<&str>) -> String {
     if u.is_local() { name } else { format!("{name} @ {}", u.arg) }
 }
 
+/// The other sessions as the menu lists them, from the sidebar's rows
+/// (`side`: the app's tabs, and the sessions known on their hosts and
+/// not open): the tabs but the one shown (`here`), those settled on
+/// lately first (`recent`, the latest first: `Pool::by_recency`) and the
+/// rest as the strip has them, each with how its work stands (`look`);
+/// then the known ones, in the sidebar's order.
+pub fn session_rows(side: &[crate::sidebar::Entry], here: TabId, recent: &[TabId], look: impl Fn(TabId) -> Option<Look>) -> Vec<SessionRow> {
+    use crate::sidebar::Entry as Side;
+    let host = |u: &SessionUrl| (!u.is_local()).then(|| u.arg.clone());
+    let mut tabs: Vec<&crate::pool::Tab> = side.iter().filter_map(|e| if let Side::Tab(_, t) = e { Some(t) } else { None }).filter(|t| t.id != here).collect();
+    // (stable: those never settled on keep the strip's order)
+    tabs.sort_by_key(|t| recent.iter().position(|r| *r == t.id).unwrap_or(usize::MAX));
+    let open = tabs.into_iter().map(|t| SessionRow { name: t.url.session.clone(), host: host(&t.url), to: Switch::Tab(t.id), look: look(t.id) });
+    let known = side.iter().filter_map(|e| if let Side::Known(_, u) = e { Some(u) } else { None }).map(|u| SessionRow { name: u.session.clone(), host: host(u), to: Switch::Open(u.clone()), look: None });
+    open.chain(known).collect()
+}
+
 impl Acme {
-    /// The entries as things stand: open windows in layout order, then
-    /// the closed files not open now; across every tab, each tab's in the
-    /// tabs' order, all of them said to be in it.
-    fn finder_entries(&self, all: bool, cx: &Context<Self>) -> Vec<Entry> {
-        if !all {
-            return session_entries(&self.node, recently_closed(&self.url), self.tab, None);
-        }
+    /// The entries across the tabs, as things stand: each tab's open
+    /// windows in layout order, then its closed files not open now, in
+    /// the tabs' order, all of them said to be in their tab.
+    fn finder_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
         // another tab's closed: its files and directories, which a place
         // names (`go_in_tab`); a terminal or a page is opened again from
         // its own session
@@ -790,9 +949,17 @@ impl Acme {
         out
     }
 
-    pub fn open_finder(&mut self, all: bool, cx: &mut Context<Self>) {
+    /// Window `w`'s outline's entries as sections, and which of them it
+    /// is showing; none for a window with no outline.
+    fn window_sections(&mut self, w: WindowId, file: &str) -> Option<(Vec<Rc<Section>>, Option<usize>)> {
+        let (heads, now_at) = self.sections_of(w)?;
+        Some((heads.into_iter().enumerate().map(|(entry, (level, title, detail, failed, at))| Rc::new(Section { window: w, level, title, detail, failed, at, file: file.to_string(), entry })).collect(), now_at))
+    }
+
+    /// ⌘⇧O: the finder across the tabs.
+    pub fn open_finder(&mut self, cx: &mut Context<Self>) {
         self.selector = None;
-        let entries = self.finder_entries(all, cx);
+        let entries = self.finder_entries(cx);
         // this session's open windows' sections, in the windows' order,
         // and which the window the keys are in is showing
         let within = self.key_window().or(self.win_under_pointer);
@@ -807,19 +974,29 @@ impl Acme {
             }
             let (name, _) = e.split();
             let file = e.label.clone().filter(|l| !l.is_empty() && name.is_empty()).unwrap_or(name);
-            let Some((heads, now_at)) = self.sections_of(w) else { continue };
+            let Some((of, now_at)) = self.window_sections(w, &file) else { continue };
             if Some(w) == within {
                 current = now_at.map(|i| sections.len() + i);
             }
-            sections.extend(heads.into_iter().enumerate().map(|(entry, (level, title, detail, failed, at))| Rc::new(Section { window: w, level, title, detail, failed, at, file: file.clone(), entry })));
+            sections.extend(of);
         }
-        self.finder = Some(Finder::new(entries, sections, within, current, all, Some(self.tab)));
+        self.finder = Some(Finder::new(entries, sections, within, current, Some(self.tab)));
         self.finder_blink(cx);
     }
 
-    /// The sidebar's menu (its foot's chevron, ⌘⇧A): this session's open
-    /// windows, the latest used first, and those closed lately; or away
-    /// with it, when it is up.
+    /// The other sessions as the menu lists them now (`session_rows`),
+    /// from what the sidebar has in hand: its rows, and each attached
+    /// session's look as it last read it from its replica. No host is
+    /// asked and no session walked.
+    fn menu_sessions(&self, cx: &gpui::App) -> Vec<SessionRow> {
+        let others = self.other_sessions(cx);
+        session_rows(&self.sidebar_entries(cx), self.tab, &crate::pool::Pool::by_recency(cx), |id| others.get(&id).and_then(|o| o.0))
+    }
+
+    /// The windows' menu (the sidebar's foot's chevron, ⌘⇧A): this
+    /// session's open windows, the latest used first, the other
+    /// sessions, and the windows closed lately; or away with it, when it
+    /// is up.
     pub fn open_windows_menu(&mut self, cx: &mut Context<Self>) {
         if self.finder.as_ref().is_some_and(|f| f.menu.is_some()) {
             return self.close_finder(cx);
@@ -827,15 +1004,24 @@ impl Acme {
         self.selector = None;
         let entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
         let (open, closed): (Vec<Entry>, Vec<Entry>) = entries.into_iter().partition(|e| e.window.is_some());
+        // the sections of the window the keys are in (one under a lens is
+        // not where its sections would show), named as its row names it
+        let within = self.key_window().or(self.win_under_pointer).filter(|w| self.node.state.layout.lens_of(*w).is_none());
+        let named = within.and_then(|w| open.iter().find(|e| e.window == Some(w))).map(|e| {
+            let (name, _) = e.split();
+            e.label.clone().filter(|l| !l.is_empty() && name.is_empty()).unwrap_or(name)
+        });
+        let sections = within.zip(named).and_then(|(w, file)| self.window_sections(w, &file)).map(|(s, _)| s).unwrap_or_default();
         // (a window under a lens is its lens's row)
         let open: Vec<Entry> = open.into_iter().filter(|e| e.window.is_some_and(|w| self.node.state.layout.lens_of(w).is_none())).collect();
         let entries = by_recency(open, &self.win_recent).into_iter().chain(closed).collect();
-        let menu = Menu { waiting: self.waits_rows(cx).len(), ..Default::default() };
-        self.finder = Some(Finder::menu(entries, menu, Some(self.tab)));
+        self.finder = Some(Finder::menu(entries, self.menu_sessions(cx), sections, Menu::default()));
         self.finder_blink(cx);
     }
 
-    /// The finder's caret blinking while it is open.
+    /// The finder's caret blinking while it is open; and with each
+    /// blink, not each frame or keystroke, the menu's sessions as they
+    /// are now (`menu_sessions`).
     fn finder_blink(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(BLINK).await;
@@ -844,6 +1030,12 @@ impl Acme {
                     this.update(cx, |acme, cx| {
                         let open = acme.finder.is_some();
                         if open {
+                            if acme.finder.as_ref().is_some_and(|f| f.menu.is_some()) {
+                                let sessions = acme.menu_sessions(cx);
+                                if let Some(f) = acme.finder.as_mut() {
+                                    f.sessions_now(sessions);
+                                }
+                            }
                             cx.notify();
                         }
                         open
@@ -902,14 +1094,15 @@ impl Acme {
         }
     }
 
-    /// Go there: an open window is shown and the pointer warped to it (as
-    /// acme warps to what it opens); a closed file is opened in the first
-    /// column, which warps to the new window. In another tab: that tab
-    /// first, and there once it is shown.
+    /// Go there (`Entry::goes`): an open window is shown and the pointer
+    /// warped to it (as acme warps to what it opens); one closed here is
+    /// opened again as its kind is. In another tab: that tab first, and
+    /// there once it is shown. A session's row: that session, as its row
+    /// in the sidebar goes to it.
     pub fn pick(&mut self, p: Pick, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        // the menu's own rows: the rest of a part shown in place, a
-        // heading nothing, and where it leads the list that is there
-        match p {
+        let e = match p {
+            // the menu's own rows: a heading nothing, the rest of a part
+            // shown in place, and where it leads the list that is there
             Pick::Head(_) => return,
             Pick::More(part) => {
                 if let Some(f) = self.finder.as_mut() {
@@ -920,28 +1113,32 @@ impl Acme {
             Pick::Lead(to) => {
                 self.finder = None;
                 return match to {
-                    Lead::Sessions => self.open_finder(true, cx),
+                    Lead::Sessions => self.open_finder(cx),
                     Lead::Files => self.open_quick(cx),
-                    Lead::Waiting(_) => self.open_waits(cx),
                 };
             }
-            _ => {}
-        }
-        self.finder = None;
-        let Entry { name, tab, window: open, closed, .. } = match p {
+            Pick::Session(s) => {
+                self.finder = None;
+                match s.to {
+                    Switch::Tab(id) => self.switch_to(id, window, cx),
+                    Switch::Open(url) => {
+                        self.switch_to_url(&url, window, cx);
+                        cx.defer(|cx| crate::shell::save_open(cx));
+                    }
+                }
+                return cx.notify();
+            }
+            Pick::Section(s) => {
+                self.finder = None;
+                return self.go_to_section(&s, cx);
+            }
             Pick::Entry(e) => e,
-            Pick::Section(s) => return self.go_to_section(&s, cx),
-            Pick::Head(_) | Pick::More(_) | Pick::Lead(_) => return,
         };
-        // one closed in this session: opened again as its kind is
-        if let Some(c) = closed.filter(|_| open.is_none() && tab.as_ref().is_none_or(|(id, _)| *id == self.tab)) {
-            return self.reopen(&c, cx);
+        self.finder = None;
+        match e.goes(self.tab) {
+            Goes::Reopen(c) => self.reopen(&c, cx),
+            Goes::Place { tab, name } => self.go_in_tab(tab, Loc { session: None, name, pos: Pos::Keep }, window, cx),
         }
-        // an open window by its id: its path may be another's too (a
-        // file's and its preview's)
-        let name = open.map(|w| w.0.to_string()).unwrap_or(name);
-        let loc = Loc { session: None, name, pos: Pos::Keep };
-        self.go_in_tab(tab.map(|(id, _)| id), loc, window, cx);
     }
 
     /// Go to `loc` in tab `tab` (none, this one): that tab first, when it
@@ -1139,17 +1336,16 @@ impl Acme {
         }
     }
 
-    /// The finder, when open: Zed's file finder in acme's colours.
+    /// The finder, when open: Zed's file finder in acme's colours across
+    /// the tabs; the menu a popover over the sidebar's foot, where its
+    /// chevron is -- or, the sidebar hidden and no foot to be over, where
+    /// the palettes come, in the middle of the window under their veil.
     pub fn finder_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let f = self.finder.as_ref()?;
         let picks = f.picks();
         let t = crate::theme::theme();
         let menu = f.menu.is_some();
-        let hint = match (menu, f.all) {
-            (true, _) => "Search windows, open and closed…",
-            (false, true) => "Go to a window or section in any tab, or a file closed lately…",
-            (false, false) => "Go to a window, a section, or one closed lately…",
-        };
+        let hint = if menu { "Search windows and sessions…" } else { "Go to a window or section in any tab, or a file closed lately…" };
         let field = crate::shell::palette_field(crate::field::field_view(&f.filter, f.caret_visible(), hint, true));
         // the menu is a popover: its field and its rows a popover's size
         let field = if menu { field.h(px(38.)).px(px(12.)).text_size(px(crate::shell::POPOVER_TEXT)) } else { field };
@@ -1212,19 +1408,61 @@ impl Acme {
                     if !matches!(i.checked_sub(1).and_then(|k| picks.get(k)), Some(Pick::Lead(_))) && i > 0 {
                         list = list.child(crate::shell::divider());
                     }
-                    let count = match to {
-                        Lead::Waiting(n) if *n > 0 => Some(n.to_string()),
-                        _ => None,
-                    };
                     list = list.child(
                         row(picked)
                             .id(("goto", i))
                             .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
                             .child(div().flex_none().child(says))
-                            .children(count.map(|n| div().flex_none().px(px(5.)).rounded(px(4.)).text_size(px(11.5)).bg(rgb(crate::theme::step(t.panel_bg, 1))).text_color(rgb(t.panel_text)).child(n)))
                             .child(div().flex_1())
                             .child(div().flex_none().text_size(px(11.5)).text_color(dim).child(key))
                             .on_mouse_down(MouseButton::Left, go(pick.clone())),
+                    );
+                    continue;
+                }
+                // another session: its disc and initial as the sidebar
+                // draws them, small (a ring for one not open, and its
+                // name fainter), its one mark over the disc, its name,
+                // and its host at the right when it is elsewhere
+                Pick::Session(s) => {
+                    const DISC: f32 = 16.;
+                    let known = matches!(s.to, Switch::Open(_));
+                    let idle = crate::sidebar::avatar_idle(crate::theme::is_dark());
+                    let initial = s.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into());
+                    let disc = div().size(px(DISC)).rounded_full().flex().items_center().justify_center().text_size(px(9.5)).font_weight(crate::fonts::weight(gpui::FontWeight::BOLD));
+                    let disc = if known { disc.border(px(1.25)).border_color(rgb(idle)).text_color(dim) } else { disc.bg(rgb(idle)).text_color(rgb(t.initial_ink(idle))) };
+                    let under = if picked { crate::theme::step(t.panel_bg, 1) } else { t.panel_bg };
+                    let avatar = div().flex_none().relative().size(px(DISC)).child(disc.child(initial)).children(crate::activity::corner(s.look, DISC, under, t.panel_text, &t));
+                    list = list.child(
+                        row(picked)
+                            .id(("goto", i))
+                            .child(avatar)
+                            .child(div().flex_1().min_w_0().truncate().when(known && !picked, |d| d.text_color(dim)).child(s.name.clone()))
+                            .children(s.host.clone().map(|h| div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(h)))
+                            .on_mouse_down(MouseButton::Left, go(pick.clone())),
+                    );
+                    continue;
+                }
+                // in the menu, a section of the window the keys were
+                // in: a popover's row, its window named at the right
+                Pick::Section(s) if menu => {
+                    let p = pick.clone();
+                    list = list.child(
+                        row(picked)
+                            .id(("goto", i))
+                            .child(div().flex_none().w(px(14.)).flex().justify_center().text_color(dim).child("›"))
+                            .child(div().flex_none().w(px(10. * (s.level.saturating_sub(1)) as f32)))
+                            .child(div().min_w_0().truncate().child(if s.failed { format!("✗ {}", s.title) } else { s.title.clone() }))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(dim).child(s.detail.clone().unwrap_or_default()))
+                            .child(div().flex_none().max_w(px(120.)).truncate().text_size(px(11.5)).text_color(dim).child(s.file.clone()))
+                            // a command's dot: its own buttons, as by its prompt
+                            .children(self.dot_view(s.window, s.entry, cx))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.pick(p.clone(), window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
                     );
                     continue;
                 }
@@ -1340,14 +1578,8 @@ impl Acme {
             list = list.child(crate::shell::empty(crate::shell::NOTHING));
         }
         if menu {
-            // over the sidebar's foot, where its chevron is (the window's
-            // corner, the sidebar hidden); a press off it puts it away
-            let foot = if self.sidebar_shown() { crate::sidebar::INSET + crate::sidebar::FOOT_H + 6. } else { 12. };
             let panel = crate::shell::popover()
                 .id("windows-menu")
-                .absolute()
-                .left(px(crate::sidebar::INSET + 6.))
-                .bottom(px(foot))
                 .w(px(360.))
                 .max_w(gpui::relative(0.92))
                 .flex()
@@ -1357,12 +1589,18 @@ impl Acme {
                 .child(field)
                 .child(list.px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)))
                 .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
+            if !self.sidebar_shown() {
+                // (a press off it puts it away, as it does the palettes)
+                return Some(deferred(crate::shell::palette_place(panel).into_any_element()).with_priority(2));
+            }
+            // over the foot; a press off it puts it away
+            let panel = panel.absolute().left(px(crate::sidebar::INSET + 6.)).bottom(px(crate::sidebar::INSET + crate::sidebar::FOOT_H + 6.));
             let off = cx.listener(|this: &mut Acme, _: &gpui::MouseDownEvent, _, cx| {
                 this.close_finder(cx);
                 cx.stop_propagation();
             });
             let place = div().id("windows-menu-off").absolute().top(px(0.)).left(px(0.)).size_full().on_mouse_down(MouseButton::Left, off).child(panel);
-            return Some(deferred(crate::shell::fade_in("windows-menu", place)).with_priority(2));
+            return Some(deferred(crate::shell::fade_in("windows-menu", place).into_any_element()).with_priority(2));
         }
         let panel = crate::shell::palette_panel()
             .child(self.overlay_mark())
@@ -1370,7 +1608,7 @@ impl Acme {
             .child(list)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         // Manifold's palette, as the picker is
-        Some(deferred(crate::shell::palette_place(panel)).with_priority(2))
+        Some(deferred(crate::shell::palette_place(panel).into_any_element()).with_priority(2))
     }
 }
 
@@ -1378,6 +1616,61 @@ impl Acme {
 mod tests {
     use super::*;
     use apex_core::{AttachmentKind, Cell, ColumnId, Log, PromptMark, Rect, Shard, TermId};
+
+    /// An open window of this session, as the menu has it.
+    fn open(name: &str, w: u64) -> Entry {
+        Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None }
+    }
+
+    /// An open window in tab `tab`, as the finder across the tabs has it.
+    fn in_tab(name: &str, w: u64, tab: u64, label: &str) -> Entry {
+        Entry { tab: Some((TabId(tab), label.into())), ..open(name, w) }
+    }
+
+    /// One closed in this session.
+    fn gone(c: Closed) -> Entry {
+        Entry { name: c.name().to_string(), label: c.label(), window: None, kind: c.kind(), tab: None, closed: Some(c) }
+    }
+
+    fn file(path: &str) -> Closed {
+        Closed::File { path: path.into(), line: 1 }
+    }
+
+    /// A session open in the app, in tab `tab`; and one known on its
+    /// host and not open.
+    fn tabbed(name: &str, tab: u64) -> SessionRow {
+        SessionRow { name: name.into(), host: None, to: Switch::Tab(TabId(tab)), look: None }
+    }
+
+    fn known(name: &str) -> SessionRow {
+        SessionRow { name: name.into(), host: None, to: Switch::Open(SessionUrl::local(name)), look: None }
+    }
+
+    /// A row, said: a window's or a file's name, a section's title, a
+    /// session's name, and the menu's own rows by what they read.
+    fn said(p: &Pick) -> String {
+        match p {
+            Pick::Entry(e) => e.name.clone(),
+            Pick::Section(s) => format!("§{}", s.title),
+            Pick::Session(s) => format!("@{}", s.name),
+            Pick::Head(part) => format!("# {}", part.heading()),
+            Pick::More(part) => format!("… {}", part.more()),
+            Pick::Lead(to) => format!("› {}", to.says().0),
+        }
+    }
+
+    fn rows(f: &Finder) -> Vec<String> {
+        f.picks().iter().map(said).collect()
+    }
+
+    fn typed(f: &mut Finder, q: &str) {
+        f.filter = q.into();
+        f.changed();
+    }
+
+    fn section(w: u64, level: u8, title: &str, at: usize, file: &str) -> Rc<Section> {
+        Rc::new(Section { window: WindowId(w), level, title: title.into(), detail: None, failed: false, at: apex_server::outline::At::Text(at), file: file.into(), entry: 0 })
+    }
 
     #[test]
     fn the_file_name_beats_the_directory_and_open_beats_closed() {
@@ -1389,23 +1682,16 @@ mod tests {
         let c = score("app", "/x/app.rs").unwrap();
         let d = score("app", "/a/p/p.rs").unwrap();
         assert!(c > d, "{c} vs {d}");
-        let mut f = Finder::new(vec![
-                Entry { name: "/x/closed.rs".into(), label: None, window: None, kind: WinKind::File, tab: None, closed: None },
-                Entry { name: "/x/open.rs".into(), label: None, window: Some(WindowId(1)), kind: WinKind::File, tab: None, closed: None },
-            ], Vec::new(), None, None, false, None);
-        f.filter = "rs".into();
-        f.changed();
-        let picks = f.picks();
-        assert!(matches!(&picks[0], Pick::Entry(e) if e.name == "/x/open.rs"), "{picks:?}");
-        assert_eq!(picks.len(), 2);
+        let mut f = Finder::new(vec![gone(file("/x/closed.rs")), open("/x/open.rs", 1)], Vec::new(), None, None, None);
+        typed(&mut f, "rs");
+        assert_eq!(rows(&f), ["/x/open.rs", "/x/closed.rs"]);
     }
 
     #[test]
     fn a_window_is_found_by_its_label_and_shows_its_name_and_folder() {
-        let e = |name: &str, label: Option<&str>, w: u64| Entry { name: name.into(), label: label.map(String::from), window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None };
-        let mut f = Finder::new(vec![e("/src/apex/notes.md", None, 1), e("/src/apex/", Some("rust-analyzer"), 2), e("/src/apex/a/x.rs", None, 3)], Vec::new(), None, None, false, None);
-        f.filter = "analyzer".into();
-        f.changed();
+        let e = |name: &str, label: Option<&str>, w: u64| Entry { label: label.map(String::from), ..open(name, w) };
+        let mut f = Finder::new(vec![e("/src/apex/notes.md", None, 1), e("/src/apex/", Some("rust-analyzer"), 2), e("/src/apex/a/x.rs", None, 3)], Vec::new(), None, None, None);
+        typed(&mut f, "analyzer");
         let picks = f.picks();
         assert_eq!(picks.len(), 1, "{picks:?}");
         assert!(matches!(&picks[0], Pick::Entry(e) if e.window == Some(WindowId(2))));
@@ -1415,33 +1701,17 @@ mod tests {
         assert_eq!(e("/", None, 1).split(), ("/".to_string(), String::new()));
     }
 
-    /// A row, said: a window's or a file's name, a section's title, and
-    /// the menu's own rows by what they read.
-    fn said(p: &Pick) -> String {
-        match p {
-            Pick::Entry(e) => e.name.clone(),
-            Pick::Section(s) => format!("§{}", s.title),
-            Pick::Head(part) => format!("# {}", part.heading()),
-            Pick::More(part) => format!("… {}", part.more()),
-            Pick::Lead(to) => format!("› {}", to.says().0),
-        }
-    }
-
-    fn section(w: u64, level: u8, title: &str, at: usize, file: &str) -> Rc<Section> {
-        Rc::new(Section { window: WindowId(w), level, title: title.into(), detail: None, failed: false, at: apex_server::outline::At::Text(at), file: file.into(), entry: 0 })
-    }
+    // ---- across the tabs (⌘⇧O) ----------------------------------------------
 
     /// Nothing typed: the windows, the one the keys are in with its
     /// sections under it, the cursor on the section it is showing -- so
     /// ↑↩ is the section before.
     #[test]
-    fn it_starts_at_the_section_the_window_is_showing() {
-        let e = |name: &str, w: u64| Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None };
+    fn across_the_tabs_it_starts_at_the_section_the_window_is_showing() {
         let sections = vec![section(1, 1, "intro", 0, "a.md"), section(2, 1, "fn one", 0, "b.rs"), section(2, 1, "fn two", 10, "b.rs"), section(2, 2, "fn three", 20, "b.rs")];
-        let mut f = Finder::new(vec![e("/x/a.md", 1), e("/x/b.rs", 2), e("/x/c.rs", 3)], sections, Some(WindowId(2)), Some(2), false, None);
-        let names: Vec<String> = f.picks().iter().map(said).collect();
+        let mut f = Finder::new(vec![open("/x/a.md", 1), open("/x/b.rs", 2), open("/x/c.rs", 3)], sections, Some(WindowId(2)), Some(2), None);
         // a.md's sections are not listed: it is not the window the keys are in
-        assert_eq!(names, vec!["/x/a.md", "/x/b.rs", "§fn one", "§fn two", "§fn three", "/x/c.rs"]);
+        assert_eq!(rows(&f), ["/x/a.md", "/x/b.rs", "§fn one", "§fn two", "§fn three", "/x/c.rs"]);
         assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.title == "fn two"));
         f.move_cursor(-1);
         assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.title == "fn one"));
@@ -1450,15 +1720,12 @@ mod tests {
     /// Typed: sections of every window are found by title, or by the
     /// window's name and the title, a window first at equal scores.
     #[test]
-    fn a_query_finds_any_windows_sections() {
-        let e = |name: &str, w: u64| Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None };
+    fn across_the_tabs_a_query_finds_any_windows_sections() {
         let sections = vec![section(1, 1, "Install", 0, "README.md"), section(2, 1, "fn parse", 0, "lib.rs"), section(3, 1, "fn parse", 0, "main.rs")];
-        let mut f = Finder::new(vec![e("/x/README.md", 1), e("/x/lib.rs", 2), e("/x/main.rs", 3)], sections, None, None, false, None);
-        f.filter = "install".into();
-        f.changed();
+        let mut f = Finder::new(vec![open("/x/README.md", 1), open("/x/lib.rs", 2), open("/x/main.rs", 3)], sections, None, None, None);
+        typed(&mut f, "install");
         assert!(matches!(&f.picks()[0], Pick::Section(s) if s.title == "Install"), "{:?}", f.picks());
-        f.filter = "main parse".into();
-        f.changed();
+        typed(&mut f, "main parse");
         assert!(matches!(&f.picks()[0], Pick::Section(s) if s.window == WindowId(3)), "{:?}", f.picks());
         assert_eq!(f.cursor, 0);
     }
@@ -1467,10 +1734,9 @@ mod tests {
     #[test]
     fn ranking_many_sections_is_quick() {
         let sections: Vec<Rc<Section>> = (0..20_000).map(|i| section(1 + i % 40, 1 + (i % 3) as u8, &format!("fn handle_event_{i}"), i as usize, "server.rs")).collect();
-        let mut f = Finder::new(Vec::new(), sections, None, None, false, None);
+        let mut f = Finder::new(Vec::new(), sections, None, None, None);
         let t = std::time::Instant::now();
-        f.filter = "hev12".into();
-        f.changed();
+        typed(&mut f, "hev12");
         let took = t.elapsed();
         assert!(!f.picks().is_empty());
         eprintln!("ranked 20000 sections in {took:?}");
@@ -1478,17 +1744,24 @@ mod tests {
     }
 
     #[test]
-    fn across_the_tabs_this_tab_comes_first_at_equal_scores() {
+    fn across_the_tabs_this_tab_comes_first_at_equal_scores_and_a_pick_in_another_switches_there_and_lands() {
         let here = SessionUrl::local("main").with_id("aaaa");
         let there = SessionUrl::local("work").with_id("bbbb");
-        let (t_here, t_there) = (crate::pool::TabId(1), crate::pool::TabId(2));
-        let e = |name: &str, w: u64, id: crate::pool::TabId, l: &str| Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: Some((id, l.into())), closed: None };
-        let mut f = Finder::new(vec![e("/w/src/lib.rs", 1, t_there, "work"), e("/m/src/lib.rs", 2, t_here, "main")], Vec::new(), None, None, true, Some(t_here));
-        f.filter = "lib".into();
-        f.changed();
-        let picks = f.picks();
-        assert!(matches!(&picks[0], Pick::Entry(e) if e.tab.as_ref().is_some_and(|(id, _)| *id == t_here)), "{picks:?}");
-        assert_eq!(picks.len(), 2);
+        let (t_here, t_there) = (TabId(1), TabId(2));
+        let mut f = Finder::new(vec![in_tab("/w/src/lib.rs", 1, 2, "work"), in_tab("/m/src/lib.rs", 2, 1, "main")], Vec::new(), None, None, Some(t_here));
+        // no sessions' rows and no headings here: windows, every tab's
+        assert_eq!(rows(&f), ["/w/src/lib.rs", "/m/src/lib.rs"]);
+        typed(&mut f, "lib");
+        assert_eq!(rows(&f), ["/m/src/lib.rs", "/w/src/lib.rs"]);
+        // this tab's: the window, by its id. Another's: its tab first
+        let goes: Vec<Goes> = f.picks().iter().filter_map(|p| if let Pick::Entry(e) = p { Some(e.goes(t_here)) } else { None }).collect();
+        assert_eq!(goes, [Goes::Place { tab: None, name: "2".into() }, Goes::Place { tab: Some(t_there), name: "1".into() }]);
+        // one closed in this tab is opened again as its kind is; a file
+        // closed in another is a place there
+        let closed_in = |tab: u64| Entry { tab: Some((TabId(tab), "x".into())), ..gone(file("/x/gone.rs")) };
+        assert_eq!(closed_in(1).goes(t_here), Goes::Reopen(file("/x/gone.rs")));
+        assert_eq!(closed_in(2).goes(t_here), Goes::Place { tab: Some(t_there), name: "/x/gone.rs".into() });
+        assert_eq!(gone(file("/x/gone.rs")).goes(t_here), Goes::Reopen(file("/x/gone.rs")));
         // a remote tab is named with its host
         assert_eq!(super::tab_label(&here, Some("main")), "main");
         assert_eq!(super::tab_label(&there, None), "work");
@@ -1628,33 +1901,24 @@ mod tests {
         assert_eq!(of("here\t/x/old.rs\nhere\tjunk\n", "here"), vec![file("/x/old.rs", 0)]);
     }
 
-    fn open(name: &str, w: u64) -> Entry {
-        Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None }
-    }
-
-    fn gone(c: Closed) -> Entry {
-        Entry { name: c.name().to_string(), label: c.label(), window: None, kind: c.kind(), tab: None, closed: Some(c) }
-    }
+    // ---- the menu ------------------------------------------------------------
 
     #[test]
-    fn the_menu_has_the_open_windows_then_the_closed_a_few_of_each_and_where_it_leads() {
+    fn with_one_session_the_menu_has_its_open_windows_then_the_closed_a_few_of_each_and_where_it_leads() {
         let opened: Vec<Entry> = (1..=7).map(|i| open(&format!("/x/w{i}.rs"), i)).collect();
         // the latest used first, the rest as they stood
         let opened = by_recency(opened, &[WindowId(6), WindowId(2), WindowId(99)]);
         assert_eq!(opened.iter().map(|e| e.window.unwrap().0).collect::<Vec<_>>(), [6, 2, 1, 3, 4, 5, 7]);
         let closed = vec![gone(Closed::File { path: "/x/gone.rs".into(), line: 4 }), gone(Closed::Term { dir: "/x/".into(), label: Some("claude".into()), last: None, resume: Some(resumes(&["claude", "--resume", "a"], None)) })];
-        let mut f = Finder::menu(opened.into_iter().chain(closed).collect(), Menu { waiting: 2, ..Default::default() }, None);
-        let rows = |f: &Finder| f.picks().iter().map(said).collect::<Vec<_>>();
-        assert_eq!(
-            rows(&f),
-            ["# Open windows", "/x/w6.rs", "/x/w2.rs", "/x/w1.rs", "/x/w3.rs", "/x/w4.rs", "… Show all", "# Recently closed", "/x/gone.rs", "/x/", "› All sessions' windows", "› Files", "› Waiting"]
-        );
-        assert!(matches!(f.picks().last(), Some(Pick::Lead(Lead::Waiting(2)))));
+        let mut f = Finder::menu(opened.into_iter().chain(closed).collect(), Vec::new(), Vec::new(), Menu::default());
+        // no other session, no Sessions; it leads on to every session's
+        // windows and to the files, and to no list of what waits
+        assert_eq!(rows(&f), ["# Open windows", "/x/w6.rs", "/x/w2.rs", "/x/w1.rs", "/x/w3.rs", "/x/w4.rs", "… Show all", "# Recently closed", "/x/gone.rs", "/x/", "› All sessions' windows", "› Files"]);
         // the cursor is never on a heading: it starts on the first window,
         // and goes round past the headings
         assert_eq!(f.cursor, 1);
         f.move_cursor(-1);
-        assert_eq!(said(&f.picks()[f.cursor]), "› Waiting");
+        assert_eq!(said(&f.picks()[f.cursor]), "› Files");
         f.move_cursor(1);
         assert_eq!(f.cursor, 1);
         for _ in 0..6 {
@@ -1668,29 +1932,126 @@ mod tests {
         assert_eq!(said(&f.picks()[f.cursor]), "/x/w5.rs");
         assert_eq!(rows(&f)[..9], ["# Open windows", "/x/w6.rs", "/x/w2.rs", "/x/w1.rs", "/x/w3.rs", "/x/w4.rs", "/x/w5.rs", "/x/w7.rs", "# Recently closed"]);
         // a part with nothing in it is left out
-        let f = Finder::menu(vec![open("/x/a.rs", 1)], Menu::default(), None);
-        assert_eq!(rows(&f), ["# Open windows", "/x/a.rs", "› All sessions' windows", "› Files", "› Waiting"]);
+        let f = Finder::menu(vec![open("/x/a.rs", 1)], Vec::new(), Vec::new(), Menu::default());
+        assert_eq!(rows(&f), ["# Open windows", "/x/a.rs", "› All sessions' windows", "› Files"]);
     }
 
     #[test]
-    fn typing_in_the_menu_finds_among_the_open_and_the_closed() {
-        let entries = vec![open("/x/main.rs", 1), open("/x/lib.rs", 2), gone(Closed::File { path: "/x/old/main.rs".into(), line: 1 }), gone(Closed::Term { dir: "/x/".into(), label: Some("claude: fix main".into()), last: None, resume: None }), gone(Closed::Web { url: "https://example.com/".into(), title: Some("Example".into()) })];
-        let mut f = Finder::menu(entries, Menu::default(), None);
-        f.filter = "main".into();
-        f.changed();
-        // no headings and nowhere to lead: what matches, the open first
-        let picks = f.picks();
-        assert!(picks.iter().all(|p| matches!(p, Pick::Entry(_))), "{picks:?}");
-        assert_eq!(picks.len(), 3, "{picks:?}");
-        assert!(matches!(&picks[0], Pick::Entry(e) if e.window == Some(WindowId(1))), "{picks:?}");
+    fn with_several_sessions_the_others_are_a_row_each_by_name_after_this_ones_windows_and_before_the_closed() {
+        let entries = vec![open("/x/a.rs", 1), open("/x/b.rs", 2), gone(file("/x/gone.rs"))];
+        let sessions = vec![tabbed("work", 2), tabbed("play", 3), known("old")];
+        let mut f = Finder::menu(entries, sessions, Vec::new(), Menu::default());
+        // a session is its name: nothing of its windows
+        assert_eq!(rows(&f), ["# Open windows", "/x/a.rs", "/x/b.rs", "# Sessions", "@work", "@play", "@old", "# Recently closed", "/x/gone.rs", "› All sessions' windows", "› Files"]);
+        // picked, it is that session to switch to; one not open, to open
+        assert!(matches!(&f.picks()[4], Pick::Session(s) if s.to == Switch::Tab(TabId(2))));
+        assert!(matches!(&f.picks()[6], Pick::Session(s) if s.to == Switch::Open(SessionUrl::local("old"))));
+        // many: a few, and the rest behind Show all
+        let many: Vec<SessionRow> = (1..=7).map(|i| tabbed(&format!("s{i}"), i + 1)).collect();
+        f.sessions_now(many);
+        assert_eq!(rows(&f)[3..11], ["# Sessions", "@s1", "@s2", "@s3", "@s4", "@s5", "… Show all", "# Recently closed"]);
+        f.show_all(Part::Sessions);
+        assert_eq!(rows(&f)[9..12], ["@s6", "@s7", "# Recently closed"]);
+        // with no window open here the sessions are there still
+        let f = Finder::menu(Vec::new(), vec![tabbed("work", 2)], Vec::new(), Menu::default());
+        assert_eq!(rows(&f), ["# Sessions", "@work", "› All sessions' windows", "› Files"]);
+        assert_eq!(f.cursor, 1);
+    }
+
+    fn tab(id: u64, url: SessionUrl) -> crate::pool::Tab {
+        crate::pool::Tab { id: TabId(id), url, state: crate::pool::State::Up }
+    }
+
+    #[test]
+    fn the_sessions_listed_are_the_other_tabs_the_latest_settled_on_first_then_those_known_and_not_open() {
+        use crate::shell::Host;
+        let dev = Host { provider: "ssh".into(), arg: "dev".into() };
+        let tabs = vec![tab(1, SessionUrl::local("main")), tab(2, SessionUrl::local("notes")), tab(3, dev.url("api")), tab(4, SessionUrl::local("play"))];
+        let hosts = vec![(Host::local(), vec![SessionUrl::local("main"), SessionUrl::local("old")], false), (dev.clone(), vec![dev.url("api"), dev.url("web")], false)];
+        let side = crate::sidebar::entries(&hosts, &tabs);
+        let look = |id: TabId| (id == TabId(3)).then_some(Look::Working(None));
+        // this session (tab 1) is not among them; api was settled on
+        // last, then play; notes never, and keeps its place in the strip
+        let rows = session_rows(&side, TabId(1), &[TabId(1), TabId(3), TabId(4)], look);
+        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.host.as_deref())).collect::<Vec<_>>(), [("api", Some("dev")), ("play", None), ("notes", None), ("old", None), ("web", Some("dev"))]);
+        assert_eq!(rows.iter().map(|r| r.to.clone()).collect::<Vec<_>>(), [Switch::Tab(TabId(3)), Switch::Tab(TabId(4)), Switch::Tab(TabId(2)), Switch::Open(SessionUrl::local("old")), Switch::Open(dev.url("web"))]);
+        // how an attached one's work stands is its one mark
+        assert_eq!(rows.iter().map(|r| r.look).collect::<Vec<_>>(), [Some(Look::Working(None)), None, None, None, None]);
+    }
+
+    #[test]
+    fn typing_in_the_menu_finds_this_sessions_windows_the_sessions_names_and_the_closed_and_no_other_sessions_window() {
+        let entries = vec![open("/x/main.rs", 1), open("/x/lib.rs", 2), gone(file("/x/old/main.rs")), gone(Closed::Term { dir: "/x/".into(), label: Some("claude: fix main".into()), last: None, resume: None }), gone(Closed::Web { url: "https://example.com/".into(), title: Some("Example".into()) })];
+        // (work has a window /w/parser.rs open: the menu was never told)
+        let sessions = vec![tabbed("work", 2), SessionRow { host: Some("dev".into()), ..tabbed("main", 3) }, known("mainline")];
+        let mut f = Finder::menu(entries, sessions, Vec::new(), Menu::default());
+        typed(&mut f, "main");
+        // no headings and nowhere to lead: what matches, best first
+        assert!(f.picks().iter().all(|p| matches!(p, Pick::Entry(_) | Pick::Session(_))), "{:?}", f.picks());
+        let mut found = rows(&f);
         assert_eq!(f.cursor, 0);
+        found.sort();
+        assert_eq!(found, ["/x/", "/x/main.rs", "/x/old/main.rs", "@main", "@mainline"]);
+        // at equal scores a window is before a session, and a session
+        // before what was closed
+        let mut same = Finder::menu(vec![gone(file("notes")), open("notes", 1)], vec![tabbed("notes", 2)], Vec::new(), Menu::default());
+        typed(&mut same, "notes");
+        assert!(matches!(same.picks(), [Pick::Entry(a), Pick::Session(_), Pick::Entry(b)] if a.window.is_some() && b.closed.is_some()), "{:?}", same.picks());
+        // a session by its name, or its name and its host
+        typed(&mut f, "work");
+        assert_eq!(rows(&f), ["@work"]);
+        typed(&mut f, "main dev");
+        assert_eq!(rows(&f), ["@main"]);
+        // a window of another session's is not found
+        typed(&mut f, "parser");
+        assert!(f.picks().is_empty(), "{:?}", f.picks());
         // a terminal by its label, a page by its name
-        f.filter = "example".into();
-        f.changed();
+        typed(&mut f, "example");
         assert!(matches!(f.picks(), [Pick::Entry(e)] if matches!(e.closed, Some(Closed::Web { .. }))), "{:?}", f.picks());
         // nothing typed again: the parts
-        f.filter = "".into();
-        f.changed();
+        typed(&mut f, "");
         assert!(matches!(f.picks()[0], Pick::Head(Part::Open)));
+    }
+
+    /// The outline of the window the keys were in is found, not listed:
+    /// nothing typed, no sections; typed, those that match, by title or
+    /// by the window's name and the title, after the windows.
+    #[test]
+    fn in_the_menu_sections_are_offered_only_when_something_is_typed_and_after_the_windows() {
+        let sections = vec![section(2, 1, "fn parse", 0, "lib.rs"), section(2, 2, "fn print", 10, "lib.rs"), section(2, 1, "struct Tree", 20, "lib.rs")];
+        let mut f = Finder::menu(vec![open("/x/lib.rs", 2), open("/x/parse.rs", 3), gone(file("/x/old/parse.rs"))], vec![tabbed("parsers", 2)], sections, Menu::default());
+        assert!(!f.picks().iter().any(|p| matches!(p, Pick::Section(_))), "{:?}", f.picks());
+        // the menu opens on its first window, not on a section
+        assert_eq!(f.cursor, 1);
+        typed(&mut f, "parse");
+        assert_eq!(rows(&f).last().map(String::as_str), Some("§fn parse"));
+        assert_eq!(rows(&f).len(), 4);
+        typed(&mut f, "fn p");
+        assert_eq!(rows(&f), ["§fn parse", "§fn print"]);
+        typed(&mut f, "lib tree");
+        assert_eq!(rows(&f), ["§struct Tree"]);
+        // picked, it is a section still (⌘C on a command's copies it)
+        assert!(matches!(&f.picks()[f.cursor], Pick::Section(s) if s.window == WindowId(2)));
+    }
+
+    /// The sessions changed under the menu: its rows of them anew, and
+    /// what was typed, what was shown whole and where the cursor was
+    /// stay.
+    #[test]
+    fn the_sessions_looked_at_again_the_menu_keeps_its_query_and_its_place() {
+        let windows: Vec<Entry> = (1..=7).map(|i| open(&format!("/x/w{i}.rs"), i)).collect();
+        let mut f = Finder::menu(windows, vec![tabbed("work", 2)], Vec::new(), Menu::default());
+        f.show_all(Part::Open);
+        f.move_cursor(5);
+        assert_eq!(said(&f.picks()[f.cursor]), "/x/w6.rs");
+        f.sessions_now(vec![SessionRow { look: Some(Look::Working(None)), ..tabbed("work", 2) }, tabbed("play", 3)]);
+        assert_eq!(said(&f.picks()[f.cursor]), "/x/w6.rs");
+        assert_eq!(rows(&f)[7..11], ["/x/w7.rs", "# Sessions", "@work", "@play"], "the part shown whole is whole still");
+        assert!(matches!(&f.picks()[9], Pick::Session(s) if s.look == Some(Look::Working(None))));
+        // fewer than there were: the cursor on the last there is
+        typed(&mut f, "p");
+        assert_eq!(rows(&f), ["@play"]);
+        f.sessions_now(Vec::new());
+        assert_eq!((f.filter.trim().to_string(), f.cursor, f.picks().len()), ("p".to_string(), 0, 0));
     }
 }

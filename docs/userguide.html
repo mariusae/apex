@@ -131,8 +131,9 @@ of it, a row each: click one to go to it. Another session's row shows a
 dot while it is working, and when a window there waits for you that
 window comes out under its session, saying what it waits for. The
 chevron at the sidebar's foot (⌘⇧A) opens a
-menu of the windows, open and recently closed; ⌘⇧T opens the last closed
-window again.</p>
+menu: this session's windows, your other sessions by name (pick one
+to switch to it), and the windows recently closed. Type in it to
+search them. ⌘⇧T opens the last closed window again.</p>
 
 <h2 id="mouse">The mouse</h2>
 
@@ -315,10 +316,9 @@ colour and blinks; other carets are plain.</p>
 <tr><td>⌘S ⌘R ⌘W</td><td>Put, Get, Del</td></tr>
 <tr><td>⌘N</td><td>a new window</td></tr>
 <tr><td>⌘O</td><td>open a file or folder in the session's directory</td></tr>
-<tr><td>⌘P</td><td>go to an open window or one recently closed</td></tr>
-<tr><td>⌘⇧A</td><td>the sidebar's menu: this session's windows, open and recently closed</td></tr>
+<tr><td>⌘⇧A</td><td>the windows' menu: go to a window of this session or one recently closed, or switch to another session</td></tr>
 <tr><td>⌘⇧T</td><td>open the last closed window again (a terminal: a new shell there, an agent resumed)</td></tr>
-<tr><td>⌘⇧O</td><td>the same, across all sessions</td></tr>
+<tr><td>⌘⇧O</td><td>go to a window in any session</td></tr>
 <tr><td>⌘⇧P</td><td>run a command</td></tr>
 <tr><td>⌘F ⌘G ⌘⇧G</td><td>look, look again forwards, backwards</td></tr>
 <tr><td>⌘[ ⌘]</td><td>back, forward</td></tr>
@@ -338,7 +338,11 @@ colour and blinks; other carets are plain.</p>
 
 <h2 id="finding">Finding things</h2>
 
-<p>⌘P, ⌘O and ⌘⇧P open palettes that match what you type fuzzily. ⌘O
+<p>The windows' menu (⌘⇧A), ⌘⇧O, ⌘O and ⌘⇧P match what you type
+fuzzily. Typed in, the windows' menu also finds the sections of the
+window you were in (its outline: a file's symbols, a terminal's
+commands, a page's headings), after the windows; ⌘⇧O finds the
+windows of every session, and the sections of this one's. ⌘O
 lists every file under the session's directory; the listing and the
 matching are done on the session's host, so it is fast on large trees
 and on remote machines alike.</p>

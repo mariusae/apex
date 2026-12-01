@@ -234,7 +234,7 @@ Where the client draws it:
 - The tag draws the status as a pill at the right of its first row (`StatusChip::of(text, look)`, built in `app.rs`): its words always, and before them the three dots while it works or a dot in its tone when it wants the user. A seen failure keeps its words and loses its dot and its gold.
 - `status_icon` still picks the icon by state and kind for a document's foot and a card's note; the marks above no longer use it.
 - The sidebar button's badge (`other_badge` in `app.rs`, drawn by `sidebar_badge`) shows another session's latest notification: a dot in the tone of the status that raised it, or in the accent when the notification says no more. `tabs_tick` redraws when any session's statuses or looks change.
-- ⌘⇧J (`attention::waits`) lists the places whose look wants the user and windows with a bare notification. A failure that has been seen is not listed; a blocked window is listed until its program goes on.
+- There is no separate list of what waits. ⌘⇧J's list (`attention::waits`) has been removed; the sidebar shows it, as a session's mark and as the windows that want the user coming out under a session not shown (`waiting_rows`). A failure that has been seen does not come out; a blocked window does until its program goes on.
 
 What is shown is the terminal's to decide: the core only keeps the records and says "what is shown is the terminal's to decide" in its module comment. See [Sessions, Tabs and Window Chrome](client-chrome.md).
 

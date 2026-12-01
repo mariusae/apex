@@ -223,6 +223,13 @@ and get tests.
 - A failure stays listed after a visit, as a block does; done clears.
 - The stash's strip carries the most pressing status's icon.
 - Not built: the count of what waits beside the menu's item.
+- *Taken out again:* the panel, ⌘⇧J, its menu item, `waiting.rs`, and
+  `attention.rs`'s `waits`, `order` and `visit` with the visited set
+  (only the panel read it). The sidebar is the one place that shows
+  what waits: a session's mark on its disc, and under a session not
+  shown its windows that want the user, saying for what and since
+  when. ⌘J, the Dock's mark, the sidebar button's badge and the
+  stash's strip's icon stay.
 
 ---
 

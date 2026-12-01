@@ -60,7 +60,6 @@ mod quickopen;
 mod procs;
 mod text_element;
 mod theme;
-mod waiting;
 mod warp;
 mod web;
 
@@ -202,9 +201,8 @@ impl Render for Acme {
             .on_action(cx.listener(|this, _: &shell::NextTab, window, cx| this.cycle_tab(1, window, cx)))
             // the host's profile, the session's setup: opened, or made
             .on_action(cx.listener(|this, _: &shell::Profile, window, cx| this.menu_command("New ~/.apex/profile", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Goto, _, cx| this.open_finder(false, cx)))
             .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
-            .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(true, cx)))
+            .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
             .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
             .on_action(cx.listener(|this, _: &shell::ReopenClosed, _, cx| this.reopen_last(cx)))
             .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
@@ -214,7 +212,6 @@ impl Render for Acme {
             .on_action(cx.listener(|this, _: &shell::StashWindow, window, cx| this.stash_key(window, cx)))
             .on_action(cx.listener(|this, h: &restart::RestartHost, window, cx| this.restart_host_asked(h, window, cx)))
             .on_action(cx.listener(|this, _: &shell::Commands, _, cx| this.open_commands(cx)))
-            .on_action(cx.listener(|this, _: &shell::Waiting, _, cx| this.open_waits(cx)))
             .on_action(cx.listener(|this, _: &shell::ShowOverview, _, cx| this.toggle_overview(cx)))
             // a UI hack, on purpose: the keys just say the verbs, which a
             // tool answers
@@ -826,10 +823,6 @@ impl Render for Acme {
             None => root,
         };
         let root = match self.commands_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        let root = match self.waits_panel(cx) {
             Some(panel) => root.child(panel),
             None => root,
         };
@@ -1524,7 +1517,7 @@ fn empty_column(t: &theme::Theme, bunny: bool) -> gpui::AnyElement {
                 .font_family(crate::fonts::ui())
                 .text_size(px(12.5))
                 .child(row("⌘O", "open a file"))
-                .child(row("⌘P", "go to a window"))
+                .child(row("⌘⇧A", "go to a window"))
                 .child(row("⌘N", "a new window"))
                 .child(row("⌥⌘N", "a terminal"))
                 .child(row("⇧⌘N", "win, acme's shell"))

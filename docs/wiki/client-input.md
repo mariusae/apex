@@ -103,6 +103,24 @@ While ⌘ alone or ⌥ alone is held over text, and no button is down, `update_h
 
 Sources: [app.rs:3322-3633](crates/apex-client/src/app.rs#L3322-L3633), [app.rs:3798-4068](crates/apex-client/src/app.rs#L3798-L4068), [app.rs:4646-4770](crates/apex-client/src/app.rs#L4646-L4770), [app.rs:5490-5623](crates/apex-client/src/app.rs#L5490-L5623)
 
+### In a document: links and the copy handle
+
+A body drawn as a document (DESIGN.md "Documents"; `doc.rs` is the model and `text_element.rs` draws it) takes the three buttons like any text, with two additions.
+
+**Links.** A B3 click on a link's drawn words does not plumb the words. On release, `link_dest` asks the model what the link at the anchor leads to (`Doc::follows`, which returns `None` for a sweep, for a click inside a selection, and off any link), and `follow_doc_link` acts on the `doc::Dest`:
+
+| Destination | What happens |
+|---|---|
+| `Dest::File` (a relative or absolute path, with an optional `:LINE` or `#L12`, and an optional `#heading`) | The path is resolved against the document's directory (`node::base_of` of the window's path, the base its images use) by `apex_html::resolve`, percent-decoded, and sent through `look_at` as `path` or `path:LINE`. No `at` span is sent, because the server would expand from it and find the link's words. |
+| `Dest::Heading` (`#name` alone) | `goto_heading` selects the heading's source line and puts it at the top. Names follow GitHub's slug rule (`doc::slug`, `Doc::slugs`). An unknown name goes to the top of the text. |
+| `Dest::Plumbed` (any scheme, including `apex://`, or `//host`) | Sent through `look_at` as written. |
+
+When the destination is a markdown file and the link was in a document of a file (not a live window such as an agent's conversation), `follow_doc_link` records a `Followed`. `follow_tick`, called from `sync`, waits up to ten seconds for a window on that path, runs `View` on it once with `node.exec`, and goes to the fragment's heading when the document is there. A link with a fragment to any other file uses the same wait to select the heading in the file's own window.
+
+The ⌘ hint asks about the same destination: `hint_ask` sends the dry plumb with the resolved text and no `at`. For a `#name` link it sets the words itself (`Go to #name`) without asking the host. ⌘-B3 (`Def`) is unchanged.
+
+**The copy handle.** `mouse_move` keeps `code_hover`, the code block under the pointer (`TextLayout::code_at`, which tests each drawn code line's wash) and whether the pointer is on the block's handle box. It notifies only when that changes. During paint the element looks up the block under the pointer again from the lines it has just laid out (`code_under`) and paints the handle over the block's first line (`paint_handle`). A B1 press on the handle is taken in `mouse_down` before anything is selected: `copy_code` takes `Doc::code` (the block's drawn runes, without fences or container indentation, and without a trailing newline) and passes it to `snarf_text`, the same path `WebEvent::Copy` uses. `code_copied` then makes the handle a tick for `HANDLE_SAYS` (1.2 s), with one redraw scheduled by `draw_again_at`.
+
 ## The B4 tools menu
 
 B4 (a real fourth button, or shift-click) on a window opens the verbs that the plumbing rules offer that window. `menu_open` gets them from `apex_core::plumb::verbs_for(rules, path, kind, window, owner)` and opens nothing if the list is empty. B4 on a layout box does something else: it minimizes the window or column (`minimize_box`, [app.rs:4439](crates/apex-client/src/app.rs#L4439)).

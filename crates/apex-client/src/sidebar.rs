@@ -37,7 +37,8 @@
 //! does not, nor one whose failure has been seen.
 //!
 //! At the card's foot, under the list, a quiet row whose chevron opens a
-//! menu of the windows, open and lately closed (`finder`, ⌘⇧A). Nothing
+//! menu of the windows, open and lately closed, and of the other
+//! sessions (`finder`, ⌘⇧A). Nothing
 //! here is new to apex but the way in: the rows are the tabs the strip
 //! had, and a window row is acme's `show`.
 
@@ -66,7 +67,7 @@ const PAD: f32 = 6.;
 /// half, its name clear to the right of the session's.
 const INDENT: f32 = 10.;
 /// A session's disc.
-const AVATAR: f32 = 18.;
+pub(crate) const AVATAR: f32 = 18.;
 /// The more room over a row where a column ends.
 const COLUMN_GAP: f32 = 8.;
 /// A row's name, in runes: what fits its width at its size (`fit_path`).
@@ -296,7 +297,7 @@ pub(crate) fn fit_path(path: &str, room: usize) -> String {
 
 /// A session not shown, as its row and what comes out from under it
 /// have it: how its work stands, and its windows that want the user.
-type Other = (Option<Look>, std::rc::Rc<Vec<WinRow>>);
+pub(crate) type Other = (Option<Look>, std::rc::Rc<Vec<WinRow>>);
 
 impl Acme {
     /// The sidebar: a column down the window's left, under the title bar,
@@ -399,7 +400,7 @@ impl Acme {
 
     /// The list's rows as they stand now (`entries`): the hosts as they
     /// are known, and the app's tabs.
-    fn sidebar_entries(&self, cx: &gpui::App) -> Vec<Entry> {
+    pub(crate) fn sidebar_entries(&self, cx: &gpui::App) -> Vec<Entry> {
         let mut hosts: Vec<(Host, Vec<apex_server::providers::SessionUrl>, bool)> =
             self.sidebar_hosts.iter().map(|(h, l)| (h.clone(), l.sessions().iter().map(|s| h.url_of(s)).collect(), matches!(l, Loading::Failed(..)))).collect();
         if hosts.is_empty() {
@@ -411,7 +412,7 @@ impl Acme {
     /// The sessions attached here and not shown, each as its row has it
     /// (`activity::session_look`, `waiting_rows`): read from its replica when that
     /// has changed since the last look, not each frame.
-    fn other_sessions(&self, cx: &gpui::App) -> std::collections::HashMap<TabId, Other> {
+    pub(crate) fn other_sessions(&self, cx: &gpui::App) -> std::collections::HashMap<TabId, Other> {
         let parked = Pool::parked_nodes(cx);
         let mut seen = self.others_seen.borrow_mut();
         seen.retain(|id, _| parked.iter().any(|(p, _, _)| p == id));

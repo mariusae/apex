@@ -62,6 +62,26 @@ struct Drag {
     anchor: usize,
 }
 
+/// A link followed from a document to a file of the host
+/// (`Acme::follow_doc_link`), while the file's window is still to come: what
+/// is wanted of it once it has (`Acme::follow_tick`).
+#[derive(Clone, Debug)]
+struct Followed {
+    /// The file, as the link's path was reckoned.
+    path: String,
+    /// It is to be shown as its document: `View` on its window, which is
+    /// asked once (`viewed`).
+    view: bool,
+    viewed: bool,
+    /// The heading in it the link's fragment names.
+    heading: Option<String>,
+    since: std::time::Instant,
+}
+
+/// How long a link's file is waited for: after that, whatever opens is
+/// left as it opens.
+const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// A layout box being dragged: a window's or a column's.
 #[derive(Clone, Copy, Debug)]
 enum BoxTarget {
@@ -654,6 +674,15 @@ pub struct Acme {
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
     fold_press: Option<(WindowId, usize, (usize, usize))>,
+    /// The code block of a document the pointer is on (which of its
+    /// `codes`), and whether it is on the block's copy handle: the handle
+    /// is drawn while it is. And the block whose handle last copied, and
+    /// when: it says so for a moment (`text_element::HANDLE_SAYS`).
+    code_hover: Option<(WindowId, u32, bool)>,
+    code_copied: Option<(WindowId, u32, std::time::Instant)>,
+    /// A link of a document just followed to a file not yet shown as the
+    /// link wants it.
+    followed: Option<Followed>,
     /// Each stashed window's card: out of the bunch (working or notified)
     /// or not, and since when -- what its sliding runs from (`sync_pulls`).
     pub pulled: std::collections::HashMap<WindowId, (bool, std::time::Instant)>,
@@ -711,8 +740,6 @@ pub struct Acme {
     pub candidates: Vec<apex_server::proto::Candidates>,
     /// ⌘⇧P: the palette of commands to run.
     pub commands: Option<crate::commands::Commands>,
-    /// ⌘⇧J: the list of what waits for the user, in every session.
-    pub waits: Option<crate::waiting::Waits>,
     /// A web window's address being typed in its header.
     pub url_edit: Option<crate::webbar::UrlEdit>,
     /// The title bar's session name being typed, and its sessions
@@ -842,9 +869,10 @@ pub struct Acme {
     /// The app's shortcuts a page passed on (`WebEvent::Key`): the next
     /// render dispatches them.
     pub page_keys: Vec<gpui::Keystroke>,
-    /// ⌘P, when open.
+    /// The windows' menu (⌘⇧A) or the finder across the tabs (⌘⇧O),
+    /// when open.
     pub finder: Option<crate::finder::Finder>,
-    /// Pages' outlines as ⌘P parsed them from their HTML, by buffer, with
+    /// Pages' outlines as the finder parsed them from their HTML, by buffer, with
     /// the version they were parsed at: a page not shown has no outline
     /// from the page itself.
     pub page_outlines: std::collections::HashMap<BufferId, (u64, std::rc::Rc<Vec<(u8, String)>>)>,
@@ -2278,6 +2306,9 @@ impl Acme {
             doc_open: Default::default(),
             pictures: Default::default(),
             fold_press: None,
+            code_hover: None,
+            code_copied: None,
+            followed: None,
             pulled: Default::default(),
             web_cuts: Default::default(),
             switcher: None,
@@ -2308,7 +2339,6 @@ impl Acme {
             sidebar_hosts: Vec::new(),
             sidebar_asked: None,
             commands: None,
-            waits: None,
             completion: None,
             candidates: Vec::new(),
             glide: Default::default(),
@@ -2511,6 +2541,8 @@ impl Acme {
                 self.goto(loc);
             }
         }
+        // a link followed to a file: shown as the link wants, once it is there
+        self.follow_tick();
         // a notification taken in a tab that was still attaching (⌘G)
         if let Some(w) = self.pending_note {
             if self.node.state.window(w).is_ok() {
@@ -2777,9 +2809,6 @@ impl Acme {
         self.touch_stashed(w);
         let mut any = false;
         for x in self.handle_of(w) {
-            // blocked, it is looked at now, and listed quietly while it
-            // still waits (`attention::visit`)
-            crate::attention::visit(self.tab, &self.node, x);
             any |= self.dismiss(x);
             if self.node.window_status(x).is_some_and(|s| s.state == apex_core::status::State::Done) {
                 apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::SetStatus { window: x, status: None }]);
@@ -3936,6 +3965,141 @@ impl Acme {
         }
     }
 
+    /// Where B3 let go at `off` in `view` goes, when that is a link of a
+    /// document clicked (`Doc::follows`): reckoned from the document's
+    /// directory -- its file's, or the one a conversation is called by,
+    /// where its images are read from (`pictures_of`). None for a sweep,
+    /// for a click in what is selected, and off any link.
+    fn link_dest(&mut self, view: ViewId, off: usize) -> Option<crate::doc::Dest> {
+        let ViewId::Body(w) = view else { return None };
+        let doc = self.doc_of(w)?;
+        let swept = self.explicit_range_at(Drag { view, anchor: off }).is_some();
+        let dir = apex_core::node::base_of(&self.node.window_path(w));
+        doc.doc.follows(off, swept, &dir)
+    }
+
+    /// B3 on a link of the document in `view`: gone to where it goes. A
+    /// heading of the document itself is gone to here. Anything else is
+    /// plumbed, as B3 on the same text written out would be -- a file's
+    /// path (and its line), a URL, a place's address -- so the session's
+    /// rules say what opens it; with no place in a buffer said, since the
+    /// text is not what is under the pointer. A markdown file linked
+    /// from a file's document is to come up as its own document, and a
+    /// fragment names a heading in it: both are seen to when its window
+    /// is there (`follow_tick`). From a conversation a markdown file
+    /// opens as any file does.
+    fn follow_doc_link(&mut self, view: ViewId, dest: crate::doc::Dest) {
+        use crate::doc::Dest;
+        let ViewId::Body(w) = view else { return };
+        if let Dest::Heading(name) = &dest {
+            self.goto_heading(w, name);
+            self.after();
+            return;
+        }
+        let Some(text) = dest.text() else { return };
+        if let Dest::File { path, heading, .. } = &dest {
+            let of_file = self.node.window_kind(w) == WinKind::File && !self.node.window_live(w);
+            let view = dest.markdown() && of_file;
+            self.followed = (view || heading.is_some()).then(|| Followed { path: path.clone(), view, viewed: false, heading: heading.clone(), since: std::time::Instant::now() });
+        }
+        self.look_at(self.ctx_of(view), &text, None, None, None, false, None);
+    }
+
+    /// The file a link was followed to (`followed`), once a window is on
+    /// it: `View` run there, where it is to be a document, as ⌘↩ on it
+    /// would be -- asked once, and not of a window shown another way
+    /// already; and, shown as the link wants it, the heading its fragment
+    /// names gone to. Given up after `FOLLOW_WAIT`: a file that does not
+    /// open, or opens under another name, is left alone.
+    fn follow_tick(&mut self) {
+        let Some(f) = self.followed.clone() else { return };
+        if f.since.elapsed() > FOLLOW_WAIT {
+            self.followed = None;
+            return;
+        }
+        let on = |a: &Self, doc: bool| a.node.state.windows.values().find(|x| x.doc == doc && !x.is_page() && x.body_buffer().is_some() && a.node.window_path(x.id) == f.path).map(|x| x.id);
+        let (as_doc, as_text) = (on(self, true), on(self, false));
+        let shown = match (as_doc, as_text) {
+            (Some(d), _) => Some(d),
+            (None, Some(w)) if !f.view || self.node.state.layout.lens_of(w).is_some() => Some(w),
+            (None, Some(w)) => {
+                if !f.viewed {
+                    let _ = self.node.exec(&mut self.log, ExecCtx::Window(w), "View");
+                    if let Some(f) = self.followed.as_mut() {
+                        f.viewed = true;
+                    }
+                }
+                None
+            }
+            (None, None) => None,
+        };
+        if let Some(w) = shown {
+            self.followed = None;
+            if let Some(name) = &f.heading {
+                self.goto_heading(w, name);
+            }
+        }
+    }
+
+    /// The heading a fragment names (`Doc::heading_named`: GitHub's names
+    /// for them) in window `w`'s text: its line selected and put at the
+    /// top, as an outline's entry takes one there. A name no heading has:
+    /// the text's top, and nothing said.
+    fn goto_heading(&mut self, w: WindowId, name: &str) {
+        let v = ViewId::Body(w);
+        let text = self.view_text(v);
+        let line = |d: &crate::doc::Doc| d.heading_named(&text, name).and_then(|h| d.lines.get(d.headings[h].line)).map(|l| (l.start, l.end));
+        let found = match self.doc_of(w) {
+            Some(d) => line(&d.doc),
+            // (a file's own window: read here for its headings alone)
+            None => line(&crate::doc::Doc::parse_by(&text, &|_| false)),
+        };
+        let (q0, q1) = found.unwrap_or((0, 0));
+        let _ = self.node.select(&mut self.log, v, q0, q1);
+        // in a fold that is closed: opened, as Look opens one it lands in
+        if let Some(fold) = self.doc_of(w).and_then(|d| d.doc.fold_of(q0)) {
+            self.doc_open.insert((w, fold));
+        }
+        self.forget_smooth(v);
+        self.set_origin(v, q0);
+    }
+
+    /// The code block of a document under `pos`, and whether `pos` is on
+    /// its copy handle (`TextLayout::code_at`): none under an overlay, or
+    /// off a document's body.
+    fn code_at(&self, pos: Point<Pixels>) -> Option<(WindowId, u32, bool)> {
+        let Some((Target::View(v @ ViewId::Body(w)), Region::Text(_))) = self.locate(pos) else { return None };
+        self.layouts.get(&v)?.code_at(pos).map(|(code, on)| (w, code, on))
+    }
+
+    /// What the copy handle of window `w`'s document is drawn by, while
+    /// the pointer is on a code block of it: where the pointer is (the
+    /// block under it is found again as the lines are drawn), and the
+    /// block whose handle says it has copied, until when.
+    pub fn code_handle(&self, w: WindowId) -> Option<(Point<Pixels>, Option<(u32, std::time::Instant)>)> {
+        self.code_hover.filter(|h| h.0 == w)?;
+        let says = self.code_copied.filter(|c| c.0 == w).map(|c| (c.1, c.2 + crate::text_element::HANDLE_SAYS)).filter(|c| c.1 > std::time::Instant::now());
+        Some((self.pointer.unwrap_or(self.last_mouse), says))
+    }
+
+    /// B1 on a code block's copy handle: the block's code (`Doc::code`:
+    /// what it draws, no fence and no indent of what it is in) into the
+    /// snarf buffer and the clipboard, as a page's handle put it there
+    /// (`snarf_text`), and the handle says so for a moment.
+    fn copy_code(&mut self, w: WindowId, code: u32) {
+        let text = self.view_text(ViewId::Body(w));
+        let Some(code_text) = self.doc_of(w).and_then(|d| d.doc.code(&text, code as usize)) else { return };
+        self.code_copied = Some((w, code, std::time::Instant::now()));
+        self.snarf_text(code_text);
+    }
+
+    /// `text` into the session's snarf buffer, and the clipboard with it.
+    fn snarf_text(&mut self, text: String) {
+        let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
+        self.clips.push(text);
+        self.after();
+    }
+
     pub fn view_text(&self, view: ViewId) -> String {
         self.node
             .view_buffer(view)
@@ -4221,10 +4385,6 @@ impl Acme {
             cx.notify();
             return;
         }
-        if self.waits.take().is_some() {
-            cx.notify();
-            return;
-        }
         if self.finder.is_some() {
             self.close_finder(cx); // a click anywhere else dismisses it
             return;
@@ -4268,6 +4428,16 @@ impl Acme {
         }
         self.pointer = None;
         self.last_mouse = e.position;
+        // B1 on a code block's copy handle, in a document: its code
+        // copied, and nothing selected by the click
+        if self.logical_button_peek(e) == MouseButton::Left && !self.held_any() {
+            if let Some((w, code, true)) = self.code_at(e.position) {
+                self.code_hover = Some((w, code, true));
+                self.copy_code(w, code);
+                cx.notify();
+                return;
+            }
+        }
         // a command's dot by its prompt: the buttons on the command
         if self.run_dot_down(e.position, self.logical_button_peek(e), cx) {
             return;
@@ -4609,6 +4779,14 @@ impl Acme {
             self.hover_view = over;
             cx.notify();
         }
+        // a document's code block under the pointer: its copy handle
+        // shows, and is lit with the pointer on it (drawn again only as
+        // the pointer comes onto a block or a handle, or goes off one)
+        let code = if held { None } else { self.code_at(pos) };
+        if code != self.code_hover {
+            self.code_hover = code;
+            cx.notify();
+        }
         // a process's pill under the pointer: its card
         // the title bar's short parts fanned out under the pointer
         let fan = self.title_fan_at(pos);
@@ -4889,9 +5067,14 @@ impl Acme {
                     // click: the server expands from the pointer as acme's
                     // look3 does, where the files are (`sel` says which)
                     let explicit = self.explicit_range_at(d);
+                    // a document's link, clicked: where it goes, not the
+                    // words it shows (⌘-B3 is still Def at the pointer)
+                    let link = if self.mouse.b3_cmd { None } else { self.link_dest(d.view, d.anchor) };
                     let found = explicit.clone().or_else(|| self.take_range_at(d, HlKind::Look));
                     self.hl = None;
-                    if let Some((text, (lo, hi))) = found {
+                    if let Some(dest) = link {
+                        self.follow_doc_link(d.view, dest);
+                    } else if let Some((text, (lo, hi))) = found {
                         let b = self.node.view_buffer(d.view).ok();
                         let at = b.map(|b| Span { buffer: b, q0: d.anchor, q1: d.anchor });
                         let sel = b.filter(|_| explicit.is_some()).map(|b| Span { buffer: b, q0: lo, q1: hi });
@@ -5519,7 +5702,7 @@ impl Acme {
         // and a walk's cards, held up by a modifier: the key coming up
         // ends it (a walk not yet shown takes nothing from a page: let
         // go quickly, it is over before anything was seen)
-        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.waits.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
+        self.menu.is_some() || self.finder.is_some() || self.selector.is_some() || self.url_edit.is_some() || self.commands.is_some() || self.switcher.as_ref().is_some_and(|s| s.shown()) || self.overview.is_some() || self.session_edit.is_some() || self.session_menu || self.tag_edit.is_some() || self.picker.is_some() || self.cwd_picker.is_some() || self.web_picker.is_some() || self.quick.is_some()
     }
 
     /// A web window's handle pressed (its header draws it, not a tag):
@@ -5611,11 +5794,7 @@ impl Acme {
                 }
                 // a code block's copy handle: into the snarf buffer, and
                 // the clipboard with it
-                WebEvent::Copy(text) => {
-                    let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
-                    self.clips.push(text);
-                    self.after();
-                }
+                WebEvent::Copy(text) => self.snarf_text(text),
                 // a page with diagrams to draw: mermaid for it
                 WebEvent::Mermaid => self.webs.give_mermaid(w),
                 // where the page is scrolled, for its scrollbar
@@ -5820,6 +5999,23 @@ impl Acme {
             self.hint_says = crate::commands::about(&text).map(|(says, _)| says.to_string());
             return;
         }
+        // where the pointer is, as a click there says it
+        let at = self.locate(self.pointer.unwrap_or(self.last_mouse)).and_then(|(_, r)| match r {
+            Region::Text(off) => Some(off),
+            _ => None,
+        });
+        // a document's link: what B3 would do with where it goes, which is
+        // what is asked about, not the words under the pointer. A heading
+        // of the document itself no rule is asked about: said here, when
+        // there is one of the name
+        let link = self.link_dest(v, at.unwrap_or(a));
+        if let (Some(crate::doc::Dest::Heading(name)), ViewId::Body(w)) = (&link, v) {
+            let text = self.view_text(v);
+            let found = self.doc_of(w).is_some_and(|d| d.doc.heading_named(&text, name).is_some());
+            self.hint_says = found.then(|| format!("Go to #{name}"));
+            return;
+        }
+        let link = link.and_then(|d| d.text());
         let Ok(buffer) = self.node.view_buffer(v) else { return };
         let version = self.node.state.buffer(buffer).map(|b| b.version).unwrap_or(0);
         let key: HintKey = (v, a, z, version);
@@ -5833,13 +6029,12 @@ impl Acme {
         if !matches!(self.backend, Backend::Remote(_)) {
             return;
         }
-        // where the pointer is, as a click there says it: the host expands
-        // from it as it would for the click
-        let at = self.locate(self.pointer.unwrap_or(self.last_mouse)).and_then(|(_, r)| match r {
-            Region::Text(off) => Some(off),
-            _ => None,
-        });
-        let at = Some(Span { buffer, q0: at.unwrap_or(a), q1: at.unwrap_or(a) });
+        // the host expands from the pointer as it would for the click; a
+        // link's destination is sent as it is, with no place to expand at
+        let (text, at) = match link {
+            Some(to) => (to, None),
+            None => (text, Some(Span { buffer, q0: at.unwrap_or(a), q1: at.unwrap_or(a) })),
+        };
         let ctx = self.ctx_of(v);
         let Backend::Remote(link) = &mut self.backend else { return };
         link.send(&ClientMsg::Plumb { ctx, text, dir: None, edit_only: false, dry: true, at, sel: None, alt: None, reverse: false, verb: None });
@@ -5853,7 +6048,6 @@ impl Acme {
     /// answers come in the order asked, on the link they were asked on).
     pub fn leave_session_ui(&mut self) {
         self.commands = None;
-        self.waits = None;
         self.finder = None;
         self.quick = None;
         self.completion = None;
@@ -5872,6 +6066,9 @@ impl Acme {
         self.hint_at = None;
         self.hint_asked.clear();
         self.hint_known.clear();
+        self.code_hover = None;
+        self.code_copied = None;
+        self.followed = None;
     }
 
     /// What the host has said its rules would do, each for the text
@@ -6296,7 +6493,7 @@ impl Acme {
 
     pub fn scroll_wheel(&mut self, e: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
         // an overlay up has the wheel (its list scrolls itself)
-        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() || self.waits.is_some() {
+        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
             return;
         }
         let Some((target, region)) = self.locate(e.position) else { return };
@@ -6480,11 +6677,6 @@ impl Acme {
             self.commands_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
             return;
         }
-        if self.waits.is_some() {
-            let ks = &e.keystroke;
-            self.waits_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
-            return;
-        }
         if self.selector.is_some() {
             let ks = &e.keystroke;
             self.selector_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
@@ -6648,7 +6840,7 @@ impl Acme {
     /// A menu item that is an acme command: `Put`, `Del`, `New`, `Edit ,`
     /// run in the window under the pointer, as B2 there would.
     pub fn menu_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() || self.waits.is_some() {
+        if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
             // an overlay has the keyboard: select all is its field's
             if text == "Edit ," {
                 self.overlay_edit("select-all", cx);
@@ -6733,7 +6925,7 @@ impl Acme {
     /// before any key event) does: acme's rule, the text under the
     /// pointer, else the last selected text.
     pub fn menu_edit(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // ⌘C in ⌘P with a command's section chosen (and nothing selected
+        // ⌘C in the finder with a command's section chosen (and nothing selected
         // in its field): the command and its output (`runs`)
         if what == "copy" {
             let chosen = self.finder.as_ref().filter(|f| f.filter.selection().is_none()).and_then(|f| match f.picks().get(f.cursor) {

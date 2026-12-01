@@ -279,8 +279,8 @@ impl Acme {
     /// A button on command `i`'s dot in window `w`, wherever the dot is
     /// drawn (its prompt's row, a list's row): B1 selects the command and
     /// its output, B2 with B1 held from it copies them, B2 runs it again,
-    /// B3 opens it. A dot in a list (`listed`: the outline's, ⌘P's) is
-    /// away from its command: B1 there goes to it too, and ⌘P goes, as
+    /// B3 opens it. A dot in a list (`listed`: the outline's, the finder's) is
+    /// away from its command: B1 there goes to it too, and the finder goes, as
     /// choosing in it does. True when the button means something there.
     pub fn dot_button(&mut self, w: WindowId, i: usize, button: gpui::MouseButton, listed: bool, cx: &mut Context<Self>) -> bool {
         use gpui::MouseButton;
@@ -347,7 +347,7 @@ impl Acme {
     }
 
     /// Command `i`'s dot as an element of a list (the outline's by the
-    /// scrollbar, ⌘P's): always shown, its buttons the dot's anywhere.
+    /// scrollbar, the finder's): always shown, its buttons the dot's anywhere.
     pub fn dot_view(&self, w: WindowId, i: usize, cx: &Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         use gpui::{div, prelude::*, px, rgb, MouseButton};
         let (failed, running) = self.run_state(w, i)?;

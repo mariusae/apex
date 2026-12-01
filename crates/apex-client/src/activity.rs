@@ -2,7 +2,7 @@
 //! every place that says it -- a window's row in the sidebar, a session's
 //! disc, what comes out from under a session not shown, a sketch's tiles,
 //! ctrl-tab's cards and the overview's, the strip of a column put away,
-//! the sidebar button's badge, ⌘⇧J's list, a tag's pill. Manifold's rule
+//! the sidebar button's badge, the windows' menu's sessions, a tag's pill. Manifold's rule
 //! (its DESIGN.md §3.7, `StatusGlyph`), taken as it stands: **motion is
 //! at work, a filled dot wants you -- its colour why -- and nothing once
 //! seen.**

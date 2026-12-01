@@ -215,7 +215,7 @@ Since the statuses change without input, `tabs_tick` (see below) includes every 
 
 #### The foot and the windows' menu
 
-`sidebar_foot` is a 30 px row with a chevron at its right. The chevron, or ⌘⇧A (`shell::Windows`), calls `open_windows_menu`, which opens the finder in its menu mode; see [Client Overlays](client-overlays.md). Transfers in progress are listed just above the foot.
+`sidebar_foot` is a 30 px row with a chevron at its right. The chevron or ⌘⇧A (`shell::Windows`) calls `open_windows_menu`, which opens the windows' menu (this session's windows, the other sessions by name, and windows closed lately); see [Client Overlays](client-overlays.md). Transfers in progress are listed just above the foot.
 
 Sources: [sidebar.rs](crates/apex-client/src/sidebar.rs), [switcher.rs](crates/apex-client/src/switcher.rs), [finder.rs](crates/apex-client/src/finder.rs), [shell.rs:124](crates/apex-client/src/shell.rs#L124)
 
@@ -330,7 +330,7 @@ Nothing is inferred. A shell at its prompt, a command that merely runs (OSC 133 
 | `activity::corner` (7 px on a 10 px knockout) | a session's avatar | a hollow ring, 1.5 px stroke, ink at 0.8 | a dot in its tone | nothing |
 | `activity::mark` (7 or 8 px) | a sketch tile's bar, a ctrl-tab card's label, the overview's label, a put-away strip's head | the same ring | the same dot | the handle's dot (tile); nothing (labels, strip) |
 | the tag's pill (`StatusChip::of`) | a window's tag | the three-dot icon before its words, still | a dot in its tone before its words, the pill in the gold | its words alone |
-| `activity::dot` | ⌘⇧J's rows, the sidebar button's badge | not listed | a dot in its tone (the accent for a bare notification; the dim ink for a blocked row already looked at) | not listed |
+| `sidebar_badge` | the sidebar button's badge | not shown | a dot in its tone (the accent for a bare notification) | not shown |
 
 The tones are `Theme::tone_needs`, `tone_done` and `tone_failed` (`Theme::tone`): a gold of the stale handle's family, a blue and a dark red per palette and appearance. A status's colour is all that tells the three apart, and the reader is red-green colour-blind, so they were chosen under Machado's deuteranopia and protanopia simulations: every two are 30 or more apart in CIELAB to every eye and 8 or more apart in L*, and each is 3 to 1 on the sidebar, its hovered and chosen rows, a tag, the paper and a popover. `theme::default_tests::the_tones_are_three_to_a_deuteranope_on_every_ground` holds every palette to that.
 
@@ -342,7 +342,7 @@ Frames: the wave asks for its next frame through `text_element::draw_again_at` 5
 - `stale` (edited, and changed on disk) stays the handle's gold and is not "needs you".
 - Nothing is asleep: there is no moon.
 - A session's mark is a corner badge on a round avatar, not on a square.
-- ⌘⇧J's list, the second line under a row that wants the user, `waiting_rows` are apex's own and stay; they follow the one function.
+- The second line under a row that wants the user and `waiting_rows` are apex's own and stay; they follow the one function. (A list of everything waiting, ⌘⇧J, was apex's own too and has been removed: the sidebar is where what waits is seen, as a session's mark and as its waiting windows coming out under it.)
 - The Dock shows the latest notification's symbol, not a count. It follows the seen rule because a notification is what has not been seen.
 
 Sources: [activity.rs](crates/apex-client/src/activity.rs), [sidebar.rs](crates/apex-client/src/sidebar.rs), [sketch.rs](crates/apex-client/src/sketch.rs), [strips.rs](crates/apex-client/src/strips.rs), [attention.rs](crates/apex-client/src/attention.rs), [theme.rs](crates/apex-client/src/theme.rs)

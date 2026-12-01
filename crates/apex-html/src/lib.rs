@@ -266,7 +266,7 @@ pub fn resolve(dir: &str, path: &str) -> Option<String> {
 /// A path with its `%XX`s read as the bytes they say, as an address
 /// writes a name with a space in it (`a%20b.png`) -- where they say
 /// text, and no `/` and no NUL: otherwise as it is written.
-fn unescaped(path: &str) -> String {
+pub fn unescaped(path: &str) -> String {
     let b = path.as_bytes();
     let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut out = Vec::with_capacity(b.len());

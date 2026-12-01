@@ -1443,7 +1443,9 @@ this one (detach, attach).
   lsp tool offers everywhere and answers with `Nav{back}`, which pops;
   ⌘[ and ⌘] are a UI hack that executes those words in the window under
   the pointer, on purpose: the keys are not the functionality.
-- *As built:* ⌘P (File ▸ Go to…) is Zed's file finder in acme's colours
+- *As built* (and since: the windows' menu, ⌘⇧A, has this
+  finder's place over one session, and ⌘P is no key; the finder is ⌘⇧O's, across the
+  tabs, alone -- MODERN.md)*:* ⌘P (File ▸ Go to…) is Zed's file finder in acme's colours
   (`client/finder.rs`): every open window of the session (files,
   directories, terminals, win, +Errors, marked ● or ▶) and the windows
   closed lately (○, "closed": the last fifty per session, each once,
@@ -2725,7 +2727,7 @@ lens does beyond that is its tool's.
   status in the chain: an agent done under its conversation is done.
   So does every other place that says how a window's work stands
   (`activity::look` in the client: its row, its session's disc, a
-  sketch, ⌘⇧J -- Manifold's one rule, "motion is at work, a filled dot
+  sketch -- Manifold's one rule, "motion is at work, a filled dot
   wants you -- its colour why -- and nothing once seen"): a chain is
   one place, its notification any of its windows'.
 - **Not written down.** A dump leaves lenses out: a page lens is its
@@ -2879,10 +2881,26 @@ CommonMark, with GitHub's tables, strikethrough and task lists.
   bullet or its number) and what is left is set as what it is: a
   heading larger and heavier, by its level; emphasis and strong in the
   face's italic and bold; code in the fixed face on a wash; a link in
-  the link's ink, B3 on it following it.
+  the link's ink.
+- **B3 on a link goes where the link goes**, not to the words it
+  shows: a file or a directory of the host, by its path from the
+  document's directory; a heading, by its name after `#`; anything
+  with a scheme, as the address it is. All of it by the plumbing B3
+  always uses, so the session's rules still say what opens what. B1
+  on it selects and B2 runs its words, as of any text; and B3 swept
+  across it, or clicked in a selection, takes that text.
+- **A link to a markdown file, followed from a file's document, comes
+  up as its document.** From a conversation it opens as a file does.
 - **A list's and a quote's lines** hang under their first rune.
 - **A code block** is its lines in the fixed face on a wash the
   block's width; its fences are not drawn.
+- **A code block has a copy handle** at its wash's top right while the
+  pointer is on the block, as a page's had: B1 on it puts the block's
+  code -- what is drawn of it, no fence and none of the indent of a
+  list or a quote it is in -- in the snarf buffer and on the
+  clipboard, and it shows a tick for a moment. It is not text: nothing
+  of it is selected, addressed or looked for. A diagram and an image
+  have none.
 - **A table** is a grid: its columns as wide as their widest cell, its
   head heavier, a rule under it. Cells do not wrap; a table wider than
   the window is cut at its edge. The delimiter row is not drawn.
@@ -3028,9 +3046,61 @@ status says it here too, and there is one account of it.
   Bright where there is one) at the text's size, lines 1.15 apart; a
   prompt in the interface's sans. Headings 1.5, 1.3 and 1.15 times the
   size, heavier; the lower three the text's size, bold.
-- **A link's pill is on its words**; what is plumbed is where it goes.
-  A link by reference plumbs its words: its definition is not looked
-  up.
+- **A link's pill is on its words**; what is plumbed is where it goes
+  (`doc::dest`, from `Link::to`, which is the destination as
+  `pulldown-cmark` resolves it: a reference's definition looked up, an
+  autolink's address, mail with its `mailto:`; an `<a>`'s `href` and
+  an image's source as written). It is sent with no place in the
+  buffer (`at`), because the host expands from a place it is given,
+  and under the pointer are the link's words: so it is read as
+  `apex plumb`'s text is, a file's name and its address.
+  - **A path** is reckoned from the document's directory, the one its
+    images are read from (`apex_html::resolve`), its `%20`s read, a
+    `?query` dropped; `~/` is left for the host. `path:LINE` and
+    `path:LINE:COL` keep their address, and `path#L12` is line 12.
+    What is plumbed is the whole path, or `path:LINE`.
+  - **`#name`** is a heading of the document: GitHub's names
+    (`doc::slug`: lower case, a space a hyphen, nothing else kept but
+    letters, digits, `-` and `_`; the second of a name `-1`, the third
+    `-2`). Its source line is selected and put at the top, and a fold
+    it is in opened. A name no heading has goes to the top, silently.
+    `path#name` does the same in the file once its window is there,
+    document or text.
+  - **Anything with a scheme** (`http:`, `https:`, `mailto:`,
+    `file:`, `apex://`, any other) and `//host/…` is plumbed as
+    written: the rules choose the browser or Web, and `apex://` is an
+    address as it always is.
+  - **A markdown file linked from a file's document** (`.md`,
+    `.markdown`) is plumbed like any path, and when a window is on it
+    the client runs `View` there, once, as ⌘↩ on it would
+    (`follow_tick`): Preview then decides, a document or a page. Not
+    when it is shown another way already. The wait is ten seconds, and
+    is by the path's name: a file that opens under another (through a
+    symbolic link, `~/`) is left as it opens.
+  - **A reference with no definition is no link**: its words are
+    words. Footnotes are not read (the option is off), so `[^1]` is
+    whatever markdown makes of it without them.
+  - **The hint under ⌘** asks the host the same thing a click would
+    send -- the destination, dry -- so the badge and the words are the
+    destination's; for a heading of the document it says `Go to #name`
+    itself, when there is one. ⌘-B3 (Def) is as it was.
+- **A code block's copy handle is the element's, not the text's**: a
+  20-point box three points inside the top right of the wash of the
+  block's first line (`text_element::handle_box`), painted over the
+  lines after them, with Snarf's icon from the tag's set and a tick
+  (`doc:copied`) for 1.2 seconds after it copies. No line is set for
+  it and no height changes. Where the block's first line is its
+  widest the wash is made wide enough to clear the handle, when there
+  is the room; where a line wraps that far the handle is on the
+  wash's own colour over it. It is found from the lines as drawn, at
+  the pointer (`code_under`), so it goes with its block when the text
+  scrolls. The window is drawn again when the pointer comes onto a
+  block or a handle or leaves one, and once when the tick is done: at
+  rest nothing is asked. What is copied (`Doc::code`) has no newline
+  after its last line, where a page's had one, so that a command
+  pasted at a prompt is not run by the paste. A prompt's code, which
+  has no wash of its own, has no handle. There is no word for it from
+  the keyboard.
 - **A click on a word with markup round it takes the word**, not the
   markup: `**main.rs**` is `main.rs`.
 - **Code lines wrap**, which the account above does not say; a code
@@ -3056,7 +3126,8 @@ status says it here too, and there is one account of it.
   glyphs, as high as the figure. It is scrolled across in bands of at
   most 120 points, each a rune of that line, so that one taller than
   the window is stepped through. Nothing is selected on it; B3 on an
-  image takes where it is from, and on a diagram nothing.
+  image goes to where it is from, as on a link, and on a diagram does
+  nothing.
 - **What HTML is of the table is `apex-html`'s to say** (`pieces`),
   asked by the model and by Preview. It tells tags from text and
   builds no tree: an element need not close where it opened, since

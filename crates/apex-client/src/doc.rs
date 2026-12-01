@@ -169,6 +169,8 @@ pub struct Code {
     pub lines: (usize, usize),
     /// How many columns its widest line is (a tab four).
     pub cols: usize,
+    /// And its first: what its copy handle is drawn clear of.
+    pub first: usize,
 }
 
 /// What is drawn in a line's place and is not text, on the one line it
@@ -213,6 +215,10 @@ pub struct Link {
     /// Where it goes, as the source has it: what B3 on the label takes.
     /// A reference's is elsewhere, and is its label.
     pub dest: (usize, usize),
+    /// Where it goes, as markdown reads it: a reference's definition
+    /// looked up, an escape taken off, an address of mail its `mailto:`.
+    /// What B3 on it follows (`dest`); empty where it says nothing.
+    pub to: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -536,7 +542,7 @@ impl Build<'_> {
                         self.touch(&r);
                         let (a, z) = self.lines_of(&r);
                         let i = self.doc.codes.len() as u32;
-                        self.doc.codes.push(Code { lines: (a, z + 1), cols: 0 });
+                        self.doc.codes.push(Code { lines: (a, z + 1), cols: 0, first: 0 });
                         for l in &mut self.doc.lines[a..=z] {
                             l.block = Block::Code(i);
                         }
@@ -599,9 +605,11 @@ impl Build<'_> {
                             LinkType::Autolink | LinkType::Email => Some((whole.0 + 1, whole.1.saturating_sub(1).max(whole.0 + 1))),
                             _ => None,
                         };
+                        // (mail's address is written without its scheme)
+                        let to = if link_type == LinkType::Email && !dest_url.contains(':') { format!("mailto:{dest_url}") } else { dest_url.to_string() };
                         links.push(self.doc.links.len() as u32);
                         // (no label yet: an empty one, at its start)
-                        self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest: dest.unwrap_or((0, 0)) });
+                        self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest: dest.unwrap_or((0, 0)), to });
                     }
                     Tag::Paragraph => {
                         self.touch(&r);
@@ -654,8 +662,10 @@ impl Build<'_> {
                                 self.doc.figures.push(Figure { line: a, lines: (a, z + 1), what: What::Diagram(None) });
                                 continue;
                             }
-                            let cols = (lines.0..lines.1).map(|n| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>()).max().unwrap_or(0);
-                            self.doc.codes[i as usize] = Code { lines: (lines.0, lines.1.max(lines.0)), cols };
+                            let wide = |n: usize| self.text(n).chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+                            let cols = (lines.0..lines.1).map(wide).max().unwrap_or(0);
+                            let first = if lines.0 < lines.1 { wide(lines.0) } else { 0 };
+                            self.doc.codes[i as usize] = Code { lines: (lines.0, lines.1.max(lines.0)), cols, first };
                         }
                     }
                     TagEnd::List(_) => {
@@ -852,9 +862,11 @@ impl Build<'_> {
                     Tag::Sub | Tag::Sup => {}
                     Tag::A => {
                         let whole = (self.rune_at(at.start), self.rune_at(at.end));
-                        let dest = attrs.href.as_ref().map(one).map_or((0, 0), |d| (self.rune_at(d.start), self.rune_at(d.end)));
+                        let href = attrs.href.as_ref().map(one);
+                        let to = href.as_ref().map_or(String::new(), |d| src[d.clone()].trim().to_string());
+                        let dest = href.map_or((0, 0), |d| (self.rune_at(d.start), self.rune_at(d.end)));
                         h.links.push(self.doc.links.len() as u32);
-                        self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest });
+                        self.doc.links.push(Link { whole, label: (whole.1, whole.0), dest, to });
                     }
                     // an image: its description, a link to it (its source
                     // where it has none) -- and alone on its line, a figure
@@ -864,7 +876,7 @@ impl Build<'_> {
                         let runes = |b: &mut Self, r: &Range<usize>| (b.rune_at(r.start), b.rune_at(r.end));
                         let (whole, label, dest) = (runes(self, &at), runes(self, &said), runes(self, &from));
                         let i = self.doc.links.len() as u32;
-                        self.doc.links.push(Link { whole, label, dest });
+                        self.doc.links.push(Link { whole, label, dest, to: src[from.clone()].trim().to_string() });
                         self.content(&said, Style { link: Some(i), ..Style::default() });
                         // (in a link, it is that link's label too)
                         self.label(&h.links, &said);
@@ -1239,6 +1251,189 @@ impl Doc {
     pub fn fold_of(&self, off: usize) -> Option<usize> {
         self.lines.get(self.line_at(off))?.fold.map(|f| f as usize)
     }
+
+    /// The link `off` is in: the outermost, of an image in a link; an
+    /// image that is all of its line, wherever on it.
+    pub fn link_of(&self, off: usize) -> Option<&Link> {
+        if let Some(f) = self.figure_at(off) {
+            let f = self.figures.get(f)?;
+            let l = self.lines.get(f.line).filter(|_| matches!(f.what, What::Image { .. }))?;
+            return self.links.get(l.spans.iter().find_map(|s| s.style.link)? as usize);
+        }
+        let i = self.links.partition_point(|l| l.whole.0 <= off);
+        self.links[i.saturating_sub(4)..i].iter().find(|l| off < l.whole.1)
+    }
+
+    /// Where B3 let go at `off` goes, the document's directory `dir`:
+    /// where the link there goes (`dest`). None where B3 takes text as it
+    /// does of any body -- off a link, on one that says nothing of where
+    /// it goes, and whenever it was `swept` (a sweep, or a click in what
+    /// is selected: that text is what was asked for, link or not).
+    pub fn follows(&self, off: usize, swept: bool, dir: &str) -> Option<Dest> {
+        let l = self.link_of(off).filter(|l| !swept && !l.to.trim().is_empty())?;
+        Some(dest(&l.to, dir))
+    }
+
+    /// Code block `i` as it is drawn, `src` the document's text: its
+    /// lines without its fences and without what a list or a quote it is
+    /// in puts before each -- the runes its spans have, and a newline
+    /// between each two lines. What its copy handle copies. (No newline
+    /// after the last: what is pasted at a prompt is not run by it.)
+    pub fn code(&self, src: &str, i: usize) -> Option<String> {
+        let c = self.codes.get(i)?;
+        let lines = self.lines.get(c.lines.0..c.lines.1.min(self.lines.len()))?;
+        let (Some(a), Some(z)) = (lines.first(), lines.last()) else { return Some(String::new()) };
+        let runes: Vec<char> = src.chars().skip(a.start).take(z.end.saturating_sub(a.start)).collect();
+        let mut out = String::new();
+        for (k, l) in lines.iter().enumerate() {
+            if k > 0 {
+                out.push('\n');
+            }
+            for s in &l.spans {
+                out.extend(runes.get(s.start - a.start..(s.end - a.start).min(runes.len())).into_iter().flatten());
+            }
+        }
+        Some(out)
+    }
+
+    /// Heading `h`'s words as they are drawn, `src` the document's text.
+    fn title(&self, src: &str, h: &Heading) -> String {
+        let (a, z) = h.title;
+        let runes: Vec<char> = src.chars().skip(a).take(z.saturating_sub(a)).collect();
+        let mut out = String::new();
+        let lines = self.lines[h.line.min(self.lines.len())..].iter().take_while(|l| l.start < z);
+        for s in lines.flat_map(|l| l.spans.iter()) {
+            if s.start >= a && s.end <= z {
+                out.extend(runes.get(s.start - a..s.end - a).into_iter().flatten());
+            }
+        }
+        out
+    }
+
+    /// The name each heading is linked to by (`#name`), in their order:
+    /// its slug (`slug`), the second of a name with `-1` after it, the
+    /// third `-2`, as GitHub has them.
+    pub fn slugs(&self, src: &str) -> Vec<String> {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut out = Vec::with_capacity(self.headings.len());
+        for h in &self.headings {
+            let base = slug(&self.title(src, h));
+            let mut name = base.clone();
+            // (a name already had, by a heading or by another's suffix)
+            while seen.contains_key(&name) {
+                let k = seen.entry(base.clone()).or_insert(0);
+                *k += 1;
+                name = format!("{base}-{k}");
+            }
+            seen.entry(name.clone()).or_insert(0);
+            out.push(name);
+        }
+        out
+    }
+
+    /// The heading a link's fragment names: one of `headings`. Whatever
+    /// case it is written in; none where no heading has the name.
+    pub fn heading_named(&self, src: &str, fragment: &str) -> Option<usize> {
+        let want = fragment.trim().to_lowercase();
+        self.slugs(src).iter().position(|s| *s == want)
+    }
+}
+
+/// A heading's words as a link's fragment names them, by GitHub's rule:
+/// in lower case, each space a hyphen, and nothing kept but letters,
+/// digits, hyphens and underscores.
+pub fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.trim().chars() {
+        match c {
+            ' ' => out.push('-'),
+            c if c.is_alphanumeric() || matches!(c, '-' | '_') => out.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where a link goes, for B3 to follow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dest {
+    /// A heading of the document the link is in, by the name after `#`.
+    Heading(String),
+    /// A file or a directory of the session's host: its path -- from the
+    /// document's directory, where it is not written from the root --
+    /// the address after it (`:LINE`, or `#L12` as GitHub writes a
+    /// line), and the heading in it a fragment names.
+    File { path: String, addr: Option<String>, heading: Option<String> },
+    /// Anything else, plumbed as it is written: a URL of any scheme, an
+    /// address of mail, a place (`apex://`).
+    Plumbed(String),
+}
+
+impl Dest {
+    /// What is plumbed for it: a file's path and its address, as B3 on
+    /// `path:LINE` would send them; nothing for a heading of the document
+    /// itself, which no rule is asked about.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Dest::Heading(_) => None,
+            Dest::File { path, addr: Some(a), .. } => Some(format!("{path}:{a}")),
+            Dest::File { path, .. } => Some(path.clone()),
+            Dest::Plumbed(t) => Some(t.clone()),
+        }
+    }
+
+    /// Is it a markdown file: one `View` draws as a document.
+    pub fn markdown(&self) -> bool {
+        match self {
+            Dest::File { path, .. } => {
+                let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+                matches!(name.rsplit_once('.'), Some((_, "md" | "markdown")))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A path and the address after it: `a.md:12` and `a.md:12:3` are `a.md`
+/// at `12` and at `12:3`. Only numbers are an address here; any other
+/// colon is the name's.
+fn addressed(s: &str) -> (&str, Option<&str>) {
+    let mut cut = s.len();
+    for _ in 0..2 {
+        match s[..cut].rfind(':') {
+            Some(i) if i > 0 && i + 1 < cut && s[i + 1..cut].bytes().all(|c| c.is_ascii_digit()) => cut = i,
+            _ => break,
+        }
+    }
+    if cut < s.len() { (&s[..cut], Some(&s[cut + 1..])) } else { (s, None) }
+}
+
+/// Where a link that says `to` goes, written in a document whose
+/// directory is `dir` (its file's, or the one a conversation is called
+/// by: the one its images are read from). A path is of the host
+/// (`apex_html::host_path`) and reckoned from `dir`, its `%20`s read
+/// (`apex_html::resolve`); with no directory to reckon from it is left
+/// as written, for the plumbing to find from where the window is.
+/// `~/` is the home directory, which the host knows.
+pub fn dest(to: &str, dir: &str) -> Dest {
+    let t = to.trim();
+    if let Some(name) = t.strip_prefix('#') {
+        return Dest::Heading(apex_html::unescaped(name));
+    }
+    let (before, fragment) = match t.split_once('#') {
+        Some((a, f)) => (a, Some(f)),
+        None => (t, None),
+    };
+    let (p, addr) = addressed(before.split('?').next().unwrap_or(before));
+    let Some(p) = apex_html::host_path(p).filter(|p| !p.is_empty()) else { return Dest::Plumbed(t.to_string()) };
+    let path = match apex_html::resolve(dir, p).filter(|_| !p.starts_with("~/")) {
+        Some(path) => path,
+        None => apex_html::unescaped(p),
+    };
+    // `#L12`: a line, as GitHub's links to one are written
+    let line = fragment.and_then(|f| f.strip_prefix(['L', 'l'])).filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+    let heading = fragment.filter(|f| line.is_none() && !f.is_empty()).map(apex_html::unescaped);
+    Dest::File { path, addr: addr.or(line).map(String::from), heading }
 }
 
 /// A line as it is shaped: the runes of it that are drawn, a tab a
@@ -1621,7 +1816,7 @@ mod tests {
         assert_eq!(blocks(&d), vec![Block::Hidden, Block::Code(0), Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph, Block::Blank, Block::Code(1)]);
         assert_eq!((drawn(src, &d, 1), drawn(src, &d, 3)), ("fn a() {}".into(), "  **b**".into()));
         assert_eq!(d.lines[3].spans[0].style, Style::default());
-        assert_eq!(d.codes[0], Code { lines: (1, 4), cols: 9 });
+        assert_eq!(d.codes[0], Code { lines: (1, 4), cols: 9, first: 9 });
         assert_eq!(drawn(src, &d, 7), "indented");
         assert_eq!(d.codes[1].lines, (7, 8));
     }
@@ -2149,7 +2344,7 @@ mod tests {
         let src = "before\n\n```mermaid\ngraph TD\n  A-->B\n```\nafter";
         let d = read(src, false);
         assert_eq!(blocks(&d), vec![Block::Paragraph, Block::Blank, Block::Hidden, Block::Code(0), Block::Code(0), Block::Hidden, Block::Paragraph]);
-        assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8 }]);
+        assert_eq!(d.codes, vec![Code { lines: (3, 5), cols: 8, first: 8 }]);
         assert!(d.figures.is_empty());
         assert_eq!((drawn(src, &d, 3), drawn(src, &d, 4)), ("graph TD".into(), "  A-->B".into()));
         assert_eq!(d.figure_at(d.lines[2].start), None);
@@ -2241,7 +2436,7 @@ mod tests {
         use Block::{Blank, Hidden};
         assert_eq!(blocks(&d), vec![Block::Figure(0), Hidden, Hidden, Blank, Hidden, Block::Code(0), Hidden, Blank, Hidden, Block::Code(1), Hidden, Blank, Block::Figure(1), Hidden, Hidden]);
         assert_eq!(d.figures.iter().map(|g| (g.line, g.lines)).collect::<Vec<_>>(), vec![(0, (0, 3)), (12, (12, 15))]);
-        assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1 }, Code { lines: (9, 10), cols: 3 }]);
+        assert_eq!(d.codes, vec![Code { lines: (5, 6), cols: 1, first: 1 }, Code { lines: (9, 10), cols: 3, first: 3 }]);
         assert_eq!((d.figure_at(d.lines[12].start), d.figure_at(d.lines[9].start)), (Some(1), None));
         assert_eq!(asked(src), vec!["graph TD\n", "pie\n", "graph LR\n"]);
     }
@@ -2554,5 +2749,199 @@ mod tests {
         assert_eq!(figure_fit(1200., 900., 600., IMAGE_LEAST), (0.5, 450.));
         assert_eq!(figure_fit(3000., 1500., 300., IMAGE_LEAST), (0.1, 150.), "under a diagram's half");
         assert_eq!(figure_fit(3000., 1500., 300., FIGURE_LEAST), (0.5, 750.));
+    }
+
+    fn code(src: &str, i: usize) -> String {
+        Doc::parse(src).code(src, i).unwrap()
+    }
+
+    #[test]
+    fn what_is_copied_of_a_code_block_is_its_lines_without_its_fences() {
+        assert_eq!(code("```rust\nfn a() {}\n\n\tb\n```\nafter", 0), "fn a() {}\n\n\tb");
+        // whatever it is called, and with tildes
+        assert_eq!(code("~~~\nx\n~~~", 0), "x");
+        // one indented: without its indent, and what is further in kept
+        assert_eq!(code("para\n\n    one\n      two\n\nafter", 0), "one\n  two");
+        // a block with a fence in it, in a longer one
+        assert_eq!(code("````md\n```sh\nls\n```\n````\n", 0), "```sh\nls\n```");
+        // never closed: to the end
+        assert_eq!(code("```\na\nb", 0), "a\nb");
+        // the second of two
+        assert_eq!(code("```\na\n```\n\n```\nb\n```", 1), "b");
+        assert_eq!(Doc::parse("no code").code("no code", 0), None);
+    }
+
+    #[test]
+    fn what_is_copied_of_a_block_in_a_list_or_a_quote_has_none_of_their_indent() {
+        assert_eq!(code("- item\n\n  ```sh\n  ls -l\n    deeper\n  ```\n", 0), "ls -l\n  deeper");
+        assert_eq!(code("1. item\n   ```\n   a\n\n   b\n   ```", 0), "a\n\nb");
+        assert_eq!(code("> ```\n> a\n>\n>   b\n> ```", 0), "a\n\n  b");
+        assert_eq!(code("> - x\n>   ```\n>   y\n>   ```", 0), "y");
+    }
+
+    #[test]
+    fn what_is_copied_has_no_cr_and_an_empty_block_is_nothing() {
+        assert_eq!(code("```\r\na\r\n\r\nb\r\n```\r\n", 0), "a\n\nb");
+        assert_eq!(code("```\n```", 0), "");
+        assert_eq!(code("```sh\n```\nafter", 0), "");
+        // a line that is not ascii: its runes
+        assert_eq!(code("é\n\n```\nλ = «x»\n```", 0), "λ = «x»");
+    }
+
+    #[test]
+    fn what_is_copied_is_the_runes_the_block_draws_and_a_diagram_has_none() {
+        let src = "- a\n\n  ```\n  one\n  \ttwo\n  ```\n";
+        let d = Doc::parse(src);
+        let c = &d.codes[0];
+        // each line as it is shaped, a tab there a space
+        let shown: Vec<String> = (c.lines.0..c.lines.1).map(|n| display(runes(src, d.lines[n].start, d.lines[n].end).as_str(), &d, n).text).collect();
+        assert_eq!(shown.join("\n"), d.code(src, 0).unwrap().replace('\t', " "));
+        // a handle is nothing of the document: its lines are the text's
+        assert_eq!(d.lines.len(), src.split('\n').count());
+        // a diagram is no code block, and has nothing to copy
+        let src = "```mermaid\ngraph TD\n```";
+        let d = Doc::parse_by(src, &|_| true);
+        assert_eq!((d.codes.len(), d.code(src, 0)), (0, None));
+    }
+
+    #[test]
+    fn a_code_block_knows_how_wide_its_first_line_is() {
+        let d = Doc::parse("```\nab\nabcdef\n```\n\n```\n\tx\n```\n\n```\n```");
+        assert_eq!(d.codes.iter().map(|c| (c.first, c.cols)).collect::<Vec<_>>(), vec![(2, 6), (5, 5), (0, 0)]);
+    }
+
+    /// Where the link whose label has `word` goes, from `dir`.
+    fn goes(src: &str, word: &str, dir: &str) -> Option<Dest> {
+        Doc::parse(src).follows(src.find(word).unwrap(), false, dir)
+    }
+
+    fn file(path: &str) -> Option<Dest> {
+        Some(Dest::File { path: path.into(), addr: None, heading: None })
+    }
+
+    #[test]
+    fn a_link_to_a_file_goes_to_it_from_the_documents_directory() {
+        let dir = "/home/u/proj/docs/";
+        assert_eq!(goes("see [the plan](plan.md).", "plan", dir), file("/home/u/proj/docs/plan.md"));
+        assert_eq!(goes("[up](../README.md)", "up", dir), file("/home/u/proj/README.md"));
+        assert_eq!(goes("[here](./a/./b.rs)", "here", dir), file("/home/u/proj/docs/a/b.rs"));
+        assert_eq!(goes("[abs](/etc/hosts)", "abs", dir), file("/etc/hosts"));
+        // a directory
+        assert_eq!(goes("[src](../src/)", "src", dir), file("/home/u/proj/src"));
+        // a name with a space in it, as an address writes it, or in angles
+        assert_eq!(goes("[n](my%20notes/to%20do.md)", "n", dir), file("/home/u/proj/docs/my notes/to do.md"));
+        assert_eq!(goes("[n](<my notes.md>)", "n", dir), file("/home/u/proj/docs/my notes.md"));
+        // a title is no part of where it goes
+        assert_eq!(goes("[t](a.md \"the title\")", "t", dir), file("/home/u/proj/docs/a.md"));
+        // the home directory is the host's to know
+        assert_eq!(goes("[h](~/notes.md)", "h", dir), file("~/notes.md"));
+    }
+
+    #[test]
+    fn a_links_line_and_its_fragment_are_kept_apart_from_its_path() {
+        let dir = "/w/";
+        let f = |path: &str, addr: Option<&str>, heading: Option<&str>| Some(Dest::File { path: path.into(), addr: addr.map(String::from), heading: heading.map(String::from) });
+        assert_eq!(goes("[a](src/main.rs:12)", "a", dir), f("/w/src/main.rs", Some("12"), None));
+        assert_eq!(goes("[a](main.rs:12:3)", "a", dir), f("/w/main.rs", Some("12:3"), None));
+        assert_eq!(goes("[a](guide.md#getting-started)", "a", dir), f("/w/guide.md", None, Some("getting-started")));
+        assert_eq!(goes("[a](guide.md#caf%C3%A9)", "a", dir), f("/w/guide.md", None, Some("café")));
+        assert_eq!(goes("[a](main.rs#L40)", "a", dir), f("/w/main.rs", Some("40"), None));
+        assert_eq!(goes("[a](a.md?raw=1#x)", "a", dir), f("/w/a.md", None, Some("x")));
+        assert_eq!(goes("[a](a.md#)", "a", dir), f("/w/a.md", None, None));
+        // what is plumbed: the path, and its line as B3 on `path:LINE` sends it
+        assert_eq!(goes("[a](src/main.rs:12)", "a", dir).unwrap().text().unwrap(), "/w/src/main.rs:12");
+        assert_eq!(goes("[a](guide.md#top)", "a", dir).unwrap().text().unwrap(), "/w/guide.md");
+        // a fragment alone is a heading here, and nothing is plumbed for it
+        assert_eq!(goes("[a](#the-end)", "a", dir), Some(Dest::Heading("the-end".into())));
+        assert_eq!(Dest::Heading("x".into()).text(), None);
+    }
+
+    #[test]
+    fn a_link_by_reference_and_an_autolink_go_where_markdown_says() {
+        let dir = "/w/";
+        let src = "see [the docs][d], [short], <notes/a.md> and <me@x.org>\n\n[d]: ../docs/a%20b.md#usage \"t\"\n[short]: <s.md>";
+        assert_eq!(goes(src, "the docs", dir), Some(Dest::File { path: "/docs/a b.md".into(), addr: None, heading: Some("usage".into()) }));
+        assert_eq!(goes(src, "short", dir), file("/w/s.md"));
+        assert_eq!(goes(src, "me@", dir), Some(Dest::Plumbed("mailto:me@x.org".into())));
+        // (markdown's autolink is an address with a scheme)
+        assert_eq!(goes("<https://x.org/a>", "x.org", dir), Some(Dest::Plumbed("https://x.org/a".into())));
+        // an `<a>` and an image's description, as markdown's own
+        assert_eq!(goes("<a href=\"b/c.md\">there</a>", "there", dir), file("/w/b/c.md"));
+        assert_eq!(goes("an ![a cat](pics/cat.png) here", "a cat", dir), file("/w/pics/cat.png"));
+        // an image that is all of its line: wherever on it
+        assert_eq!(goes("![a cat](pics/cat.png)", "cat", dir), file("/w/pics/cat.png"));
+        // a reference with no definition is no link, and its words are words
+        assert_eq!(goes("see [nothing][x]", "nothing", dir), None);
+    }
+
+    #[test]
+    fn a_link_elsewhere_is_plumbed_as_it_is_written() {
+        let dir = "/w/";
+        for to in ["https://x.org/a?b=1#c", "http://localhost:8080/x", "mailto:me@x.org", "apex://host/session/src/main.rs:12", "file:///etc/hosts", "//cdn.x.org/a.js", "x-custom:thing"] {
+            assert_eq!(goes(&format!("[go]({to})"), "go", dir), Some(Dest::Plumbed(to.into())), "{to}");
+            assert_eq!(dest(to, dir).text().as_deref(), Some(to));
+        }
+    }
+
+    #[test]
+    fn a_conversations_links_go_from_the_directory_it_is_called_by() {
+        // (a conversation's window is named by its directory: `base_of`)
+        assert_eq!(goes("I changed [main.rs](src/main.rs:7).", "main", "/home/u/proj/"), Some(Dest::File { path: "/home/u/proj/src/main.rs".into(), addr: Some("7".into()), heading: None }));
+        assert_eq!(goes("[the notes](NOTES.md#todo)", "notes", "/home/u/proj/"), Some(Dest::File { path: "/home/u/proj/NOTES.md".into(), addr: None, heading: Some("todo".into()) }));
+        // with no directory to go from, a path is left as it is written
+        assert_eq!(goes("[a](b/c%20d.md)", "a", ""), file("b/c d.md"));
+        assert_eq!(goes("[a](/abs/x)", "a", ""), file("/abs/x"));
+    }
+
+    #[test]
+    fn a_markdown_file_is_told_by_its_name() {
+        let md = |to: &str| dest(to, "/w/").markdown();
+        assert!(md("a.md") && md("docs/B.MD#x") && md("c.markdown:3"));
+        assert!(!md("a.rs") && !md("md") && !md("https://x.org/a.md") && !md("#a.md") && !md("a.md/b"));
+    }
+
+    #[test]
+    fn b3_on_a_link_follows_it_and_on_words_or_a_sweep_takes_text() {
+        let src = "read [the plan](plan.md) and src/main.rs";
+        let d = Doc::parse(src);
+        let at = |s: &str| src.find(s).unwrap();
+        // a click on the link's words, either of them
+        assert_eq!(d.follows(at("the"), false, "/w/"), file("/w/plan.md"));
+        assert_eq!(d.follows(at("plan"), false, "/w/"), file("/w/plan.md"));
+        // on plain words: nothing to follow, B3 takes them as of any text
+        assert_eq!(d.follows(at("read"), false, "/w/"), None);
+        assert_eq!(d.follows(at("src/main.rs"), false, "/w/"), None);
+        // swept, or clicked in what is selected: the text, link or not
+        assert_eq!(d.follows(at("plan"), true, "/w/"), None);
+    }
+
+    #[test]
+    fn a_headings_name_is_its_words_in_lower_case_hyphened_with_no_punctuation() {
+        assert_eq!(slug("Getting Started"), "getting-started");
+        assert_eq!(slug("What's new in v2.0?"), "whats-new-in-v20");
+        assert_eq!(slug("  B3: the `plumb` & Look  "), "b3-the-plumb--look");
+        assert_eq!(slug("snake_case and kebab-case"), "snake_case-and-kebab-case");
+        assert_eq!(slug("Café Über"), "café-über");
+        assert_eq!(slug("!!!"), "");
+    }
+
+    #[test]
+    fn headings_of_one_name_are_numbered_after_the_first() {
+        let src = "# Notes\n## Usage\ntext\n## Usage\n### *Usage* `now`\n## Usage\n\nUsage 1\n=======\n# usage-1";
+        let d = Doc::parse(src);
+        assert_eq!(d.slugs(src), vec!["notes", "usage", "usage-1", "usage-now", "usage-2", "usage-1-1", "usage-1-2"]);
+    }
+
+    #[test]
+    fn a_fragment_is_the_heading_of_its_name_or_none() {
+        let src = "intro\n\n# The Plan\n\n## Step one\n\n## Step one\n";
+        let d = Doc::parse(src);
+        let line = |f: &str| d.heading_named(src, f).map(|h| d.headings[h].line);
+        assert_eq!(line("the-plan"), Some(2));
+        assert_eq!(line("step-one"), Some(4));
+        assert_eq!(line("step-one-1"), Some(6));
+        assert_eq!(line("The-Plan"), Some(2), "in whatever case");
+        assert_eq!(line("nothing-here"), None);
+        assert_eq!(line(""), None);
     }
 }
