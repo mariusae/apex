@@ -17,6 +17,36 @@ pub fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_HEADING_ATTRIBUTES | Options::ENABLE_FOOTNOTES | Options::ENABLE_MATH
 }
 
+/// What a heading ends in between braces, with the room before it:
+/// its bytes in `src`, the heading's own source (its `#`s with it, or a
+/// setext one's underline). That is what the reading takes for the
+/// heading's attributes, whatever is in it -- so `### POST /users/{id}`
+/// and `## fn main() {}` lose their last words to it. `names` says
+/// whether it is one: where it is not, it is the heading's text, and
+/// both the document and the page put it back.
+pub fn heading_braces(src: &str) -> Option<std::ops::Range<usize>> {
+    let t = src.trim_end();
+    // (the line its words end on: not a setext heading's underline)
+    let end = match t.rfind('\n') {
+        Some(i) if !t.starts_with('#') => t[..i].trim_end().len(),
+        _ => t.len(),
+    };
+    let line = &t[..end];
+    let open = line.rfind('{').filter(|_| line.ends_with('}'))?;
+    if line[open..].contains('\n') {
+        return None;
+    }
+    Some(line[..open].trim_end_matches([' ', '\t']).len()..end)
+}
+
+/// Is `block` -- braces and what is in them -- a heading naming itself:
+/// nothing in it but a `#name` and `.class`es.
+pub fn names(block: &str) -> bool {
+    let inner = block.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut words = inner.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|w| w.len() > 1 && w.starts_with(['#', '.']))
+}
+
 /// The length of a front matter block at the top of `text`: a line of
 /// `---` (YAML) or `+++` (TOML), the block, and the same line closing
 /// it, newline included; 0 when there is none (an unclosed one is text).
@@ -124,6 +154,19 @@ mod tests {
     fn a_heading_may_say_its_own_name() {
         let named = Parser::new_ext("# Title {#top}\n", options()).any(|e| matches!(e, Event::Start(Tag::Heading { id: Some(id), .. }) if &*id == "top"));
         assert!(named);
+    }
+
+    #[test]
+    fn braces_at_a_headings_end_are_its_name_only_where_they_say_one() {
+        let braces = |src: &'static str| heading_braces(src).map(|r| &src[r]);
+        assert_eq!(braces("# Title {#top}\n"), Some(" {#top}"));
+        assert_eq!(braces("### POST /users/{id}\n"), Some("{id}"));
+        assert_eq!(braces("## fn main() {}"), Some(" {}"));
+        assert_eq!(braces("Title {#t .wide}\n=====\n"), Some(" {#t .wide}"), "a setext heading's, over its underline");
+        assert_eq!(braces("## Use `{x}`\n"), None, "not at its end");
+        assert_eq!(braces("## Plain\n"), None);
+        assert!(names("{#top}") && names(" {#t .wide}") && names("{.wide}"));
+        assert!(!names("{id}") && !names("{}") && !names("{a, b}") && !names("{#a b}") && !names("{#}"));
     }
 
     #[test]

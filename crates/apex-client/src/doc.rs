@@ -760,7 +760,19 @@ impl Build<'_> {
                 },
                 Event::End(tag) => match tag {
                     TagEnd::Heading(_) => {
-                        if let Some((a, z, level, name)) = heading.take() {
+                        if let Some((a, z, level, mut name)) = heading.take() {
+                            // braces at its end that the reading took for
+                            // its attributes and that name nothing
+                            // (`/users/{id}`, `main() {}`): its text
+                            let braces = apex_html::markdown::heading_braces(&src[r.clone()]).map(|b| r.start + b.start..r.start + b.end);
+                            if let Some(b) = braces.filter(|b| !apex_html::markdown::names(&src[b.clone()])) {
+                                let n = self.line_of(b.start);
+                                let from = self.rune(n, b.start);
+                                if self.doc.lines[n].spans.last().is_none_or(|s| s.end <= from) {
+                                    self.content(&b, Style::default());
+                                    name = None;
+                                }
+                            }
                             // a setext heading's underline
                             for l in &mut self.doc.lines[a + 1..=z] {
                                 if l.spans.is_empty() {
@@ -3456,6 +3468,16 @@ mod tests {
         assert_eq!(line("The-Plan"), Some(2), "in whatever case");
         assert_eq!(line("nothing-here"), None);
         assert_eq!(line(""), None);
+    }
+
+    #[test]
+    fn braces_at_a_headings_end_that_name_nothing_are_its_words() {
+        let src = "### POST /users/{id}\n\n## fn main() {}\n\n## The set {a, b}\n\n## Use `{x}`\n\nSetext {x}\n===";
+        let d = Doc::parse(src);
+        let words = |n: usize| shaped(src, &d, n).text;
+        assert_eq!((words(0), words(2), words(4), words(6), words(8)), ("POST /users/{id}".into(), "fn main() {}".into(), "The set {a, b}".into(), "Use {x}".into(), "Setext {x}".into()));
+        assert_eq!(d.slugs(src), vec!["post-usersid", "fn-main-", "the-set-a-b", "use-x", "setext-x"]);
+        assert!(d.headings.iter().all(|h| h.name.is_none()));
     }
 
     #[test]

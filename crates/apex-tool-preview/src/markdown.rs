@@ -39,12 +39,28 @@ pub fn markdown_page(text: &str) -> String {
     // inside a ```mermaid block: its text is a diagram's source, which the
     // client draws (WEB.md §3), not code to show
     let mut mermaid = false;
+    // braces at the end of the heading being read that name nothing
+    // (`apex_html::markdown::heading_braces`): its text, put back
+    let mut braces: Option<String> = None;
     for (ev, range) in Parser::new_ext(&text[skip..], opts).into_offset_iter() {
         use pulldown_cmark::{CodeBlockKind, CowStr, Event, Tag, TagEnd};
         if let Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::CodeBlock(_) | Tag::Item | Tag::Table(_) | Tag::HtmlBlock) = &ev {
             events.push(Event::Html(CowStr::from(format!("<span class=\"apex-line\" data-line=\"{}\"></span>", line_at(range.start + skip)))));
         }
         match &ev {
+            Event::Start(Tag::Heading { level, .. }) => {
+                let own = &text[range.start + skip..range.end + skip];
+                braces = apex_html::markdown::heading_braces(own).map(|b| own[b].to_string()).filter(|b| !apex_html::markdown::names(b));
+                if braces.is_some() {
+                    events.push(Event::Start(Tag::Heading { level: *level, id: None, classes: Vec::new(), attrs: Vec::new() }));
+                    continue;
+                }
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some(b) = braces.take() {
+                    events.push(Event::Text(CowStr::from(b)));
+                }
+            }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if info.split_whitespace().next() == Some("mermaid") => {
                 mermaid = true;
                 events.push(Event::Html(CowStr::from("<pre class=\"mermaid\">")));
@@ -253,6 +269,14 @@ mod front_matter_tests {
         assert!(page.contains("<span class=\"math math-inline\">x &lt; y</span>"), "{page}");
         assert!(page.contains("<span class=\"math math-display\">x = \\frac{a}{b}</span>"), "{page}");
         assert!(page.contains("it costs $5, or $10 for two"), "{page}");
+    }
+
+    #[test]
+    fn a_heading_names_itself_in_braces_and_any_other_braces_at_its_end_are_its_words() {
+        let page = markdown_page("# Title {#top}\n\n### POST /users/{id}\n\n## fn main() {}\n");
+        assert!(page.contains("<h1 id=\"top\">Title</h1>"), "{page}");
+        assert!(page.contains("<h3 id=\"post-usersid\">POST /users/{id}</h3>"), "{page}");
+        assert!(page.contains("<h2 id=\"fn-main-\">fn main() {}</h2>"), "{page}");
     }
 
     #[test]
