@@ -128,6 +128,61 @@ fn a_session_outlives_its_daemon() {
     let _ = std::fs::remove_dir_all(&dumps);
 }
 
+/// A session made again from its dump starts the tools its windows
+/// wait for, as each said it is started, each command once; a window
+/// whose tool said nothing waits for it to be started.
+#[test]
+fn a_session_made_again_starts_the_tools_its_windows_wait_for() {
+    let (sock, dumps, files) = (scratch("sock"), scratch("dumps"), scratch("files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let ran = files.join("ran");
+    daemon(&sock, &dumps);
+    // three windows, the UI gone after: the daemon leads
+    let mut c = Remote::connect(&sock, "main", "c1").unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    let mut mine = Vec::new();
+    for name in ["/w/one", "/w/two", "/w/three"] {
+        mine.push(c.node.new_window(&mut c.log, col, name, "").unwrap());
+    }
+    c.flush();
+    let shards: Vec<Shard> = mine.iter().map(|w| Shard::Window(*w)).chain([Shard::Layout]).collect();
+    let want: Vec<Seq> = shards.iter().map(|s| c.log.last_seq(*s)).collect();
+    assert!(wait(&mut c, |r| shards.iter().zip(&want).all(|(s, w)| r.acked(*s) >= *w)));
+    drop(c);
+    std::thread::sleep(Duration::from_millis(200));
+    // the tool's, two said to be served again by one command, and one
+    // that says nothing of how
+    let mut tool = Remote::connect_as(&sock, "main", "stub", AttachmentKind::Tool).unwrap();
+    let me = tool.attachment();
+    let start = format!("echo started >> {}", apex_server::shell_quote(&ran.display().to_string()));
+    for &w in &mine {
+        tool.propose(apex_server::Proposal::Own { window: w, by: Some(me) }, Duration::from_secs(5)).unwrap();
+    }
+    for &w in &mine[..2] {
+        tool.propose(apex_server::Proposal::Start { window: w, start: Some(start.clone()) }, Duration::from_secs(5)).unwrap();
+    }
+    // the tool gone in the session: not started again by it
+    drop(tool);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ran.exists(), "not started again behind the user's back");
+    stop(&sock);
+
+    daemon(&sock, &dumps);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ran.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&ran).unwrap_or_default(), "started\n", "started once, as it said");
+    let mut c = Remote::connect(&sock, "main", "c2").unwrap();
+    assert!(wait(&mut c, |r| r.node.state.windows.keys().filter(|&&w| r.node.window_waiting(w) == Some("stub")).count() == 3), "each waits for it till it comes");
+    c.send(&ClientMsg::EndSession { name: "main".into(), force: true });
+    drop(c);
+    stop(&sock);
+    let _ = std::fs::remove_dir_all(&files);
+    let _ = std::fs::remove_dir_all(&dumps);
+}
+
 #[test]
 fn a_dump_that_will_not_load_is_set_aside() {
     let (sock, dumps) = (scratch("sock"), scratch("dumps"));

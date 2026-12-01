@@ -843,7 +843,12 @@ message). apex does the same, with tools for ports.
   user's back. Whatever starts it next -- its word, the profile --
   starts one that takes its windows back. A session made again from a
   dump runs its profile first, then makes its windows; whichever comes
-  first, a tool and its windows find each other by name.
+  first, a tool and its windows find each other by name. A tool may say
+  how it is started to serve a window again (`set_start`, a command as
+  a rule's `start` is), kept with the window and in a dump: a session
+  made again from a dump runs it for a window that waits, each command
+  once, since nobody ended the tool in that session. Preview says so of
+  each of its pages; a tool that is the profile's, says nothing.
 - **The SDKs hand a tool what its rules' verbs bring, whoever installed
   the rule**: a tool started by a session's rule handles that verb.
 

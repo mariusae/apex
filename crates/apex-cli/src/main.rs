@@ -576,7 +576,7 @@ source line it starts on (data-line, counted from 1), which is how a
 preview follows dot; a converter of your own may do the same. It is the
 converter Preview uses for .md and .markdown files unless a setting
 names another." },
-    Cmd { name: "tool", usage: "apex tool win [CMD...] | apex tool lsp [-v] | apex tool preview [FILE] | apex tool web | apex tool outline | apex tool agent [ARGS] | apex tool bridge NAME", short: "the tools that come with apex", flags: &[], run: tool_cmd, long: "\
+    Cmd { name: "tool", usage: "apex tool win [CMD...] | apex tool lsp [-v] | apex tool preview [[-alone] FILE] | apex tool web | apex tool outline | apex tool agent [ARGS] | apex tool bridge NAME", short: "the tools that come with apex", flags: &[], run: tool_cmd, long: "\
 Tool runs one of the tools that come with apex. None is privileged: each
 attaches to the session like anything else on this command line and works
 through the same protocol.
@@ -654,7 +654,9 @@ in a preview plumbs the file it shows. What a preview fetches on the web
 directory and file:// links are the host's. Back and Fwd in a preview (cmd-[
 and cmd-]) walk the session's navigation stack, a link followed a jump
 from the page it was in to the next. apex tool preview FILE does that once, for FILE (apex preview
-FILE).
+FILE); apex tool preview -alone FILE shows FILE's preview alone, as a
+link's, its window not opened. A session made again from a dump
+starts each preview it had again, as it was made.
 
 apex tool web is the resident tool behind pages on the web, started
 the same way, by the session's Web and Newweb rules: it answers Web
@@ -1239,13 +1241,17 @@ fn tool_cmd(ctx: &Ctx, p: &Parsed) -> R {
             let dir = std::env::current_dir().map_err(|e| e.to_string())?;
             apex_tool_win::run(&ctx.socket, &ctx.session, &dir, &p.args[1..])
         }
-        Some("preview") => match p.args.get(1) {
-            Some(file) => match apex_tool_preview::run(&ctx.socket, &ctx.session, file) {
+        Some("preview") => match (p.args.get(1).map(String::as_str), p.args.get(2)) {
+            (Some("-alone"), Some(file)) => match apex_tool_preview::run_alone(&ctx.socket, &ctx.session, file) {
+                Err(e) if e == "shown" => Ok(()),
+                r => r,
+            },
+            (Some(file), _) => match apex_tool_preview::run(&ctx.socket, &ctx.session, file) {
                 Err(e) if e == "shown" => Ok(()), // another preview of it is up: shown
                 r => r,
             },
             // the resident tool: the verb, and a preview for each use
-            None => apex_tool_preview::run_resident(&ctx.socket, &ctx.session),
+            (None, _) => apex_tool_preview::run_resident(&ctx.socket, &ctx.session),
         },
         Some("web") => apex_tool_web::run(&ctx.socket, &ctx.session),
         Some("outline") => apex_tool_outline::run(&ctx.socket, &ctx.session),

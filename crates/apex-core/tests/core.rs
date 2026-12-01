@@ -1253,7 +1253,7 @@ fn the_hash_sees_every_replicated_window_flag_and_the_stacks() {
         assert_ne!(h, last, "{what} left the hash as it was");
         last = h;
     };
-    for op in [WindowOp::Own { by: Some(SERVER), name: None }, WindowOp::Own { by: None, name: Some("agent".into()) }, WindowOp::Note { note: Some("thread 0b1c".into()) }, WindowOp::Live { by: Some(SERVER) }, WindowOp::Diagnostic { on: true }, WindowOp::ProgramStatus { status: Some(apex_core::WindowStatus { state: apex_core::status::State::Working, kind: None, progress: Some(10), msg: None, by: SERVER, since: 1 }) }] {
+    for op in [WindowOp::Own { by: Some(SERVER), name: None }, WindowOp::Own { by: None, name: Some("agent".into()) }, WindowOp::Note { note: Some("thread 0b1c".into()) }, WindowOp::Start { start: Some("apex tool agent".into()) }, WindowOp::Live { by: Some(SERVER) }, WindowOp::Diagnostic { on: true }, WindowOp::ProgramStatus { status: Some(apex_core::WindowStatus { state: apex_core::status::State::Working, kind: None, progress: Some(10), msg: None, by: SERVER, since: 1 }) }] {
         let what = format!("{op:?}");
         node.append(&mut log, Shard::Window(w), Op::Window(op)).unwrap();
         changed(&node, &what);

@@ -1349,6 +1349,18 @@ impl Tool {
         Ok(())
     }
 
+    /// Say how this tool is started to serve window `w` again -- a command,
+    /// as a rule's `start` is -- which a session made again from a dump
+    /// runs for a window that waits for it. `None` drops it. A tool that
+    /// goes in a session is not started again by it.
+    pub fn set_start(&mut self, w: WindowId, start: Option<&str>) -> Result<()> {
+        if self.remote.node.window_start(w) == start {
+            return Ok(());
+        }
+        self.propose(Proposal::Start { window: w, start: start.map(String::from) })?;
+        Ok(())
+    }
+
     /// Note on a window of ours what we need to take it back -- after
     /// we went, or the session was made again from a dump -- in our own
     /// words; kept with the window, and in a dump. `None` drops it.

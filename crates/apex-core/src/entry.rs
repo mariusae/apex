@@ -260,6 +260,12 @@ pub enum WindowOp {
     /// window back, in its own words, kept with the window and in a
     /// dump. Apex reads nothing in it.
     Note { note: Option<String> },
+    /// How the owning tool is started to serve the window again: a
+    /// command, as a rule's `start` is, kept with the window and in a
+    /// dump. A session made again from a dump runs it for a window that
+    /// waits, once each; a tool that goes in a session is not started
+    /// again behind the user's back.
+    Start { start: Option<String> },
     /// A process is behind this window (a win tool's shell): live, a
     /// state beside clean and dirty. `by` is the attachment that keeps
     /// it so; the state ends with that attachment, or with `None`.

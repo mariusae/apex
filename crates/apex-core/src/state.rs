@@ -70,6 +70,9 @@ pub struct Window {
     /// The owning tool's note on the window (`WindowOp::Note`).
     #[serde(default)]
     pub note: Option<String>,
+    /// How the owning tool is started again (`WindowOp::Start`).
+    #[serde(default)]
+    pub start: Option<String>,
     /// The attachment whose process is behind this window (`WindowOp::Live`).
     pub live: Option<AttachmentId>,
     /// A diagnostic window (`WindowOp::Diagnostic`): made stashed, its
@@ -723,7 +726,7 @@ impl State {
                 }
                 self.windows.insert(
                     id,
-                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None },
+                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, start: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None },
                 );
             }
             WindowOp::Path { path } => self.window_mut(id)?.path = path.clone(),
@@ -745,6 +748,7 @@ impl State {
                 w.owner_name = name.clone();
             }
             WindowOp::Note { note } => self.window_mut(id)?.note = note.clone(),
+            WindowOp::Start { start } => self.window_mut(id)?.start = start.clone(),
             WindowOp::Live { by } => self.window_mut(id)?.live = *by,
             WindowOp::Diagnostic { on } => self.window_mut(id)?.diagnostic = *on,
             WindowOp::Draft { on } => self.window_mut(id)?.draft = *on,

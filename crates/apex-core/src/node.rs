@@ -1352,6 +1352,11 @@ impl Node {
         self.state.window(window).ok()?.note.as_deref()
     }
 
+    /// How a window's tool is started again (`WindowOp::Start`).
+    pub fn window_start(&self, window: WindowId) -> Option<&str> {
+        self.state.window(window).ok()?.start.as_deref()
+    }
+
     /// Is a window scratch: no file behind it (a transcript, a tool's
     /// window, errors, a preview; a terminal, a page)?
     pub fn window_scratch(&self, window: WindowId) -> bool {

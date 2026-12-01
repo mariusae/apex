@@ -61,11 +61,19 @@ pub fn run(socket: &Path, session: &str, file: &str) -> Result<(), String> {
     run_at(socket, session, file, None, None)
 }
 
+/// `run`, the file's preview alone, as a link's is: its window not
+/// opened, of the window's text if one is open, else of the file
+/// (`apex tool preview -alone FILE`, which a link's preview is started
+/// with again in a session made from a dump).
+pub fn run_alone(socket: &Path, session: &str, file: &str) -> Result<(), String> {
+    run_with(socket, session, file, None, None, None, true)
+}
+
 /// `run`, or, for a link followed in page `via`, the file's preview
 /// alone, at `line` (the link's place in it), the jump recorded from
 /// that page to this one.
 pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>) -> Result<(), String> {
-    run_with(socket, session, file, line, via, None)
+    run_with(socket, session, file, line, via, None, via.is_some())
 }
 
 /// ⌘↩ (`View`) on window `base`, on the file: the file's preview a lens
@@ -74,10 +82,10 @@ pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via
 /// lens's top. Markdown is its own text drawn as a document (`run_doc`);
 /// anything else, and markdown that needs one, a page.
 pub fn run_lens(socket: &Path, session: &str, file: &str, base: WindowId) -> Result<(), String> {
-    run_with(socket, session, file, None, None, Some(base))
+    run_with(socket, session, file, None, None, Some(base), false)
 }
 
-fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<WindowId>) -> Result<(), String> {
+fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<WindowId>, alone: bool) -> Result<(), String> {
     let file = std::path::absolute(file).map_err(|e| format!("{file}: {e}"))?.display().to_string();
     if debug() {
         eprintln!("preview: {file}");
@@ -99,7 +107,7 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
             return run_doc(remote, base);
         }
     }
-    let mut t = Tool { remote, socket: socket.to_path_buf(), session: session.to_string(), file, line, via, converter, source: None, tied: false, disk: None, page: None, dirty: true, last_edit: Instant::now(), rendered: String::new(), followed: None, linked: Vec::new(), lens, top: None };
+    let mut t = Tool { remote, socket: socket.to_path_buf(), session: session.to_string(), file, line, via, alone, converter, source: None, tied: false, disk: None, page: None, dirty: true, last_edit: Instant::now(), rendered: String::new(), followed: None, linked: Vec::new(), lens, top: None };
     t.start()?;
     let r = t.main_loop();
     // the previews its links opened go on: this one is not done till they are
@@ -197,6 +205,9 @@ struct Tool {
     line: Option<usize>,
     /// The page whose link this preview is, if it is one's.
     via: Option<WindowId>,
+    /// The file's preview alone, as a link's is: not made from its
+    /// window, which is not opened for it.
+    alone: bool,
     converter: String,
     /// The source window and its buffer, while there is one.
     source: Option<(WindowId, BufferId)>,
@@ -295,7 +306,7 @@ impl Tool {
         if let Some(base) = self.lens {
             self.tied = true;
             self.take_source(base)?;
-        } else if self.via.is_none() {
+        } else if !self.alone {
             let src = match self.window_named(&self.file) {
                 Some(w) => w,
                 None => {
@@ -342,6 +353,15 @@ impl Tool {
         self.page = Some((page, page_buf));
         self.rendered = self.remote.node.state.buffer(page_buf).map(|b| b.text.to_string()).unwrap_or_default();
         let _ = self.propose(Proposal::Live { window: page, by: Some(me) }, TIMEOUT);
+        // how a session made again from a dump starts its preview again,
+        // said before the page is ours: a link asked of it from then on is
+        // answered at once, nothing to wait for in between (a lens is not
+        // in a dump: there is nothing to start)
+        let alone = if self.alone { "-alone " } else { "" };
+        let start = format!("apex tool preview {alone}{}", apex_server::shell_quote(&self.file));
+        if self.lens.is_none() && self.remote.node.window_start(page) != Some(start.as_str()) {
+            let _ = self.propose(Proposal::Start { window: page, start: Some(start) }, TIMEOUT);
+        }
         // the page ours, and where its links go ours to say
         let _ = self.propose(Proposal::Own { window: page, by: Some(me) }, TIMEOUT);
         self.remote.link.answers_navigation = true;
