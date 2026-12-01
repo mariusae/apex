@@ -180,6 +180,10 @@ pub enum Proposal {
     /// The window's body drawn as a document (`WindowOp::Doc`), or as
     /// its text again.
     Doc { window: WindowId, on: bool },
+    /// Text for the session's `+Recovered` window (`Node::recovered`):
+    /// what a client had typed and its link dropped before the daemon
+    /// had it, sent by that client once it is attached again.
+    Recovered { text: String },
 }
 
 impl Proposal {
@@ -388,6 +392,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.errors(log, dir.as_deref(), &text)?;
             Ok(None)
         }
+        Proposal::Recovered { text } => Ok(Some(node.recovered(log, &text)?)),
         Proposal::Snarf { text } => {
             node.append(log, apex_core::Shard::Layout, apex_core::Op::Layout(apex_core::LayoutOp::Snarf { text }))?;
             Ok(None)

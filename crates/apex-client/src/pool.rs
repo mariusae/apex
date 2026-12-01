@@ -222,7 +222,7 @@ pub struct Pool {
 }
 
 /// What the pool keeps of a tab that is nobody's to draw.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct More {
     /// The next link made for the tab means to lead (`mean_to_lead`):
     /// the user took the lead there. Said once, in that link's hello.
@@ -232,6 +232,11 @@ struct More {
     displaced: bool,
     /// The watch on the tab's link, whoever holds the link.
     watch: Watch,
+    /// Text typed into the tab's session on a link since let go, which
+    /// that link's daemon never said it had (`keep_unsent`): put in the
+    /// session's `+Recovered` by the next link made for the tab, unless
+    /// it turns out to have arrived.
+    unsent: Vec<apex_server::remote::Unsent>,
 }
 
 /// How often the pool's watch ticks.
@@ -548,7 +553,17 @@ impl Pool {
                 Self::named(cx, id, &real);
                 Self::set(cx, id, State::Up);
                 // a new link: watched from the start
-                cx.global_mut::<Pool>().more.entry(id).or_default().watch.fresh();
+                let more = cx.global_mut::<Pool>().more.entry(id).or_default();
+                more.watch.fresh();
+                // and what the last one took with it, typed and never
+                // received, goes to the session's +Recovered: asked of
+                // whoever leads it, which may not be this link
+                let unsent = std::mem::take(&mut more.unsent);
+                let mut link = link;
+                if let Some(text) = apex_server::remote::recovered(&unsent, &node, &crate::app::ui_name()) {
+                    crate::shell::log_line(&format!("{id} ({real}): text not received before the link dropped, put in +Recovered: {}", unsent.iter().map(|u| u.name.as_str()).collect::<Vec<_>>().join(", ")));
+                    link.propose(Proposal::Recovered { text });
+                }
                 match Self::waiting_on(cx, id) {
                     Some(h) => {
                         crate::shell::log_line(&format!("{id} ({real}): attached, shown"));
@@ -661,6 +676,26 @@ impl Pool {
         Some(if left == 0 { "now".into() } else { format!("in {left} s") })
     }
 
+    /// A link of this tab's is being let go with text on it that its
+    /// daemon never said it had (`Link::unsent`): kept, for the next
+    /// link made for the tab to put in the session's `+Recovered`
+    /// (`landed`). Nothing typed is dropped in silence.
+    pub fn keep_unsent(cx: &mut App, id: TabId, unsent: Vec<apex_server::remote::Unsent>) {
+        if unsent.is_empty() || cx.try_global::<Pool>().is_none() {
+            return;
+        }
+        if !unsent.iter().all(|u| cx.global::<Pool>().more.get(&id).is_some_and(|m| m.unsent.contains(u))) {
+            crate::shell::log_line(&format!("{id}: the link goes with text the daemon has not confirmed, kept for +Recovered: {}", unsent.iter().map(|u| u.name.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+        // (a window asked twice of one link says the same twice)
+        let kept = &mut cx.global_mut::<Pool>().more.entry(id).or_default().unsent;
+        for u in unsent {
+            if !kept.contains(&u) {
+                kept.push(u);
+            }
+        }
+    }
+
     /// Let a tab go: its link closes, its place in the bar with it.
     pub fn let_go(cx: &mut App, id: TabId) {
         if cx.try_global::<Pool>().is_none() {
@@ -761,6 +796,9 @@ impl Pool {
         p.target.set(pool.wake.clone());
         let url = p.url.clone();
         let pool = cx.global_mut::<Pool>();
+        // (a parked session's log is never held: nothing is typed there)
+        let mut p = p;
+        p.log.hold(false);
         // the same tab parked twice: the older link leaves
         if let Some(mut old) = pool.parked.insert(id, p) {
             old.link.close();
@@ -894,6 +932,13 @@ impl Pool {
         }
         for id in gone {
             if let Some(p) = pool.parked.remove(&id) {
+                // what it had sequenced and the daemon never confirmed
+                // (a tool's text it applied, in the moment before): kept
+                // for +Recovered
+                let unsent = p.link.unsent(&p.log, &p.node);
+                if !unsent.is_empty() {
+                    pool.more.entry(id).or_default().unsent.extend(unsent);
+                }
                 // what the bridge said as it went, when it said anything
                 // (ssh's "Connection to box closed by remote host.")
                 let why = ended(p.link.last_words());

@@ -382,6 +382,31 @@ fn columns_new_delete_sort() {
 }
 
 #[test]
+fn a_held_log_takes_nothing_typed_and_loses_nothing() {
+    let (mut log, mut node, col) = session();
+    let w = node.new_window(&mut log, col, "f", "abc").unwrap();
+    let v = ViewId::Body(w);
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    let before = (node.state.hash(), log.last_seq(Shard::Buffer(b)), log.last_seq(Shard::Layout));
+    // the link is not up: what is typed, cut, or made is refused where
+    // it would be sequenced, and the replica is as it was
+    log.hold(true);
+    let err = node.insert(&mut log, v, "x").unwrap_err();
+    assert!(matches!(err, CoreError::Log(LogError::Held { .. })), "{err}");
+    assert!(node.insert_text(&mut log, b, 0, "y").is_err());
+    assert!(node.select(&mut log, v, 0, 1).is_err());
+    assert!(node.new_window(&mut log, col, "g", "").is_err());
+    assert_eq!((node.state.hash(), log.last_seq(Shard::Buffer(b)), log.last_seq(Shard::Layout)), before);
+    assert_eq!(text(&node, w), "abc");
+    assert_eq!(node.state.windows.len(), 1, "a window half made");
+    // let go, it is typed into as before
+    log.hold(false);
+    node.insert(&mut log, v, "x").unwrap();
+    assert_eq!(text(&node, w), "xabc");
+    assert_eq!(follower(&log).state.hash(), node.state.hash());
+}
+
+#[test]
 fn fencing_rejects_a_stale_leader() {
     let (mut log, mut node, col) = session();
     let w = node.new_window(&mut log, col, "f", "abc").unwrap();

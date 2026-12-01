@@ -773,3 +773,49 @@ fn what_the_daemon_has_not_said_it_has_is_only_what_it_was_sent_since() {
     c.flush();
     assert!(wait(&mut c, |r| r.link.unconfirmed(&r.log).is_empty()));
 }
+
+#[test]
+fn what_was_typed_and_never_reached_the_daemon_is_put_in_recovered() {
+    use apex_server::remote::recovered;
+    use apex_server::Proposal;
+    let sock = daemon();
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    let w = c.node.new_window(&mut c.log, col, "/tmp/notes.txt", "one\n").unwrap();
+    let b = c.node.view_buffer(ViewId::Body(w)).unwrap();
+    c.flush();
+    assert!(wait(&mut c, |r| r.link.unconfirmed(&r.log).is_empty()));
+    assert_eq!(c.link.unsent(&c.log, &c.node), Vec::new());
+    // typed, and sent, and the link drops before the ack is read: when
+    // the session is attached again the text is there, and nothing is
+    // said of it
+    c.node.insert_text(&mut c.log, b, 4, "two\n").unwrap();
+    c.flush();
+    let unsent = c.link.unsent(&c.log, &c.node);
+    assert_eq!(unsent.len(), 1);
+    assert_eq!((unsent[0].name.as_str(), unsent[0].runs[0].1.as_str()), ("/tmp/notes.txt", "two\n"));
+    assert!(wait(&mut c, |r| r.link.unconfirmed(&r.log).is_empty()));
+    let mut again = Remote::connect(&sock, "main", "ui").unwrap();
+    assert_eq!(recovered(&unsent, &again.node, "apex on desk"), None);
+    drop(again);
+    // typed, and the link drops before it is sent at all: the replica it
+    // was typed into goes, and the session never had it
+    c.node.insert_text(&mut c.log, b, 8, "three").unwrap();
+    c.node.insert_text(&mut c.log, b, 13, "!").unwrap();
+    let unsent = c.link.unsent(&c.log, &c.node);
+    drop(c);
+    let mut c = Remote::connect(&sock, "main", "ui").unwrap();
+    assert_eq!(body(&c, w), "one\ntwo\n");
+    let text = recovered(&unsent, &c.node, "apex on desk").expect("nothing to recover");
+    assert_eq!(text, "Typed in apex on desk and not received by the session before the link dropped; it is not in the windows named:\n\n/tmp/notes.txt\nthree!\n\n");
+    // it goes to the session's +Recovered window, made for it, by the
+    // way anything is asked of a session: whoever leads applies it
+    let made = c.propose(Proposal::Recovered { text: text.clone() }, Duration::from_secs(5)).unwrap().expect("no window");
+    assert_eq!(c.node.window_path(made), "+Recovered");
+    assert_eq!(body(&c, made), text);
+    assert_eq!(c.node.recovered_window(), Some(made));
+    // a second time, the same window, after what it had
+    let more = c.propose(Proposal::Recovered { text: "more\n".into() }, Duration::from_secs(5)).unwrap();
+    assert_eq!(more, Some(made));
+    assert_eq!(body(&c, made), format!("{text}more\n"));
+}

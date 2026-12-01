@@ -32,6 +32,17 @@
 //! what the chip, the banner, the card and the Offline page say is read
 //! from it. Typing while watching shows the banner again rather than
 //! doing nothing silently, and the carets are drawn hollow.
+//!
+//! While its link is not up -- stalled, or closed -- a session is
+//! read-only, as a watching one is and by the same means: its log is
+//! held (`Log::hold`), so nothing is sequenced here that could not reach
+//! the daemon and would go with the replica when the link is made
+//! again. A key that would change something beeps and the banner
+//! flashes; a terminal takes no keys either. What was typed in the
+//! moment before the loss was noticed, and never confirmed, is kept
+//! when the link is let go and put in the session's `+Recovered` window
+//! once it is attached again (`keep_unsent`, `Pool::landed`): nothing
+//! typed is dropped in silence (DESIGN.md §4.4).
 
 use std::time::{Duration, Instant};
 
@@ -158,8 +169,9 @@ impl Acme {
     }
 
     /// Attach this window again (Reconnect, ⌘⇧R, the banner's buttons):
-    /// asked first when that would drop edits a link that is still open
-    /// may yet deliver; said after when a closed one has dropped them.
+    /// asked first when that would leave out edits a link that is still
+    /// open may yet deliver in place; said after, when they went to
+    /// `+Recovered` instead.
     pub fn ask_reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let lost = self.unconfirmed_said();
         if lost.is_some() && !self.link_closed && !self.confirm_drop && self.waiting.is_none() {
@@ -191,10 +203,47 @@ impl Acme {
     fn reconnect_now(&mut self, lost: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_drop = false;
         if let Some(names) = lost {
-            self.lost_note = Some((format!("Edits in {names} had not reached the daemon and were dropped; look them over."), Instant::now()));
+            self.lost_note = Some((format!("Edits in {names} had not reached the daemon. What was typed is in +Recovered, unless it arrived after all; look them over."), Instant::now()));
         }
         self.reconnect(window, cx);
         cx.notify();
+    }
+
+    /// This window's link is about to be let go: the text typed on it
+    /// that its daemon never said it had is kept (`Pool::keep_unsent`),
+    /// for `+Recovered` in the session once it is attached again.
+    pub fn keep_unsent(&mut self, cx: &mut gpui::App) {
+        if let Backend::Remote(link) = &self.backend {
+            Pool::keep_unsent(cx, self.tab, link.unsent(&self.log, &self.node));
+        }
+    }
+
+    /// Whether this window's session is read-only: another client leads
+    /// it, or its link is not up. The carets are hollow, and what is
+    /// typed does not take.
+    pub fn read_only(&self) -> bool {
+        self.fenced() || self.log.held()
+    }
+
+    /// A key or a paste for a terminal: refused -- a beep, the banner
+    /// flashing -- while the link is not up, since it could only be
+    /// queued behind a link that may never deliver it, or deliver it
+    /// long after it was meant.
+    pub fn refuses_input(&mut self) -> bool {
+        if !self.log.held() {
+            return false;
+        }
+        self.refused();
+        true
+    }
+
+    /// Something typed was refused, the link not being up: a beep (one
+    /// for a key held down), and the banner says why again.
+    fn refused(&mut self) {
+        if self.fence_flash.is_none_or(|f| f.elapsed() > FLASH) {
+            crate::attention::beep();
+        }
+        self.fence_flash = Some(Instant::now());
     }
 
     /// How this window's link stands, for its watch: none for a session
@@ -265,6 +314,13 @@ impl Acme {
         if let (Backend::Remote(link), true) = (&self.backend, self.connected) {
             Pool::note_standing(cx, self.tab, self.fenced(), link.joined_watching);
         }
+        // read-only while the link is not up: nothing is sequenced here
+        // that could not reach the daemon (`Log::hold`)
+        let held = matches!(self.backend, Backend::Remote(_)) && !self.connected;
+        if self.log.held() != held {
+            self.log.hold(held);
+            changed = true;
+        }
         if act.attach {
             let lost = if self.waiting.is_none() { self.unconfirmed_said() } else { None };
             crate::shell::log_line(&format!("{}: attaching again by itself (try {})", self.url, watch.retry.map_or(1, |r| r.step)));
@@ -296,6 +352,12 @@ impl Acme {
     /// (`acting_takes_lead`); else the banner says again that nothing
     /// done here takes.
     pub fn flash_watching(&mut self, cx: &mut Context<Self>) {
+        // the link is not up: the banner says again that nothing takes
+        if self.log.held() {
+            self.fence_flash = Some(Instant::now());
+            cx.notify();
+            return;
+        }
         if !self.fenced() {
             return;
         }
@@ -311,6 +373,15 @@ impl Acme {
     /// but a key that only reads -- copying, selecting it all -- is no
     /// act, and takes nothing from anyone.
     pub fn typed_watching(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
+        // the link is not up: a key that would change something is
+        // refused aloud (the log is held, and takes none of it)
+        if self.log.held() {
+            if acts(ks) {
+                self.refused();
+                cx.notify();
+            }
+            return;
+        }
         if !self.fenced() {
             return;
         }
@@ -403,7 +474,8 @@ impl Acme {
     }
 
     /// The banner under the title bar: what the standing means and what
-    /// to do about it; or, after a reconnect dropped edits, which.
+    /// to do about it; or, after a reconnect left edits out, which, and
+    /// where they went.
     pub fn standing_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.waiting.is_some() {
             return None; // the page says it, whole
@@ -412,7 +484,10 @@ impl Acme {
         let (mark, tint) = self.standing_look(&standing);
         let lost = self.unconfirmed_said();
         let (say, buttons): (String, Vec<(&'static str, Action)>) = if self.confirm_drop {
-            (format!("Attaching again drops edits the daemon has not yet had, in {}.", lost.clone().unwrap_or_else(|| "this window".into())), vec![("Reconnect anyway", Action::ReconnectAnyway), ("Wait", Action::Wait)])
+            (
+                format!("Edits in {} have not reached the daemon. Attaching again now puts what was typed in +Recovered, not where it was typed; waiting may yet deliver it.", lost.clone().unwrap_or_else(|| "this window".into())),
+                vec![("Reconnect anyway", Action::ReconnectAnyway), ("Wait", Action::Wait)],
+            )
         } else {
             match &standing {
                 Standing::Leading | Standing::Coming => {
@@ -430,7 +505,7 @@ impl Acme {
                     (format!("Watching: {who} this session. {then}"), vec![("Take over", Action::TakeOver)])
                 }
                 Standing::Stalled => {
-                    let mut s = "The daemon is not answering.".to_string();
+                    let mut s = "The daemon is not answering; this session is read-only until it does.".to_string();
                     match (&lost, self.retry_said()) {
                         (Some(names), _) => s.push_str(&format!(" Waiting for it: edits in {names} have not reached it yet.")),
                         (None, Some(when)) => s.push_str(&format!(" Attaching again {when}.")),
@@ -443,17 +518,18 @@ impl Acme {
                         Some(why) => format!("Offline: {why}."),
                         None => "Offline: the link to the daemon closed.".to_string(),
                     };
+                    s.push_str(" This session is read-only until it is back.");
                     if let Some(when) = self.retry_said() {
                         s.push_str(&format!(" Attaching again {when}."));
                     }
                     if let Some(names) = &lost {
-                        s.push_str(&format!(" Edits in {names} did not reach it."));
+                        s.push_str(&format!(" Edits in {names} did not reach it; what was typed goes to +Recovered."));
                     }
                     (s, vec![("Reconnect now", Action::Reconnect)])
                 }
             }
         };
-        let flash = self.fence_flash.is_some_and(|f| f.elapsed() < FLASH) && matches!(standing, Standing::Watching { .. });
+        let flash = self.fence_flash.is_some_and(|f| f.elapsed() < FLASH) && !matches!(standing, Standing::Leading | Standing::Coming);
         Some(self.banner(mark, tint, say, buttons, flash, cx))
     }
 
@@ -553,9 +629,10 @@ impl Acme {
             Standing::Leading => "Leading: this window's edits take.".to_string(),
             Standing::Watching { leader: Some(who) } => format!("Watching: {who} leads."),
             Standing::Watching { leader: None } => "Watching: nobody leads.".into(),
-            Standing::Stalled => "Stalled: the daemon is not answering.".into(),
+            Standing::Stalled => "Stalled: the daemon is not answering. Read-only until it does.".into(),
+            Standing::Offline { why: Some(why) } if self.waiting.is_none() => format!("Offline: {why}. Read-only until it is back."),
             Standing::Offline { why: Some(why) } => format!("Offline: {why}"),
-            Standing::Offline { why: None } => "Offline: the link closed.".into(),
+            Standing::Offline { why: None } => "Offline: the link closed. Read-only until it is back.".into(),
             Standing::Coming => "Attaching…".into(),
         };
         card = card.child(div().child(state));

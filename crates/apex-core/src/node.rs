@@ -2107,6 +2107,40 @@ impl Node {
         Ok(window)
     }
 
+    /// The session's `+Recovered` window, if it has one.
+    pub fn recovered_window(&self) -> Option<WindowId> {
+        self.window_of(RECOVERED, WinKind::File)
+    }
+
+    /// Append `text` to the session's `+Recovered` window, making it in
+    /// the last column if there is none: where text goes that was typed
+    /// into a client and could not be put where it was typed (its link
+    /// dropped before the daemon had it, and the replica it was in is
+    /// gone). A scratch window, on screen, the new text selected and
+    /// shown as an errors window's is. Nothing is lost silently
+    /// (DESIGN.md §4.4).
+    pub fn recovered(&mut self, log: &mut Log, text: &str) -> Result<WindowId> {
+        let window = match self.recovered_window() {
+            Some(w) => w,
+            None => {
+                let col = match self.state.layout.cols.last() {
+                    Some(c) => c.id,
+                    None => self.new_column(log, None)?,
+                };
+                self.new_window_as(log, col, RECOVERED, "", &Spec::scratch(None))?
+            }
+        };
+        let view = ViewId::Body(window);
+        let b = self.view_buffer(view)?;
+        let q0 = self.state.buffer(b)?.text.len();
+        let group = self.new_group();
+        self.edit_op(log, b, q0, 0, text, group)?;
+        let end = self.state.buffer(b)?.text.len();
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0, q1: end }))?;
+        self.shows.push((view, q0));
+        Ok(window)
+    }
+
     pub fn take_switches(&mut self) -> Vec<Loc> {
         std::mem::take(&mut self.switches)
     }
@@ -2669,6 +2703,9 @@ impl Node {
             .is_some_and(|b| b.views.iter().filter(|(v, _)| matches!(v, ViewId::Body(_))).count() <= 1)
     }
 }
+
+/// The name of the window text is recovered into (`Node::recovered`).
+pub const RECOVERED: &str = "+Recovered";
 
 /// The path of a directory's errors window: the directory with its
 /// slash, or empty for the session's own.

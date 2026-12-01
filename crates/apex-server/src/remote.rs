@@ -588,7 +588,16 @@ impl Link {
                         return true;
                     }
                     Proposal::ClientDo { verb, .. } => Err(format!("this client cannot {verb}")),
-                    p => proposal::apply(node, log, p).map_err(|e| e.to_string()),
+                    p => {
+                        // a log held because its link looked down (its
+                        // owner's doing) takes what the daemon sends it
+                        // to apply: that it came says the link is there
+                        let held = log.held();
+                        log.hold(false);
+                        let r = proposal::apply(node, log, p).map_err(|e| e.to_string());
+                        log.hold(held);
+                        r
+                    }
                 };
                 match &result {
                     Ok(Some(w)) => self.made.push(*w),
@@ -693,6 +702,30 @@ impl Link {
         log.lease(shard).is_some_and(|l| l.holder == self.attachment && l.released.is_none())
     }
 
+    /// The text this link sequenced in buffers and the daemon has not
+    /// said it has (`unconfirmed`), buffer by buffer: what a link that
+    /// is let go now takes with it, for `recovered` to put back once the
+    /// session is attached again.
+    pub fn unsent(&self, log: &Log, node: &Node) -> Vec<Unsent> {
+        let mut out = Vec::new();
+        for (shard, _) in self.unconfirmed(log) {
+            let Shard::Buffer(b) = shard else { continue };
+            let runs = runs(log.since(shard, self.confirmed(shard)));
+            if runs.is_empty() {
+                continue;
+            }
+            // as the user knows it: a file's path, or whose tag it is
+            let name = node.state.buffer(b).ok().map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| {
+                match node.state.windows.iter().find(|(_, x)| x.tag == b) {
+                    Some((w, _)) => format!("the tag of {}", Some(node.window_path(*w)).filter(|p| !p.is_empty()).unwrap_or_else(|| format!("window {}", w.0))),
+                    None => format!("buffer {}", b.0),
+                }
+            });
+            out.push(Unsent { buffer: b, name, runs });
+        }
+        out
+    }
+
     /// Windows opened or looked in by proposals since the last call.
     pub fn take_made(&mut self) -> Vec<WindowId> {
         std::mem::take(&mut self.made)
@@ -772,6 +805,86 @@ fn no_welcome(spoke: bool) -> String {
     } else {
         format!("no answer from the daemon within {} s", FIRST_WORD.as_secs())
     }
+}
+
+/// Text a link sequenced in one buffer that its daemon never said it
+/// had (`Link::unsent`): the buffer, its name as the user knows it, and
+/// the runs of text put in, each with the sequence number of its last
+/// entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    pub buffer: BufferId,
+    pub name: String,
+    pub runs: Vec<(Seq, String)>,
+}
+
+/// The runs of text a buffer's entries put in: what was typed in one
+/// place is one run, as it stood at the end -- a character typed and
+/// rubbed out again is not in it -- and text put in somewhere else
+/// starts another. What was only deleted is no run: the daemon's copy
+/// still has it.
+fn runs(entries: &[Entry]) -> Vec<(Seq, String)> {
+    // each run: where it starts, its text, its last entry
+    let mut out: Vec<(usize, Vec<char>, Seq)> = Vec::new();
+    for e in entries {
+        let Op::Buffer(BufferOp::Edit { q0, nd, text, .. }) = &e.op else { continue };
+        let within = out.last().is_some_and(|(at, run, _)| *q0 >= *at && q0 + nd <= at + run.len());
+        if within {
+            let (at, run, seq) = out.last_mut().unwrap();
+            let from = q0 - *at;
+            run.splice(from..from + nd, text.chars());
+            *seq = e.seq;
+        } else if !text.is_empty() {
+            out.push((*q0, text.chars().collect(), e.seq));
+        }
+    }
+    out.into_iter().filter(|(_, run, _)| !run.is_empty()).map(|(_, run, seq)| (seq, run.into_iter().collect())).collect()
+}
+
+/// How much of one buffer's text is put in `+Recovered` at a time: a
+/// program's output in flight can be long, and what is recovered is for
+/// a person to read.
+const RECOVERED_MAX: usize = 64 * 1024;
+
+/// What of `unsent` the session, as attached again (`node`), does not
+/// hold, as text for its `+Recovered` window: a line saying what it is
+/// (`by`: the client it was typed in), then a section a buffer -- its
+/// name, and the text. None when all of it arrived after all: a run is
+/// taken to have arrived when the daemon's buffer went at least as far
+/// as its last entry and holds its text (the ack was what was lost).
+pub fn recovered(unsent: &[Unsent], node: &Node, by: &str) -> Option<String> {
+    let mut sections = String::new();
+    for u in unsent {
+        let there = node.state.buffer(u.buffer).ok();
+        let applied = node.state.applied(Shard::Buffer(u.buffer));
+        let lost: Vec<&str> = u
+            .runs
+            .iter()
+            .filter(|(seq, text)| !there.is_some_and(|b| applied >= *seq && b.text.to_string().contains(text.as_str())))
+            .map(|(_, text)| text.as_str())
+            .collect();
+        if lost.is_empty() {
+            continue;
+        }
+        sections.push_str(&format!("\n{}\n", u.name));
+        let mut room = RECOVERED_MAX;
+        for text in lost {
+            if room == 0 {
+                sections.push_str("(and more, not kept)\n");
+                break;
+            }
+            let kept: String = text.chars().take(room).collect();
+            room -= kept.chars().count().min(room);
+            sections.push_str(&kept);
+            if !kept.ends_with('\n') {
+                sections.push('\n');
+            }
+        }
+    }
+    if sections.is_empty() {
+        return None;
+    }
+    Some(format!("Typed in {by} and not received by the session before the link dropped; it is not in the windows named:\n{sections}\n"))
 }
 
 /// The bridge command (`ssh host apex attach --stdio`, a provider's
@@ -1496,6 +1609,26 @@ mod tests {
         let _ = stdout.read_to_end(&mut rest);
         drop(stdin);
         assert!(began.elapsed() < std::time::Duration::from_secs(10), "the bridge was not ended");
+    }
+
+    fn typed(seq: Seq, q0: usize, nd: usize, text: &str) -> Entry {
+        Entry { seq, attachment: AttachmentId(1), epoch: 1, op: Op::Buffer(BufferOp::Edit { version: 0, q0, nd, text: text.into(), group: GroupId(0) }) }
+    }
+
+    #[test]
+    fn what_was_typed_in_one_place_is_one_run_as_it_stood_at_the_end() {
+        // "helo", a backspace, "lo": one run, and the slip is not in it
+        let e = [typed(5, 10, 0, "h"), typed(6, 11, 0, "e"), typed(7, 12, 0, "l"), typed(8, 13, 0, "o"), typed(9, 13, 1, ""), typed(10, 13, 0, "lo")];
+        assert_eq!(runs(&e), [(10, "hello".to_string())]);
+        // text put in somewhere else is another run; a deletion alone
+        // is none (the daemon's copy still has what was deleted)
+        let e = [typed(1, 0, 0, "one"), typed(2, 40, 0, "two"), typed(3, 90, 4, "")];
+        assert_eq!(runs(&e), [(1, "one".to_string()), (2, "two".to_string())]);
+        // typed and rubbed out entirely: nothing
+        assert_eq!(runs(&[typed(1, 0, 0, "x"), typed(2, 0, 1, "")]), []);
+        // a selection, say, is no text
+        let sel = Entry { seq: 1, attachment: AttachmentId(1), epoch: 1, op: Op::Buffer(BufferOp::Select { view: ViewId::Body(WindowId(1)), q0: 0, q1: 3 }) };
+        assert_eq!(runs(&[sel]), []);
     }
 
     #[test]

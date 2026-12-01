@@ -1342,6 +1342,10 @@ impl Acme {
 
     /// Park this window's session in the pool (the window is closing).
     pub fn park_into_pool(&mut self, cx: &mut gpui::App) {
+        // (a link that is not up is not parked: `switch_to`)
+        if !self.connected {
+            self.keep_unsent(cx);
+        }
         if let Some(p) = self.park() {
             Pool::park(cx, self.tab, p);
         }
@@ -1479,6 +1483,11 @@ impl Acme {
     pub fn switch_to(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if id == self.tab && self.connected {
             return;
+        }
+        // a link that is not up is not parked, and goes: what was typed
+        // on it and never confirmed is kept for +Recovered
+        if !self.connected {
+            self.keep_unsent(cx);
         }
         if let Some(p) = self.park() {
             Pool::park(cx, self.tab, p);
@@ -1983,7 +1992,9 @@ impl Acme {
         }
         let url = self.url.clone();
         // the link it has (a stuck one, or none) goes; the pool makes
-        // another, and the tab says so meanwhile
+        // another, and the tab says so meanwhile. What was typed on it
+        // and never confirmed is kept for +Recovered
+        self.keep_unsent(cx);
         if let Some(mut p) = self.park() {
             p.link.close();
         }
@@ -3517,6 +3528,9 @@ impl Acme {
     }
 
     fn term_key(&mut self, t: TermId, key: TermKey) {
+        if self.refuses_input() {
+            return;
+        }
         self.input_to(t);
         match &mut self.backend {
             Backend::Local(server) => server.term_key(&mut self.log, t, &key),
@@ -3527,6 +3541,9 @@ impl Acme {
     /// Type text into a terminal: what is sent runs, where a paste would
     /// be held on the line by a shell that asked for bracketed paste.
     pub(crate) fn term_type(&mut self, t: TermId, text: String) {
+        if self.refuses_input() {
+            return;
+        }
         self.input_to(t);
         match &mut self.backend {
             Backend::Local(server) => server.term_type(&mut self.log, t, &text),
@@ -3535,6 +3552,9 @@ impl Acme {
     }
 
     pub(crate) fn term_paste(&mut self, t: TermId, text: String) {
+        if self.refuses_input() {
+            return;
+        }
         self.input_to(t);
         match &mut self.backend {
             Backend::Local(server) => server.term_paste(&mut self.log, t, &text),
@@ -3718,7 +3738,7 @@ impl Acme {
             live,
             pulse,
             progress,
-            fenced: self.fenced(),
+            fenced: self.read_only(),
             note,
             scroller,
             // a tag with the pointer on it shows its commands plainly

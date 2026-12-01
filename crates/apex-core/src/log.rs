@@ -21,6 +21,8 @@ pub enum LogError {
     Pinned { shard: Shard },
     #[error("{shard}: lease not released by {holder}")]
     NotReleased { shard: Shard, holder: AttachmentId },
+    #[error("{shard}: held: the link to the session is not up, and nothing is sequenced here until it is")]
+    Held { shard: Shard },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +57,8 @@ pub struct Log {
     next_rule: u64,
     /// Set on a mirror: metalog entries come from the server, not from here.
     hook: Option<Box<dyn MirrorHook + Send>>,
+    /// Nothing is sequenced here for now (`hold`).
+    held: bool,
 }
 
 impl std::fmt::Debug for Log {
@@ -78,7 +82,7 @@ impl Log {
 
     /// `new`, with the identity given.
     pub fn with_id(id: &str) -> Log {
-        let mut log = Log { shards: BTreeMap::new(), leases: BTreeMap::new(), next_attachment: 1, next_rule: 1, hook: None };
+        let mut log = Log { shards: BTreeMap::new(), leases: BTreeMap::new(), next_attachment: 1, next_rule: 1, hook: None, held: false };
         log.shards.insert(Shard::Meta, ShardLog::default());
         log.leases.insert(Shard::Meta, LeaseState { holder: SERVER, epoch: 0, released: None });
         log.push_meta(MetaOp::Init);
@@ -105,7 +109,7 @@ impl Log {
     /// deletion to the server.
     pub fn mirror(state: &crate::state::State, hook: Box<dyn MirrorHook + Send>) -> Log {
         let next_rule = state.meta.rules.keys().map(|r| r.0 + 1).max().unwrap_or(1);
-        let mut log = Log { shards: BTreeMap::new(), leases: BTreeMap::new(), next_attachment: 1, next_rule, hook: Some(hook) };
+        let mut log = Log { shards: BTreeMap::new(), leases: BTreeMap::new(), next_attachment: 1, next_rule, hook: Some(hook), held: false };
         for (shard, seq) in &state.applied {
             log.shards.insert(*shard, ShardLog { entries: Vec::new(), base: *seq });
         }
@@ -122,6 +126,21 @@ impl Log {
 
     pub fn is_mirror(&self) -> bool {
         self.hook.is_some()
+    }
+
+    /// Hold the log, or let it go: while it is held nothing is sequenced
+    /// here -- `append` and the making and deleting of shards are refused
+    /// (`LogError::Held`) -- though what was sequenced elsewhere is still
+    /// taken (`append_entry`). A client holds its mirror while its link
+    /// is not up: what it sequenced then could not reach the daemon, and
+    /// would be lost with the replica when the link is made again. So it
+    /// is refused where it would be made, as a fenced client's is.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// Accept an entry sequenced elsewhere (the server's, on a mirror; a
@@ -215,6 +234,9 @@ impl Log {
         if !op.fits(shard) {
             return Err(LogError::WrongShard { shard });
         }
+        if self.held {
+            return Err(LogError::Held { shard });
+        }
         let lease = self.leases.get(&shard).copied().ok_or(LogError::NoShard(shard))?;
         if lease.holder != attachment || lease.epoch != epoch || lease.released.is_some() {
             return Err(LogError::Fenced { shard, holder: lease.holder, epoch: lease.epoch });
@@ -231,6 +253,9 @@ impl Log {
     pub fn create_shard(&mut self, shard: Shard, creator: AttachmentId) -> Result<Vec<Entry>, LogError> {
         if self.shards.contains_key(&shard) {
             return Err(LogError::ShardExists(shard));
+        }
+        if self.held {
+            return Err(LogError::Held { shard });
         }
         self.shards.insert(shard, ShardLog::default());
         if let Some(hook) = self.hook.as_mut() {
@@ -253,6 +278,9 @@ impl Log {
     pub fn delete_shard(&mut self, shard: Shard) -> Result<Option<Entry>, LogError> {
         if shard == Shard::Meta {
             return Err(LogError::Pinned { shard });
+        }
+        if self.held {
+            return Err(LogError::Held { shard });
         }
         self.shards.remove(&shard).ok_or(LogError::NoShard(shard))?;
         self.leases.remove(&shard);
