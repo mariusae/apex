@@ -23,7 +23,10 @@
 //! prompt asked again), and B1 opens the list into the whole outline,
 //! every stop a full row, which then stays without the pointer: B1
 //! there chooses a row, the arrows too, B3 or return goes and puts it
-//! away, as do escape and a press elsewhere.
+//! away, as do escape and a press elsewhere. The whole outline has a
+//! picker's search field at its top, the keys its from the moment it
+//! is out: what is typed narrows the rows (`narrow`), in the outline's
+//! order, a deep row that matches under its headings.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -55,6 +58,10 @@ pub const NEIGHBOURS: usize = 3;
 /// each step from it is smaller and fainter -- the Dock's falloff, of
 /// text.
 pub const FALL: [(f32, f32, f32); NEIGHBOURS + 1] = [(crate::shell::POPOVER_TEXT, 1., ROW), (11.9, 0.78, 22.), (10.6, 0.56, 19.), (9.5, 0.38, 17.)];
+
+/// What the whole outline's field says while nothing is typed in it,
+/// worded as the pickers' fields are.
+const HINT: &str = "Filter the outline…";
 
 /// How wide the scrub list is.
 const SCRUB_W: f32 = 260.;
@@ -247,6 +254,16 @@ pub struct Outline {
     pub scroll: gpui::ScrollHandle,
     /// The whole list's row under the pointer: what ⌘C copies, a command's.
     pub hover: Option<usize>,
+    /// The whole outline's search field, when its caret last moved, and
+    /// whether its blink goes on (`outline_blink`).
+    pub filter: crate::field::LineEdit,
+    pub caret_since: Option<Instant>,
+    blinking: bool,
+    /// The whole outline's rows as the field leaves them (`narrow`):
+    /// each a stop, and whether it matches; and the outline they were
+    /// made from (`Kept::what`), to be made again when it is another.
+    pub rows: Vec<(usize, bool)>,
+    rows_of: u64,
     /// Which side of the lane the lists go, and how wide they may be
     /// there (`side`): the same side for both, so the whole outline
     /// opens where the scrub list was.
@@ -294,11 +311,19 @@ fn side(bar: Bounds<Pixels>, width: Pixels, want: f32) -> (bool, Pixels) {
     }
 }
 
-/// How tall the whole outline of `n` stops is in a window `window_h`
-/// high: as its rows, no taller than the window has room for; a list
-/// that scrolls has no height of its own it would take from its rows.
+/// The whole outline's search field: a picker's (`shell::palette_field`).
+const FIELD: f32 = 38.;
+
+/// What is under the whole outline's rows: a popover's padding, and its
+/// two hairlines, the top's and the foot's.
+const FOOT: f32 = crate::shell::POPOVER_PAD + 2. * crate::shell::HAIRLINE;
+
+/// How tall the whole outline showing `n` rows is in a window
+/// `window_h` high: its field and its rows, no taller than the window
+/// has room for; a list that scrolls has no height of its own it would
+/// take from its rows.
 fn tall(n: usize, window_h: Pixels) -> Pixels {
-    px(ROW * n as f32 + 2. * PAD).min(window_h - px(2. * EDGE)).max(px(ROW + 2. * PAD))
+    px(FIELD + ROW * n as f32 + FOOT).min(window_h - px(2. * EDGE)).max(px(FIELD + ROW + FOOT))
 }
 
 /// Where the whole outline of `n` stops goes, opened with row `i` at
@@ -307,10 +332,95 @@ fn tall(n: usize, window_h: Pixels) -> Pixels {
 /// the window, and where it can go no further, the list scrolled for it.
 fn placed(n: usize, i: usize, y: Pixels, window_h: Pixels) -> (Pixels, Pixels) {
     let tall = tall(n, window_h);
-    let row = px(PAD + ROW * (i as f32 + 0.5));
+    let row = px(crate::shell::HAIRLINE + FIELD + ROW * (i as f32 + 0.5));
     let top = (y - row).min(window_h - px(EDGE) - tall).max(px(EDGE));
-    let off = (top + row - y).max(px(0.)).min(px(ROW * n as f32 + 2. * PAD) - tall);
+    let off = (top + row - y).max(px(0.)).min(px(FIELD + ROW * n as f32 + FOOT) - tall);
     (top, off)
+}
+
+/// The whole outline's rows for what is typed in its field: of `heads`
+/// (each stop's level and title), which are shown -- the stop, and
+/// whether it matches -- and the one to choose.
+///
+/// Nothing typed: every stop, and nothing chosen anew. Else the stops
+/// whose titles match (`apex_core::fuzzy`, the pickers' scorer: a small
+/// letter is either case), in the outline's order, not the scorer's --
+/// an outline's order is its meaning -- and the best of them chosen,
+/// the first of the best. A match under headings keeps them over it,
+/// though they do not match (shown fainter): it is seen where it
+/// belongs. Nothing matching: no rows.
+pub fn narrow<'a>(heads: impl IntoIterator<Item = (u8, &'a str)>, query: &str) -> (Vec<(usize, bool)>, Option<usize>) {
+    let query = query.trim();
+    if query.is_empty() {
+        return (heads.into_iter().enumerate().map(|(i, _)| (i, true)).collect(), None);
+    }
+    let (query, mut scorer) = (apex_core::fuzzy::Query::new(query), apex_core::fuzzy::Scorer::default());
+    let mut rows: Vec<(usize, bool)> = Vec::new();
+    let mut best: Option<(usize, f64)> = None;
+    // the headings the stop at hand is under, and whether each is shown
+    let mut over: Vec<(u8, usize, bool)> = Vec::new();
+    for (i, (level, title)) in heads.into_iter().enumerate() {
+        while over.last().is_some_and(|o| o.0 >= level) {
+            over.pop();
+        }
+        let score = scorer.score(&query, title);
+        if let Some(score) = score {
+            for o in over.iter_mut().filter(|o| !o.2) {
+                rows.push((o.1, false));
+                o.2 = true;
+            }
+            rows.push((i, true));
+            if best.is_none_or(|b| score > b.1) {
+                best = Some((i, score));
+            }
+        }
+        over.push((level, i, score.is_some()));
+    }
+    (rows, best.map(|b| b.0))
+}
+
+/// What a key is to the whole outline, pinned: the keys are all its,
+/// as a picker's are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    /// Escape: put away, at once, whatever is typed -- as the windows'
+    /// menu goes.
+    Close,
+    /// Return: to the row chosen, as B3 on it, and put away.
+    Go,
+    /// ↑ ↓ and the lists' other moves (`list::Move`): another row chosen.
+    Move(crate::list::Move),
+    /// Any other: the field's, to edit with or to type.
+    Field,
+}
+
+pub fn key(key: &str, mods: &gpui::Modifiers) -> Key {
+    match key {
+        "escape" => Key::Close,
+        "enter" => Key::Go,
+        _ => crate::list::Move::of(key, mods.control, mods.platform, mods.shift).map_or(Key::Field, Key::Move),
+    }
+}
+
+/// The row chosen after move `m` in the rows shown (`narrow`), `near`
+/// chosen before, `page` rows to a page: the matching row before or
+/// after it -- a heading kept over a match is passed over -- stopping
+/// at the ends, as a list's cursor does. With none chosen, the first
+/// (or, going up, the last).
+pub fn step(rows: &[(usize, bool)], near: Option<usize>, m: crate::list::Move, page: usize) -> Option<usize> {
+    use crate::list::Move;
+    let hits: Vec<usize> = rows.iter().filter(|r| r.1).map(|r| r.0).collect();
+    let last = hits.len().checked_sub(1)?;
+    let at = near.and_then(|n| hits.iter().position(|&h| h == n));
+    let to = match (m, at) {
+        (Move::First, _) | (Move::Down | Move::PageDown, None) => 0,
+        (Move::Last, _) | (Move::Up | Move::PageUp, None) => last,
+        (Move::Up, Some(k)) => k.saturating_sub(1),
+        (Move::Down, Some(k)) => (k + 1).min(last),
+        (Move::PageUp, Some(k)) => k.saturating_sub(page.max(1)),
+        (Move::PageDown, Some(k)) => (k + page.max(1)).min(last),
+    };
+    Some(hits[to])
 }
 
 /// The stops of `toc` as a lane has them, each where it is in the text
@@ -613,7 +723,7 @@ impl Acme {
         let o = &self.outline;
         match press(b, o.whole, o.b1 == Some(i), o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) {
             Press::Expand => {
-                self.outline_expand(i, y);
+                self.outline_expand(i, y, cx);
                 self.outline.b1 = Some(i);
             }
             Press::Choose => (self.outline.near, self.outline.b1) = (Some(i), Some(i)),
@@ -634,14 +744,70 @@ impl Acme {
     /// The scrub list opened into the whole outline, row `i` chosen and
     /// at `y`, under the pointer (`placed`). It is pinned: it stays
     /// without the pointer, until escape, a press elsewhere, or a row
-    /// gone to.
-    fn outline_expand(&mut self, i: usize, y: Pixels) {
-        let Some(n) = self.outline.open.and_then(|w| self.outline_kept.get(&w)).and_then(|k| k.toc.as_ref()).map(|toc| toc.heads.len()) else { return };
+    /// gone to. Its field is empty and has the keys (`has_field`).
+    fn outline_expand(&mut self, i: usize, y: Pixels, cx: &mut Context<Self>) {
+        let Some(n) = self.outline_toc().map(|toc| toc.heads.len()) else { return };
         let (top, off) = placed(n, i, y, self.outline.window_h);
         self.outline.top = top;
         self.outline.scroll.set_offset(point(px(0.), -off));
         (self.outline.whole, self.outline.near, self.outline.hold, self.outline.hover) = (true, Some(i), Hold::Gone, None);
         self.outline.panel_at.set(None);
+        self.outline.filter.clear();
+        self.outline.caret_since = Some(Instant::now());
+        self.outline_narrow(false);
+        self.outline_blink(cx);
+    }
+
+    /// The outline that is out, as its lane keeps it (`lane_marks`):
+    /// what the lists are drawn from and the field narrows, gathered
+    /// when the outline changed and not for a frame or a key.
+    fn outline_toc(&self) -> Option<Rc<Toc>> {
+        self.outline_kept.get(&self.outline.open?)?.toc.clone()
+    }
+
+    /// The whole outline's rows made for what is in its field
+    /// (`narrow`). `typed`: the field changed, so the best match is
+    /// chosen and the list shows it; else (the outline itself changed
+    /// under the list) the row chosen stays while it is still shown.
+    pub fn outline_narrow(&mut self, typed: bool) {
+        let Some(toc) = self.outline_toc() else { return };
+        let (rows, best) = narrow(toc.heads.iter().map(|h| (h.level, h.title.as_str())), &self.outline.filter);
+        self.outline.rows_of = self.outline.open.and_then(|w| self.outline_kept.get(&w)).map_or(0, |k| k.what);
+        self.outline.rows = rows;
+        if typed {
+            self.outline.near = best.or(self.outline.near.filter(|_| self.outline.filter.trim().is_empty()));
+            self.outline.scroll.set_offset(point(px(0.), px(0.)));
+            self.outline_show_chosen();
+        } else if self.outline.near.is_some_and(|n| !self.outline.rows.iter().any(|r| r.0 == n)) {
+            self.outline.near = best;
+        }
+    }
+
+    /// The whole outline's list scrolled to have the row chosen in view.
+    fn outline_show_chosen(&mut self) {
+        if let Some(k) = self.outline.near.and_then(|n| self.outline.rows.iter().position(|r| r.0 == n)) {
+            self.outline.scroll.scroll_to_item(k);
+        }
+    }
+
+    /// The field's caret blinking while the whole outline is out: a
+    /// draw a blink, as the finder's.
+    fn outline_blink(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.outline.blinking, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(crate::shell::BLINK).await;
+            let on = this.update(cx, |acme, cx| {
+                acme.outline.blinking = acme.outline.whole;
+                cx.notify();
+                acme.outline.whole
+            });
+            if !on.unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// The outline's lists put away.
@@ -650,33 +816,38 @@ impl Acme {
         (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
         o.scrub = Scrub::default();
         o.panel_at.set(None);
+        o.filter.clear();
+        o.rows.clear();
     }
 
-    /// A key while the whole outline is out, pinned: escape puts it
-    /// away; the arrows choose the row before or after, kept in view;
-    /// return goes to the one chosen, as B3 on it does. Whether the key
-    /// was the outline's.
-    pub fn outline_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let (true, Some(w)) = (self.outline.whole, self.outline.open) else { return false };
-        let n = self.outline_kept.get(&w).and_then(|k| k.toc.as_ref()).map_or(0, |toc| toc.heads.len());
-        match key {
-            "escape" => self.outline_close(),
-            "up" | "down" if n > 0 => {
-                let i = self.outline.near.unwrap_or(0);
-                let to = if key == "up" { i.saturating_sub(1) } else { (i + 1).min(n - 1) };
-                self.outline.near = Some(to);
-                self.outline.scroll.scroll_to_item(to);
-            }
-            "enter" => {
-                if let Some(i) = self.outline.near {
-                    self.outline_go(w, i);
-                }
+    /// A key while the whole outline is out, pinned (`key`): escape
+    /// puts it away; the arrows choose the matching row before or after,
+    /// kept in view (`step`); return goes to the one chosen, as B3 on it
+    /// does, and puts the list away -- with nothing matching it does
+    /// nothing; any other is the field's, and what it types narrows the
+    /// rows (`outline_narrow`).
+    pub fn outline_key(&mut self, k: &str, ch: Option<&str>, mods: &gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(w) = self.outline.open else { return };
+        self.outline.caret_since = Some(Instant::now());
+        match key(k, mods) {
+            Key::Close => self.outline_close(),
+            Key::Go => {
+                let Some(i) = self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)) else { return };
+                self.outline_go(w, i);
                 self.outline_close();
             }
-            _ => return false,
+            Key::Move(m) => {
+                let page = (f32::from(tall(self.outline.rows.len(), self.outline.window_h)) / ROW) as usize;
+                self.outline.near = step(&self.outline.rows, self.outline.near, m, page.saturating_sub(2)).or(self.outline.near);
+                self.outline_show_chosen();
+            }
+            Key::Field => {
+                if self.outline.filter.key(k, ch, mods) == crate::field::Edited::Changed {
+                    self.outline_narrow(true);
+                }
+            }
         }
         cx.notify();
-        true
     }
 
     /// A button let go on entry `i`'s row: B2 down on it, sent.
@@ -719,6 +890,15 @@ impl Acme {
     pub fn outline_settle(&mut self, window: &mut gpui::Window) {
         if self.outline.open.is_some_and(|w| self.node.state.window(w).is_err()) {
             self.outline_close();
+        }
+        // an outline that is no more (its tool gone) takes its lists
+        if self.outline.open.is_some() && self.outline_toc().is_none() {
+            self.outline_close();
+        }
+        // the outline another under its whole list (a command more):
+        // its rows made for it, what is typed kept
+        if self.outline.whole && self.outline.open.and_then(|w| self.outline_kept.get(&w)).is_some_and(|k| k.what != self.outline.rows_of) {
+            self.outline_narrow(false);
         }
         let Some((_, at)) = self.outline.sent else { return };
         if crate::app::ran_fade(at.elapsed()).is_some() {
@@ -831,17 +1011,19 @@ impl Acme {
     pub fn outline_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let w = self.outline.open?;
         let bar = self.outline.bar?;
-        let (toc, _, current) = self.outline_of(w)?;
+        let toc = self.outline_toc()?;
         if !self.outline.whole {
             return self.outline_scrub(w, bar, &toc, cx);
         }
+        let current = toc.current(self.outline_scroll(w));
         let t = crate::theme::theme();
         let at = self.outline.panel_at.clone();
         // a first level is a title over what is under it, bold, only
         // when there is something under it: a flat list (an agent's
         // turns, a terminal's commands) is all of a kind, none bold
         let nested = toc.heads.iter().any(|h| h.level > 1);
-        let rows = toc.heads.iter().enumerate().map(|(i, h)| {
+        let rows = self.outline.rows.iter().filter_map(|&(i, matches)| {
+            let h = toc.heads.get(i)?;
             let here = current == Some(i);
             let row = div()
                 .id(("toc", i))
@@ -858,7 +1040,8 @@ impl Acme {
                 .cursor_default()
                 .when(h.level == 1 && nested, |d| d.font_weight(crate::fonts::weight(gpui::FontWeight::SEMIBOLD)))
                 .child(div().flex_none().w(px(12. * (h.level.saturating_sub(1)) as f32)))
-                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(title(h)))
+                // a heading kept over a match, not one itself: fainter
+                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().when(!matches && self.outline.near != Some(i), |d| d.text_color(rgb(t.panel_dim))).child(title(h)))
                 // what more it says (a command's run), quieter, at the right
                 .when_some(h.detail.clone(), |d, detail| d.child(div().flex_none().pl(px(10.)).text_size(px(12.)).font_weight(crate::fonts::weight(gpui::FontWeight::NORMAL)).text_color(rgb(if h.failed { t.text } else { t.panel_dim })).child(detail)))
                 // a command's dot: the command's own buttons, as by its prompt
@@ -880,9 +1063,11 @@ impl Acme {
             let row = self.outline_row(row, w, i, ROW, cx);
             // the stop the view is at: the accent's circle, as in the lane,
             // beside where a chosen row's bar is
-            row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent))))
+            Some(row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent)))))
         });
-        let n = toc.heads.len();
+        // the field: a picker's, the keys its while the list is out
+        let field = crate::shell::palette_field(crate::field::field_view(&self.outline.filter, self.outline.caret_since.is_none_or(crate::tagedit::caret_on), HINT, true));
+        let n = self.outline.rows.len();
         // the list scrolls in the panel; what marks where the panel is
         // (its hole in the page, `panel_at`) is the panel's, and stays
         let list = div()
@@ -893,18 +1078,26 @@ impl Acme {
             .min_h(px(0.))
             .overflow_y_scroll()
             .track_scroll(&self.outline.scroll)
-            .p(px(crate::shell::POPOVER_PAD))
-            .children(rows);
+            .px(px(crate::shell::POPOVER_PAD))
+            .pb(px(crate::shell::POPOVER_PAD))
+            .children(rows)
+            .when(n == 0, |d| d.child(crate::shell::empty(crate::shell::NOTHING)));
+        // as wide as the outline's titles make it; and with something
+        // typed, as wide as it was drawn before: the panel's top and
+        // its width stay, and it is shorter by the rows that are gone
+        let drawn = self.outline.panel_at.get().filter(|_| !self.outline.filter.trim().is_empty()).map(|b| b.size.width);
         let panel = crate::shell::popover()
             .relative()
             .flex()
             .flex_col()
-            .min_w(px(170.).min(self.outline.room))
+            .min_w(px(220.).min(self.outline.room))
             .max_w(px(widest(&toc)).min(self.outline.room))
-            .h(tall(n, self.outline.window_h))
+            .when_some(drawn, |d, w| d.w(w))
+            .h(tall(n.max(1), self.outline.window_h))
             .overflow_hidden()
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
+            .child(field)
             .child(list);
         Some(deferred(self.beside(bar, self.outline.top).child(crate::shell::fade_in("toc-panel", panel))).with_priority(2).into_any_element())
     }
@@ -1235,24 +1428,154 @@ mod tests {
 
     #[test]
     fn the_whole_outline_opens_with_the_chosen_row_under_the_pointer_and_as_tall_as_the_window_allows() {
-        // few rows: as tall as they are, the row put at the pointer
+        // where row `i` is down the panel: under its hairline and its field
+        let row = |i: f32| px(crate::shell::HAIRLINE + FIELD + ROW * (i + 0.5));
+        // few rows: as tall as its field and they are, the row put at the pointer
         let (top, off) = placed(10, 4, px(300.), px(900.));
-        assert_eq!(top + px(PAD + ROW * 4.5), px(300.));
+        assert_eq!(top + row(4.), px(300.));
         assert_eq!(off, px(0.));
-        assert_eq!(tall(10, px(900.)), px(ROW * 10. + 2. * PAD));
+        assert_eq!(tall(10, px(900.)), px(FIELD + ROW * 10. + FOOT));
         // more than the window holds: all of the window but its edges,
         // and the list scrolled to bring the row to the pointer
         let n = 200;
         assert_eq!(tall(n, px(900.)), px(900. - 2. * EDGE));
         let (top, off) = placed(n, 120, px(300.), px(900.));
         assert_eq!(top, px(EDGE));
-        assert_eq!(top + px(PAD + ROW * 120.5) - off, px(300.));
+        assert_eq!(top + row(120.) - off, px(300.));
         // the last row, the pointer near the top: scrolled as far as it goes
         let (top, off) = placed(n, n - 1, px(20.), px(900.));
-        assert_eq!((top, off), (px(EDGE), px(ROW * n as f32 + 2. * PAD) - tall(n, px(900.))));
+        assert_eq!((top, off), (px(EDGE), px(FIELD + ROW * n as f32 + FOOT) - tall(n, px(900.))));
         // near the window's foot the panel is kept in it
         let (top, _) = placed(10, 0, px(890.), px(900.));
         assert_eq!(top + tall(10, px(900.)), px(900. - EDGE));
+        // narrowed to nothing it still has its field and a row to say so
+        assert_eq!(tall(0, px(900.)), px(FIELD + ROW + FOOT));
+    }
+
+    /// A conversation: prompts, and under each the tools it called.
+    const TURNS: [(u8, &str); 8] = [(1, "now the folder icon"), (2, "Read text_element.rs"), (2, "Edit text_element.rs"), (2, "Bash cargo test"), (1, "smaller, and centred"), (2, "Edit icons.rs"), (2, "Bash cargo build"), (1, "please commit")];
+
+    #[test]
+    fn what_is_typed_keeps_the_rows_that_match_in_the_outlines_order() {
+        // nothing typed: the whole outline, and nothing chosen anew
+        let (rows, best) = narrow(TURNS, "");
+        assert_eq!(rows, (0..8).map(|i| (i, true)).collect::<Vec<_>>());
+        assert_eq!(best, None);
+        assert_eq!(narrow(TURNS, "   ").0.len(), 8, "spaces are nothing typed");
+        // a flat outline (a terminal's commands): those that match, as
+        // they stand in it, whichever the scorer likes best
+        let cmds = [(1, "cargo build"), (1, "git status"), (1, "cargo test -p apex-client"), (1, "ls"), (1, "cargo"), (1, "git commit")];
+        let (rows, best) = narrow(cmds, "cargo");
+        assert_eq!(rows, vec![(0, true), (2, true), (4, true)]);
+        assert_eq!(best, Some(4), "the whole of what was typed is the best of them, though it is last");
+        // a small letter matches either case
+        assert_eq!(narrow([(1, "Makefile"), (1, "make"), (1, "cmake"), (1, "ls")], "m").0, vec![(0, true), (1, true), (2, true)]);
+        // as good a match twice: the first is the one chosen
+        assert_eq!(narrow([(1, "ls"), (1, "pwd"), (1, "ls")], "ls"), (vec![(0, true), (2, true)], Some(0)));
+    }
+
+    #[test]
+    fn a_deep_row_that_matches_keeps_its_headings_over_it() {
+        // tool calls under two prompts: each prompt shown over its own,
+        // not matching, and the prompt with none under it not at all
+        let (rows, best) = narrow(TURNS, "cargo");
+        assert_eq!(rows, vec![(0, false), (3, true), (4, false), (6, true)]);
+        assert!(matches!(best, Some(3 | 6)));
+        // a heading that matches is a match, shown once, its own over it
+        let doc = [(1, "Apex"), (2, "Windows"), (3, "Tags and windows"), (3, "Bodies"), (2, "Sessions"), (3, "Tabs")];
+        assert_eq!(narrow(doc, "windows").0, vec![(0, false), (1, true), (2, true)]);
+        // a third under a second under a first: both over it
+        assert_eq!(narrow(doc, "tabs").0, vec![(0, false), (4, false), (5, true)]);
+        // a level skipped (a third straight under a first) is under what is over it
+        assert_eq!(narrow([(1, "a"), (3, "deep"), (2, "b"), (3, "deeper")], "deep").0, vec![(0, false), (1, true), (2, false), (3, true)]);
+        // a prompt matching alone brings nothing under it
+        assert_eq!(narrow(TURNS, "commit").0, vec![(7, true)]);
+    }
+
+    #[test]
+    fn the_best_match_is_chosen_as_what_is_typed_changes_and_nothing_matching_is_no_rows() {
+        let best = |q: &str| narrow(TURNS, q).1;
+        // a letter more, and the one chosen is the best for what is there now
+        assert!(matches!(best("icon"), Some(0 | 5)), "one of the two that have it");
+        assert_eq!(best("icons"), Some(5));
+        assert_eq!(best("please"), Some(7));
+        // nothing matches: no rows, none chosen -- the list says so
+        assert_eq!(narrow(TURNS, "zzz"), (vec![], None));
+        assert_eq!(narrow([], "a"), (vec![], None));
+    }
+
+    #[test]
+    fn the_keys_are_the_whole_outlines_while_it_is_pinned() {
+        use crate::list::Move;
+        let plain = gpui::Modifiers::default();
+        let cmd = gpui::Modifiers { platform: true, ..Default::default() };
+        // escape puts it away, at once; return goes to the row chosen
+        assert_eq!(key("escape", &plain), Key::Close);
+        assert_eq!(key("enter", &plain), Key::Go);
+        // the arrows and the lists' other moves choose a row
+        assert_eq!(key("up", &plain), Key::Move(Move::Up));
+        assert_eq!(key("down", &plain), Key::Move(Move::Down));
+        assert_eq!(key("down", &cmd), Key::Move(Move::Last));
+        assert_eq!(key("pageup", &plain), Key::Move(Move::PageUp));
+        // every other is the field's: a letter, and what edits
+        for k in ["a", "space", "left", "right", "backspace", "delete"] {
+            assert_eq!(key(k, &plain), Key::Field, "{k}");
+        }
+        assert_eq!(key("a", &cmd), Key::Field);
+        // typing edits the field, and the rows follow what it holds
+        let mut field = crate::field::LineEdit::new();
+        for ch in ["c", "a", "r", "g", "o"] {
+            assert_eq!(field.key(ch, Some(ch), &plain), crate::field::Edited::Changed);
+        }
+        assert_eq!(&*field, "cargo");
+        assert_eq!(narrow(TURNS, &field).0.len(), 4);
+        assert_eq!(field.key("left", None, &plain), crate::field::Edited::Moved, "the field's own arrow: nothing narrowed anew");
+        // ⌘⌫ from before the last letter: that letter is what is left,
+        // and the rows are wider again for it
+        assert_eq!(field.key("backspace", None, &cmd), crate::field::Edited::Changed);
+        assert_eq!(&*field, "o");
+        assert!(narrow(TURNS, &field).0.len() > 4);
+    }
+
+    #[test]
+    fn the_arrows_choose_among_the_rows_that_match_and_stop_at_the_ends() {
+        use crate::list::Move;
+        // prompts kept over their matches are passed over
+        let (rows, _) = narrow(TURNS, "cargo");
+        assert_eq!(step(&rows, Some(3), Move::Down, 8), Some(6));
+        assert_eq!(step(&rows, Some(6), Move::Down, 8), Some(6), "the last: it stays");
+        assert_eq!(step(&rows, Some(6), Move::Up, 8), Some(3));
+        assert_eq!(step(&rows, Some(3), Move::Up, 8), Some(3));
+        // none chosen, or one chosen that is not a match: from an end
+        assert_eq!(step(&rows, None, Move::Down, 8), Some(3));
+        assert_eq!(step(&rows, Some(0), Move::Up, 8), Some(6));
+        // the whole outline: row by row, by the page, to the ends
+        let (all, _) = narrow(TURNS, "");
+        assert_eq!(step(&all, Some(2), Move::Down, 3), Some(3));
+        assert_eq!(step(&all, Some(2), Move::PageDown, 3), Some(5));
+        assert_eq!(step(&all, Some(6), Move::PageDown, 3), Some(7));
+        assert_eq!(step(&all, Some(2), Move::PageUp, 3), Some(0));
+        assert_eq!(step(&all, Some(2), Move::First, 3), Some(0));
+        assert_eq!(step(&all, Some(2), Move::Last, 3), Some(7));
+        // nothing matching: nothing to choose
+        assert_eq!(step(&[], Some(2), Move::Down, 3), None);
+    }
+
+    #[test]
+    fn the_scrub_list_is_of_the_whole_outline_whatever_was_typed() {
+        // the field is the whole outline's alone: the scrub list has
+        // none, and is laid out by the stops, not by the rows narrowed
+        let before = scrub(TURNS.len(), 3, 400., 900.);
+        let (rows, _) = narrow(TURNS, "cargo");
+        assert!(rows.len() < TURNS.len());
+        assert_eq!(scrub(TURNS.len(), 3, 400., 900.), before);
+        assert_eq!(before.rows.iter().map(|r| r.stop).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4, 5, 6]);
+        // and a list put away forgets what was typed: opened again it
+        // is the whole outline
+        let mut o = Outline::default();
+        o.filter.set("cargo");
+        o.filter.clear();
+        assert_eq!(narrow(TURNS, &o.filter).0.len(), TURNS.len());
     }
 
     #[test]

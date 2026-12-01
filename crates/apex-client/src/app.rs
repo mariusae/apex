@@ -6800,9 +6800,11 @@ impl Acme {
             self.selector_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, window, cx);
             return;
         }
-        // the whole outline out, pinned: escape, the arrows and return
-        // are its
-        if !e.keystroke.modifiers.modified() && self.outline_key(&e.keystroke.key, cx) {
+        // the whole outline out, pinned: the keys are its, as a
+        // picker's -- its field's, and its list's
+        if self.outline.whole {
+            let ks = &e.keystroke;
+            self.outline_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
             return;
         }
         let s = self.subject(window, cx);
@@ -7087,7 +7089,7 @@ impl Acme {
         }
         // ⌘C with the pointer on a command in an outline's list: the
         // command and its output (`runs`)
-        if what == "copy" {
+        if what == "copy" && self.outline.filter.selection().is_none() {
             if let (Some(w), Some(i)) = (self.outline.open, self.outline.pointed()) {
                 if apex_server::outline::run_of(&self.node, w, i).is_some() {
                     self.run_act(w, i, crate::runs::RunAct::Copy, cx);

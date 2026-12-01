@@ -342,7 +342,18 @@ The list is held by a small state machine, `outline::hold`, over `Hold { Gone, L
 | B2 | Send: armed on press, sent on release on the same row (`outline_send`), then the row blinks and the list closes. Nothing if the row has nothing to send | The same |
 | B3 | Goes to the stop (`outline_go`); the list stays under the pointer | Goes to the stop and closes the list |
 
-The whole outline is the full list: one 26-point row per stop, indented 12 points per level, as tall as the window allows and scrolling. It ignores pointer movement. It closes on Escape, on B3 or Return on a row, after a B2 send, on a press anywhere outside it, or when its window goes; ↑ and ↓ move the chosen row (`outline_key`). A path title longer than 44 characters is cut from the front to its last 43. Both lists record their bounds in `panel_at`, which is also how they are treated as overlays over the native view (see the holes below).
+The whole outline is the full list: a search field at the top, then one 26-point row per stop, indented 12 points per level, as tall as the window allows and scrolling. It ignores pointer movement. It closes on Escape, on B3 or Return on a row, after a B2 send, on a press anywhere outside it, or when its window or its outline goes.
+
+**The search field.** The field is the pickers' (`shell::palette_field` over `field::field_view`, a `LineEdit` in `Outline::filter`). While the list is pinned `has_field` is true, so the keyboard and the Edit menu (cut, copy, paste, select all, undo, through `overlay_field`) are the field's, and `key_typed` sends every key to `outline_key`. `outline::key` sorts them:
+
+| Key | What it does |
+|---|---|
+| Escape | Closes the list at once, whatever is typed (the finder's and the windows' menu's convention) |
+| Return | Goes to the chosen row, as B3 does, and closes. With nothing matching, nothing |
+| ↑ ↓, ⌃P ⌃N, Tab ⇧Tab, PageUp PageDown, ⌘↑ ⌘↓, Home End (`list::Move`) | Move the chosen row among the rows that match (`outline::step`), stopping at the ends |
+| Anything else | `LineEdit::key`: typing and the field's editing keys |
+
+When the text changes, `outline_narrow` calls `outline::narrow` over the titles of the outline the lane already keeps (`Kept::toc`), so a keystroke gathers nothing. `narrow` scores each title with `apex_core::fuzzy` and keeps the matches in the outline's order, not ranked. In a nested outline a matching row also keeps the headings above it (each nearest shallower stop, up to the top), marked as not matching and drawn in the dim ink; the arrows skip them, though B1, B2 and B3 work on them as on any row. The best-scoring match (the first, on a tie) becomes the chosen row. With no match the list shows `shell::NOTHING`. With an empty field the rows are the whole outline and the chosen row is left alone. The panel keeps its top and, once something is typed, the width it was drawn at; its height follows the number of rows, so it shrinks from the bottom. If the outline itself changes while the list is up, `outline_settle` narrows again with the same text. A path title longer than 44 characters is cut from the front to its last 43. Both lists record their bounds in `panel_at`, which is also how they are treated as overlays over the native view (see the holes below).
 
 In the lane itself the buttons are still acme's scrollbar everywhere, on a stop or off one.
 

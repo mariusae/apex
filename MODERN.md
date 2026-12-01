@@ -737,7 +737,22 @@ windows put away out of the tiling, which is the core's
   whole outline is pinned: it stays without the pointer. B1 on a row
   there chooses it and does no more, ↑ and ↓ choose too; B3 or return
   goes and puts it away; B2 sends; escape or a press elsewhere puts it
-  away. The lane's own buttons are acme's as ever, on a stop as off
+  away. At its top is a search field, the pickers' own (the magnifying
+  glass, the caret, "Filter the outline…"), and it has the keys from
+  the moment the list is pinned: what is typed narrows the rows
+  (`outline::narrow`) to those whose titles match, by the pickers'
+  scorer (`apex_core::fuzzy`) -- kept in the outline's order, not the
+  scorer's, an outline's order being its meaning, and the best of them
+  chosen as the typing changes. A deep row that matches keeps the
+  headings it is under over it, fainter, so it is seen where it
+  belongs (a tool call under its prompt); the arrows pass those over.
+  Nothing matching, the list says "Nothing matches". The field's keys
+  are a field's (the arrows across, ⌫, ⌘A, ⌘V); escape puts the list
+  away at once, whatever is typed, as the windows' menu goes. The
+  panel keeps its top and its width as the rows narrow, and is shorter
+  by those that are gone. It narrows the outline as its lane already
+  keeps it: a key gathers nothing. The scrub list has no field. The
+  lane's own buttons are acme's as ever, on a stop as off
   one. Nothing of it is drawn in the page.
   A page may say what its outline is instead: its elements marked
   `data-apex-outline="LEVEL"`, titled by `data-apex-title` or their
