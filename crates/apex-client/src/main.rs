@@ -54,6 +54,7 @@ mod tagedit;
 mod titlebar;
 mod titlefit;
 mod standing;
+mod subject;
 mod toasts;
 mod webbar;
 mod term_element;

@@ -22,6 +22,7 @@ use apex_server::remote::{Link, Wake};
 use apex_server::{PlumbReq, PlumbStep, Proposal, perform, Server, ServerEvent, TermKey};
 
 use crate::shell::Selector;
+use crate::subject::{self, Place, Subject};
 use crate::menu;
 use crate::text_element::font_for;
 
@@ -820,9 +821,6 @@ pub struct Acme {
     /// moves to the session parked last, or closes when there is none.
     pub leave_requested: bool,
     pending: Option<Pending>,
-    /// The view a warp riding a glide is taking the pointer to: it has the
-    /// keys and the ring on the way, not what the pointer passes over.
-    warp_onto: Option<ViewId>,
     /// The title last given to the OS window.
     pub title_shown: String,
     /// The link to the daemon is up (a socket, or a provider's bridge).
@@ -927,9 +925,10 @@ pub struct Acme {
     wheel_at: HashMap<ViewId, std::time::Instant>,
     /// The spring pulling overscrolled bodies back is running.
     springing: bool,
-    /// The window under the pointer, which has the keyboard while the app
-    /// is in front (`active_window`).
-    pub(crate) win_under_pointer: Option<WindowId>,
+    /// What the keys act on (`subject::decide`), as `settle` last found
+    /// it: the ring and the carets are drawn from this, and every key
+    /// and command asks it, so what is ringed is what acts.
+    pub(crate) subject: Subject,
     /// The notification the active window had when it became active, by
     /// the entry that raised it: it was there first, and stays.
     entered: Option<apex_core::Seq>,
@@ -1560,7 +1559,7 @@ impl Acme {
             }
             None => self.forget_seen(),
         }
-        self.win_under_pointer = None;
+        self.subject = Subject::default();
         self.entered = None;
         self.suppressed.clear();
         self.socket = Some(apex_server::daemon::default_socket());
@@ -2103,7 +2102,7 @@ impl Acme {
                                 // apex's full screen: the menu bar only for the
                                 // pointer at the very top (`fullscreen`)
                                 crate::fullscreen::bars_tick(window, acme.band, acme.app_active);
-                                if acme.caret_tick() {
+                                if acme.caret_tick(window) {
                                     cx.notify();
                                 }
                                 // images dragged in with no file: written
@@ -2243,7 +2242,6 @@ impl Acme {
             app_active: true,
             leave_requested: false,
             pending: None,
-            warp_onto: None,
             title_shown: String::new(),
             connected: true,
             ping_ms: None,
@@ -2292,7 +2290,7 @@ impl Acme {
             smooth: HashMap::new(),
             wheel_at: HashMap::new(),
             springing: false,
-            win_under_pointer: None,
+            subject: Subject::default(),
             entered: None,
             suppressed: std::collections::HashSet::new(),
             snarfouts: Vec::new(),
@@ -2782,44 +2780,114 @@ impl Acme {
         self.app_active
     }
 
-    /// The window with the keys (its card ringed): a page that has them
-    /// (the pointer on it), else the caret's -- a text's, or a terminal's.
+    /// The window with the keys (its card ringed): the subject's, while
+    /// apex is in front.
     pub fn key_window(&self) -> Option<WindowId> {
-        self.webs
-            .focused()
-            .filter(|_| self.app_active)
-            .or_else(|| self.caret_view.and_then(|v| v.window()))
-            .or_else(|| self.caret_term.and_then(|t| self.node.state.windows.values().find(|w| w.body == apex_core::Body::Term(t)).map(|w| w.id)))
+        self.subject.ringed().filter(|_| self.app_active)
     }
 
-    /// The view the keys go to, as `key_down` finds it: the text under
-    /// the pointer; over a page's scrollbar, the last text selected in;
-    /// over a terminal, none of acme's (the terminal has its own cursor);
-    /// over no window, none. None while apex is not in front.
-    pub fn key_view(&self) -> Option<ViewId> {
-        if !self.app_active {
-            return None;
+    /// Where the pointer is, by what is there (`subject::Place`): `pos`
+    /// as gpui has it, and `page`, the page the system says the pointer
+    /// is over -- a page keeps the pointer's moves to itself.
+    pub(crate) fn place_at(&self, pos: Point<Pixels>, page: Option<WindowId>) -> Place {
+        if let Some(w) = page {
+            return Place::Page(w);
         }
-        if let Some(v) = self.warp_onto {
-            // a terminal's keys are its own: none of acme's views then
-            let text = v.window().and_then(|w| self.node.state.window(w).ok()).is_some_and(|w| !matches!(w.body, Body::Term(_)));
-            return text.then_some(v);
+        if self.over_overlay(pos) {
+            return Place::Overlay;
         }
-        // over a page the keys are the page's: none of acme's
-        // texts has them, least of all the one the pointer came from --
-        // which is where gpui last saw it, and would keep its caret
-        if self.webs.under().is_some() {
-            return None;
+        // (the stash's preview lies over everything: under it, only the
+        // window it shows is there, as `locate` has it)
+        let only = self.shelf.peeking().filter(|_| self.shelf.preview_at.get().is_some_and(|b| b.contains(&pos)));
+        if let Some((w, _)) = self.web_heads.iter().find(|(w, b)| only.is_none_or(|o| o == **w) && b.contains(&pos)) {
+            return Place::PageEdge(*w);
         }
-        match self.locate(self.pointer.unwrap_or(self.last_mouse)) {
-            // a read-only body: its window's input strip has the caret
-            Some((Target::View(v), _)) => Some(self.strip_of(v).unwrap_or(v)),
-            Some((Target::Term(..), _)) => None,
-            // a page's scrollbar holds no text: the last selected does
-            Some((Target::Web(_), _)) => self.node.seltext,
-            // on no window: no keys, and no ring
-            None => None,
+        match self.locate(pos) {
+            Some((Target::View(v), _)) => Place::Text { view: v, strip: self.strip_of(v) },
+            Some((Target::Term(w, t), _)) => Place::Term(w, t),
+            Some((Target::Web(w), _)) => Place::PageEdge(w),
+            None => Place::Ground,
         }
+    }
+
+    /// The place that is view `v`, wherever it is drawn: where a warp to
+    /// it lands.
+    fn place_of(&self, v: ViewId) -> Place {
+        let Some(w) = v.window() else { return Place::Text { view: v, strip: None } };
+        let Ok(win) = self.node.state.window(w) else { return Place::Ground };
+        match (v, &win.body) {
+            (ViewId::Body(_), Body::Term(t)) => Place::Term(w, *t),
+            (ViewId::Body(_), Body::Page(_)) => Place::Page(w),
+            // a page's header is drawn in its tag's place
+            (ViewId::Tag(_), Body::Page(_)) if !self.layouts.contains_key(&v) => Place::PageEdge(w),
+            _ => Place::Text { view: v, strip: self.strip_of(v) },
+        }
+    }
+
+    /// Where a warp is taking the pointer: from the moment it is asked
+    /// for until it has landed (`resolve_warp`) -- the frames it waits
+    /// for the new layout, and the glide it rides. The pointer is still
+    /// where it was, or passing over whatever lies between.
+    fn heading(&self) -> Option<Place> {
+        let v = match self.pending? {
+            Pending::Restore(at) => return Some(self.place_at(at, None)),
+            Pending::Warp(Warp::NewWindow(w)) => ViewId::Body(w),
+            // onto its box, or its Del: both in its tag
+            Pending::Warp(Warp::WinButton(w) | Warp::Closed { next: Some(w), .. }) => ViewId::Tag(w),
+            Pending::Warp(Warp::ColButton(c)) => ViewId::ColTag(c),
+            Pending::Warp(Warp::Sel(v)) => v,
+            Pending::Warp(Warp::Closed { next: None, .. }) => return None,
+        };
+        Some(self.place_of(v))
+    }
+
+    /// The subject as things are now (`subject::decide`), from what
+    /// this window knows: where the pointer is (where a warp put it,
+    /// until the mouse really moves; over a page, where the system says),
+    /// where a warp is headed, whether a field has the keyboard, the
+    /// subject until now and the last text selected in.
+    fn subject_now(&self, window: &Window) -> Subject {
+        let pos = self.pointer.unwrap_or_else(|| window.mouse_position());
+        let page = if self.webs.is_empty() { None } else { crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).or_else(|| self.pointer.and_then(|p| self.webs.window_at(p))) };
+        // a window gone since the last frame drew it is no place
+        let there = |p: Place| p.window().is_none_or(|w| self.node.state.window(w).is_ok());
+        let place = Some(self.place_at(pos, page)).filter(|p| there(*p)).unwrap_or(Place::Ground);
+        let was = if self.subject.window.is_none_or(|w| self.node.state.window(w).is_ok()) { self.subject } else { Subject::default() };
+        subject::decide(subject::Inputs { place, heading: self.heading().filter(|p| there(*p)), field: self.has_field(), was, last: self.node.seltext })
+    }
+
+    /// The subject brought up to now, and with it what follows the
+    /// subject: the ring, the carets, the window that is active (whose
+    /// notifications are attended to) and the terminal told it has the
+    /// keys. True when the ring or a caret moved. Called when the
+    /// pointer moves, on the tick (a page keeps the pointer's moves to
+    /// itself), as a warp goes, and by every key before it acts.
+    pub(crate) fn settle(&mut self, window: &Window) -> bool {
+        let s = self.subject_now(window);
+        let active = self.app_active;
+        let ring = s.ringed() != self.subject.ringed();
+        self.note_active(s.ringed(), active);
+        self.subject = s;
+        self.term_focus_now(s.term, active);
+        let (view, term) = (s.view.filter(|_| active), s.term.filter(|_| active));
+        if view != self.caret_view || term != self.caret_term {
+            self.caret_view = view;
+            self.caret_term = term;
+            self.caret_since = std::time::Instant::now();
+            self.caret_on = true;
+            return true;
+        }
+        ring
+    }
+
+    /// What the keys act on, now: the one answer every key and command
+    /// goes by (MODEL.md, "the ring is the subject"). Settled first, so
+    /// the ring drawn next is round what the key was done to.
+    pub(crate) fn subject(&mut self, window: &Window, cx: &mut Context<Self>) -> Subject {
+        if self.settle(window) {
+            cx.notify();
+        }
+        self.subject
     }
 
     /// The input strip that takes the keys typed in `v`: a body that is
@@ -2847,20 +2915,11 @@ impl Acme {
     /// started, then on and off every 530 ms, as the system's blinks.
     /// True when either changed, so the window is drawn again only when
     /// the caret does.
-    pub fn caret_tick(&mut self) -> bool {
-        // on a toast or a panel: the keys stay where they were
-        if self.over_overlay(self.pointer.unwrap_or(self.last_mouse)) {
-            return false;
-        }
-        let view = self.key_view();
-        let term = self.key_term();
-        if view != self.caret_view || term != self.caret_term {
-            self.caret_view = view;
-            self.caret_term = term;
-            self.caret_since = std::time::Instant::now();
-            self.caret_on = true;
+    pub fn caret_tick(&mut self, window: &Window) -> bool {
+        if self.settle(window) {
             return true;
         }
+        let (view, term) = (self.caret_view, self.caret_term);
         let t = self.caret_since.elapsed().as_millis();
         // steady when blinking is off (View ▸ Blink Cursor)
         let on = !crate::theme::blink() || t < 500 || ((t - 500) / 530) % 2 == 1;
@@ -2871,30 +2930,21 @@ impl Acme {
         false
     }
 
-    /// The terminal the keys go to: the one under the pointer, while
-    /// apex is in front (as `term_focus_now` tells the programs).
-    pub fn key_term(&self) -> Option<TermId> {
-        // (the pointer gone from it onto a page, which gpui heard nothing
-        // of: the page has the keys, or its strip, not the terminal left)
-        self.term_under_pointer.filter(|_| self.app_active && self.webs.under().is_none())
-    }
-
     /// The window the user is in: the one under the pointer, which has
     /// the keyboard, while this window is in front.
     fn active_window(&self) -> Option<WindowId> {
-        self.win_under_pointer.filter(|_| self.app_active)
+        self.key_window()
     }
 
     /// The pointer or the app's activation moved: a window that becomes
     /// active keeps the notification it had, since coming to a window is
-    /// not attending to it. (Before `term_focus_now`, which takes the
-    /// activation.)
+    /// not attending to it. (Before the subject is replaced, and before
+    /// `term_focus_now`, which takes the activation: `settle`.)
     fn note_active(&mut self, under: Option<WindowId>, active: bool) {
         let now = under.filter(|_| active);
         if now != self.active_window() {
             self.entered = now.and_then(|w| self.node.notifications().find(|n| n.window == w)).map(|n| n.at);
         }
-        self.win_under_pointer = under;
     }
 
     /// After catching up: a notification that has come to the active
@@ -3050,7 +3100,10 @@ impl Acme {
     pub fn resolve_warp(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
         let Some(p) = self.pending else { return };
         if self.warp_wait {
-            return; // the frame after this one has the layouts to use
+            // the frame after this one has the layouts to use; the
+            // subject is where the pointer is headed meanwhile (`heading`)
+            self.settle(window);
+            return;
         }
         // the window gone to still on its way (`glide.rs`): its drawing is
         // not where it lands yet, and the pointer goes where it lands
@@ -3099,15 +3152,7 @@ impl Acme {
             }
         };
         // on its way, the pointer's destination has the keys and the
-        // ring, whatever it passes over (`key_view`)
-        self.warp_onto = if gliding {
-            match p {
-                Pending::Warp(Warp::Sel(v)) => Some(v),
-                _ => onto.map(ViewId::Body),
-            }
-        } else {
-            None
-        };
+        // ring, whatever it passes over (`heading`)
         if gliding {
             if let Some(at) = target {
                 crate::warp::move_to(window, at);
@@ -3116,6 +3161,7 @@ impl Acme {
                 // no event says the pointer moved: the ⌘/⌥ pill goes with it
                 self.update_hint(at);
             }
+            self.settle(window);
             window.request_animation_frame();
             return;
         }
@@ -3136,21 +3182,15 @@ impl Acme {
             // no event says the pointer moved: the ⌘/⌥ pill goes with it,
             // off what was clicked and onto what it now is over
             self.update_hint(at);
-            // nor that it is on another window now: that window is the
-            // active one, and a terminal there is told it has the keys, as
-            // a move onto it would tell it
-            let on = self.locate(at).map(|(t, _)| t);
-            let term = match on {
-                Some(Target::Term(_, t)) => Some(t),
-                _ => None,
-            };
-            let active = self.app_active;
-            self.note_active(on.and_then(|t| t.window()), active);
-            self.term_focus_now(term, active);
             if matches!(p, Pending::Warp(Warp::Closed { next: Some(_), .. })) {
                 self.del_warped = Some(std::time::Instant::now());
             }
         }
+        // no event says the pointer is on another window now: the subject
+        // is what it landed on -- that window is ringed and the active
+        // one, and a terminal there is told it has the keys, as a move
+        // onto it would tell it
+        self.settle(window);
     }
 
     /// At the end of a render: a warp queued by what this frame applied
@@ -3208,11 +3248,8 @@ impl Acme {
             self.webs.focus_tick(window);
         }
         // a page keeps the pointer's moves to itself: the window it is in
-        // is the active one while the pointer is over it
-        if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) {
-            let active = self.app_active;
-            self.note_active(Some(w), active);
-        }
+        // is the subject while the pointer is over it
+        self.settle(window);
         self.page_cursor(window);
         self.webs.any_loading() || pages_were != (self.webs.any_loading(), self.webs.failures()) || dismissed || !self.page_keys.is_empty() || self.key_window() != keys_were
     }
@@ -4671,11 +4708,6 @@ impl Acme {
 
     pub fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pos = e.position;
-        // a move heard here is off every page (a page keeps its own):
-        // known now, not at the next look for where the pointer is
-        if self.webs.window_at(pos).is_none() {
-            self.webs.left();
-        }
         // onto a prompt's row, or off one, or onto its dot: drawn again
         let dot = |a: &Self, p| a.run_dot_near(p).map(|d| (d.window, d.entry, d.hit(p)));
         if dot(self, self.last_mouse) != dot(self, pos) {
@@ -4687,9 +4719,6 @@ impl Acme {
             cx.notify();
         }
         self.hint_mods(e.modifiers);
-        if self.caret_tick() {
-            cx.notify();
-        }
         if self.shelf.pointer_at(pos) {
             cx.notify();
         }
@@ -4760,20 +4789,15 @@ impl Acme {
         if self.pointer.is_some_and(|p| (p.x - pos.x).abs() > px(1.) || (p.y - pos.y).abs() > px(1.)) {
             self.pointer = None;
             // the mouse really moved: the keys follow it again
-            self.warp_onto = None;
             self.del_warped = None;
         }
         self.last_mouse = pos;
-        // the terminal under the pointer has the keyboard, and the window
-        // (on a toast or a panel, whichever had them keeps them)
-        let at = if self.over_overlay(pos) { self.kept_target() } else { self.locate(pos).map(|(t, _)| t) };
-        let under = match at {
-            Some(Target::Term(_, t)) => Some(t),
-            _ => None,
-        };
-        let active = self.app_active;
-        self.note_active(at.and_then(|t| t.window()), active);
-        self.term_focus_now(under, active);
+        // the subject follows the pointer: the ring, the caret, the
+        // terminal that has the keyboard (on a toast or a panel,
+        // whichever had them keeps them)
+        if self.caret_tick(window) {
+            cx.notify();
+        }
         let mut changed = false;
         if let Some((_, _, y)) = self.mouse.scrolling.as_mut() {
             *y = pos.y; // the bar follows the pointer's height
@@ -5088,7 +5112,7 @@ impl Acme {
             return None;
         }
         let l = &self.node.state.layout;
-        let top = l.top_of(self.win_under_pointer?);
+        let top = l.top_of(self.subject.ringed()?);
         Some((top, l.base_of(top)?))
     }
 
@@ -6855,21 +6879,6 @@ impl Acme {
 
     /// The window acme would act on: the one under the pointer, else the
     /// last selected text's.
-    /// Is the pointer on a window, or on what speaks for one (a toast or
-    /// a panel over the window that has the keys)? Off them all -- on the
-    /// ground between the cards, a column's tag, the top row -- no window
-    /// is ringed, and what cannot be taken back is not done to one the
-    /// user is not looking at (`menu_command`'s Del, `menu_edit`'s cut and
-    /// paste): the last text selected in is only where a Put or a Look
-    /// goes for want of a better.
-    pub(crate) fn pointer_on_window(&self, window: &Window) -> bool {
-        let pos = self.pointer(window);
-        self.webs.window_at(pos).is_some()
-            || self.web_heads.iter().any(|(_, b)| b.contains(&pos))
-            || (self.over_overlay(pos) && self.key_window().is_some())
-            || self.locate(pos).is_some_and(|(t, _)| t.window().is_some())
-    }
-
     pub(crate) fn window_at_pointer(&self, window: &Window) -> Option<WindowId> {
         let pos = self.pointer(window);
         if let Some(w) = self.webs.window_at(pos) {
@@ -6916,7 +6925,8 @@ impl Acme {
     }
 
     /// A menu item that is an acme command: `Put`, `Del`, `New` run in
-    /// the window under the pointer, as B2 there would. A key that finds
+    /// the subject's window (`subject`: the one ringed, which the pointer
+    /// is in), as B2 there would. A key that finds
     /// nothing to do beeps (`key_idle`; no window for a word that wants
     /// one) and writes nothing: +Errors is for a word that was typed and
     /// failed, which says why. (Select All is
@@ -6927,15 +6937,19 @@ impl Acme {
         if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
             return;
         }
-        // ⌘W with the pointer on no window: none is closed
-        if text == "Del" && !self.pointer_on_window(window) {
+        // what cannot be taken back, or writes a file, is done to the
+        // window that is ringed and to no other: ⌘W, ⌘S or ⌘R with the
+        // pointer on no window (the ground between the cards, a column's
+        // tag, the top row) beeps, and the last selected in is left be
+        let s = self.subject(window, cx);
+        if subject::wants_mark(text) && !s.marked {
             crate::attention::beep();
             return;
         }
         // a tag's field being typed in: what it says counts first, so a
         // Put writes to the name typed
         self.tag_edit_commit();
-        let ctx = match self.window_at_pointer(window) {
+        let ctx = match s.window {
             // ⌘W on a lens: the window it is on goes, and the lens with
             // it -- the key closes what is there, all of it; Del in the
             // lens's own tag takes the lens away and leaves the window
@@ -6992,13 +7006,15 @@ impl Acme {
         let at = self.last_mouse;
         self.update_hint(at);
         let under = self.term_under_pointer;
-        self.note_active(self.win_under_pointer, active);
+        self.note_active(self.subject.ringed(), active);
         self.term_focus_now(under, active);
+        // the carets go with the app: none while it is not in front
+        self.settle(window);
     }
 
     /// What the Edit menu (and its shortcuts, which arrive as actions
-    /// before any key event) does: acme's rule, the text under the
-    /// pointer, else the last selected text. Select All is all of what
+    /// before any key event) does, to the subject's text (`subject`):
+    /// the one with the caret. Select All is all of what
     /// the keys are in, whatever that is: a field's line, a page, a
     /// tag's text, a body, an input strip, a terminal's screen.
     pub fn menu_edit(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -7040,45 +7056,28 @@ impl Acme {
             self.overlay_edit(what, cx);
             return;
         }
+        let s = self.subject(window, cx);
         // the pointer over a page: the page's selection is what Copy
         // means, and Paste goes into its field
-        if let Some(w) = crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)) {
+        if let Some(w) = s.window.filter(|_| s.page) {
             if self.webs.edit(w, what) {
                 return;
             }
         }
-        let pos = self.pointer(window);
-        let target = match self.locate(pos) {
-            // on a toast or a panel: where the keys went before
-            None if self.over_overlay(pos) => match self.kept_target() {
-                Some(t) => t,
-                None => {
-                    crate::attention::beep();
-                    return;
-                }
-            },
-            // on no window (the ground, a gap): nothing is cut from, pasted
-            // into or undone in a text the pointer is not on; a copy or a
-            // select all, which change nothing, are the last selected's
-            None if !matches!(what, "copy" | "select-all") => {
+        // what changes a text is done where the caret is (over a
+        // read-only body, in its input strip, as the keys go); a copy or
+        // a select all, which change nothing, are the body's own there
+        // -- and with no caret anywhere (the pointer on the ground, on a
+        // page's header) the last selected's. Nothing is cut from,
+        // pasted into or undone in a text nothing marks.
+        let looks = matches!(what, "copy" | "select-all");
+        let term = s.term.zip(s.window).map(|(t, w)| Target::Term(w, t));
+        let target = match term.or(s.text(!looks).map(Target::View)).or(s.last.filter(|_| looks).map(Target::View)) {
+            Some(t) => t,
+            None => {
                 crate::attention::beep();
                 return;
             }
-            // a page's scrollbar holds no text: the last selected does
-            Some((Target::Web(_), _)) | None => match self.node.seltext {
-                Some(v) => Target::View(v),
-                None => {
-                    crate::attention::beep();
-                    return;
-                }
-            },
-            Some((t, _)) => t,
-        };
-        // over a read-only body: paste, cut, undo, redo in its input
-        // strip, as the keys go (`body_keeps`); copy and select all its own
-        let target = match target {
-            Target::View(v) if !matches!(what, "copy" | "select-all") => Target::View(self.strip_of(v).unwrap_or(v)),
-            t => t,
         };
         // a window held while a drop goes to the host: nothing goes into
         // it or out of it meanwhile but a copy

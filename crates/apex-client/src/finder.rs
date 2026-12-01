@@ -1017,8 +1017,9 @@ impl Acme {
         }
         let entries = self.finder_entries(cx);
         // this session's open windows' sections, in the windows' order,
-        // and which the window the keys are in is showing
-        let within = self.key_window().or(self.win_under_pointer);
+        // and which the subject's window is showing (the one ringed, else
+        // the last selected in: `subject`)
+        let within = self.subject.window;
         let mut sections = Vec::new();
         let mut current = None;
         let tab = self.tab;
@@ -1061,9 +1062,9 @@ impl Acme {
         }
         let entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
         let (open, closed): (Vec<Entry>, Vec<Entry>) = entries.into_iter().partition(|e| e.window.is_some());
-        // the sections of the window the keys are in (one under a lens is
-        // not where its sections would show), named as its row names it
-        let within = self.key_window().or(self.win_under_pointer).filter(|w| self.node.state.layout.lens_of(*w).is_none());
+        // the sections of the subject's window (one under a lens is not
+        // where its sections would show), named as its row names it
+        let within = self.subject.window.filter(|w| self.node.state.layout.lens_of(*w).is_none());
         let named = within.and_then(|w| open.iter().find(|e| e.window == Some(w))).map(|e| {
             let (name, _) = e.split();
             e.label.clone().filter(|l| !l.is_empty() && name.is_empty()).unwrap_or(name)

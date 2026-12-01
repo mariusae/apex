@@ -1158,9 +1158,6 @@ pub struct Webs {
     /// The overlays over the pages this frame (the window's coordinates):
     /// the pointer there is not on a page.
     cut: Vec<Bounds<Pixels>>,
-    /// The page the pointer was over at the last tick: gpui hears none
-    /// of the pointer's moves there, so what has the keys asks this.
-    under: Option<WindowId>,
 }
 
 /// A page that has the keyboard when its view goes hands it back first.
@@ -1201,7 +1198,7 @@ impl Webs {
         if std::env::var_os("APEX_WEB_DEBUG").is_some() {
             eprintln!("web: views over a plane: {}, proxy port {proxy:?}", plane.is_some());
         }
-        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, said: Arc::new(Mutex::new(Vec::new())), focused: None, cursors: HashMap::new(), cut: Vec::new(), under: None }
+        Webs { hosts: HashMap::new(), tx, rx, plane, proxy, wake, said: Arc::new(Mutex::new(Vec::new())), focused: None, cursors: HashMap::new(), cut: Vec::new() }
     }
 
     /// The shown page under `pos`, if any.
@@ -1461,34 +1458,13 @@ impl Webs {
         };
     }
 
-    /// The page that has the keys, the pointer on it.
-    pub fn focused(&self) -> Option<WindowId> {
-        self.focused
-    }
-
-    /// The page the pointer is over, as of the last tick.
-    pub fn under(&self) -> Option<WindowId> {
-        self.under
-    }
-
-    /// The pointer has been seen off every page (a move gpui heard, which
-    /// a page would have kept to itself): it is over none, tick or no.
-    pub fn left(&mut self) {
-        self.under = None;
-    }
-
     /// Keys go where the pointer is, as everywhere in acme: over a page
     /// the page has the keyboard (the window's first responder), over
     /// anything else gpui's view does. Called on a timer while pages
     /// exist, since a native view keeps the pointer's moves to itself.
     pub fn focus_tick(&mut self, window: &Window) {
-        let Some(pos) = native_mouse(window) else {
-            self.under = None;
-            return;
-        };
-        let under = self.window_at(pos);
-        self.under = under;
-        let over = under;
+        let Some(pos) = native_mouse(window) else { return };
+        let over = self.window_at(pos);
         if over != self.focused {
             // the page left keeps its selection painted; the one come to
             // has it back (`KEEP_SCRIPT`)
@@ -1520,7 +1496,6 @@ impl Webs {
     /// while an overlay is up (a walk ⌘ or control holds open ends when
     /// that key comes up, and a page with the keys would hear it instead).
     pub fn unfocus(&mut self, window: &Window) {
-        self.under = None;
         focus_ui(window);
         if let Some(h) = self.focused.and_then(|w| self.hosts.get(&w)) {
             let _ = h.view.evaluate_script("window.__apexAway&&__apexAway()");

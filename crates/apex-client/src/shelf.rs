@@ -210,11 +210,13 @@ impl Acme {
         (widest.ceil() + CARD_PAD).clamp(MIN_W, CARD_MAX)
     }
 
-    /// ⌘M: the window the keys go to (else the one under the pointer)
-    /// put in the stash.
+    /// ⌘M: the subject's window put in the stash -- the one ringed, and
+    /// no other: what is put away is what the user is looking at.
     pub fn stash_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // no window to put away: the key has nothing to do, and beeps
-        let Some(w) = self.key_window().or_else(|| self.window_at_pointer(window)) else {
+        // no window ringed, or a field has the keyboard: the key has
+        // nothing to do, and beeps
+        let s = self.subject(window, cx);
+        let Some(w) = s.ringed().filter(|_| !s.field) else {
             crate::attention::beep();
             return;
         };
