@@ -246,7 +246,9 @@ Sources: [crates/apex-client/src/titlefit.rs:1-120](crates/apex-client/src/title
 | `fonts/go`, `mona`, `monaspace` | `fonts::FACES` | Copied from Manifold's `Frameworks/`; BSD and OFL licences beside them |
 | `fonts/inter`, `jetbrains`, `geist` | `fonts::FACES` | Bundled with their licence files, though the README does not list them yet |
 | `mermaid.min.js.gz` | `web.rs` (`mermaid_js`) | Mermaid 12.0.0, gzipped; given to pages that have mermaid blocks, which ask for it with `mermaid:` (`Webs::give_mermaid`) |
-| `glass.svg`, `space-bunny.svg` | — | Present in the directory but not described in the README |
+| `icons/Icon*/` | `icons::ICONS` | [Pierre Computer's icons](https://github.com/pierrecomputer/icons), v2 set, Apache-2.0 (`icons/LICENSE`): only the icons apex draws, unchanged, each as `outline-12px.svg` and `outline-16px.svg` (a drawing made for each size), and `IconFolder`'s `fill-` pair for the session's directory's mark. `icons::icon(name, side)` gives the 16 drawing from 14 points up and the 12 under that. |
+| `icons/apex/` | `icons::ICONS` | apex's own, drawn after Pierre's where it has none: `Undo`, `Redo`, `Ellipsis`, `ChevronRight`, `DelToTerm`, `DelToPage` |
+| `space-bunny.svg` | `bunny.rs` | Present in the directory but not described in the README |
 
 To add a bundled face, put the file under `assets/fonts/DIR/`, add a `face!` line to `FACES` with its family, weight and italic flag, and point a `Set`'s `text_as_set`/`mono_as_set`/`ui`/`page_css` at the family. The `every_face_a_page_asks_for_is_served_and_named` test checks that each listed face is served and is larger than 10 kB.
 

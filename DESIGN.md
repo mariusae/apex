@@ -2680,6 +2680,55 @@ explicitly: `WindowInfo{path, label, kind, scratch}`, `Tool::rename`,
 `set_label`, `new_scratch(path, label)`; `apex win list` prints each,
 and `apex win rename`, `label` and `tag` set them.
 
+### Icons
+
+*As built:* every icon the client draws is in one table
+(`icons::ICONS`), under apex's name for what it means -- `Del`,
+`status:done`, `kind:term`, `chevron` -- and is one of Pierre
+Computer's (<https://github.com/pierrecomputer/icons>, Apache-2.0;
+`assets/icons`, the ones apex uses and no others), or apex's own after
+it where it has none (`assets/icons/apex`: Undo and Redo, the three
+dots of work, a chevron pointing right, Del's two on a lens). They
+replaced drawings after Lucide's, 24 units with a line of 2, scaled to
+wherever they were drawn, and a dozen other means: letters (×, +, ✓,
+›, →), shapes built of paths and of divs, SVGs of their own.
+
+The rules are the library's, which were agreed with:
+
+- *Each size is its own drawing.* An icon has one made for 12 points
+  and one for 16 -- less in the smaller, a line of 1 against 1.25 --
+  and `icons::icon(name, side)` gives the 16 from 14 points up and the
+  12 under that. Nothing draws a 24 scaled down.
+- *At its own size, on whole points.* What draws an icon gives it a
+  box of 12 or of 16 wherever its place allows (`icons::fit`: 12
+  beside text of 12 and 13, 16 beside 14 to 17), so a line of the
+  drawing is a line of the screen's at 1x and at 2x: a tag's verbs, a
+  status's icon and a web window's header 12; a row's kind in the
+  sidebar and the windows' menu, the copy handle, the palettes' glass
+  and the sidebar's button 16; a letter's stand-in (×, ›, ✓) 12. Only
+  a sketch's bar squeezed under 12 points scales one.
+- *Judged beside the text.* A verb's icon is centred on its em in the
+  tag's line; the session's directory's folder stands on the baseline
+  as a letter does.
+- *One ink.* A drawing says where there is ink and gpui tints it
+  (`paint_svg` takes its alpha alone): an icon is in the ink of its
+  place, and none is told from another by colour. (`IconCopy` draws
+  its back sheet at half strength; that is the library's.)
+- *Outlines, without states.* No icon is filled to say something is
+  on, or open, or chosen: the handle's dot and the marks of how work
+  stands say states. The one solid drawing is the session's
+  directory's folder, which is a mark and says none.
+
+Not icons, and as they were: those marks (`activity.rs`: the dots,
+the hollow ring, the wave), the pointer's badges and the Dock's
+symbols (SF Symbols, AppKit's), a web address's `//`, the bunny.
+
+The drawings are filled paths, their insides cut out by winding or by
+even-odd; the tests rasterise every one with gpui's renderer and look
+for ink, and for none inside an outline. A drawing's name in gpui's
+atlas is its file's, so the two sizes of an icon are never taken for
+one another, and painting one allocates nothing.
+
 ## Processes are the session's
 
 *As built (protocol 39):* what the server runs for a session is a
@@ -2733,17 +2782,46 @@ the session's tag. A crumb clicked lists the folders in it (folders
 only), typed after the crumbs to narrow them; `./` first, the folder
 itself: return cds there, → goes into a folder, ← up out of one.
 
-A window's tag draws a path inside the directory from there on, with no
-mark -- `src/main.rs` -- and any other path whole, from `/`, so the two
-cannot be taken for each other. The directory itself is drawn as `./`,
-set as one mark, its dot a middle dot a little apart from the slash: the
-window's name, a click on it listing the directory, B3 plumbing its
-whole path. (A chevron where `./` would be, `//`, a slash on a chip, a
-bookmark and a bolt were tried and let go.) The title bar shows the directory itself, as crumbs, without the icon. Only drawn so
-(`Head::build_in`): the state has the whole path, and each part of it
-is still the whole path's, so a click on `src/` lists where it really is
-and the path's picker goes up past the directory into whole paths. The
-tag is drawn from the state every frame, so it follows a `cd` at once.
+A window's tag draws a path inside the directory from there on, after
+the directory's mark: a small solid folder and a slash, so
+[folder]/src/main.rs, and [folder]/README.md for a file in the
+directory itself. Any other path is whole, from `/`, so the two cannot
+be taken for each other. The mark is a folder of the path as `src/` is
+(`Atom::Dir`, of the directory's length): a click on it lists the
+directory, B3 plumbs it -- which opens its window -- and the 1-2 chord
+snarfs its path. So every path has the directory it is in as a part to
+press; a file in the session's directory used to show its name alone,
+with no way from its tag to the directory. The directory itself is the
+mark and its slash, the window's name.
+
+The mark is `IconFolder`'s solid drawing from the icons' set
+(*Icons*, above): the one icon apex draws filled. It is set as a
+letter of the path, not as a verb's icon is: on the text's baseline, a
+little under the text's size (12 points beside text of 13), in the
+folders' dim ink. Before it the directory was `./` set as one mark, a
+middle dot a little apart from a slash, and paths inside it were
+unmarked; the dot was faint, and a path at the directory's top had no
+folder at all. (A chevron where the mark is, `//`, a slash on a chip,
+a bookmark and a bolt were tried before that and let go.) The title
+bar shows the directory itself, as crumbs, without the mark.
+
+Only drawn so (`Head::build_in`): the state has the whole path, and
+each part of it is still the whole path's, so a click on `src/` lists
+where it really is and the path's picker goes up past the directory
+into whole paths. The mark is a cell of the head and no character of
+any text: the field a double-click makes of the path holds it from the
+directory on (`tagedit::field_path`), a relative name typed there is
+in the directory, and what is plumbed or snarfed from a part is the
+whole path to it (`tagedit::path_to`). Where apex says a path in words
+outside a tag (`sidebar::shown`: a row's name, a card's place, a
+notification) the directory is still `./`, and a row or a card draws
+those two letters as the mark (`text_element::said`). The tag is drawn
+from the state every frame, so it follows a `cd` at once.
+
+The list under a part of the path begins with the folder it lists,
+said as the tag says it, which opens that folder's window: one click
+on a file's name and one on that row is the file's directory. A
+directory's own window has no such row.
 
 
 ## Lenses
@@ -3212,8 +3290,8 @@ All of it markdown and the containers above, nothing of its own
 - **A code block's copy handle is the element's, not the text's**: a
   20-point box three points inside the top right of the wash of the
   block's first line (`text_element::handle_box`), painted over the
-  lines after them, with Snarf's icon from the tag's set and a tick
-  (`doc:copied`) for 1.2 seconds after it copies. No line is set for
+  lines after them, with Snarf's icon (its 16 drawing, in 16 points of
+  the box) and a tick (`doc:copied`) for 1.2 seconds after it copies. No line is set for
   it and no height changes. Where the block's first line is its
   widest the wash is made wide enough to clear the handle, when there
   is the room; where a line wraps that far the handle is on the

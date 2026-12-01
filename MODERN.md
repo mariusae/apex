@@ -393,8 +393,9 @@ windows put away out of the tiling, which is the core's
   as a path does in any tag, its parts the other way about: the host in
   the ink, what follows it dim -- each step of its path, then its query
   and fragment -- and no scheme: in its place `//` drawn as one mark,
-  what is left of an address with its scheme gone, as `·/` and `~/`
-  say where a path starts. (Plain http to anywhere but this machine
+  what is left of an address with its scheme gone, as the session's
+  directory's folder says where a path starts (the `//` is apex's own,
+  the address's two letters drawn close, and no icon of the set). (Plain http to anywhere but this machine
   keeps its scheme, which says something; a file's address is a path,
   its name the bright part.) The page's title follows, quieter still,
   as much of it as there is room for; an address too long for its room
@@ -621,7 +622,7 @@ windows put away out of the tiling, which is the core's
   window's work stands (a dot in its tone when it wants the user, a
   hollow ring while it works -- still: a sketch asks for no frames),
   else with its handle's dot; a note that failed or waits on the user
-  keeps its icon by it (the triangle, the hand, the question, the
+  keeps its icon by it (the triangle, the shield, the question, the
   lock) as well as its ink.
 - **Prompt marks** (OSC 133): a terminal's shell marks each command's
   prompt, output and end as it comes, with nothing set up and nothing
@@ -695,9 +696,15 @@ windows put away out of the tiling, which is the core's
   still as it was made.
 - **The session's place in the title bar**: the host, dim, and the
   session's directory as crumbs; a crumb clicked lists the folders in it
-  to cd into (`./` for the folder itself). Paths inside the directory
-  are drawn in the tags from there on, unmarked (`src/main.rs`), and
-  every other path whole; the directory itself is a drawn `./`.
+  to cd into (`./` for the folder itself). A path inside the directory
+  is drawn in its tag from there on, after the directory's mark: a
+  small solid folder and a slash, as [folder]/src/main.rs, and
+  [folder]/README.md for a file in the directory itself -- so every
+  path has its directory as a part, and B3 on the mark opens the
+  session's directory as B3 on `src/` opens that folder. Every other
+  path is whole; the directory's own window is the mark and its slash.
+  The mark is drawn only: the path is the text, typed and copied as it
+  was.
 - **Layout Animations** (Settings ▸ Behaviour, off by default): windows and columns
   gliding to their places, a window opening down from its top, the
   pointer riding with the window it goes to. Off, the layout is where it
@@ -790,18 +797,43 @@ windows put away out of the tiling, which is the core's
   user's exactly as written; and what ssh says for itself is on the
   Offline page ("box: closed before welcome: Permission denied
   (publickey)").
-- **apex's verbs as icons** (`VERB_ICONS`, `Node::window_verbs`): `Del`
-  (×), `Snarf` (copy), `Undo` and `Redo` (curved arrows), `Put` (into
-  a tray), `Get` (reload), `Send` (a paper plane), `Back` and `Fwd`
-  (chevrons). B1 or B2 on one runs it. After a window closes, the
-  pointer goes to the next window's `Del`, as acme's does.
+- **apex's verbs as icons** (`icons::VERBS`, `Node::window_verbs`):
+  `Del` (×), `Snarf` (two sheets), `Undo` and `Redo` (an arrow turned
+  back under itself), `Put` (an arrow into a tray), `Get` (two arrows
+  round), `Send` (an arrow up), `Back` and `Fwd` (arrows). B1 or B2 on
+  one runs it. After a window closes, the pointer goes to the next
+  window's `Del`, as acme's does.
+- **One set of icons** (`icons.rs`, `assets/icons`): every icon the
+  client draws -- a tag's verbs, a status's state, a window's kind in
+  the sidebar, the sketches and the windows' menu, a web window's
+  header, the copy handle, every ×, +, tick and chevron, the palettes'
+  glass and where a command is from -- is Pierre Computer's
+  (Apache-2.0), or apex's own drawn after it where it has none (Undo
+  and Redo, the three dots of work, a chevron pointing right, Del's
+  two on a lens). Each is two drawings, made for 12 points and for 16,
+  not one scaled: the 16 from 14 points up, the 12 under that, and
+  each at its own size on whole points where its place allows -- 12 in
+  a tag beside text of 13 and in a web window's header, 16 before a
+  row's name in the sidebar. They are outlines in one ink, the ink of
+  the place they are in: none is told from another by its colour, and
+  none is filled to say a state (the handle's dot says those) -- but
+  the session's directory's folder, the one solid mark. What is not an
+  icon is as it was: the marks of how work stands (the dots, the ring,
+  the wave), the pointer's badges and the Dock's symbols (SF Symbols),
+  the address's `//`.
 - **The path is a breadcrumb.** One click on a folder or the name
   brings a picker down under it, as VS Code's do: that folder's entries
   (the name's siblings), listed by the host as ^F's names are, so a
   remote session's too, narrowed as a query is typed -- in the tag
   itself: while the picker is down the path shows the folder listed and
   then what is typed, with its caret, where the rest of the path was;
-  the names below are in the tag's face, under it. First come the windows open on the
+  the names below are in the tag's face, under it. First comes the
+  folder listed itself, said as the tag says it (the session's
+  directory as its mark) with "this folder" beside it: picked, it
+  opens that folder's window -- a file's directory is a click on its
+  name and one on the row (a directory's own window has no row for
+  itself, and there is none while something is typed; the keys start
+  on the row after it). Then come the windows open on the
   folder or a file in it that are not a plain file's or folder's -- its
   errors, a file's preview, a terminal or a tool's pane there -- errors
   first, then previews: the quick way to them. Return (or a

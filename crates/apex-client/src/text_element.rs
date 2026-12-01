@@ -1155,8 +1155,9 @@ pub struct Head {
     pub bar: Option<usize>,
     /// Where the path's picker's caret is, in what is typed.
     pub caret: Option<usize>,
-    /// Icons drawn in the path, not a verb's: where each one's cell is,
-    /// and which (the chevron that marks the session's directory).
+    /// Icons drawn in the head that are not a verb's: where each one's
+    /// cell is, and which (the session's directory's mark at the head of
+    /// a path, the chevrons of the session's tag).
     pub glyphs: Vec<(usize, usize)>,
     /// The window's status: not in the head's text, but on a pill of its
     /// own at the right of the tag's first row, the text wrapping short

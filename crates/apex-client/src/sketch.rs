@@ -120,7 +120,7 @@ pub fn fitted(s: &Summary, cap: usize, most: usize) -> (usize, bool) {
 }
 
 /// The mark of a summary's tone, by its shape and not its colour alone:
-/// its status's icon (the triangle of one failed, the hand, the question
+/// its status's icon (the triangle of one failed, the shield, the question
 /// or the lock of one that waits, the tick of one done), and the ink it
 /// and the note are in -- the terminal's red for one failed (an orange
 /// in every palette), the gold of a status that asks for one waiting,
