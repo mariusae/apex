@@ -2597,8 +2597,8 @@ impl Acme {
         }
         let minute = if statuses.is_empty() { 0 } else { crate::sidebar::now_secs() / 60 };
         let statuses = (minute, statuses);
-        // and the other sessions' latest notification, the sidebar
-        // button's badge
+        // and what wants the user most in the other sessions, the
+        // sidebar button's badge
         let badge = self.other_badge(cx);
         if now == self.tabs_shown && statuses == self.statuses_shown && badge == self.badge_shown {
             return false;
@@ -2609,15 +2609,24 @@ impl Acme {
         true
     }
 
-    /// Another session's latest notification, for the sidebar button's
-    /// badge (the app's queue's, as the Dock's is): its tab, its window,
-    /// and the tone of the status that wants the user there (blocked,
-    /// done, failed -- not yet seen, its notification standing), if it
-    /// is that.
+    /// What wants the user (`attention::wanting`), in every session the
+    /// app holds: this one's replica and the parked ones'.
+    pub fn wants(&self, cx: &gpui::App) -> Vec<crate::attention::Want> {
+        let mut sessions: Vec<(TabId, &Node)> = Vec::new();
+        if self.connected && self.waiting.is_none() {
+            sessions.push((self.tab, &self.node));
+        }
+        sessions.extend(Pool::parked_nodes(cx).into_iter().filter(|(id, _, _)| *id != self.tab).map(|(id, _, n)| (id, n)));
+        crate::attention::wanting(&sessions, &crate::attention::queue(cx))
+    }
+
+    /// What wants the user most in another session, for the sidebar
+    /// button's badge (the first of `wants` not here, as the Dock's is
+    /// the first of all): its tab, its window, and the tone of its look
+    /// -- none for a tool's bare notification.
     pub fn other_badge(&self, cx: &gpui::App) -> Option<(TabId, WindowId, Option<crate::activity::Tone>)> {
-        let n = crate::attention::queue(cx).into_iter().rev().find(|(t, _, _)| *t != self.tab)?;
-        let tone = crate::attention::mark_of(cx, n).and_then(|(state, _)| crate::activity::Tone::of(state));
-        Some((n.0, n.1, tone))
+        let w = self.wants(cx).into_iter().find(|w| w.tab != self.tab)?;
+        Some((w.tab, w.window, w.look.and_then(crate::activity::Look::tone)))
     }
 
     /// The word after a tab's name: what it is doing, when that is
@@ -2643,16 +2652,21 @@ impl Acme {
     /// to it, as a new window is landed on, and its notification is
     /// dismissed. The next click takes the next; once there are none the
     /// square is the tag's colour again.
-    /// ⌘J: the oldest notification the app is carrying, wherever it is.
-    /// The tab it is in comes forward if it is not this one, the window
-    /// is shown and the pointer lands on it, and the notification is
-    /// taken. A beep when there is none left to take.
+    /// ⌘J: the next place that wants the user, wherever it is
+    /// (`attention::wanting`: what needs the user first) -- the one
+    /// after the place with the keys when that is one of them, so the
+    /// key pressed again goes round them all, what is blocked among them
+    /// though it has been looked at. The tab it is in comes forward if
+    /// it is not this one, the window is shown and the pointer lands on
+    /// it, and its notification is taken. A beep when nothing wants the
+    /// user.
     pub fn next_notification(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((tab, w, _)) = crate::attention::queue(cx).into_iter().next() else {
+        let here = self.key_window().map(|w| (self.tab, self.node.state.layout.top_of(w)));
+        let Some(to) = crate::attention::next_after(&self.wants(cx), here) else {
             crate::attention::beep();
             return;
         };
-        self.go_to_waiting(tab, w, window, cx);
+        self.go_to_waiting(to.tab, to.window, window, cx);
     }
 
     /// Window `w` of tab `tab`, which waits for the user, gone to: its
@@ -2672,13 +2686,16 @@ impl Acme {
         self.take_note(w, cx);
     }
 
-    /// Take a notification here: it is lowered, its window shown, and
+    /// Take a notification here: it is lowered -- its window's, and
+    /// those of the windows under it, a lens -- its window shown, and
     /// the pointer warped to it, as taking one from the square does.
     fn take_note(&mut self, w: WindowId, cx: &mut Context<Self>) {
         if self.node.state.window(w).is_err() {
             return;
         }
-        let _ = self.dismiss(w);
+        for x in self.handle_of(w) {
+            let _ = self.dismiss(x);
+        }
         self.show(w);
         self.node.warp = Some(Warp::NewWindow(w));
         self.after();
