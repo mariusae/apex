@@ -81,8 +81,13 @@ pub enum Block {
     Entry { depth: u8, title: (usize, usize), detail: Option<(usize, usize)> },
     /// The first line of fold `Doc::folds[i]`: its summary.
     Summary(u32),
+    /// A line of the front matter at a file's top
+    /// (`apex_html::markdown::front_matter_len`), as written: it is for
+    /// the tools that read it, and is no markdown.
+    Matter,
     /// Not drawn at all: a code block's fence, a table's delimiter row,
-    /// a container's fence, a setext heading's underline.
+    /// a container's fence, a setext heading's underline, the lines
+    /// front matter is between.
     Hidden,
 }
 
@@ -1132,14 +1137,31 @@ impl Doc {
         let raw = split(src);
         let lines: Vec<Line> = raw.iter().enumerate().map(|(n, l)| Line { start: l.r0, end: l.r1, block: Block::Paragraph, quote: 0, list: 0, marker: None, container: Container::None, fold: None, center: false, spans: Vec::new(), owner: n, last: n }).collect();
         let mut b = Build { src, ascii: src.is_ascii(), touched: vec![false; raw.len()], soft: vec![false; raw.len()], hard: vec![false; raw.len()], raw, reads, doc: Doc { lines, ..Doc::default() } };
+        // front matter: the file's first lines, between a line of `---`
+        // or `+++` and its like. Never markdown's to read -- it would
+        // make a rule of the first and a heading of what is over the
+        // last -- and drawn as the text it is, the two lines not
+        let matter = b.raw.partition_point(|l| l.b0 < apex_html::markdown::front_matter_len(src));
+        for n in 0..matter {
+            b.touched[n] = true;
+            if n == 0 || n + 1 == matter {
+                b.doc.lines[n].block = Block::Hidden;
+            } else if b.text(n).trim().is_empty() {
+                b.doc.lines[n].block = Block::Blank;
+            } else {
+                b.doc.lines[n].block = Block::Matter;
+                let r = b.raw[n].b0..b.drawn_end(n);
+                b.content(&r, Style::default());
+            }
+        }
         // the containers' fences, and the pieces between them
         let mut pieces: Vec<(usize, usize)> = Vec::new();
-        let mut from = 0;
+        let mut from = matter;
         let mut container = Container::None;
         let mut fold: Option<u32> = None;
         // (a line of colons in a code block is code)
         let mut fenced: Option<(char, usize)> = None;
-        for n in 0..b.raw.len() {
+        for n in matter..b.raw.len() {
             // a fence: the colons themselves after any indent (a line of
             // text that would look like one has a zero-width space before
             // its colons, and is text)
@@ -1967,6 +1989,39 @@ mod tests {
         assert_eq!(d.code(src, 1).unwrap(), "c\n d");
         assert_eq!((d.lines[1].quote, d.lines[8].list), (1, 1));
         assert_eq!(d.lines[1].block, Block::Code(0));
+    }
+
+    #[test]
+    fn front_matter_is_its_lines_as_written_and_never_a_rule_and_a_heading() {
+        let src = "---\ntitle: *x*\n\ntags: [a, b]\n---\n# Head\n\nbody";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Matter, Block::Blank, Block::Matter, Block::Hidden, Block::Heading(1), Block::Blank, Block::Paragraph]);
+        // nothing of it is markup: every rune of a line is drawn, and is its own
+        assert_eq!((drawn(src, &d, 1), drawn(src, &d, 3)), ("title: *x*".into(), "tags: [a, b]".into()));
+        assert_eq!(shaped(src, &d, 1).map, (4..=14).collect::<Vec<_>>());
+        assert!(d.lines[1].hidden().is_empty());
+        assert_eq!(d.headings.len(), 1, "the heading is the file's, not what is over the closing line");
+        assert_eq!(d.headings[0].line, 5);
+        assert_eq!(owners(&d), (0..8).collect::<Vec<_>>(), "and its lines are lines, not a paragraph flowed");
+        // TOML's, and lines that end in CR LF
+        let src = "+++\r\na = 1\r\n+++\r\ntext";
+        let d = Doc::parse(src);
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Matter, Block::Hidden, Block::Paragraph]);
+        assert_eq!(drawn(src, &d, 1), "a = 1");
+        // a colon fence in it is its text
+        let d = Doc::parse("---\n:::prompt\n---\nafter");
+        assert_eq!(blocks(&d), vec![Block::Hidden, Block::Matter, Block::Hidden, Block::Paragraph]);
+        assert!(d.prompts.is_empty());
+    }
+
+    #[test]
+    fn dashes_that_are_not_front_matter_are_read_as_markdown() {
+        // not at the top: a rule, and a setext heading
+        let d = Doc::parse("text\n\n---\ntitle: x\n---\n");
+        assert_eq!(blocks(&d)[2..5], [Block::Rule, Block::Heading(2), Block::Hidden]);
+        // never closed: a rule and a paragraph
+        let d = Doc::parse("---\ntitle: x\n\nbody");
+        assert_eq!(blocks(&d), vec![Block::Rule, Block::Paragraph, Block::Blank, Block::Paragraph]);
     }
 
     #[test]

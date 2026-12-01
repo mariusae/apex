@@ -2422,6 +2422,8 @@ impl<'a> DocSet<'a> {
             Block::Code(_) => (face, size, lh) = (self.mono.font.clone(), self.mono.size, self.mono.line_height + px(1.)),
             // a fold's summary: the small fixed face
             Block::Summary(_) => (face, size) = (self.mono.font.clone(), self.mono.size - px(0.5)),
+            // front matter: the fixed face, its lines as close as code's
+            Block::Matter => (face, size, lh) = (self.mono.font.clone(), self.mono.size, self.mono.line_height + px(1.)),
             Block::Row { head, .. } => {
                 lh += px(4.);
                 if *head {
@@ -2439,8 +2441,8 @@ impl<'a> DocSet<'a> {
             Block::Blank => lh = px((f32::from(lh) / 2.).round()),
             _ => {}
         }
-        // an aside, a fold and its lines: the secondary ink
-        let dim = dl.container == Container::Aside || dl.fold.is_some() || matches!(dl.block, Block::Summary(_));
+        // an aside, a fold and its lines, front matter: the secondary ink
+        let dim = dl.container == Container::Aside || dl.fold.is_some() || matches!(dl.block, Block::Summary(_) | Block::Matter);
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
