@@ -21,7 +21,8 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 | `shelf.rs` | The stash as a fan of cards in the title bar, with a live preview |
 | `strips.rs` | Stashed columns (sheet edges) and minimized columns (slim cards with handles); `dot_in`, the handle's dot for any replica |
 | `glide.rs` | Animating windows and columns between layout positions |
-| `attention.rs` | Cross-session notification queue, Dock badge and bounce, `NSBeep` |
+| `attention.rs` | The one set of what wants the user across sessions (`wanting`), what ⌘J walks; the Dock's mark and bounce; `NSBeep` |
+| `notify.rs` | The Mac's notifications (UNUserNotificationCenter) for what comes to want the user out of sight |
 | `toasts.rs` | Toasts for new text in diagnostic windows |
 | `procs.rs`, `titlefit.rs` | Process pills and their hover card; fitting path and pills to the bar |
 | `standing.rs` | Leading / watching / stalled / offline / coming; chip, banner, card, auto-reconnect |
@@ -164,12 +165,12 @@ Sources: [shell.rs:805-840](crates/apex-client/src/shell.rs#L805-L840), [shell.r
 
 Bare parts of the bar move the window on drag and zoom it on double-click.
 
-The sidebar button is a 24 px square holding `sidebar_glyph` (a window with a panel down its left) and, over its corner, `sidebar_badge`. The badge is how another session wanting the user is shown in the bar. It is built from `Acme::badge_shown`, a copy of `other_badge` kept by `tabs_tick` (see below). It is drawn on the button in both layouts, so it is visible whether or not the sidebar is out. The badge is an 8 px dot ringed by the button's ground, and its colour says why:
+The sidebar button is a 24 px square holding `sidebar_glyph` (a window with a panel down its left) and, over its corner, `sidebar_badge`. The badge is how another session wanting the user is shown in the bar. It is built from `Acme::badge_shown`, a copy of `other_badge` kept by `tabs_tick` (see below): the most pressing place of another session in the one set (`attention::wanting`). It is drawn on the button in both layouts, so it is visible whether or not the sidebar is out. The badge is an 8 px dot ringed by the button's ground, and its colour says why:
 
-- the tone of the window's status (`activity::Tone`: gold for `Blocked`, blue for `Done`, dark red for `Error`) when the notification is one a status raised. A standing notification means the status has not been seen, so a failure looked at is no longer here;
-- otherwise the accent, when the notification says no more than that.
+- the tone of the place's look (`activity::Tone`: gold for `Blocked`, blue for `Done`, dark red for `Error`). Done and failed are here only while not seen; blocked is here until its program goes on;
+- otherwise the accent, for a tool's bare notification on a window whose status asks nothing.
 
-`titlebar.rs` draws the session's name. Clicking it turns it into a `LineEdit` field with everything selected: return renames the session if the new name is non-empty and has no whitespace, and escape cancels. The chevron toggles a menu of every tab. The menu marks the current tab with ✓, shows a remote tab's host, shows `tab_word` (for example "watching" or "offline"). It ends with "New Session…". The chevron itself no longer carries a badge; that is the sidebar button's job.
+`titlebar.rs` draws the session's name. Clicking it turns it into a `LineEdit` field with everything selected: return renames the session if the new name is non-empty and has no whitespace, and escape cancels. After the name comes the shown session's own mark (`activity::mark` of `Acme::tab_look`), since the sidebar and its disc are hidden whenever this is drawn and the button's badge speaks only for other sessions. The chevron toggles a menu of every tab. The menu marks the current tab with ✓, shows each session's mark after its name (`tab_look`: `activity::session_look` of the window's node or the parked replica), shows a remote tab's host, shows `tab_word` (for example "watching" or "offline"). It ends with "New Session…". The chevron itself no longer carries a badge; that is the sidebar button's job. The session picker (⌘T, `shell.rs`) shows the same mark at the end of each row for a session that is open here.
 
 Sources: [main.rs:1144-1146](crates/apex-client/src/main.rs#L1144-L1146), [main.rs:1193](crates/apex-client/src/main.rs#L1193), [main.rs:1274-1423](crates/apex-client/src/main.rs#L1274-L1423), [titlebar.rs:73-158](crates/apex-client/src/titlebar.rs#L73-L158), [titlebar.rs:213](crates/apex-client/src/titlebar.rs#L213), [sidebar.rs:673-707](crates/apex-client/src/sidebar.rs#L673-L707), [app.rs:2044-2056](crates/apex-client/src/app.rs#L2044-L2056)
 
@@ -331,6 +332,10 @@ Nothing is inferred. A shell at its prompt, a command that merely runs (OSC 133 
 | `activity::mark` (7 or 8 px) | a sketch tile's bar, a ctrl-tab card's label, the overview's label, a put-away strip's head | the same ring | the same dot | the handle's dot (tile); nothing (labels, strip) |
 | the tag's pill (`StatusChip::of`) | a window's tag | the three-dot icon before its words, still | a dot in its tone before its words, the pill in the gold | its words alone |
 | `sidebar_badge` | the sidebar button's badge | not shown | a dot in its tone (the accent for a bare notification) | not shown |
+| `activity::mark` (8 px) | after the session's name in the title bar, each row of its menu of sessions, the picker's rows for open sessions | the ring | the dot | nothing |
+| the Dock's icon (`attention::badge`) | over the bunny's top right | not shown | the look's SF Symbol in white on a disc of its tone (a blue dot for a bare notification) | the icon as it is |
+
+A stashed window's card slides out of the bunch while its look has anything to show (`shelf::pulls_out`: working, or wanting the user) or a bare notification is on it.
 
 The tones are `Theme::tone_needs`, `tone_done` and `tone_failed` (`Theme::tone`): a gold of the stale handle's family, a blue and a dark red per palette and appearance. A status's colour is all that tells the three apart, and the reader is red-green colour-blind, so they were chosen under Machado's deuteranopia and protanopia simulations: every two are 30 or more apart in CIELAB to every eye and 8 or more apart in L*, and each is 3 to 1 on the sidebar, its hovered and chosen rows, a tag, the paper and a popover. `theme::default_tests::the_tones_are_three_to_a_deuteranope_on_every_ground` holds every palette to that.
 
@@ -343,7 +348,7 @@ Frames: the wave asks for its next frame through `text_element::draw_again_at` 5
 - Nothing is asleep: there is no moon.
 - A session's mark is a corner badge on a round avatar, not on a square.
 - The second line under a row that wants the user and `waiting_rows` are apex's own and stay; they follow the one function. (A list of everything waiting, ⌘⇧J, was apex's own too and has been removed: the sidebar is where what waits is seen, as a session's mark and as its waiting windows coming out under it.)
-- The Dock shows the latest notification's symbol, not a count. It follows the seen rule because a notification is what has not been seen.
+- The Dock shows the symbol of the most pressing place that wants the user, on its tone, not a count. It is derived from the same set as ⌘J and the badge (`attention::wanting`).
 
 Sources: [activity.rs](crates/apex-client/src/activity.rs), [sidebar.rs](crates/apex-client/src/sidebar.rs), [sketch.rs](crates/apex-client/src/sketch.rs), [strips.rs](crates/apex-client/src/strips.rs), [attention.rs](crates/apex-client/src/attention.rs), [theme.rs](crates/apex-client/src/theme.rs)
 
@@ -351,19 +356,52 @@ Sources: [activity.rs](crates/apex-client/src/activity.rs), [sidebar.rs](crates/
 
 ### Where notifications come from
 
-A window's notification is not only raised by tools: the server keeps it following the window's status. It is raised when the status comes to ask for the user and lowered when it no longer does (the daemon re-derives the notifications from the statuses as they now are). The client only reads the result, so a status that asks for the user shows up in the Dock queue, the sidebar button's badge and the window's handle without the client doing anything of its own. See [Program Status Protocol (OSC 7501)](program-status.md) and [Proposals: How Others Change State](proposals.md).
+A window's notification is not only raised by tools: the server keeps it following the window's status. It is raised when the status comes to ask for the user and lowered when it no longer does (the daemon re-derives the notifications from the statuses as they now are). The client only reads the result, so a status that asks for the user shows up on the Dock, in the sidebar button's badge and on the window's handle without the client doing anything of its own. The daemon raises a notification only when a status *changes*: a blocked window whose notification has been taken (a click in it) is not notified again while it stays blocked. That is why nothing the client shows is derived from the notifications alone. See [Program Status Protocol (OSC 7501)](program-status.md) and [Proposals: How Others Change State](proposals.md).
 
 Sources: [lib.rs:576](crates/apex-server/src/lib.rs#L576), [daemon.rs:1547-1554](crates/apex-server/src/daemon.rs#L1547-L1554)
 
 ### attention.rs
 
-Each session's notifications are ordered by `Notification::at`, a sequence number in that session's metalog, so they cannot be compared across sessions. `attention::tick`, called at the end of every 100 ms tick, collects `(TabId, [(WindowId, Seq)])` from the parked sessions (`Pool::notifications`) and from the window's own node. `advance` then updates a global `Queue` of `Note = (TabId, WindowId, Seq)`. It drops notifications that have gone and appends new ones in the order first seen. It reports news only for tabs already in `Looked`, so a session seen for the first time brings no bounce for what it already had.
+**One set.** `attention::wanting(sessions, queue)` is the places that want the user across every session the app holds a replica of: the shown session's node and each parked one (`Acme::wants` from inside the window, `attention::wanted` from the tick). A place is in it when `activity::look` says it wants the user: blocked (whether or not its notification still stands), or done or failed and not yet seen. They are ordered by `Look::urgency` (needs you, failed, done) and, within each, oldest first by the status's `since`, which is wall-clock seconds and so comparable across sessions. After them come the bare notifications: those in the queue (below) on a window whose place is not already in the set, in queue order, each mapped to the top of its lens chain. Each entry is a `Want { tab, window, look, since }`; `look` is `None` for a bare notification.
 
-The Dock badge shows the queue length; `badge` skips the AppKit call if the label is unchanged. If news came while no app window is active, `bounce` calls `requestUserAttention:` once with the informational level. `next_notification` takes the oldest note. It is bound to **⌘J** in `shell::bindings` (⌘G is Find Next; some comments in `attention.rs` and `app.rs` still say ⌘G). It switches tabs if needed (deferring through `pending_note` if the tab is still attaching), then `take_note` dismisses the notification, shows its window and warps the pointer to it. With nothing queued it calls `beep()`. At launch, `dock_icon` sets the running icon from `mac/space-bunny-1024.png`. A forgotten-on-arrival rule applies when a session is shown for the first time (`forget_seen`): its existing notifications are marked as long seen, so they do not ping.
+Everything that says "something wants you" across sessions reads this set:
+
+| Reader | What it takes |
+|---|---|
+| ⌘J (`Acme::next_notification`) | `attention::next_after(set, here)`: the place after the one with the keys (`key_window`, taken to its chain's top), wrapping; the first when the keys are in none of them; a beep when the set is empty |
+| the Dock's mark (`attention::tick` → `badge`) | the first entry's look |
+| the sidebar button's badge (`Acme::other_badge`) | the first entry of another session |
+| the Mac's notifications (`notify::tick`) | every entry with a look |
+
+⌘J is bound in `shell::bindings`. It switches tabs if needed (deferring through `pending_note` if the tab is still attaching), then `take_note` dismisses the notifications of the place's chain, shows the window and warps the pointer to it. Because a blocked place stays in the set after its notification is taken, pressing ⌘J again moves on to the next place and eventually comes round to it.
+
+**Mark All Seen** (`Acme::mark_all_seen`; File menu, and the command word `Seen`; no key) reads every place `attention::unseen(node)` returns (done or failed, not seen) in the shown session as `attend` would, and sends `Unnotify` for the same places of each parked session (`Pool::mark_seen`). Blocked places and bare notifications are left.
+
+**The queue.** Each session's notifications are ordered by `Notification::at`, a sequence number in that session's metalog, so they cannot be compared across sessions. `attention::tick`, called at the end of every 100 ms tick, collects `(TabId, [(WindowId, Seq)])` from the parked sessions (`Pool::notifications`) and from the window's own node. `advance` then updates a global `Queue` of `Note = (TabId, WindowId, Seq)`. It drops notifications that have gone and appends new ones in the order first seen. It reports news only for tabs already in `Looked`, so a session seen for the first time brings no bounce for what it already had. The queue is used for two things only: the Dock's bounce, and the order of the bare notifications at the end of the set.
+
+**The Dock.** `tick` redraws the icon only when the first entry's look changes (`Shown`). `badge` draws the look's SF Symbol in white on a disc of its tone (`Theme::tone`), or a blue dot for a bare notification, and clears any badge label: there is no count. If news came while no app window is active, `bounce` calls `requestUserAttention:` once with the informational level. At launch, `dock_icon` sets the running icon from `mac/space-bunny-1024.png`. A forgotten-on-arrival rule applies when a session is shown for the first time (`forget_seen`): its existing notifications are marked as long seen, so they do not ping.
+
+### System notifications (`notify.rs`)
+
+`notify::tick(cx, set)` runs at the end of `attention::tick` and posts to the Mac through `UNUserNotificationCenter`, after Manifold's `Notifier`. The decision is the pure function `notify::step(said, open, held, now, frontmost, on)`, which returns `Post`/`Withdraw` for places; `mac` carries them out.
+
+| A place comes to… | Posted when |
+|---|---|
+| need the user (blocked) | always, unless its window is in sight: apex's window is active, its session is the one shown, and the window is in the tiling (`in_tiling`: not stashed, not hidden behind a window grown over its column or row) or is the stashed window being peeked |
+| be done, or failed | only while apex is not the frontmost app (`NSApplication.isActive`) |
+| work | never |
+
+- **Once per change.** A place is new when its `(tone, since)` differs from what was last seen. It is not repeated while it stands, and what was not posted because it was in sight is not posted later.
+- **Withdrawn** (removed from Notification Center) when the place leaves the set, when its notification stood and has been taken (a blocked window clicked in), when its tab is closed, or when the switch is turned off.
+- **No news at first sight.** What a session already held when the app first held its replica is not posted. A session that is between its tab and the window for a tick (no replica held) is left as it was.
+- **Fenced sessions are quiet.** A session another client leads (`Acme::fenced`, `Pool::fenced`) posts nothing here.
+- **Wording** (`notify::words`): title, the window's name as its sidebar row has it (`sidebar::title`); subtitle, the session, and "on *host*" when it is remote; body, the status's text on one line (`WindowStatus::text`, as the row's second line).
+- **Click.** The delegate records `(tab, window)` from the request's `userInfo` (ignored if it is from another run of the app); the next tick activates apex and calls `Acme::go_to_waiting`, the path ⌘J uses.
+- **Standing down.** `mac::centre` returns nothing when the process has no bundle identifier (a bare `cargo run` binary; asking for the centre there raises an exception), when the framework's class is missing, or when `APEX_NO_NOTIFY` is set. Authorisation is requested the first time something would be posted; posts wait for the answer and are dropped if it is refused. The switch is Settings ▸ Notifications (`theme::notifications`, the `notifications` state file, on by default).
 
 ### The sidebar button's badge
 
-Separately from the Dock queue, the window keeps `others_noted`, a map from `(TabId, WindowId, Seq)` to the `Instant` the window first saw each notification of *another* session. `tabs_tick` fills it from `Pool::notifications` (leaving out the shown tab) and drops entries that have gone. `other_badge` picks the entry with the latest `(Instant, Seq)`, finds that tab's parked node, and, if the window's status there asks for the user, takes its tone (`activity::Tone::of`). The result is `Option<(TabId, WindowId, Option<Tone>)>`: `Some(Some(tone))` draws a dot in that tone, `Some(None)` draws the accent dot, and `None` draws nothing (see [Title bar](#the-title-bar)).
+`tabs_tick` keeps `badge_shown`, a copy of `other_badge(cx)`: the first entry of `Acme::wants` that is in another session, as `Option<(TabId, WindowId, Option<Tone>)>`. `Some(Some(tone))` draws a dot in that tone, `Some(None)` draws the accent dot (a bare notification), and `None` draws nothing (see [Title bar](#the-title-bar)).
 
 Sources: [attention.rs:1-160](crates/apex-client/src/attention.rs#L1-L160), [app.rs:2026-2056](crates/apex-client/src/app.rs#L2026-L2056), [app.rs:2085-2114](crates/apex-client/src/app.rs#L2085-L2114), [app.rs:596-598](crates/apex-client/src/app.rs#L596-L598), [main.rs:170](crates/apex-client/src/main.rs#L170), [shell.rs:276-278](crates/apex-client/src/shell.rs#L276-L278)
 
@@ -437,7 +475,7 @@ flowchart TD
     T --> TB["tabs_tick: tab names, notified, words, statuses, badge changed?"]
     T --> LK["link_tick: wake probe, retries, flashes"]
     T --> TO["toasts present: redraw to expire"]
-    T --> AT["attention::tick: queue, Dock badge, bounce"]
+    T --> AT["attention::tick: queue, the set, Dock mark, bounce, notify::tick"]
     PW["parked link wake"] --> TE["Pool::tend"]
     TE --> TB
 ```
@@ -451,7 +489,8 @@ Sources: [app.rs:1698-1755](crates/apex-client/src/app.rs#L1698-L1755), [app.rs:
 The chrome's unit tests are small and pure:
 
 - `pool.rs`: which URL pairs map to the same tab.
-- `attention.rs`: queue order, first-look suppression, and re-raised notifications.
+- `attention.rs`: the set's order across two sessions, blocked staying after its notification is taken, bare notifications at the end, a notification under a lens, ⌘J's walk (`next_after`), what Mark All Seen marks; queue order, first-look suppression, and re-raised notifications.
+- `notify.rs`: `step` (in sight and not, frontmost and not, each tone, once per change, withdrawal, first sight, the switch), the wording, and that the framework answers every selector used while a bare binary stands down.
 - `standing.rs`: backoff growth, `hopeless`, and that only leading says nothing.
 - `restart.rs`: protocol parsing.
 - `toasts.rs`: the `news` diff rules.

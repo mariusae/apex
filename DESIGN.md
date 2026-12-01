@@ -280,16 +280,31 @@ nothing of it -- it filled with an azure once, which the face in the
 tab (below) made one signal too many -- but a click on it still takes
 the oldest: the window is revealed and the pointer landed on it, as a
 new window is, and its notification dismissed; the next click takes the
-next. ⌘G does the same across every tab the
-app has open: the oldest of them all, the tab it is in brought forward
-first when it is not this one, and a beep (`NSBeep`) when there is none
-left to take. The order across sessions is the app's own, since the
-entry that raised each is a sequence in its session's metalog and means
-nothing beside another's: the client keeps a queue of what it has seen,
-in the order it saw it (`attention::advance`), each session's own in
-the order the metalog has them. The Dock icon carries how many are
-waiting as its badge, and still bounces once for one that comes while
-no window of the app's is in front. The session's row says it with the one mark at its avatar's
+next. ⌘J goes across every tab the app has open, and by more than the
+notifications: by what wants the user (`attention::wanting`), which is
+every place whose look does (`activity`: blocked, or done or failed and
+not seen) in every session the app holds a replica of -- what needs the
+user first, then what failed, then what is done, the oldest of each
+first -- and after them a tool's bare notification. It goes to the
+place after the one with the keys, round again from the last (what is
+blocked stays in the set though its notification has been taken, the
+daemon raising one only as a status changes), the tab it is in brought
+forward first when it is not this one, and a beep (`NSBeep`) when
+nothing wants the user. The order of the bare ones across sessions is
+the app's own, since the entry that raised each is a sequence in its
+session's metalog and means nothing beside another's: the client keeps
+a queue of what it has seen, in the order it saw it
+(`attention::advance`), each session's own in the order the metalog has
+them. The Dock icon carries the symbol of the set's first on a disc of
+its tone -- no count -- and still bounces once for a notification that
+comes while no window of the app's is in front; the sidebar button's
+badge is the set's first in another session. What comes to want the
+user out of sight is posted to the Mac besides (`notify.rs`: what needs
+the user unless its window is in sight; what is done or failed only
+while apex is not in front; once for each change, taken back when
+attended to; a click goes there as ⌘J does). Mark All Seen (the File
+menu's, the word `Seen`) takes the notification of everything done or
+failed in every session, and leaves what is blocked. The session's row says it with the one mark at its avatar's
 corner (`activity::corner`; Peter J. Weinberger's face said it once,
 as Plan 9's faces(1) has, and is gone), and the row changes in no other
 way: a row is a wide thing to colour, and the colour that suits a

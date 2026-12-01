@@ -357,7 +357,7 @@ colour and blinks; other carets are plain.</p>
 <tr><td>⌘E</td><td><code>View</code>, always</td></tr>
 <tr><td>⌃⌥ held</td><td>look under a lens, at the window it stands in for</td></tr>
 <tr><td>⌘M</td><td>stash the window</td></tr>
-<tr><td>⌘J</td><td>go to the next notification</td></tr>
+<tr><td>⌘J</td><td>go to the next window that wants you</td></tr>
 <tr><td>⌘T ⌘⇧W</td><td>open a session, close this session's tab</td></tr>
 <tr><td>⌃Tab</td><td>walk sessions, most recent first; tapped once, the session you were last in</td></tr>
 <tr><td>⌘⇧\ ⌘'</td><td>show all sessions</td></tr>
@@ -408,9 +408,22 @@ typed and ran that fails says why in <code>+Errors</code>.</p>
 
 <p>A window can ask for your attention: an agent waiting for an answer,
 say, or a script running <code>apex notify</code>. Its tag is tinted,
-the Dock icon shows a count, and ⌘J takes you to the oldest such window,
-in whichever session it is. Other sessions wanting attention are marked
-in the sidebar and the session menu.</p>
+the Dock icon shows the mark of whatever wants you most, and ⌘J takes
+you to the next such window, in whichever session it is: what needs you
+first, then what failed, then what is done. Press it again to go on to
+the next; a window that is still blocked stays in the round until its
+program goes on. It beeps when nothing wants you. Other sessions
+wanting attention are marked in the sidebar and the session menu.
+<b>File ▸ Mark All Seen</b> clears everything that is done or failed, in
+every session, and leaves what is blocked.</p>
+
+<p>When apex is not in front, or the window is out of sight (stashed, or
+in a session that is not shown), macOS notifications tell you: always
+for a window that needs you, and for one that is done or has failed
+only while you are in another app. Each names the window, its session
+and what it says; click one to go to the window. The first time, macOS
+asks whether to allow them. <b>Settings ▸ Notifications</b> turns them
+off.</p>
 
 <p>The commands a session is running are shown as pills in the title bar.
 Hover to see the full command; click × to kill it, B1 on its name to see

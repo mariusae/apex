@@ -487,9 +487,9 @@ windows put away out of the tiling, which is the core's
   It is gone, with its key: the sidebar is where what waits is seen --
   a session's one mark on its disc, and under a session not shown its
   windows that want the user, each saying what it waits for and since
-  when, a click going there. ⌘J still goes to the oldest notification
-  in any session; the Dock's mark and the sidebar button's badge are
-  as they were.
+  when, a click going there. ⌘J, the Dock's mark and the sidebar
+  button's badge go by the same places the sidebar marks (below, *What
+  wants you is one set*).
 - **⌘⇧P** (`commands.rs`) is a palette of commands to run in the window
   under the pointer: the words in its tag, its tools (the B4 menu's),
   what was run lately anywhere in the session, and apex's own, fuzzy-
@@ -740,7 +740,7 @@ windows put away out of the tiling, which is the core's
   the caret and the pointer to the argument, making it `Look/…/` (typing
   `Look// ` first where a tag has none), selected to type over; ⌘G and ⌘⇧G look again forwards
   and back, the pointer onto what they find as B3's is (⌘J is the next
-  notification now). B3 on a word, found in its
+  place that wants you now). B3 on a word, found in its
   window, puts the word in the argument too, as `Look/word/`. While a look goes on in a
   window -- live, or its selection one of the places -- every place the
   word is is washed faintly in B3's blue, under the selection; once the
@@ -1005,9 +1005,39 @@ windows put away out of the tiling, which is the core's
   while its window works and its pulse while a page loads; a text
   changed on disk under its edits is the handle's gold, not "needs
   you"; nothing is asleep (no moon); a session's mark is on its disc's
-  corner, not the disc drawn hollow; the Dock carries the latest
-  notification's symbol, not a count; and there is no `read` on the
-  wire -- the notification standing is the status not yet read.
+  corner, not the disc drawn hollow; the Dock carries the symbol of
+  what wants you most, on its tone, not a count; and there is no
+  `read` on the wire -- the notification standing is the status not
+  yet read.
+- **What wants you is one set** (`attention::wanting`): the places
+  whose look wants you, in every session the app holds a replica of
+  (the one shown and the parked ones) -- what needs you first, then
+  what failed, then what is done, the oldest of each first by the
+  clock their statuses keep -- and after them a tool's bare
+  notification on a window whose status asks nothing. ⌘J walks it,
+  from the place with the keys to the one after it and round again, so
+  what is blocked is come back to though it has been looked at (it
+  took the oldest *notification* once, and beeped that there was
+  nothing while a blocked window, clicked in, kept its gold); it beeps
+  when the set is empty. The Dock's mark is the set's first, and the
+  sidebar button's badge its first in another session: the most
+  pressing, not the latest. A stashed card is out of the bunch by its
+  look too; the title bar's menu of sessions and the picker's rows
+  (⌘T) carry each session's mark; and with the sidebar in, the shown
+  session's mark is after its name in the title bar. **Mark All Seen**
+  (File menu; the word `Seen`; no key) reads everything done or failed
+  in every session and leaves what is blocked.
+- **The Mac is told what comes to want you out of sight** (`notify.rs`;
+  Manifold's policy): what needs you, always, unless its window is in
+  sight (apex's window in front, its session shown, the window in the
+  tiling); what is done or failed, only while apex is not the app in
+  front; work going on, never. Once for each change, and taken back
+  out of Notification Center when its place is attended to or stops
+  wanting. The window's name, its session (and host), what its status
+  says; clicked, apex comes forward and goes there as ⌘J does. Leave
+  is asked the first time there is something to say; Settings ▸
+  Notifications turns it off; a bare `cargo run`, which is no bundle,
+  posts nothing.
 - **A status is said once** (as Manifold has it): in words only in its
   window's tag (the pill), and, one that waits for the user, on the
   second line of the sidebar's row for it (any other on the row's

@@ -261,6 +261,17 @@ Shown once where it happened, and once in the list.
 session's mark on its disc, and its windows that want the user coming
 out under it (MODERN.md). Five surfaces.
 
+*As built, later:* "something needs you" is one set now
+(`attention::wanting`: the places whose look wants the user, in every
+session the app holds, the most pressing first). The sidebar's marks,
+⌘J, the Dock's mark, the sidebar button's badge, a stashed card coming
+out and the Mac's notifications (`notify.rs`) are all read from it or
+from the rule under it (`activity`), so they cannot disagree about a
+blocked window that has been looked at, as they did. What remains
+separate is "something happened": toasts and `+Errors` for
+diagnostics, which are not places and are in no set; and a tool's bare
+notification, which has a place at the set's end but no look.
+
 ---
 
 ## Is it coherent?
