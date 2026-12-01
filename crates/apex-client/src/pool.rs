@@ -364,7 +364,7 @@ impl Pool {
             }
             return;
         }
-        // what the daemon said of itself, for Apex ▸ Restart Server
+        // what the daemon said of itself, for Apex ▸ Restart Daemon
         let said = crate::restart::said_by(&r.as_ref().map(|(link, ..)| link.build.clone()).map_err(|e| std::io::Error::new(e.kind(), e.to_string())));
         if let Some(said) = said {
             if crate::restart::note(asked.dest(), &crate::restart::host_name(&asked), said) {

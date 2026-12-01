@@ -158,7 +158,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Profile…", Profile),
                 MenuItem::separator(),
                 MenuItem::action("Install apex Command…", InstallCli),
-                MenuItem::submenu(Menu { name: "Restart Server".into(), disabled: false, items: crate::restart::menu_items() }),
+                MenuItem::submenu(Menu { name: crate::restart::RESTART.into(), disabled: false, items: crate::restart::menu_items() }),
                 MenuItem::separator(),
                 MenuItem::action("Hide Apex", HideApp),
                 MenuItem::separator(),

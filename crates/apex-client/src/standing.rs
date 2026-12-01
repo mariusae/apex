@@ -514,7 +514,7 @@ impl Acme {
             acts.push(("Reconnect", Action::Reconnect));
         }
         if matches!(&standing, Standing::Offline { why: Some(w) } if w.contains("speaks apex protocol")) {
-            acts.push(("Restart daemon", Action::RestartDaemon));
+            acts.push((crate::restart::RESTART, Action::RestartDaemon));
         }
         let mut row = div().flex().flex_row().gap(px(6.)).mt(px(6.));
         for (i, (label, act)) in acts.into_iter().enumerate() {
@@ -544,7 +544,7 @@ impl Acme {
 
     /// The page shown while there is no link: under what it says, when
     /// the next try is and the buttons -- Reconnect now, and Restart
-    /// daemon for one of another build.
+    /// Daemon for one of another build.
     pub fn waiting_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.restarting || self.choosing {
             return None;
@@ -554,7 +554,7 @@ impl Acme {
         let wrong_build = why.as_deref().is_some_and(|w| w.contains("speaks apex protocol"));
         let mut acts = vec![("Reconnect now", Action::Reconnect)];
         if wrong_build {
-            acts.push(("Restart daemon", Action::RestartDaemon));
+            acts.push((crate::restart::RESTART, Action::RestartDaemon));
         }
         let mut row = div().flex().flex_row().gap(px(8.)).items_center().font_family(crate::fonts::ui()).text_size(px(13.));
         if let Some(when) = self.retry_said() {
