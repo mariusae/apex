@@ -468,6 +468,24 @@ impl Pool {
         cx.try_global::<Pool>().and_then(|pool| pool.parked.get(&id)).is_some_and(|p| p.node.notifications().next().is_some())
     }
 
+    /// Mark All Seen, in the sessions parked (not `shown`, the window's
+    /// own to mark): the notification of every place done or failed and
+    /// not seen is taken, on its daemon (`attention::unseen`). True when
+    /// any was.
+    pub fn mark_seen(cx: &App, shown: TabId) -> bool {
+        let Some(pool) = cx.try_global::<Pool>() else { return false };
+        let mut any = false;
+        for (_, p) in pool.parked.iter().filter(|(id, _)| **id != shown) {
+            for w in crate::attention::unseen(&p.node) {
+                for x in p.node.state.layout.chain(w).into_iter().filter(|x| p.node.window_notified(*x)) {
+                    p.link.send(&apex_server::proto::ClientMsg::Unnotify { window: x });
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
     /// Each parked session's notifications, oldest first: the tab, the
     /// window each is about, and the entry that raised it.
     pub fn notifications(cx: &App) -> Vec<(TabId, Vec<(WindowId, Seq)>)> {

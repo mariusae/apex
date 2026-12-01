@@ -2821,6 +2821,15 @@ impl Acme {
     pub(crate) fn attend(&mut self, w: WindowId) {
         // worked in in the stash's preview: first among its cards after
         self.touch_stashed(w);
+        if self.read(w) {
+            self.after();
+        }
+    }
+
+    /// Window `w`'s place read, as attending to it reads it: its
+    /// notifications taken and a Done status with them. True when
+    /// anything was.
+    fn read(&mut self, w: WindowId) -> bool {
         let mut any = false;
         for x in self.handle_of(w) {
             any |= self.dismiss(x);
@@ -2829,9 +2838,28 @@ impl Acme {
                 any = true;
             }
         }
+        any
+    }
+
+    /// Mark All Seen (the File menu's, and the word `Seen`): every place
+    /// that is done or has failed and has not been seen, in every
+    /// session the app holds, is read as attending to it reads it --
+    /// here, and in the parked sessions by their notifications taken
+    /// (`Pool::mark_seen`). What is blocked is left: it wants the user
+    /// until its program goes on. A beep when there was nothing to mark.
+    pub fn mark_all_seen(&mut self, cx: &mut Context<Self>) {
+        let mut any = false;
+        for w in crate::attention::unseen(&self.node) {
+            any |= self.read(w);
+        }
         if any {
             self.after();
         }
+        any |= Pool::mark_seen(cx, self.tab);
+        if !any {
+            crate::attention::beep();
+        }
+        cx.notify();
     }
 
     /// What finishes under the user's eyes is read as it does (Manifold's
@@ -7604,6 +7632,12 @@ impl Acme {
         // (⌘⇧T; `finder::Closed`)
         if word == "Reopen" {
             self.reopen_last(cx);
+            return;
+        }
+        // Seen: everything done or failed, in every session, marked seen
+        // (File ▸ Mark All Seen)
+        if word == "Seen" {
+            self.mark_all_seen(cx);
             return;
         }
         // Send in a terminal, as win's: the selection (swept with B1),

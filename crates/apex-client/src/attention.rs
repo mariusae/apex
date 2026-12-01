@@ -86,6 +86,13 @@ pub fn wanting(sessions: &[(TabId, &Node)], queue: &[Note]) -> Vec<Want> {
     set
 }
 
+/// The places of a session that Mark All Seen marks: those done, or
+/// failed, and not yet seen. Not what is blocked, which wants the user
+/// until its program goes on; nor a tool's bare notification.
+pub fn unseen(node: &Node) -> Vec<WindowId> {
+    crate::activity::places(node).filter(|w| matches!(crate::activity::look(node, *w), Some(Look::Done { read: false } | Look::Failed { read: false }))).collect()
+}
+
 /// Where ⌘J goes: the place after `here` -- the one with the keys --
 /// when that is one of the set, round to the first after the last; the
 /// first, the keys being in none of them. None when nothing wants the
@@ -451,6 +458,26 @@ mod tests {
         assert_eq!(places(&na, &nb, &[]), [(b, wb[1])]);
         // a session the app holds no replica of has no place in it
         assert_eq!(wanting(&[(a, &na)], &[(b, wb[1], 9)]), []);
+    }
+
+    #[test]
+    fn mark_all_seen_is_of_what_is_done_or_failed_and_leaves_what_is_blocked() {
+        let (mut log, mut node, ws) = session(5);
+        say(&mut log, &mut node, ws[0], State::Done, 1);
+        say(&mut log, &mut node, ws[1], State::Blocked, 2);
+        say(&mut log, &mut node, ws[2], State::Error, 3);
+        say(&mut log, &mut node, ws[3], State::Working, 4);
+        // (a tool's bare notification)
+        log.notify(SERVER, ws[4]);
+        node.catch_up(&log).unwrap();
+        assert_eq!(unseen(&node), [ws[0], ws[2]]);
+        // marked -- their notifications taken -- they are seen, and what
+        // is blocked wants the user still
+        for w in unseen(&node) {
+            take(&mut log, &mut node, w);
+        }
+        assert_eq!(unseen(&node), []);
+        assert_eq!(wanting(&[(tab(1), &node)], &[]).iter().map(|w| (w.window, w.look)).collect::<Vec<_>>(), [(ws[1], Some(Look::NeedsYou(None)))]);
     }
 
     #[test]

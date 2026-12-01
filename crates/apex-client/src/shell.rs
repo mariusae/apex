@@ -20,7 +20,7 @@ use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
 
-actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
+actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, MarkAllSeen, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
 
 /// View ▸ Theme ▸ a palette chosen: kept, and everything in its colours
 /// again, as a change of appearance does.
@@ -167,6 +167,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Reopen Closed Window", ReopenClosed),
                 MenuItem::action("Run a Command…", Commands),
                 MenuItem::action("Next Notification", NextNotification),
+                MenuItem::action("Mark All Seen", MarkAllSeen),
                 MenuItem::action("Back", NavBack),
                 MenuItem::action("Forward", NavFwd),
                 MenuItem::action("View", Lens),
