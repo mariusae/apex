@@ -159,7 +159,6 @@ A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy 
 |---|---|
 | ⌘Z / ⌘⇧Z / ⌘Y | `node.undo` / `node.redo` |
 | ⌘X ⌘C ⌘V ⌘A | cut, snarf, paste, select all |
-| ⌘Q | quit |
 | ^F or Insert | `complete`: file-name completion before the caret (see [Pickers and Overlays](client-overlays.md)) |
 | ↑ / ↓ in a tag | Collapse the tag to one line or expand it (`WindowOp::TagExpand`, then `refit_window`) |
 | ↑ / ↓ elsewhere, PgUp / PgDn | Scroll by a third, or two thirds, of the lines that fit |

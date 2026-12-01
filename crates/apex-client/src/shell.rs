@@ -20,7 +20,7 @@ use apex_server::remote::{list_sessions, new_session};
 
 use crate::app::Acme;
 
-actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, PreviousSession, Profile, PrevTab, NextTab, GotoAll, NextNotification, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
+actions!(apex, [Quit, HideApp, About, InstallCli, NewFile, NewWin, NewTerm, CloseWindow, NewTab, CloseTab, Profile, GotoAll, NextNotification, Find, FindNext, FindPrevious, NavBack, NavFwd, View, Lens, Reconnect, ToggleFullScreen, Put, Get, Del, Undo, Redo, Cut, Copy, Paste, SelectAll, ToggleSidebar, FontBigger, FontSmaller, FontActual, Settings, StashWindow, ShowOverview, Commands, OpenPath, Windows, ReopenClosed]);
 
 /// View ▸ Theme ▸ a palette chosen: kept, and everything in its colours
 /// again, as a change of appearance does.
@@ -154,8 +154,6 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Open…", OpenPath),
                 MenuItem::action("New Tab", NewTab),
                 MenuItem::action("Close Tab", CloseTab),
-                MenuItem::action("Previous Tab", PrevTab),
-                MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Go to in All Tabs…", GotoAll),
                 MenuItem::action("Windows…", Windows),
                 MenuItem::action("Reopen Closed Window", ReopenClosed),
@@ -228,14 +226,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-t", NewTab, None),
         KeyBinding::new("cmd-w", Del, None),
         KeyBinding::new("cmd-shift-w", CloseTab, None),
-        KeyBinding::new("cmd-shift-k", PreviousSession, None),
         KeyBinding::new("cmd-j", NextNotification, None),
         KeyBinding::new("cmd-f", Find, None),
         KeyBinding::new("cmd-g", FindNext, None),
         KeyBinding::new("cmd-shift-g", FindPrevious, None),
-        // ⌘⇧[ and ⌘⇧]: macOS hands the shifted character over, so the
-        // binding is on what the key makes -- { and } -- as Zed's is
-        KeyBinding::new("cmd-{", PrevTab, None),
         // Manifold's, and Xcode's: the sidebar
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         // the Mac's Minimize: here, into the stash in the title bar
@@ -247,7 +241,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-\\", ShowOverview, None),
         KeyBinding::new("cmd-|", ShowOverview, None),
         KeyBinding::new("cmd-'", ShowOverview, None),
-        KeyBinding::new("cmd-}", NextTab, None),
         // Settings, the app's; the profile, the session's setup, beside it
         // (shifted, macOS hands over the <)
         KeyBinding::new("cmd-,", Settings, None),

@@ -859,7 +859,7 @@ pub struct Acme {
     /// The place pending is a file's in a session just switched to: not
     /// open there, it is to be opened once the session is up.
     pending_open: bool,
-    /// A notification in a tab still attaching (⌘G): taken once it is
+    /// A notification in a tab still attaching (⌘J): taken once it is
     /// here and its window with it.
     pending_note: Option<WindowId>,
     /// A place in another session to go to: the next render switches.
@@ -1409,29 +1409,6 @@ impl Acme {
         let tabs = Pool::tabs(cx);
         let at = tabs.iter().position(|t| t.id == self.tab)?;
         tabs.get(at + 1).or_else(|| at.checked_sub(1).and_then(|i| tabs.get(i))).map(|t| t.id)
-    }
-
-    /// ⌘⇧[ and ⌘⇧]: the tab on either side of this one, in the order the
-    /// bar shows them, wrapping at both ends as a browser's do.
-    pub fn cycle_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = Pool::tabs(cx);
-        let Some(at) = tabs.iter().position(|t| t.id == self.tab) else { return };
-        let id = tabs[around(at, tabs.len(), by)].id;
-        if id != self.tab {
-            self.switch_to(id, window, cx);
-            cx.notify();
-        }
-    }
-
-    /// cmd-shift-k: back to the session parked most recently.
-    pub fn previous_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match Pool::most_recent(cx) {
-            Some(id) => {
-                self.switch_to(id, window, cx);
-                cx.notify();
-            }
-            None => self.notice("no previous session\n"),
-        }
     }
 
     /// A place in another session (a Goto or Switch named it): switch
@@ -2543,7 +2520,7 @@ impl Acme {
         }
         // a link followed to a file: shown as the link wants, once it is there
         self.follow_tick();
-        // a notification taken in a tab that was still attaching (⌘G)
+        // a notification taken in a tab that was still attaching (⌘J)
         if let Some(w) = self.pending_note {
             if self.node.state.window(w).is_ok() {
                 self.pending_note = None;
@@ -2656,7 +2633,7 @@ impl Acme {
     /// to it, as a new window is landed on, and its notification is
     /// dismissed. The next click takes the next; once there are none the
     /// square is the tag's colour again.
-    /// ⌘G: the oldest notification the app is carrying, wherever it is.
+    /// ⌘J: the oldest notification the app is carrying, wherever it is.
     /// The tab it is in comes forward if it is not this one, the window
     /// is shown and the pointer lands on it, and the notification is
     /// taken. A beep when there is none left to take.
@@ -7066,7 +7043,6 @@ impl Acme {
                         let _ = self.node.select(&mut self.log, v, 0, n);
                     }
                 }
-                "q" => cx.quit(),
                 // the Mac's: to the line's ends (⇧, selecting as far), and
                 // what is before the caret on its line erased
                 "left" | "right" => {
@@ -7602,15 +7578,6 @@ pub fn client_do(verb: &str, args: &str) -> Result<(), String> {
     }
 }
 
-/// `by` steps from `at` around a ring of `len`: past the end is back at
-/// the start, and before the start is at the end.
-fn around(at: usize, len: usize, by: isize) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    (at as isize + by).rem_euclid(len as isize) as usize
-}
-
 /// A line of a terminal's screen as the program wrote it: the rows the
 /// terminal soft-wrapped it into (`TermLayout::wrapped`), joined, so that
 /// a word running across the wrap is one word. Rows are one character a
@@ -7854,20 +7821,6 @@ mod ran_tests {
         assert_eq!(at(75), Some(1.), "back");
         assert_eq!(at(150), Some(0.5), "half gone");
         assert_eq!(at(210), None, "gone");
-    }
-}
-
-#[cfg(test)]
-mod tab_ring_tests {
-    use super::around;
-
-    #[test]
-    fn a_step_off_either_end_of_the_tabs_comes_round() {
-        assert_eq!(around(0, 3, 1), 1);
-        assert_eq!(around(2, 3, 1), 0, "past the last is the first");
-        assert_eq!(around(0, 3, -1), 2, "before the first is the last");
-        assert_eq!(around(0, 1, 1), 0, "one tab stays where it is");
-        assert_eq!(around(0, 0, 1), 0, "and none is nowhere to go");
     }
 }
 

@@ -1566,9 +1566,9 @@ this one (detach, attach).
   menu bar takes its moves), going once the pointer is below it;
   AppKit's own title bar container, which would slide down empty with
   the menu bar, is hidden while full screen lasts.
-  ⌘⇧[ and ⌘⇧] go to the tab on either side, wrapping
-  at both ends (macOS hands over the shifted character, so the bindings
-  are on ⌘{ and ⌘}). Tabs drag to reorder, as a browser's: a tab held
+  (⌘⇧[ and ⌘⇧], which went to the tab on either side in the strip's
+  order, are no keys now: nothing shows that order any more, and ⌃Tab
+  walks the sessions.) Tabs drag to reorder, as a browser's: a tab held
   with B1 is a click on release until it has moved a few pixels; after
   that the tab floats under the pointer (keeping the grip it was taken
   by, kept within the strip's tabs), its place in the row stays as an
@@ -1605,9 +1605,10 @@ this one (detach, attach).
   ^H ^U ^W ^K, and the Edit menu's ⌘A ⌘X ⌘C ⌘V ⌘Z on it; the window
   keys do nothing below it. As hosts answer, the cursor keeps the row
   it is on wherever that row moves to (`Selector::keeping`); untouched,
-  it lands on the first row (the tabs' list on this window's tab). ⌘⇧K switches
-  to the session parked most recently, and ⌘, opens (or makes) the
-  host's `~/.apex/profile`. ⌃Tab walks the connected sessions,
+  it lands on the first row (the tabs' list on this window's tab). ⌃Tab tapped
+  once switches to the session parked most recently (⌘⇧K, which did
+  only that, is no key now), and ⌘⇧, opens (or makes) the host's
+  `~/.apex/profile`. ⌃Tab walks the connected sessions,
   the title bar's tabs, as Manifold's ⌥⇥ walks its spaces
   (`switcher.rs`): most recently settled on first (this one, then the
   parked ones by when a window last stopped on them), ⌃⇧Tab the other

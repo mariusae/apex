@@ -94,7 +94,7 @@ Sources: [pool.rs:307-435](crates/apex-client/src/pool.rs#L307-L435), [main.rs:8
 
 `Acme::switch_to(id)` is the single path for showing a tab. It parks the current session, sets `self.tab`, and records the tab as settled unless a ctrl-tab walk is in progress. If the pool has the session parked, `adopt_parked` swaps the link, log and node back in at once and restores `Seen`. Otherwise the window shows a blank page with the tab's `Why::sentence` (or the pool's own reason, when the tab is already coming), and `Pool::start` makes the link. Nothing waits on the UI thread, so moving on before the link lands loses nothing: the link parks itself when it arrives.
 
-The pool keeps two orders. `tabs` is the order the user arranged. `settled` holds tabs the window stopped on, most recent first. `by_recency` returns every settled tab first, followed by parked or coming tabs that were never settled on, most recently parked first. `most_recent` drives ⌘⇧K (`previous_session`) and `next_tab`.
+The pool keeps two orders. `tabs` is the order the user arranged. `settled` holds tabs the window stopped on, most recent first. `by_recency` returns every settled tab first, followed by parked or coming tabs that were never settled on, most recently parked first. `most_recent` drives `next_tab`.
 
 Three things end a tab's life in the window:
 
@@ -102,7 +102,7 @@ Three things end a tab's life in the window:
 - **A session ended under the window** (a `Ended` report during sync, or `End` finishing in `end_session`) sets `leave_requested`. `leave` then lets the tab go and switches to `next_tab`, or closes the window with `close_now` when nothing else is connected.
 - **Closing the window** parks the session through `park_into_pool`.
 
-The other keyboard path is ⌘⇧[ / ⌘⇧] (`cycle_tab`, wrapping); ⌘⇧W is bound to `CloseTab`.
+The other keyboard path is ⌃Tab (`switcher.rs`); ⌘⇧W is bound to `CloseTab`.
 
 ```mermaid
 sequenceDiagram

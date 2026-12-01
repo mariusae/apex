@@ -228,7 +228,7 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   to see the rest.
 - **No Help menu, no first run.** INTERFACE.md's tutorial workspace is
   the proposal.
-- **Bound and in no menu**: ⌘⇧K, ctrl-tab, ^F, the B4 menu, ⌃⌥.
+- **Bound and in no menu**: ctrl-tab, ^F, the B4 menu, ⌃⌥.
 - **Feet with their keys** on ⌘⇧O, the windows' menu, ⌘T and the
   overview, as ⌘⇧P and ⌘O have.
 - **Words.** "Tab" and "session" for one thing; Find and Look, Copy
