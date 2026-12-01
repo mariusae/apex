@@ -238,7 +238,9 @@ struct Rect {
 
 /// What wants the user most, on the Dock icon (`None`: nothing does,
 /// the icon as it is): over the bunny's top right, on a disc ringed in
-/// white, its look's symbol, white on the stale gold -- or, a bare
+/// white, its look's symbol, white on its tone (`Theme::tone`: the gold
+/// it needs the user by, the blue of what is done, the red of what
+/// failed -- the sidebar's dots' and the badge's) -- or, a bare
 /// notification, a blue dot.
 fn badge(mark: Option<Mark>) {
     let Some(mark) = mark else {
@@ -246,7 +248,7 @@ fn badge(mark: Option<Mark>) {
         return;
     };
     let t = crate::theme::theme();
-    let img = marked(mark, t.accent, t.stale);
+    let img = marked(mark, t.accent, mark.and_then(Look::tone).map_or(t.stale, |tone| t.tone(tone)));
     if img.is_null() {
         return;
     }
@@ -264,9 +266,10 @@ fn badge(mark: Option<Mark>) {
     }
 }
 
-/// The Dock icon with `mark` over it (`badge`), in the theme's `accent`
-/// and `stale`: an image of the caller's to release, or nil.
-fn marked(mark: Mark, accent: u32, stale: u32) -> *mut Object {
+/// The Dock icon with `mark` over it (`badge`): a bare notification's
+/// dot in the theme's `accent`, a look's symbol on a disc of `tone`. An
+/// image of the caller's to release, or nil.
+fn marked(mark: Mark, accent: u32, tone: u32) -> *mut Object {
     let color = |rgb: u32| -> *mut Object {
         let c = |s: u32| f64::from((rgb >> s) & 0xff) / 255.;
         // SAFETY: a plain AppKit class method; the colour is autoreleased
@@ -304,7 +307,7 @@ fn marked(mark: Mark, accent: u32, stale: u32) -> *mut Object {
             }
             Some(look) => {
                 disc(400., 16., white);
-                let r = disc(352., 40., color(stale));
+                let r = disc(352., 40., color(tone));
                 let name = std::ffi::CString::new(symbol(look)).unwrap();
                 let name: *mut Object = msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
                 let nil: *mut Object = std::ptr::null_mut();
@@ -358,7 +361,8 @@ mod tests {
         let Ok(out) = std::env::var("APEX_DOCK_OUT") else { return };
         let marks: [(&str, Mark); 6] = [("dot", None), ("done", Some(Look::Done { read: false })), ("hand", Some(Look::NeedsYou(Some(Kind::Permission)))), ("question", Some(Look::NeedsYou(Some(Kind::Question)))), ("lock", Some(Look::NeedsYou(Some(Kind::Auth)))), ("error", Some(Look::Failed { read: false }))];
         for (name, m) in marks {
-            let img = marked(m, 0x007D9C, 0xC79A00);
+            let t = crate::theme::theme();
+            let img = marked(m, t.accent, m.and_then(Look::tone).map_or(t.stale, |tone| t.tone(tone)));
             assert!(!img.is_null());
             // SAFETY: AppKit, our image
             unsafe {
