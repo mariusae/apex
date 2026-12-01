@@ -251,6 +251,10 @@ pub struct Outline {
     pub whole: bool,
     /// Why the scrub list is out (`hold`).
     pub hold: Hold,
+    /// A button went down in a lane to scroll by it (`outline_scrolled`):
+    /// the pointer is there for the scrollbar, not the outline, and no
+    /// list comes out until it has left the lane and come back.
+    pub scrolling: bool,
     /// The scrub list as it stands: made as the pointer scrubs, kept as
     /// it was while the pointer is on it.
     pub scrub: Scrub,
@@ -483,6 +487,13 @@ pub fn key(key: &str, mods: &gpui::Modifiers) -> Key {
         "enter" => Key::Go,
         _ => crate::list::Move::of(key, mods.control, mods.platform, mods.shift).map_or(Key::Field, Key::Move),
     }
+}
+
+/// Whether the outline stays quiet after a press scrolled by the lane
+/// (`quiet`), the pointer now in a lane or not: while it is in one. Out
+/// of the lane, it is the outline's again when it comes back.
+pub fn quiet_still(quiet: bool, in_lane: bool) -> bool {
+    quiet && in_lane
 }
 
 /// The row chosen after move `m` in the rows shown (`narrow`), `near`
@@ -961,6 +972,17 @@ impl Acme {
     }
 
     /// The outline's lists put away.
+    /// A button went down in a lane, to scroll by it (acme's B1, B2 or
+    /// B3 there): the outline's lists go at once, the pinned one too --
+    /// the press says what the pointer came for -- and none comes out
+    /// under the pointer until it has left the lane (`quiet_still`).
+    pub fn outline_scrolled(&mut self) {
+        if self.outline.open.is_some() {
+            self.outline_close();
+        }
+        self.outline.scrolling = true;
+    }
+
     pub fn outline_close(&mut self) {
         let o = &mut self.outline;
         (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
@@ -1103,6 +1125,13 @@ impl Acme {
         }
         let was = (self.outline.open, self.outline.near, self.outline.hold);
         let in_bar = self.outline_bar_at(pos);
+        // scrolled by the lane: quiet while the pointer stays in it
+        if self.outline.scrolling {
+            self.outline.scrolling = quiet_still(true, in_bar.is_some());
+            if self.outline.scrolling {
+                return;
+            }
+        }
         let at = match (in_bar, self.outline.bar) {
             (Some(_), _) => Where::Lane,
             (None, Some(bar)) if self.outline.open.is_some() => whereabouts(pos, bar, self.outline.panel_at.get()),
@@ -1685,6 +1714,15 @@ mod tests {
         // nothing matches: no rows, none chosen -- the list says so
         assert_eq!(narrow(TURNS, "zzz"), (vec![], None));
         assert_eq!(narrow([], "a"), (vec![], None));
+    }
+
+    #[test]
+    fn a_press_that_scrolls_by_the_lane_keeps_the_outline_away_until_the_pointer_leaves() {
+        // in the lane still: quiet; out of it: the outline's again
+        assert!(quiet_still(true, true));
+        assert!(!quiet_still(true, false));
+        // and with no such press, never quiet
+        assert!(!quiet_still(false, true) && !quiet_still(false, false));
     }
 
     #[test]

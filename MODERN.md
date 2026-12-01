@@ -755,7 +755,10 @@ windows put away out of the tiling, which is the core's
   nothing to send, a beep). The
   panel keeps its top and its width as the rows narrow, and is shorter
   by those that are gone. It narrows the outline as its lane already
-  keeps it: a key gathers nothing. The scrub list has no field.
+  keeps it: a key gathers nothing. The scrub list has no field. A button down in the lane
+  to scroll by it (acme's B1, B2 or B3) puts the outline's lists away
+  at once -- the press says what the pointer came for -- and none
+  comes out again until the pointer has left the lane and come back.
   ⌘K (Go ▸ Outline…, `shell::WholeOutline`; not the word `Outline`,
   which is the lens) brings the whole outline from the keyboard: that
   of the window the keys are in (`subject`), pinned beside its lane as

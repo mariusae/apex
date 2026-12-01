@@ -5522,6 +5522,9 @@ impl Acme {
 
     fn start_scrolling(&mut self, target: Target, button: MouseButton, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.mouse.scrolling = Some((target, button, pos.y));
+        // the press is the scrollbar's: the outline's lists are not
+        // what the pointer came to the lane for, and go
+        self.outline_scrolled();
         self.scroll_step(window);
         // debounce, then repeat while the button is down (acme: 200 ms, then 80 ms)
         cx.spawn(async move |this, cx| {
