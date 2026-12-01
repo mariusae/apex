@@ -153,6 +153,10 @@ impl Acme {
         if let Some((a, b)) = at {
             self.term_sel = Some((w, (a.0 as usize, a.1), (b.0 as usize, b.1)));
         }
+        // ⌘G's, and nowhere: the key found nothing to do
+        if self.look_key.take() == Some(w) && at.is_none() {
+            crate::attention::beep();
+        }
         if let Some(l) = self.looking.as_mut().filter(|l| l.window == w) {
             l.failed = at.is_none();
         }
@@ -200,9 +204,14 @@ impl Acme {
 
     /// ⌘F: the caret in the Look's argument of the window acme would act
     /// on, made `Look/…/` (`Look// ` typed first when its tag has none),
-    /// the argument selected to type over, and the pointer on it.
+    /// the argument selected to type over, and the pointer on it. With
+    /// no window to look in, a beep: a key with nothing to do says so
+    /// that way, and writes nothing.
     pub fn find_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(w) = self.window_at_pointer(window) else { return };
+        let Some(w) = self.window_at_pointer(window) else {
+            crate::attention::beep();
+            return;
+        };
         if self.node.look_arg(w).is_none() {
             let _ = self.node.select(&mut self.log, ViewId::Tag(w), 0, 0);
             let _ = self.node.insert(&mut self.log, ViewId::Tag(w), "Look// ");
@@ -221,8 +230,12 @@ impl Acme {
     /// ⌘G (or ⌘⇧G, `reverse`): the Look's argument looked for again in
     /// the window acme would act on, past the selection (or before it).
     /// With none, the selection is looked for, and is the argument then.
+    /// No window, nothing to look for, or nowhere it is: a beep.
     pub fn find_next(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(w) = self.window_at_pointer(window) else { return };
+        let Some(w) = self.window_at_pointer(window) else {
+            crate::attention::beep();
+            return;
+        };
         let v = ViewId::Body(w);
         // a page: the browser's find, again; a terminal: the host's, past
         // its selection
@@ -241,6 +254,13 @@ impl Acme {
                     arg = sel.and_then(|(a, b)| self.term_grid_text(w, a, b)).unwrap_or_default();
                     let _ = self.node.set_look_arg(&mut self.log, w, &arg);
                 }
+                if arg.is_empty() {
+                    crate::attention::beep();
+                    return;
+                }
+                // what the host finds comes back (`term_found`), which
+                // beeps for this key if it is nowhere
+                self.look_key = Some(w);
                 self.term_look(w, &arg, reverse, None);
                 self.after();
                 cx.notify();
@@ -254,6 +274,7 @@ impl Acme {
             let _ = self.node.set_look_arg(&mut self.log, w, &arg);
         }
         if arg.is_empty() {
+            crate::attention::beep();
             return;
         }
         let (q0, q1) = self.node.selection(v).unwrap_or((0, 0));
@@ -266,6 +287,8 @@ impl Acme {
         // the pointer onto what was found, as B3 takes it
         if found {
             self.node.warp = Some(apex_core::tiling::Warp::Sel(v));
+        } else {
+            crate::attention::beep();
         }
         self.after();
         cx.notify();

@@ -663,6 +663,9 @@ pub struct Acme {
     /// A look going on in a tag (`look.rs`), and each window's Look word's
     /// places, found once a version.
     pub looking: Option<crate::look::Live>,
+    /// The terminal window ⌘G last asked its host to look in, until the
+    /// answer comes (`term_found`): nothing found there, the key beeps.
+    pub(crate) look_key: Option<WindowId>,
     pub look_cache: std::collections::HashMap<WindowId, (String, Version, std::rc::Rc<Vec<(usize, usize)>>)>,
     /// Each document's body as read (`doc.rs`), once a version of its
     /// buffer; its folds that are open (this client's own: each by its
@@ -2278,6 +2281,7 @@ impl Acme {
             overlay_bounds: Default::default(),
             noted: Default::default(),
             looking: None,
+            look_key: None,
             look_cache: Default::default(),
             doc_cache: Default::default(),
             doc_open: Default::default(),
@@ -6826,7 +6830,10 @@ impl Acme {
     }
 
     /// A menu item that is an acme command: `Put`, `Del`, `New` run in
-    /// the window under the pointer, as B2 there would. (Select All is
+    /// the window under the pointer, as B2 there would. A key that finds
+    /// nothing to do beeps (`key_idle`; no window for a word that wants
+    /// one) and writes nothing: +Errors is for a word that was typed and
+    /// failed, which says why. (Select All is
     /// not one of them: `Edit ,` is a window's body whatever the keys are
     /// in, so ⌘A is `menu_edit`'s, with Cut, Copy and Paste.)
     pub fn menu_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -6849,8 +6856,23 @@ impl Acme {
             Some(w) if text == "Del" => ExecCtx::Window(first_base(&self.node, w)),
             Some(w) => ExecCtx::Window(w),
             None if text == "New" || text.starts_with("New ") || ["Back", "Fwd", "Win", "Newterm"].contains(&text) => ExecCtx::Top,
-            None => return,
+            None => {
+                crate::attention::beep();
+                return;
+            }
         };
+        let l = &self.node.state.layout;
+        let subject = KeySubject {
+            claimed: self.node.claimed(ctx, text),
+            // a page nobody owns keeps its own history (`page_nav`)
+            own_page: matches!(ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none())),
+            back: l.nav_back.len(),
+            fwd: l.nav_forward.len(),
+        };
+        if key_idle(text, subject) {
+            crate::attention::beep();
+            return;
+        }
         self.execute(ctx, text, cx);
         cx.notify();
     }
@@ -6941,7 +6963,10 @@ impl Acme {
             // on a toast or a panel: where the keys went before
             None if self.over_overlay(pos) => match self.kept_target() {
                 Some(t) => t,
-                None => return,
+                None => {
+                    crate::attention::beep();
+                    return;
+                }
             },
             // on no window (the ground, a gap): nothing is cut from, pasted
             // into or undone in a text the pointer is not on; a copy or a
@@ -6953,7 +6978,10 @@ impl Acme {
             // a page's scrollbar holds no text: the last selected does
             Some((Target::Web(_), _)) | None => match self.node.seltext {
                 Some(v) => Target::View(v),
-                None => return,
+                None => {
+                    crate::attention::beep();
+                    return;
+                }
             },
             Some((t, _)) => t,
         };
@@ -6986,12 +7014,29 @@ impl Acme {
             },
             Target::Web(_) => {} // not reached: a page's scrollbar holds no text
             Target::View(v) => {
+                // nothing selected to cut or copy, nothing on the clipboard
+                // to paste: the key has nothing to do
+                let nothing = match what {
+                    "cut" | "copy" => self.node.selection(v).is_ok_and(|(q0, q1)| q0 == q1),
+                    "paste" => cx.read_from_clipboard().and_then(|c| c.text()).is_none(),
+                    _ => false,
+                };
+                if nothing {
+                    crate::attention::beep();
+                    return;
+                }
                 match what {
+                    // (nothing to take back, or to do again: a beep, as
+                    // any key with nothing to do)
                     "undo" => {
-                        let _ = self.node.undo(&mut self.log, v);
+                        if !self.node.undo(&mut self.log, v).unwrap_or(false) {
+                            crate::attention::beep();
+                        }
                     }
                     "redo" => {
-                        let _ = self.node.redo(&mut self.log, v);
+                        if !self.node.redo(&mut self.log, v).unwrap_or(false) {
+                            crate::attention::beep();
+                        }
                     }
                     "cut" => self.cut(v, cx),
                     "copy" => self.snarf(v, Snarfed::Asked, cx),
@@ -7407,10 +7452,16 @@ impl Acme {
         // the clipboard -- the window's file at the line of its selection,
         // or the window by its number where it has no file. B3 on it, in
         // any session on any host the app knows, comes back here.
+        // That it was taken is said as a path run by B2 says it ran: the
+        // window's path in its tag swept for a moment (`head_ran`).
         if word == "Addr" {
-            match self.address_of(ctx) {
-                Some(a) => cx.write_to_clipboard(ClipboardItem::new_string(a)),
-                None => self.notice("Addr: no window here to name\n"),
+            match (self.address_of(ctx), ctx) {
+                (Some(a), ExecCtx::Window(w)) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(a));
+                    self.head_ran = Some((w, std::time::Instant::now()));
+                    self.ran_frames(cx);
+                }
+                _ => self.notice("Addr: no window here to name\n"),
             }
             return;
         }
@@ -7502,6 +7553,23 @@ impl Acme {
             self.want_visible.insert(v);
         }
         self.after();
+    }
+
+    /// Frames while what just ran fades (`RAN`): for a word that changes
+    /// nothing else on screen, whose sweep would else stand until the
+    /// next thing drew.
+    fn ran_frames(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(RAN.3 as u64 + 20);
+        cx.spawn(async move |this, cx| {
+            while std::time::Instant::now() < until {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The address of `ctx`'s window: its session by id, and its file at
@@ -7784,6 +7852,62 @@ impl Snarfed {
     /// the clipboard as it was).
     fn clipboard(self, text: String) -> Option<String> {
         (self == Snarfed::Asked && !text.is_empty()).then_some(text)
+    }
+}
+
+/// What a key that is a command finds where it is pressed
+/// (`menu_command`): whether a tool has claimed its word there, whether
+/// the window is a page with a history of its own, and how many places
+/// the session has to go back and forward to.
+#[derive(Clone, Copy, Default)]
+struct KeySubject {
+    claimed: bool,
+    own_page: bool,
+    back: usize,
+    fwd: usize,
+}
+
+/// Has the key that says `word` nothing to do here? Then it beeps and
+/// the word is not run: `View` where no tool shows the window another
+/// way, `Back` and `Fwd` with nowhere to go. The same word typed and
+/// run with B2 is run all the same, and what fails says so in +Errors;
+/// a key pressed once too often is no error to write down.
+fn key_idle(word: &str, s: KeySubject) -> bool {
+    // a tool's word there: what it does with it is its own
+    if s.claimed {
+        return false;
+    }
+    match word {
+        "View" => true,
+        "Back" => !s.own_page && s.back == 0,
+        "Fwd" => !s.own_page && s.fwd == 0,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod key_idle_tests {
+    use super::{key_idle, KeySubject};
+
+    #[test]
+    fn a_key_with_nothing_to_do_beeps_and_one_with_something_runs() {
+        let none = KeySubject::default();
+        // ⌘↩ where nothing claims View
+        assert!(key_idle("View", none));
+        assert!(!key_idle("View", KeySubject { claimed: true, ..none }), "a tool shows it another way");
+        // ⌘[ and ⌘] with nowhere to go
+        assert!(key_idle("Back", none));
+        assert!(key_idle("Fwd", none));
+        assert!(!key_idle("Back", KeySubject { back: 1, ..none }));
+        assert!(key_idle("Fwd", KeySubject { back: 1, ..none }), "back is not forward");
+        assert!(!key_idle("Fwd", KeySubject { fwd: 2, ..none }));
+        // a page's history is its view's: only it knows
+        assert!(!key_idle("Back", KeySubject { own_page: true, ..none }));
+        assert!(!key_idle("Back", KeySubject { claimed: true, ..none }), "a tool's page answers");
+        // the words that always have something to do, or say why not
+        for word in ["Put", "Get", "Del", "New", "Win", "Newterm", "New ~/.apex/profile"] {
+            assert!(!key_idle(word, none), "{word}");
+        }
     }
 }
 

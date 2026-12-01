@@ -340,7 +340,12 @@ impl Acme {
 
     fn run_command(&mut self, text: String, cx: &mut Context<Self>) {
         let Some(c) = self.commands.take() else { return };
-        if !text.is_empty() {
+        // Addr chosen where there is no window to name: the palette's key
+        // found nothing to do, and beeps (the word typed and run there
+        // says so in +Errors)
+        if text.trim() == "Addr" && self.address_of(c.ctx).is_none() {
+            crate::attention::beep();
+        } else if !text.is_empty() {
             self.execute(c.ctx, &text, cx);
             self.after();
         }

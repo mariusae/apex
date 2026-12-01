@@ -255,7 +255,8 @@ keys typed anywhere in the window go to it. Return (or
 a new line.</p>
 
 <p><code>Addr</code> copies an address, <code>apex://</code> and the
-session, the file and the line. B3 on one, in any session on any host
+session, the file and the line; the window's path in its tag flashes as
+it is taken. B3 on one, in any session on any host
 the app knows, goes there.</p>
 
 <h2 id="look">Looking and plumbing</h2>
@@ -392,6 +393,11 @@ created in the stash rather than over your work, and whatever is new in
 it appears briefly in a toast at the lower right. B3 on a
 <code>file:line</code> in the toast goes there; <i>Show All</i> shows the
 window. Language servers and other tools report the same way.</p>
+
+<p>A key that finds nothing to do beeps, and writes nothing: ⌘G when
+the word is nowhere, ⌘↩ where no tool shows the window another way, ⌘Z
+with nothing to undo, ⌘M with the pointer on no window. A command you
+typed and ran that fails says why in <code>+Errors</code>.</p>
 
 <figure><img src="guide-toast.png" alt="A toast headed Errors /Users/marius/, with Show All and a close button, listing file:line:col lines from a search." width="584" height="212"><figcaption>A toast with what is new in <code>+Errors</code>. Each <code>file:line</code> can be clicked with B3.</figcaption></figure>
 

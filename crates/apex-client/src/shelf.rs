@@ -206,7 +206,11 @@ impl Acme {
     /// ⌘M: the window the keys go to (else the one under the pointer)
     /// put in the stash.
     pub fn stash_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(w) = self.key_window().or_else(|| self.window_at_pointer(window)) else { return };
+        // no window to put away: the key has nothing to do, and beeps
+        let Some(w) = self.key_window().or_else(|| self.window_at_pointer(window)) else {
+            crate::attention::beep();
+            return;
+        };
         let _ = self.node.stash_window(&mut self.log, w);
         self.after();
         cx.notify();
