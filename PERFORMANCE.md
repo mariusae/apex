@@ -58,8 +58,13 @@ against the numbers above, and not yet watched in a running window.
   text's lines are: no `BoundsTree` insert per glyph.
 - **The spinner asks for thirty frames a second**, not every refresh
   (`text_element::draw_again_at`, `SPIN_FRAME`).
-- **A scroller's thumb asks for no frames while it only stays dark**:
-  one at 0.8 s, when its fade starts, then the fade's.
+- **A scrollbar asks for no frames**: its bar is always drawn and has
+  no fade. One draw 0.4 s after its text stops, to put the bar back in
+  its rest ink (`lane::in_use`); at rest, nothing.
+- **A Look's ticks are made once a word, a version and a lane**
+  (`Acme::look_ticks`), from the places the body's marks already have,
+  and those are found only while a look goes on: a window with a word
+  in its tag's Look is not searched at each key typed in its body.
 - **`term_resize` returns early at the same size**: no `sync()` per
   terminal per frame.
 
@@ -224,7 +229,7 @@ files, or state to invalidate), large (a change of structure).
 - The text is a rope: insert, delete and line lookup O(log n); a key is
   two small entries.
 - A body's drawing copies no whole buffer; its first line and its
-  scroller's thumb are O(1).
+  scrollbar's bar are O(1).
 - The socket wakes the UI by event; there is no poll timer on it.
 - `theme::theme()`, `fonts::ui()` and the like are atomics and statics.
 - SVG icons are cached in gpui's atlas.
@@ -233,7 +238,7 @@ files, or state to invalidate), large (a change of structure).
 - A page's requests (`apexfile://`, `apextool://`) each run on their
   own thread.
 - The animations all end: the caret's glide (90 ms), the ping (1.45 s),
-  what B2 ran, the scroller's fade.
+  what B2 ran.
 - Tiling is O(windows) and runs on a change.
 
 ## Not looked at

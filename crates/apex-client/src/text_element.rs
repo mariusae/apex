@@ -19,47 +19,14 @@ use crate::app::{Acme, HlKind, Kind};
 pub const SCROLLWID: f32 = 12.;
 pub const MARGIN: f32 = 16.; // Scrollwid + Scrollgap
 /// How far in from a card's left its handle's dot is, and down its body
-/// the scroller's thumb: one axis, the handle over the bar, as acme has
-/// its box over its scrollbar.
+/// the scrollbar's track and bar: one axis, the handle over the bar, as
+/// acme has its box over its scrollbar.
 pub const SPINE: f32 = 7.5;
-/// A body's scroller's lane, down its left under the handle: the room
+/// A body's scrollbar's lane, down its left under the handle: the room
 /// before its text, short of it (`MARGIN`). B1 B2 B3 in it are acme's
-/// scrollbar.
+/// scrollbar; what is drawn in it is `lane`'s.
 pub const LANE: f32 = SPINE * 2.;
 
-/// A body's scroller, in its lane down its left (`lane`, the body's
-/// bounds): the thumb always, faint at rest, darker while the text moves
-/// (`shows`); the pointer in the lane (`open`), the track it runs in
-/// too, and darker still. `stops` are an outline's (`outline::stops`):
-/// dots down the same axis, where each heading is and as big as it is
-/// high, over the thumb. `ground` is the lane's, under its track.
-pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, ground: u32, s0: f32, s1: f32, shows: f32, open: bool, stops: &[(f32, f32, u32, f32)]) {
-    let th = crate::theme::theme();
-    let lane = Bounds::new(bounds.origin, size(px(LANE), bounds.size.height));
-    let whole = s0 <= 0. && s1 >= 1.;
-    if open && !whole {
-        let track = Bounds::new(point(lane.left() + px(SPINE - 4.5), lane.top() + px(1.)), size(px(9.), lane.size.height - px(2.)));
-        window.paint_quad(fill(track, rgb(mix(ground, th.body_border, 0.45))).corner_radii(px(4.5)));
-    }
-    let ink = if open { 0.8 } else { 0.3 + 0.3 * shows };
-    paint_scroller(window, lane, s0, s1, rgb(th.text_dim).opacity(ink));
-    // as the bar is long: the thumb's 3 in from its ends
-    let h = lane.size.height - px(6.);
-    for &(at, d, hue, alpha) in stops {
-        let y = lane.top() + px(3.) + h * at.clamp(0., 1.);
-        let dot = Bounds::new(point(lane.left() + px(SPINE - d / 2.), y - px(d / 2.)), size(px(d), px(d)));
-        window.paint_quad(fill(dot, rgb(hue).opacity(alpha)).corner_radii(px(d / 2.)));
-    }
-}
-
-/// Where a thumb is down a lane `height` high, `s0` to `s1` of the way:
-/// its top from the lane's, and how long it is.
-fn thumb_span(height: Pixels, s0: f32, s1: f32) -> (Pixels, Pixels) {
-    let h = height - px(6.);
-    let (t0, t1) = (h * s0.clamp(0., 1.), h * s1.clamp(0., 1.));
-    let len = (t1 - t0).max(px(14.)).min(h);
-    ((px(3.) + t0).min(height - px(3.) - len), len)
-}
 /// acme's `maxtab`: tab stops this many widths of '0' apart, unless a
 /// window's `Tab` says otherwise (its body's; a tag's are always this).
 pub const TABSTOP: usize = 4;
@@ -371,7 +338,8 @@ thread_local! {
 
 /// The view being painted drawn again at `at`, or at the first refresh
 /// after it -- for what changes by the clock but not at every refresh (a
-/// spinner; a scroller's thumb, dark a while before it fades). A time
+/// spinner; a scrollbar's bar, back in its rest ink a moment after its
+/// text stops). A time
 /// already come is the next frame (`request_animation_frame`). Asked
 /// again before it comes, the sooner time stands: the frame it brings
 /// asks again for whatever is still to come.
@@ -472,20 +440,6 @@ fn ease_in_out(x: f32) -> f32 {
         }
     }
     bez((lo + hi) / 2., 0., 1.)
-}
-
-/// A Mac scroller's thumb in acme's scrollbar lane: slim and rounded,
-/// `s0` to `s1` of the way down, and nothing at all when the whole of it
-/// shows. The lane is acme's whatever is drawn in it: B1, B2 and B3
-/// anywhere down it.
-pub fn paint_scroller(window: &mut Window, lane: Bounds<Pixels>, s0: f32, s1: f32, ink: Hsla) {
-    if s0 <= 0. && s1 >= 1. {
-        return;
-    }
-    let (top, len) = thumb_span(lane.size.height, s0, s1);
-    // in the middle of the lane
-    let thumb = Bounds::new(point(lane.left() + (lane.size.width - px(5.)) / 2., lane.top() + top), size(px(5.), len));
-    window.paint_quad(fill(thumb, ink).corner_radii(px(2.5)));
 }
 
 /// A drag grip, two columns of three dots: a column's box, and the
@@ -1569,9 +1523,10 @@ pub struct Source {
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
     pub round: (bool, bool),
-    /// A body's scroller: how far its thumb is darkened, and when it is
-    /// to be drawn again, if it is (`Acme::scroller`).
-    pub scroller: (f32, Option<std::time::Instant>),
+    /// A body's scrollbar: whether it is in use (its bar in the full
+    /// ink), and when it is to be drawn again, if it is
+    /// (`Acme::scroller`).
+    pub scroller: (bool, Option<std::time::Instant>),
     /// A window grown to the whole column, others hidden behind it: its
     /// handle square.
     pub hiding: bool,
@@ -1629,7 +1584,7 @@ pub struct Prepaint {
     rows: Vec<usize>,
     rows_end: bool,
     /// The text from the top row to the end of the last row in view: what
-    /// the scrollbar's thumb covers, as acme's covers the runes its frame
+    /// the scrollbar's bar covers, as acme's covers the runes its frame
     /// shows.
     shown: (usize, usize),
     text_len: usize,
@@ -1650,12 +1605,17 @@ pub struct Prepaint {
     fenced: bool,
     note: Option<f32>,
     round: (bool, bool),
-    scroller: (f32, Option<std::time::Instant>),
-    /// The pointer in the scroller's lane: it is open.
+    scroller: (bool, Option<std::time::Instant>),
+    /// The pointer in the scrollbar's lane, or its outline out.
     lane: bool,
-    /// The outline's stops down a body's scroller (a tool's, for its
+    /// The outline's stops down a body's scrollbar (a tool's, for its
     /// text: `outline::stops`).
     stops: Vec<(f32, f32, u32, f32)>,
+    /// The Look's word's places down it, every one in the text
+    /// (`Acme::look_ticks`), and how far through the text the one the
+    /// selection is on is.
+    ticks: std::rc::Rc<Vec<(f32, f32)>>,
+    here: Option<f32>,
     hiding: bool,
     key_caret: Option<bool>,
     bare: bool,
@@ -3537,6 +3497,13 @@ impl Element for TextElement {
                     ViewId::Body(w) if acme.lane_open(view) || acme.outline.open == Some(w) => acme.outline_of(w).map(|(toc, scroll, current)| crate::outline::stops(&toc, scroll, current)).unwrap_or_default(),
                     _ => Vec::new(),
                 },
+                // the places the body's marks are, all of them, while
+                // it has marks
+                ticks: match view {
+                    ViewId::Body(w) if !src.marks.is_empty() => acme.look_ticks(w, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
+                    _ => Default::default(),
+                },
+                here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
                 hiding: src.hiding,
                 key_caret: src.key_caret,
                 bare: src.bare,
@@ -3621,15 +3588,19 @@ impl Element for TextElement {
                 Kind::Body => {
                     // the lane is acme's, B1, B2 and B3 all as ever, down
                     // the body's left under the handle; what shows in it
-                    // is a Mac scroller's thumb, slim and rounded
+                    // is a line and a bar (`lane`)
                     let sb = Bounds::new(bounds.origin, size(px(LANE), bounds.size.height));
                     // acme's: the runes shown, of all of them
                     let total = pp.text_len.max(1) as f32;
                     let (s0, s1) = if pp.text_len == 0 { (0., 1.) } else { (pp.shown.0 as f32 / total, (pp.shown.1 as f32 / total).min(1.)) };
-                    // darker while the text moves or the pointer is in the
-                    // lane, fading after; drawn once the text is
-                    let (shows, again) = pp.scroller;
-                    overlay = Some((s0, s1, shows));
+                    // in the full ink while the text moves or the pointer
+                    // is in the lane; drawn once the text is
+                    let (used, again) = pp.scroller;
+                    // (an input strip is a box of a line or two with no
+                    // handle over it: its lane is empty until what is
+                    // typed there is more than it shows)
+                    let strip = matches!(self.view, ViewId::Input(_)) && s0 <= 0. && s1 >= 1.;
+                    overlay = (!strip).then_some((s0, s1, used || pp.lane));
                     if let Some(at) = again {
                         draw_again_at(window, at);
                     }
@@ -3639,7 +3610,7 @@ impl Element for TextElement {
                     let th = crate::theme::theme();
                     let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
                     let d = dot(&th, pp.stale, pp.dirty, pp.live, pp.pulse.is_some(), pp.note).at(pp.progress).squared(pp.hiding);
-                    // in from the card's rounded corner, over the thumb
+                    // in from the card's rounded corner, over the bar
                     paint_dot(window, &d, point(b.left() + px(SPINE), b.top() + b.size.height / 2.));
                     layout_box = Some(b);
                 }
@@ -4027,9 +3998,9 @@ impl Element for TextElement {
                 }
             }
 
-            // a body's scroller
-            if let Some((s0, s1, shows)) = overlay {
-                paint_lane(window, bounds, crate::theme::theme().body_bg, s0, s1, shows, pp.lane, &pp.stops);
+            // a body's scrollbar
+            if let Some((s0, s1, used)) = overlay {
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, stops: &pp.stops, ticks: &pp.ticks, here: pp.here });
             }
             let layout = TextLayout {
                 bounds,

@@ -121,16 +121,48 @@ windows put away out of the tiling, which is the core's
   insertion point, which is all the I-beam promises), the open hand over
   what drags (a window's handle, a column's box, the session's) and the
   closed hand everywhere while one is held; a page keeps its own.
-- **Scrollers.** acme's lane, down a body's left under its handle (#13):
-  the handle's dot and the thumb on one axis (`SPINE`), so a window
-  opened a little by its box is a few points from its scrollbar, as in
-  acme. The lane is room of its own (`LANE`, the text 16 in), in text,
-  terminal and page windows alike. What shows in it is a slim rounded
-  thumb (`paint_lane`), as long as the part of the text in view is of
-  all of it, always there and faint, darker while the text moves, while
-  the pointer is in the lane or dragging it, fading a second after
-  (`Acme::scroller`). With the pointer in the lane, the track the thumb
-  runs in shows too. B1 B2 B3 in the lane are acme's scrollbar.
+- **Scrollbars: a line and a bar.** acme's lane, down a body's left
+  under its handle (#13): the handle's dot and the scrollbar on one axis
+  (`SPINE`), so a window opened a little by its box is a few points from
+  its scrollbar, as in acme. The lane is room of its own (`LANE`, the
+  text 16 in), in text, document, terminal and page windows alike. What
+  is drawn in it is apex's own (`lane.rs`), where it was the Mac's
+  overlay scroller, a rounded pill that came and went: a hairline down
+  the lane's middle for the body's whole height, the track (the
+  secondary ink a quarter of the way out of the paper: 1.4 to 1 on light,
+  1.6 on dark), and on it a bar 3 points wide with square ends, from
+  where the text in view starts to where it ends as acme's scrollbar
+  says it, never shorter than 14 points. Both are always there -- the
+  lane is a tool the mouse aims at, and nothing in it fades in or out.
+  The bar is in the secondary ink, four fifths of it at rest and all of
+  it in use: while the pointer is in the lane, a button scrolls there,
+  or the text moves, and 0.4 s after (`Acme::scroller`,
+  `lane::in_use`) -- one frame asked for when that is over, none at
+  rest. A text that all fits has the track alone. The track, the bar
+  and a Look's ticks are an odd number of points wide about an axis
+  half a point off a whole one, so their edges are on whole pixels at
+  1x and 2x. An input strip's lane is empty until what is typed there
+  is more than it shows. B1 B2 B3 in the lane are acme's scrollbar.
+- **A Look's places in the scrollbar** (`lane::ticks`,
+  `Acme::look_ticks`): while a look goes on in a window, every place
+  its word is in the whole text -- not only those in view -- is a tick
+  in the window's lane, as far down it as the place is through the
+  text, which is how the bar is placed (a document's too: its rows are
+  placed by the runes they start at), so a tick is on the bar when its
+  place shows. A tick is a short line across the track, 7 points by a
+  point and a half, in B3's ink (the sweep's words': the wash the
+  places have in the body is too pale for a line); an outline's stops
+  stay circles, so the two differ in shape as well as ink. The one the
+  selection is on is as wide as the lane (13). Places nearer than a
+  tick is tall are one tick, so there are never more than the lane has
+  rows of pixels. They are made from the places the body's marks
+  already have (`look_marks`: found once a word and a version, in the
+  whole text, and only while a look goes on -- typing in the body
+  looks for nothing) once a word, a version and a lane's height, and
+  kept. A page says where its places are (`look:` over its IPC, with
+  the marks; up to the 5000 it marks); a terminal's client knows only
+  the place the host last found, and ticks that one. A tick is no
+  target: the lane's buttons are acme's over it.
 - **Cards on a ground.** Each window is a card inset in its space, its
   outer corners rounded, on a ground a step below it that shows where
   acme drew black borders and under the column tags and the top row; no
@@ -657,9 +689,9 @@ windows put away out of the tiling, which is the core's
   it, `web.rs`'s `TOC_SCRIPT`): a page's scrollbar is a text's, in its
   lane down the page's left, B1 B2 B3 acme's, and on a page rendered
   from a buffer (a Markdown preview, apex diff) carries the page's
-  headings as stops down it: dots on the thumb's axis, each where it
-  stands in the page and bigger the higher it is, dark over the thumb as
-  over the lane, the heading of the part being read in the accent (a
+  headings as stops down it: dots on the track, each where it
+  stands in the page and bigger the higher it is, dark over the bar as
+  over the track, the heading of the part being read in the accent (a
   scrollspy). The bar is for scrolling first: the pointer in it brings
   out only a pill by the accent's stop naming the part being read; the
   pointer onto the pill opens it
@@ -909,7 +941,8 @@ windows put away out of the tiling, which is the core's
   place that wants you now). B3 on a word, found in its
   window, puts the word in the argument too, as `Look/word/`. While a look goes on in a
   window -- live, or its selection one of the places -- every place the
-  word is is washed faintly in B3's blue, under the selection; once the
+  word is is washed faintly in B3's blue, under the selection, and is a
+  tick in the scrollbar (above); once the
   selection is elsewhere, the marks are gone. A tag's later `Look`s are
   words like any other.
 - **A lens on a window** (`state::Lens`, DESIGN.md "Lenses"): a

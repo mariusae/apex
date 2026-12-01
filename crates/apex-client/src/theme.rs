@@ -573,6 +573,29 @@ impl Theme {
         mix(self.body_bg, self.look_hl, by)
     }
 
+    /// The place a window's Look word is, as a tick in its scrollbar
+    /// (`lane`): B3's ink, the one its sweep's words are written in --
+    /// the blue deepened on light paper and lightened on dark until it
+    /// reads there. The wash the places have in the body is too pale
+    /// for a line a point and a half tall; this is a mark (3 to 1) on
+    /// the paper and on a page's ground.
+    pub fn look_tick(&self) -> u32 {
+        self.look_tick_in(is_dark())
+    }
+
+    pub fn look_tick_in(&self, dark: bool) -> u32 {
+        // (acme's paper is the same by night: its ink for day)
+        self.sweep_in(false, dark && !self.acme).1
+    }
+
+    /// A scrollbar's inks on its lane's `ground` (`lane`): its track,
+    /// the secondary ink a quarter of the way out of the ground -- a
+    /// hairline that is seen and no more; its bar at rest, four fifths
+    /// of the way; and its bar in use, the secondary ink itself.
+    pub fn lane_inks(&self, ground: u32) -> (u32, u32, u32) {
+        (mix(ground, self.text_dim, 0.25), mix(ground, self.text_dim, 0.8), self.text_dim)
+    }
+
     /// The ground the windows stand on (`text_element::ground`), on
     /// light or dark.
     pub fn ground_in(&self, dark: bool) -> u32 {
@@ -1014,6 +1037,41 @@ mod default_tests {
             assert!(apart_to_all(wash, t.body_sel) >= 10., "{who}: B3's wash {:.1} from the selection", apart_to_all(wash, t.body_sel));
             assert!(ratio(t.text, m) >= TEXT, "{who}: the ink on a mark");
             assert!(ratio(t.text, t.body_sel) >= TEXT, "{who}: the ink on the selection");
+        }
+    }
+
+    /// A scrollbar in every palette, light and dark, on the paper and on
+    /// a page's ground: its track a hairline that is seen and no more
+    /// (1.3 to 2 from its ground -- 1.4 on light and 1.6 on dark, 1.8 in
+    /// acme's black); its bar a mark at rest (3 to 1) and plainly
+    /// darker in use; and a Look's tick a mark there too, 20 or more
+    /// from the bar it may lie across to every eye, and 15 from an
+    /// outline's stop -- which is a circle besides, where a tick is a
+    /// line: the two are not told apart by their hue.
+    #[test]
+    fn a_scrollbars_track_is_quiet_its_bar_a_mark_and_a_looks_tick_reads_over_both() {
+        for p in PALETTES {
+            for dark in [false, true] {
+                let t = of(p, dark);
+                for (on, g) in [("the paper", t.body_bg), ("a page's ground", t.column)] {
+                    let who = format!("{} on {on}", name(p, dark));
+                    let (track, rest, full) = t.lane_inks(g);
+                    let r = ratio(track, g);
+                    assert!((1.3..=2.).contains(&r), "{who}: the track {track:06x} is {r:.2}");
+                    assert!(ratio(rest, g) >= MARK, "{who}: the bar at rest {rest:06x} is {:.2}", ratio(rest, g));
+                    assert!(ratio(full, g) >= ratio(rest, g) * 1.3, "{who}: the bar in use {:.2}, at rest {:.2}", ratio(full, g), ratio(rest, g));
+                    let tick = t.look_tick_in(dark);
+                    assert!(ratio(tick, g) >= MARK, "{who}: a tick {tick:06x} is {:.2}", ratio(tick, g));
+                    for (what, ink) in [("the bar in use", full), ("the bar at rest", rest)] {
+                        assert!(apart_to_all(tick, ink) >= 20., "{who}: a tick is {:.1} from {what}", apart_to_all(tick, ink));
+                    }
+                    let stop = mix(t.text_dim, t.text, 0.5);
+                    assert!(apart_to_all(tick, stop) >= 15., "{who}: a tick is {:.1} from a stop", apart_to_all(tick, stop));
+                    // the wash the places have in the body would be no
+                    // line to see
+                    assert!(ratio(t.look_mark_in(dark), g) < 2., "{who}: the body's wash is pale");
+                }
+            }
         }
     }
 

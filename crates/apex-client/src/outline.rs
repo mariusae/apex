@@ -4,8 +4,8 @@
 //!
 //! The scrollbar down a page's left
 //! (a preview's, a diff's) is acme's, as a text's, and carries the
-//! page's headings (`web::Toc`) as stops down it, dots on the thumb's
-//! axis where each heading is, over the thumb as over the lane -- the
+//! page's headings (`web::Toc`) as stops down it, dots on the track
+//! where each heading is, over the bar as over the track -- the
 //! heading the view is in in the accent, the others dark, bigger the
 //! higher the heading. The bar is for scrolling first: the pointer in it
 //! brings out only a pill by the accent's stop, naming the part being
@@ -32,9 +32,10 @@ const ROW: f32 = crate::shell::POPOVER_ROW_H;
 /// The list's padding, its border's included.
 const PAD: f32 = crate::shell::POPOVER_PAD + crate::shell::HAIRLINE;
 
-/// How big a stop is across, by its heading's level: a first nearly as
-/// wide as the thumb (5), smaller down to a fourth. Whole points, an odd
-/// number short of the thumb's, so a stop is centred on it to the pixel.
+/// How big a stop is across, by its heading's level: a first a little
+/// wider than the bar (3), which it sits on, smaller down to a fourth.
+/// Whole points, centred on the lane's axis: a circle, where a Look's
+/// tick (`lane`) is a line.
 const STOP: [f32; 5] = [0., 4., 3., 2., 2.];
 
 /// How tall the pill naming the part being read is: a popover row's, a
@@ -124,8 +125,8 @@ fn in_triangle(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>, c: Point<Pi
 
 /// The stops down the bar: each heading where it is in the page
 /// (`toc.at`), as big as its level says, the current one in the accent,
-/// the others darker than the thumb at its darkest, whatever they are
-/// over; as `paint_lane` has them.
+/// the others darker than the bar at its darkest, whatever they are
+/// over; as `lane::paint_lane` has them.
 pub fn stops(toc: &Toc, scroll: Option<(f64, f64, f64)>, current: Option<usize>) -> Vec<(f32, f32, u32, f32)> {
     let t = crate::theme::theme();
     (0..toc.heads.len())
@@ -144,9 +145,9 @@ fn tall(n: usize, bar: Bounds<Pixels>) -> Pixels {
     px(ROW * n as f32 + 2. * PAD).min(bar.size.height - px(16.))
 }
 
-/// Where heading `i`'s stop is down `bar`, as `paint_lane` draws it.
+/// Where heading `i`'s stop is down `bar`, as `lane::paint_lane` draws it.
 fn stop_y(toc: &Toc, scroll: Option<(f64, f64, f64)>, bar: Bounds<Pixels>, i: usize) -> Pixels {
-    bar.top() + px(3.) + (bar.size.height - px(6.)) * toc.at(i, scroll)
+    bar.top() + px(crate::lane::place(f32::from(bar.size.height), toc.at(i, scroll)))
 }
 
 /// A heading's title as the outline shows it: a path by its end, which

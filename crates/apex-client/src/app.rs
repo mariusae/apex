@@ -673,6 +673,13 @@ pub struct Acme {
     /// answer comes (`term_found`): nothing found there, the key beeps.
     pub(crate) look_key: Option<WindowId>,
     pub look_cache: std::collections::HashMap<WindowId, (String, Version, std::rc::Rc<Vec<(usize, usize)>>)>,
+    /// Those places as ticks down each window's scrollbar
+    /// (`look_ticks`), kept as the places are.
+    pub look_ticks: std::collections::HashMap<WindowId, crate::lane::Ticks>,
+    /// What a terminal's Look last found (`term_found`): its selection
+    /// then. While it is still the selection, it is a tick in the
+    /// terminal's scrollbar.
+    pub term_hit: Option<(WindowId, (usize, u64), (usize, u64))>,
     /// Each document's body as read (`doc.rs`), once a version of its
     /// buffer; its folds that are open (this client's own: each by its
     /// place among its document's folds, `doc::toggle`); and B1 gone
@@ -1018,8 +1025,8 @@ pub struct Acme {
     lane_hover: Option<ViewId>,
     /// A page's outline out beside its scrollbar (`outline`).
     pub outline: crate::outline::Outline,
-    /// Each scroller's last position and when it last moved: its thumb
-    /// shows while it moves and fades after.
+    /// Each scrollbar's last position and when it last moved: its bar is
+    /// in the full ink while it moves (`lane::in_use`).
     scroll_pos: HashMap<ViewId, u64>,
     scrolled_at: HashMap<ViewId, std::time::Instant>,
     /// ⌘ or ⌥ held over text: what a click would take there.
@@ -2183,6 +2190,8 @@ impl Acme {
             looking: None,
             look_key: None,
             look_cache: Default::default(),
+            look_ticks: Default::default(),
+            term_hit: None,
             doc_cache: Default::default(),
             doc_open: Default::default(),
             pictures: Default::default(),
@@ -3618,13 +3627,13 @@ impl Acme {
 
     pub fn source(&mut self, view: ViewId) -> Option<Source> {
         let b = self.node.view_buffer(view).ok()?;
-        // a body's scroller, shown as it moves
+        // a body's scrollbar, in the full ink as it moves
         let scroller = match view {
             ViewId::Body(_) => {
                 let at = self.node.state.buffer(b).ok()?.view(view).origin as u64;
                 self.scroller(view, at)
             }
-            _ => (0., None),
+            _ => (false, None),
         };
         // a body drawn as a document: read once a version, with its folds
         // that are open, its status for its foot, and the room its input
@@ -3743,7 +3752,7 @@ impl Acme {
                 note,
                 hovered: false,
                 round: (false, false),
-                scroller: (0., None),
+                scroller: (false, None),
                 hiding: false,
                 key_caret: None,
                 bare: false,
@@ -4726,7 +4735,7 @@ impl Acme {
         if self.bunnies {
             cx.notify();
         }
-        // a scroller's lane under the pointer: its thumb shows
+        // a scrollbar's lane under the pointer: its bar in the full ink
         let lane = match self.locate(pos) {
             Some((Target::View(v), Region::Scrollbar)) => Some(v),
             Some((Target::Term(w, _), Region::TermScrollbar)) | Some((Target::Web(w), Region::WebScrollbar)) => Some(ViewId::Body(w)),
@@ -5862,6 +5871,10 @@ impl Acme {
                 }
                 WebEvent::Loading(on) => {
                     self.webs.set_loading(w, on);
+                    // another document: the last one's ticks are not its
+                    if on {
+                        self.webs.set_looks(w, "");
+                    }
                     // a document anew: the room at its foot, and where the
                     // log says it is scrolled, said again
                     if !on {
@@ -5893,6 +5906,8 @@ impl Acme {
                 }
                 // its outline, for the scrollbar
                 WebEvent::Toc(text) => self.webs.set_toc(w, &text),
+                // where its Look's word is, for the ticks there
+                WebEvent::Looks(text) => self.webs.set_looks(w, &text),
                 // the page's cursor: set now, if the pointer is on that page
                 WebEvent::Cursor(css) => {
                     self.webs.set_cursor(w, &css);
@@ -6353,21 +6368,21 @@ impl Acme {
         Some(gpui::deferred(label).with_priority(1).into_any_element())
     }
 
-    /// Is the pointer in `key`'s scroller lane: its track out, and B1 B2
-    /// B3 acme's scrollbar there.
+    /// Is the pointer in `key`'s scrollbar's lane: its bar in the full
+    /// ink, its outline's stops out, and B1 B2 B3 acme's scrollbar there.
     pub fn lane_open(&self, key: ViewId) -> bool {
         self.lane_hover == Some(key)
     }
 
-    /// How far a scroller's thumb is darkened from its rest, as macOS's
-    /// overlay scrollers show: all the way while its text (terminal,
-    /// page) moves, while the pointer is in its lane or dragging it;
-    /// fading a second after it stopped; not at all otherwise. `key`
-    /// names the scroller (a text, or a window's body), `at` where it is
-    /// now. And when it is next to be drawn again, if it is: at once while
-    /// it fades, and not before it starts to while it only stays dark
-    /// (`text_element::draw_again_at`) -- nothing changes in between.
-    pub fn scroller(&mut self, key: ViewId, at: u64) -> (f32, Option<std::time::Instant>) {
+    /// Whether a scrollbar is in use, its bar in the full ink
+    /// (`lane::in_use`): while its text (terminal, page) moves and a
+    /// moment after, while the pointer is in its lane or a button
+    /// scrolls there. `key` names the scrollbar (a text, or a window's
+    /// body), `at` where it is now. And when it is to be drawn again, if
+    /// it is: once, when it has stopped moving for long enough
+    /// (`text_element::draw_again_at`). There is no fade: at rest
+    /// nothing is asked for.
+    pub fn scroller(&mut self, key: ViewId, at: u64) -> (bool, Option<std::time::Instant>) {
         if self.scroll_pos.insert(key, at).is_some_and(|was| was != at) {
             self.scrolled_at.insert(key, std::time::Instant::now());
         }
@@ -6376,15 +6391,10 @@ impl Acme {
                 Target::View(v) => v == key,
                 Target::Term(w, _) | Target::Web(w) => ViewId::Body(w) == key,
             });
-        if held {
-            return (1., None);
-        }
-        let Some(&moved) = self.scrolled_at.get(&key) else { return (0., None) };
-        match moved.elapsed().as_secs_f32() {
-            e if e < 0.8 => (1., Some(moved + std::time::Duration::from_millis(800))),
-            e if e < 1.1 => (1. - (e - 0.8) / 0.3, Some(std::time::Instant::now())),
-            _ => (0., None),
-        }
+        let moved = self.scrolled_at.get(&key).copied();
+        let (used, wait) = crate::lane::in_use(held, moved.map(|m| m.elapsed()));
+        // (the one time, however often it is asked: when the move's hold ends)
+        (used, wait.and(moved).map(|m| m + crate::lane::MOVING))
     }
 
     /// A force click (a trackpad pressed hard, macOS's "look up"): B3.

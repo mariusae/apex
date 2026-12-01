@@ -1359,9 +1359,9 @@ keeps `Newterm.scrollback` lines of history (`apex set
 Newterm.scrollback 50000` in the profile; 10000 by default, read when
 the terminal is made), and `Clear`, offered in a terminal's tools menu
 by a server rule (`apex term clear $win`), drops the scrollback and
-keeps the screen. A terminal's scrollbar is a text window's: the bar
-dark, and the part of it the viewport takes of the whole screen -- the
-history and the viewport together -- in the paper, so how much of the
+keeps the screen. A terminal's scrollbar is a text window's: its bar
+the part the viewport takes of the whole screen -- the
+history and the viewport together -- so how much of the
 output is in view, and where, reads the same in a terminal as anywhere
 else. `TermOp::View` carries both what it needs, the viewport's first
 row and the screen's rows (`total`). A resize keeps the viewport where it was in the
@@ -2100,8 +2100,9 @@ that wraps to a screen of them scrolls through as any text does, and
 the last row can come to the top; B2 on the scrollbar goes as far into
 the text as the pointer is down the bar, by the rune (acme's
 `textsetorigin`, not exact: on to the start of the next line when one
-is within 256 runes, else in the middle of the line), and the thumb is
-acme's, the runes shown of all of them. (Snapping the origin to a
+is within 256 runes, else in the middle of the line), and the bar is
+acme's, the runes shown of all of them (drawn as a line and a bar:
+MODERN.md "Scrollbars"). (Snapping the origin to a
 line's start, as the client once did, left a window that is one long
 line no place to scroll to but its start and past its end, and a long
 last line no way to its bottom.) A wheel that clicks by lines has its

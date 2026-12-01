@@ -85,6 +85,9 @@ pub enum WebEvent {
     Scroll { top: f64, height: f64, view: f64, line: Option<u32> },
     /// The page's outline, as `TOC_SCRIPT` says it.
     Toc(String),
+    /// Where the places its Look's word is are down the page, as
+    /// `LOOK_SCRIPT` says them; empty when its marks are gone.
+    Looks(String),
     /// One of the app's shortcuts typed while the page had the keyboard
     /// (`page_shortcut`): to be dispatched as if gpui had heard it.
     Key(gpui::Keystroke),
@@ -138,7 +141,11 @@ fn theme_rules() -> String {
 /// alone, so a preview's morph neither loses them nor trips on them. The
 /// page's selection, which the found place is, goes clear while they are
 /// up so that it does not paint over the mark; a click or a key takes
-/// them down.
+/// them down. And where the places are down the page is said (`look:`),
+/// for the ticks in the scrollbar beside it (`Looks`): each as a share
+/// of the page's length in 4096ths, as the scroll says its top, in
+/// order and each once; first the one found. None are said when the
+/// marks go.
 const LOOK_SCRIPT: &str = r#"(function () {
   let t = __TEXT__;
   if (__TYPED__) {
@@ -149,6 +156,7 @@ const LOOK_SCRIPT: &str = r#"(function () {
     if (s.rangeCount) s.collapseToStart();
     if (!t) {
       if (window.CSS && CSS.highlights) { CSS.highlights.delete('apex-look'); CSS.highlights.delete('apex-look-here'); }
+      try { window.ipc.postMessage('look:'); } catch (e) {}
       return;
     }
   }
@@ -157,12 +165,16 @@ const LOOK_SCRIPT: &str = r#"(function () {
   window.find(t, false, __REVERSE__, true, false, true, false);
   if (!(window.CSS && CSS.highlights && window.Highlight)) return;
   if (!window.__apexLook) {
-    window.__apexLook = { sheet: new CSSStyleSheet() };
+    window.__apexLook = { sheet: new CSSStyleSheet(), up: false };
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.__apexLook.sheet];
     const down = function () {
       CSS.highlights.delete('apex-look');
       CSS.highlights.delete('apex-look-here');
       window.__apexLook.sheet.replaceSync('');
+      if (window.__apexLook.up) {
+        window.__apexLook.up = false;
+        try { window.ipc.postMessage('look:'); } catch (e) {}
+      }
     };
     addEventListener('mousedown', down, true);
     addEventListener('keydown', down, true);
@@ -175,6 +187,16 @@ const LOOK_SCRIPT: &str = r#"(function () {
   here.priority = 1;
   const sel = window.getSelection();
   if (sel.rangeCount && !sel.isCollapsed) here.add(sel.getRangeAt(0).cloneRange());
+  // where a range is down the page, in 4096ths of its length (-1 for
+  // one that is not drawn)
+  const page = document.scrollingElement || document.documentElement;
+  const high = Math.max(1, page.scrollHeight), off = page.scrollTop;
+  const share = function (r) {
+    const b = r.getBoundingClientRect();
+    if (!b.width && !b.height) return -1;
+    return Math.round(Math.min(1, Math.max(0, (b.top + off) / high)) * 4096);
+  };
+  const places = [];
   // the page's text in order, each node where it starts in the whole, so
   // that a place split by markup (a bold half) is found as one; a block's
   // edge is a break, so that none runs on into the next
@@ -212,10 +234,17 @@ const LOOK_SCRIPT: &str = r#"(function () {
     r.setStart(nodes[a], i - starts[a]);
     r.setEnd(nodes[b], i + n - starts[b]);
     all.add(r);
+    const p = share(r);
+    if (p >= 0) places.push(p);
     count++;
   }
   CSS.highlights.set('apex-look', all);
   CSS.highlights.set('apex-look-here', here);
+  places.sort(function (a, b) { return a - b; });
+  const once = places.filter(function (p, i) { return !i || p !== places[i - 1]; });
+  const found = here.size ? share(sel.getRangeAt(0)) : -1;
+  window.__apexLook.up = true;
+  try { window.ipc.postMessage('look:' + found + ';' + once.join(',')); } catch (e) {}
 })();"#;
 
 /// A link to a place in the page (`#binding-phase`, a footnote's `#1`):
@@ -509,6 +538,9 @@ pub struct WebHost {
     restoring: Option<(f64, std::time::Instant)>,
     /// Its outline, as it last said (a page from a buffer's).
     toc: Option<Toc>,
+    /// The places its Look's word is, as it last said, and their ticks.
+    looks: Looks,
+    look_ticks: crate::lane::Ticks,
     /// The veil laid over the page while a dialog has the window (`set_veils`):
     /// its colour, and the layer that draws it.
     veil: Option<(u32, VeilLayer)>,
@@ -741,6 +773,34 @@ impl Toc {
         }
         let line = top + view * 0.25;
         self.heads.iter().rposition(|h| h.top <= line)
+    }
+}
+
+/// Where the places a page's Look's word is are down it, as the page
+/// said them (`LOOK_SCRIPT`'s `look:`): each a share of its length, in
+/// order, and the one found, if it said one. `said` counts the times it
+/// has: what its ticks are kept by (`lane::TickKey`), a page having no
+/// version.
+#[derive(Default, Debug, PartialEq)]
+pub struct Looks {
+    pub at: Vec<f32>,
+    pub here: Option<f32>,
+    said: u64,
+}
+
+impl Looks {
+    /// As many places as a lane could tick, and no more, whatever a page
+    /// says.
+    const MOST: usize = 4097;
+
+    /// `found;place,place,…`, each in 4096ths, the found one -1 when
+    /// there is none. Anything else is no places.
+    fn parse(text: &str) -> (Vec<f32>, Option<f32>) {
+        let share = |x: &str| x.trim().parse::<f32>().ok().filter(|v| (0. ..=4096.).contains(v)).map(|v| v / 4096.);
+        let Some((found, places)) = text.split_once(';') else { return (Vec::new(), None) };
+        let mut at: Vec<f32> = places.split(',').filter_map(share).take(Self::MOST).collect();
+        at.sort_by(f32::total_cmp);
+        (at, share(found))
     }
 }
 
@@ -1628,6 +1688,11 @@ impl Webs {
                             k();
                         }
                     }
+                } else if let Some(t) = req.body().strip_prefix("look:") {
+                    let _ = tx4.send((w, WebEvent::Looks(t.to_string())));
+                    if let Some(k) = &wake4 {
+                        k();
+                    }
                 } else if let Some(t) = req.body().strip_prefix("toc:") {
                     let _ = tx4.send((w, WebEvent::Toc(t.to_string())));
                     if let Some(k) = &wake4 {
@@ -1788,7 +1853,7 @@ impl Webs {
                 if zoom != 1.0 {
                     let _ = view.zoom(zoom);
                 }
-                self.hosts.insert(w, WebHost { failed: None, zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, veil: None, says: None });
+                self.hosts.insert(w, WebHost { failed: None, zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, looks: Looks::default(), look_ticks: Default::default(), veil: None, says: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }
@@ -2147,6 +2212,24 @@ impl Webs {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.toc = Toc::parse(text);
         }
+    }
+
+    /// Where the page's Look's word is, as it said (`Looks`).
+    pub fn set_looks(&mut self, w: WindowId, text: &str) {
+        if let Some(h) = self.hosts.get_mut(&w) {
+            let (at, here) = Looks::parse(text);
+            h.looks = Looks { at, here, said: h.looks.said + 1 };
+        }
+    }
+
+    /// Those places as ticks down its scrollbar's lane, `height` high,
+    /// and where the one found is: made when the page says them anew,
+    /// kept between.
+    pub fn look_ticks(&mut self, w: WindowId, height: f32, scale: f32) -> (std::rc::Rc<Vec<(f32, f32)>>, Option<f32>) {
+        let Some(h) = self.hosts.get_mut(&w) else { return Default::default() };
+        let key = crate::lane::TickKey::new("", h.looks.said, height, scale);
+        let at = &h.looks.at;
+        (h.look_ticks.of(key, || crate::lane::ticks(at.iter().copied(), height, scale)), h.looks.here)
     }
 
     /// Its outline, when it has one worth the name (two headings or more),
@@ -3076,6 +3159,25 @@ mod tests {
         let js = mermaid_js();
         assert_eq!(js.len(), 5_575_485, "the size of mermaid 12.0.0's dist/mermaid.min.js");
         assert!(js.contains("globalThis[\"mermaid\"]"), "it defines the global the page's script uses");
+    }
+
+    #[test]
+    fn a_page_says_where_its_looks_places_are_and_nothing_else_is_taken_for_them() {
+        use super::Looks;
+        // the one found a quarter of the way down, three places
+        let (at, here) = Looks::parse("1024;0,1024,4096");
+        assert_eq!((at, here), (vec![0., 0.25, 1.], Some(0.25)));
+        // none found (the selection elsewhere), and places out of order
+        // put in it: the ticks are made from them in order
+        assert_eq!(Looks::parse("-1;2048,1024"), (vec![0.25, 0.5], None));
+        // the marks gone: nothing
+        assert_eq!(Looks::parse(""), (vec![], None));
+        assert_eq!(Looks::parse("-1;"), (vec![], None));
+        // a page saying what it likes: no place off the page, no more
+        // of them than a lane has room for
+        assert_eq!(Looks::parse("9000;-5,nan,x,5000,2048"), (vec![0.5], None));
+        let many = format!("-1;{}", vec!["7"; 100_000].join(","));
+        assert_eq!(Looks::parse(&many).0.len(), Looks::MOST);
     }
 
     #[test]

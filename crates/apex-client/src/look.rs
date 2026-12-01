@@ -25,6 +25,12 @@
 //! by its view, as the browser finds (its places marked there), and a
 //! terminal in its screen and history, which only the host has
 //! (`TermFind`), what is found its selection and the view moved to it.
+//!
+//! The places are in the window's scrollbar too, as ticks down its lane
+//! (`lane`): every one in the text, not only those in view, each as far
+//! down as it is through the text, and the one the selection is on
+//! wider. A page says where its places are (`web::Looks`); of a
+//! terminal's the client knows only the one found, and ticks that.
 
 use std::rc::Rc;
 
@@ -152,6 +158,8 @@ impl Acme {
         let Some(w) = self.node.state.windows.iter().find(|(_, x)| x.body == Body::Term(t)).map(|(w, _)| *w) else { return };
         if let Some((a, b)) = at {
             self.term_sel = Some((w, (a.0 as usize, a.1), (b.0 as usize, b.1)));
+            // and a tick in its scrollbar, while it is the selection
+            self.term_hit = self.term_sel;
         }
         // ⌘G's, and nowhere: the key found nothing to do
         if self.look_key.take() == Some(w) && at.is_none() {
@@ -297,11 +305,20 @@ impl Acme {
 
     /// Where window `w`'s Look's word is in its body, to be washed: every
     /// place, while a look goes on there (live, or the selection one of
-    /// them); else none. Found once a version and word.
+    /// them); else none. Found once a version and word, in the whole
+    /// text however long it is, and kept -- and only while a look does
+    /// go on: a selection that is not the word is none of its places,
+    /// so typing in the body, which leaves a caret, looks for nothing.
+    /// The places are the scrollbar's ticks too (`look_ticks`).
     pub fn look_marks(&mut self, w: WindowId) -> Rc<Vec<(usize, usize)>> {
         let none = Rc::new(Vec::new());
         let Some(arg) = self.node.look_arg(w).map(|a| a.arg).filter(|a| !a.is_empty()) else { return none };
         let Some(buf) = self.node.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()) else { return none };
+        let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
+        let live = self.looking.as_ref().is_some_and(|l| l.window == w);
+        if !live && !(sel.0 < sel.1 && sel.1 <= buf.text.len() && sel.1 - sel.0 == arg.chars().count() && buf.text.slice(sel.0, sel.1) == arg) {
+            return none;
+        }
         let marks = match self.look_cache.get(&w) {
             Some((a, v, m)) if *a == arg && *v == buf.version => m.clone(),
             _ => {
@@ -310,13 +327,23 @@ impl Acme {
                 m
             }
         };
-        let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
-        let live = self.looking.as_ref().is_some_and(|l| l.window == w);
         if live || on_mark(&marks, sel) {
             marks
         } else {
             none
         }
+    }
+
+    /// Window `w`'s `marks` (`look_marks`, places in a text of `len`
+    /// runes) as ticks down its scrollbar's lane, `height` high
+    /// (`lane::ticks`): every place in the text, each as far down the
+    /// lane as it is through the text, which is how the bar is placed.
+    /// Made once a word, a version and a lane, and kept: a frame takes
+    /// them as they are.
+    pub fn look_ticks(&mut self, w: WindowId, marks: &[(usize, usize)], len: usize, height: f32, scale: f32) -> Rc<Vec<(f32, f32)>> {
+        let Some((word, version, _)) = self.look_cache.get(&w) else { return Default::default() };
+        let key = crate::lane::TickKey::new(word, *version, height, scale);
+        self.look_ticks.entry(w).or_default().of(key, || crate::lane::ticks(marks.iter().map(|m| crate::lane::share(m.0, len)), height, scale))
     }
 
     /// Is window `w`'s body's selection what its look found -- one of the
@@ -338,7 +365,7 @@ impl Acme {
 /// Is the selection `sel` exactly one of `marks` (in order, as `find_all`
 /// gives them)? A caret is none of them, nor is a selection that only
 /// overlaps one.
-fn on_mark(marks: &[(usize, usize)], sel: (usize, usize)) -> bool {
+pub fn on_mark(marks: &[(usize, usize)], sel: (usize, usize)) -> bool {
     sel.0 < sel.1 && marks.binary_search(&sel).is_ok()
 }
 

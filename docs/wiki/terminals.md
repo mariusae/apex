@@ -332,7 +332,7 @@ Sources: [crates/apex-server/src/proto.rs:28-37](crates/apex-server/src/proto.rs
 3. If contrast correction is on, it corrects the ink of every cell that has a colour of its own (`fg != 0 || bg != 0`); see below.
 4. It overlays highlights. A B2/B3 sweep in the button's colour (`term_hl`) wins over the selection (`term_sel`, acme's yellow `body_sel`). Where neither applies, the fading "what B2 just ran" blend (`term_ran`) is drawn.
 5. It builds a `RowDraw` per row. Background runs are merged per colour. Text runs are split by ink and bold. Each byte maps to its column, and underline stretches cover underlined cells and OSC 8 links.
-6. It collects prompt marks with a non-zero exit that are in view, the progress bar, the cursor, and the scroller state.
+6. It collects prompt marks with a non-zero exit that are in view, the progress bar, the cursor, and the scrollbar's state (in use or not, the outline's stops, and the row a Look last found, for its tick).
 
 In **paint**, each row is shaped as a single line, so font fallback still works. Glyphs are then placed **cell by cell** at `origin.x + cell_w * col`, so a glyph wider than a cell, such as a Nerd Font icon or a CJK ideograph, cannot push the rest of the row along. Emoji are painted with `paint_emoji`.
 
@@ -341,7 +341,7 @@ On top of the text the element draws:
 - a red gutter mark beside failed commands' prompts;
 - a 2-px progress bar across the top, full width when no percentage was given;
 - the cursor: the accent caret, blinking and optionally gliding, when keys go to this terminal; a thin dark caret otherwise; a hollow box once the program has exited;
-- the overlay scroller, which measures `top` and `rows` against `total`.
+- the scrollbar (`lane::paint_lane`), which measures `top` and `rows` against `total`: a track and a bar, as a text's. Only the match a Look last found is a tick there, since the host does the search and reports one place.
 
 The element does not read the OSC 7501 records. Their effect on the screen comes through the progress bar, which the server keeps in step with them, and through the window's status pill, handle and notification (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
 
