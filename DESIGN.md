@@ -2194,6 +2194,14 @@ menu bar carries Quit, Hide, Sessions, Close Window and the
 Edit menu, whose items act on the text under the pointer, as acme's keys
 do. Not yet: remote sessions in the selector, an About window.
 
+*As built, since:* the menu bar is the Mac's -- Apex, File, Edit, View,
+Go, Session, Window, Help -- each item a word of apex's with its key
+beside it, or one of the app's own doings ("⌘↩ is a word", below, as
+built). File ▸ Close Window is apex's window (`Del`); the Mac's is
+Window ▸ Exit. About Apex is a scratch window, `+About`: the version,
+the build and protocol, the daemon's, the credits. Help has the user's
+guide, the keys (`+Keys`) and the logs.
+
 ---
 
 ## 12. Logs in memory; compaction; sessions on disk
@@ -2896,6 +2904,38 @@ its own; tools offer it:
 
 At first the binding is the client's; later the keys a session binds
 can be settings (`apex set key.cmd-enter View`).
+
+*As built:* every key that can be is a word now, and the words are one
+table.
+
+`apex_core::words::WORDS` declares each of apex's words once: its
+name, what it does in a line, the other names people look for it by,
+what it destroys if it destroys something, who performs it (the
+leader, the server, the client, or a tool that claims it), where it
+applies, the icon it draws as in a tag, and each of its meanings where
+it has more than one (`Send` has three: in an input strip, in a window
+of text, in a terminal). What lists the words reads the table --
+`plumb::BUILTINS`, the palette's rows and what they say, the B4 menu of
+a window no tool offers a verb in, a tag's icons -- and what performs
+them matches over the performer's own list (`LeaderWord`,
+`ServerWord`, `ClientWord`), which the compiler holds each match to
+and a test holds to the table. A tool's verb is not in the table: it
+joins through its rule, and says what the rule says of it.
+
+The client's `keys::KEYS` is each key and what it does: a word (⌘S is
+`Put`, ⌘W `Del`, ⌘C `Snarf`, ⌘F `Look`, ⌘M `Stash`), run in the
+subject's window as B2 on it there would be, or one of the app's
+doings that is no word (a picker, the sidebar, the text's size). The
+bindings, the keys beside the menu bar's items and Help ▸ Keys come
+from it. The list is the shape a settings file would have; nothing
+reads one yet, and the keys are not the session's.
+
+A word that destroys (`Get`, `Del`, `Delete`, `Delcol`, `Kill`,
+`Exit`, `End`) says so where it is offered, and no list runs it by
+default: the palette lists it after what destroys nothing unless it
+was asked for by its whole name, and the B4 menu never opens with it
+under the pointer. Nothing asks "are you sure" but Session ▸ End
+Session…, a menu's item.
 
 ### The input strip
 

@@ -11,13 +11,13 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 | Windows' menu | ⌘⇧A (`Windows`), the sidebar foot's chevron | `finder: Option<Finder>`, `menu: Some(Menu)` | this session's open windows, latest used first; the other sessions, one row each by name; this session's recently closed windows; when typed in, the sections of the window with the keys | `apex_core::fuzzy` (via `finder::score`) | goes to an open window; switches to a session (`switch_to`, or `switch_to_url` for one not open); opens a closed window again (`Acme::reopen`); or leads on to ⌘⇧O or ⌘O |
 | Finder, all tabs | ⌘⇧O (`GotoAll`) | same field, `menu: None` | every tab's replica (the current one and parked ones): open windows in layout order, plus windows closed lately; this session's windows' sections | same | `Proposal::Goto` by window id or path, switching tab first if needed |
 | Quick open | ⌘O (`OpenPath`) | `quick: Option<QuickOpen>` | host-side `find::Job` walk of the session's cwd | `apex_core::fuzzy`, run on the host | `Acme::goto` on the file, or the folder with its slash |
-| Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | window verbs, tag words, rule verbs, recent execs, `plumb::BUILTINS` | `apex_core::fuzzy` (through `commands::rows`) | `Acme::execute` as B2 in the target window |
+| Command palette | ⌘⇧P (`Commands`) | `commands: Option<Commands>` | `Acme::rows_for`: tag words, rule verbs, the window's own words, recent execs, apex's words that apply (`words::WORDS`) | `apex_core::fuzzy` (through `commands::rows`) | `Acme::execute` as B2 in the target window |
 | ^F completion | ^F or Insert in text | `completion: Option<Completion>` | `Server::candidates` for the fragment | prefix (`starts_with`) | replaces the name, adding `/` after a folder or a space after a file |
 | Tag field | double-click on path or label | `tag_edit: Option<TagEdit>` | none | none | `Proposal::SetPath` / `SetLabel` |
 | Tag path picker | click on a folder or name in the tag | `picker: Option<tagedit::Picker>` | associated windows plus `candidates` folder listing | `apex_core::fuzzy` | goto window or entry; ⌥↩ replaces in place |
 | cwd picker | click on a title-bar crumb | `cwd_picker: Option<CwdPicker>` | `candidates` listing, folders only | `apex_core::fuzzy` | `Acme::cd` |
 
-The key bindings are in `shell::bindings`: `cmd-o` → `OpenPath`, `cmd-shift-a` → `Windows`, `cmd-shift-o` → `GotoAll`, `cmd-shift-p` → `Commands`. `main.rs` connects these actions to `open_quick`, `open_windows_menu`, `open_finder` and `open_commands`. `Windows` has two keys and one menu item (File ▸ Windows…): the menu bar shows an action's first binding, so `cmd-shift-a` is bound before `cmd-p`. ⌘P once opened a finder of its own over this session (`Goto`, File ▸ Go to…); that action is gone and the key opens the windows' menu. There was also a list of what waits (⌘⇧J, `waiting.rs`); it is gone too, and the sidebar is where what waits is shown (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
+The key bindings are rows of `keys::KEYS` (`shell::bindings` makes gpui's from it): `cmd-o` → `Act::OpenPath`, `cmd-shift-a` → `Act::Windows`, `cmd-shift-o` → `Act::GotoAll`, `cmd-shift-p` → `Act::Commands`. None of the four is a word, so each is an action of its own (`shell::OpenPath` and so on), and `main.rs` connects them to `open_quick`, `open_windows_menu`, `open_finder` and `open_commands`. Their menu items are Go ▸ Windows…, Go ▸ All Sessions' Windows…, File ▸ Open… and Edit ▸ Run a Command…. ⌘P once opened a finder of its own over this session (`Goto`); that action and the key are both gone. There was also a list of what waits (⌘⇧J, `waiting.rs`); it is gone too, and the sidebar is where what waits is shown (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
 
 Sources: [shell.rs:270](crates/apex-client/src/shell.rs#L270), [shell.rs:307-309](crates/apex-client/src/shell.rs#L307-L309), [main.rs:167-176](crates/apex-client/src/main.rs#L167-L176), [finder.rs:1-18](crates/apex-client/src/finder.rs#L1-L18)
 
@@ -249,20 +249,27 @@ Sources: [quickopen.rs:1-315](crates/apex-client/src/quickopen.rs#L1-L315), [pro
 
 ## ⌘⇧P: the command palette
 
-`open_commands` toggles. Its target window is the subject's (`self.subject.window`): the ringed window, or with none ringed the window of the last selected text ([commands.rs:271-276](crates/apex-client/src/commands.rs#L271-L276)). It then gathers `(text, Origin)` items with no duplicates, skipping empty strings and `|` ([commands.rs:100-146](crates/apex-client/src/commands.rs#L100-L146)):
+`open_commands` toggles. Its target window is the subject's (`self.subject.window`): the ringed window, or with none ringed the window of the last selected text. Its items are `Acme::rows_for(window)`: `(text, Origin)` pairs with no duplicates, skipping empty strings and `|`, in this order:
 
 | Origin | Glyph | Items |
 |---|---|---|
-| `Tag` | › | `node.window_verbs(w)`, then each whitespace-separated word of the window's tag |
+| `Tag` | › | the tag's commands of several words whole (`tag_commands`), then each whitespace-separated word of the window's tag |
 | `Tool` | ⚙ | `plumb::verbs_for(rules, path, kind, window, owner)`, the verbs the B4 menu offers (see [Plumbing](plumbing.md)) |
+| `Own` | › | `node.window_verbs(w)`: the words the tag draws as icons |
 | `Recent` | ↺ | up to 40 exec texts from every window's `execs` and the layout's, newest first by `Seq` |
-| `Apex` | ▸ | `apex_core::plumb::BUILTINS` |
+| `Apex` | ▸ | the rows of `apex_core::words::WORDS` that are apex's own (`Word::own`) and apply to a window of this kind (`Word::applies` of `Node::window_sort`), or to none |
 
-`commands::rows(items, q)` matches with `apex_core::fuzzy`, the scorer the other pickers use. The scorer is written for paths and prefers a match after the last `/`, so `flat` replaces `/` with a space in both the command and the query before scoring. One of apex's own commands is scored three ways and the best is kept: by its name; by each of its other names in `ABOUT`, less `BY_ANOTHER_NAME` (0.15); and, for queries of three characters or more, by what it says, less `BY_WHAT_IT_SAYS` (1.0), which puts it after every command found by a name. Ties keep gathering order. Every match is returned, followed by a `Row::Typed` for the text itself unless a command is exactly that text; the panel draws the twelve in `List::view`. Until something is typed or a move key is pressed no row is chosen (`Commands::chosen`), and the first move key only chooses the row the cursor is on.
+The B4 menu lists from the same rows (`commands::menu_items`): the `Tool` rows, or, where a window has none, its `Own` rows, with what destroys last. See [Input](client-input.md).
+
+What a row says beside its command is `Commands::says`: for a word of the table, its row's line (`words::says`, which adds what the word destroys: "Close this window · destroys the window (⌘⇧T opens it again)"), after the other name it was found by if it was found by one; for a tool's verb, what its rule says (`plumb::says`: "the agent tool's", "runs make test"), gathered into `Commands::said` when the palette opens; otherwise where the command came from.
+
+`commands::rows(items, q)` matches with `apex_core::fuzzy`, the scorer the other pickers use. The scorer is written for paths and prefers a match after the last `/`, so `flat` replaces `/` with a space in both the command and the query before scoring. A command whose first word is a row of the table is scored three ways and the best is kept: by its name; by each of its row's other names (`Word::also`), less `BY_ANOTHER_NAME` (0.15); and, for queries of three characters or more, by what it says, less `BY_WHAT_IT_SAYS` (1.0), which puts it after every command found by a name. Ties keep gathering order. Every match is returned, followed by a `Row::Typed` for the text itself unless a command is exactly that text; the panel draws the twelve in `List::view`. Until something is typed or a move key is pressed no row is chosen (`Commands::chosen`), and the first move key only chooses the row the cursor is on.
+
+A word that destroys something (`Word::destroys`: `Get`, `Del`, `Delete`, `Delcol`, `Kill`, `Exit`, `End`) is never what Return runs by default. `commands::held_back(command, q)` is true when the command's first word destroys and `q` is not the command whole, nor, for the bare word, another of its names whole (case aside). `rows` puts every held-back match after every other, so `e` and `en` list `Edit`, `Indent` and `Seen` before `End` and `Exit`, while `end`, `close` and `quit` still bring up `End`, `Del` and `Exit` first. Where a held-back row is first all the same, because nothing else matched, typing does not choose it (`Commands::typed_chooses`): Return does nothing until ↓ or the pointer chooses the row. Nothing is asked.
 
 Return runs the selected item, or the typed text if nothing matches, through `Acme::execute(ctx, text)`, the same path B2 uses ([commands.rs:155-184](crates/apex-client/src/commands.rs#L155-L184)). `ctx` is `ExecCtx::Window(w)`, or `ExecCtx::Top` if there was no target. Rows are drawn with `Act::Exec` colours, and the panel has a higher deferred priority (2) than the finder's (1; [finder.rs:438](crates/apex-client/src/finder.rs#L438)).
 
-Sources: [commands.rs:1-233](crates/apex-client/src/commands.rs#L1-L233), [finder.rs:438](crates/apex-client/src/finder.rs#L438)
+Sources: [commands.rs](crates/apex-client/src/commands.rs), [words.rs](crates/apex-core/src/words.rs), [finder.rs:438](crates/apex-client/src/finder.rs#L438)
 
 ## ^F: inline completion
 

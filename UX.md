@@ -254,26 +254,44 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   sidebar's menu's Recently closed, and ⌘⇧T brings the last back: what
   it showed, not what was typed and not saved.)
 - **The B4 menu opens with the last choice under the pointer**, so a
-  bare click repeats it, whatever it was.
+  bare click repeats it, whatever it was. (But never a word that
+  destroys something: then it opens on its first item, or with the
+  pointer above its rows. And on a window no tool offers a verb in it
+  shows the window's own words, where it showed nothing.)
 
 ### Nothing says it is there
 
 - **No tooltips anywhere**, and 26 places cut text short with no way
   to see the rest.
-- **No Help menu, no first run.** INTERFACE.md's tutorial workspace is
-  the proposal.
-- **Bound and in no menu**: ctrl-tab, ^F, the B4 menu, ⌃⌥.
+- **No first run.** INTERFACE.md's tutorial workspace is the proposal.
+  ~~No Help menu.~~ Done: Help has the user's guide (a page in the
+  session, or the Mac's browser), Keys (`+Keys`, every key and what it
+  does) and Show Logs; About Apex is `+About`.
+- ~~**Bound and in no menu**: ctrl-tab, ^F, the B4 menu, ⌃⌥.~~ Done as
+  far as it can be: every key that is a binding is beside a menu's
+  item (a test holds it), and those that are not bindings -- ctrl-tab,
+  ^F, ⌃⌥, a terminal's ⌘↑ ⌘↓ ⌘⇧C -- are in Help ▸ Keys, which is made
+  from the one list of keys (`keys::KEYS`). The B4 menu is a button's
+  and is in no list of keys; the guide has it.
 - **Feet with their keys** on ~~⌘⇧O, the windows' menu, ⌘T and~~ the
   overview, as ⌘⇧P and ⌘O have. Done for the pickers: each foot says
   what Return does to the row chosen, and escape. The overview has
   none still.
-- **Words.** "Tab" and "session" for one thing; Find and Look, Copy
+- ~~**Words.** "Tab" and "session" for one thing; Find and Look, Copy
   and Snarf, Close and Del, in different menus; "Close Window" is the
-  Mac's and "Close this window" is Del's; server and daemon.
+  Mac's and "Close this window" is Del's~~; server and daemon. Done,
+  but for the last: the menus say session; a menu's item is the Mac's
+  name for the word it runs (Copy runs `Snarf`, Find… `Look`, Close
+  Window `Del`), one item each, and the palette finds the word by
+  either; File ▸ Close Window is apex's window and Window ▸ Exit the
+  Mac's. And one noun each for a window put away: stashed (out of the
+  tiling), folded (down to its tag).
 - **The guide and MODERN.md disagree with the code** in a dozen small
   places: ⌘, is Settings, not Profile; four palettes, not six; ⌘\`
-  is not bound; Enter Full Screen is under File; ⌃⌥ is in
-  neither.
+  is not bound; ~~Enter Full Screen is under File; ⌃⌥ is in
+  neither.~~ (Full screen is under View; the guide's tables of keys
+  and of built-in commands are written from `keys::KEYS` and the
+  table of words, and a test fails when one is missing from them.)
 
 ### Larger
 

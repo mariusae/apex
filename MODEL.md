@@ -52,6 +52,9 @@ entry in the B4 menu, and a builtin. Each has its own path through the
 code, its own rule for what it acts on, and its own wording (Put,
 Save, "Save this window's file").
 
+*This one is mended: the seven are one declaration read seven ways
+(below, "Words that say what they are, once", as built).*
+
 ### The object stops at a page's edge
 
 In a web view B2 and B3 do nothing, Look and Edit do not apply, and
@@ -150,6 +153,10 @@ are not yet one box with scopes.
 
 It is the client's word for a session it has attached. The File menu
 says tab; everything else says session. One noun.
+
+*As built:* the menu bar says session (Session ▸ New Session…, Close
+Session, Go ▸ All Sessions' Windows…). The types keep their names
+(`TabId`, `Pool::tabs`).
 
 ### Three of the five ways to change session
 
@@ -302,6 +309,61 @@ join it through the rule that offers them.
 key: the shortcut table becomes settings, and a menu is a list of
 words with the keys bound to them beside.
 
+*As built:* the table is `apex_core::words::WORDS`, in the core, since
+the leader, the server and the client all perform words. A row is a
+word: its name; what it does, in a line; the other names people look
+for it by; what it destroys, if it destroys something; who has a hand
+in performing it; where it applies (anywhere, in a window, in windows
+of some kinds); the icon it draws as in a tag; and, for a word that
+means different things by where it is run, each place and what it
+does there. `Send` says its three.
+
+The seven spellings, now:
+
+| Was | Is |
+|---|---|
+| `plumb::BUILTINS` | the table's rows that are the leader's or the server's, made at compile time |
+| `Node::resolve` and `Node::builtin`'s match | a match over `LeaderWord`, the leader's rows as a type: every one has an arm and nothing else has |
+| `Server::perform`'s match | the same, over `ServerWord` |
+| the client's intercepts in `execute_from` | the same, over `ClientWord` (`Acme::client_word`) |
+| `commands::ABOUT` and `OWN` | gone: ⌘⇧P's rows and what they say are the table's (`Acme::rows_for`), and the B4 menu lists from the same rows |
+| `icons::VERBS` | gone: a word's icon is the one its row names; `icons.rs` keeps the drawings |
+| `shell::menus()` and `bindings()` | an item is a word with its key beside it; the keys are one list (`keys::KEYS`), each naming the word it runs |
+
+The compiler holds each performer's match to its list, and a test
+holds each list to the table, both ways. Other tests hold the rest:
+every row says what it does; no two share a name or another name; a
+key's word and a menu item's word are rows; every bound key is beside
+an item; the user's guide has every key and every word.
+
+What destroys: `Get` (what was changed and not saved), `Del`,
+`Delete`, `Delcol`, `Kill`, `Exit`, `End`. Not `Put`: it is what
+saving is, and the server will not write over a file changed under it
+unasked. Such a word says what it destroys beside what it does, and
+is never run by default: ⌘⇧P lists it after every match that destroys
+nothing unless it was typed whole, and where it is the first row all
+the same no row is chosen until the cursor goes to one; the B4 menu
+never opens with one under the pointer. Nothing is asked, but by
+Session ▸ End Session…, which is a menu's item and not the word.
+
+A key runs a word: ⌘S is `Put`, ⌘W `Del`, ⌘C `Snarf`, ⌘F `Look`, ⌘M
+`Stash`, ⌘⇧T `Reopen`, ⌘E `View`, and so the rest; ⌘↩ is `View`, or
+`Send` in an input strip. What is no word stays an action (the
+pickers, the overview, the sidebar, the text's size, Settings, quit).
+The menu bar is Apex, File, Edit, View, Go, Session, Window, Help;
+"tab" is said nowhere in it.
+
+Not built, and left on purpose:
+
+- **The keys as settings.** `keys::KEYS` has the shape; nothing reads
+  it from a file.
+- **A tool's verb's own line.** A rule cannot carry one without a
+  change to the protocol, so a tool's verb says what its rule says
+  (whose it is, or what it runs). The bundled tools' few verbs that
+  stand in apex's tags and menus have rows in the table instead.
+- **Tooltips**, and the hints under ⌘ and ⌥ beyond what they already
+  took from the table (a word's line, for the word under the pointer).
+
 ### The address as the common currency
 
 `apex://SESSION/…` names a window or a file at a line. Let it also:
@@ -347,7 +409,7 @@ notification, which has a place at the set's end but no look.
 | Tools as peers; plumbing; rules | Coherent. The protocol has several ways to do each thing (ARCHITECTURE.md) |
 | Lenses and input strips | Coherent and new: the best idea added since acme |
 | The subject: focus | Coherent now: one answer (`subject::decide`), and the ring is drawn from it |
-| Verbs | Coherent in spirit, in seven pieces |
+| Verbs | Coherent now: one table of words (`words::WORDS`), read by everything that lists or performs one |
 | Pages | A foreign body inside the grammar |
 | Palettes, switching, attention | Accreted: each answered a real need by itself |
 
@@ -369,8 +431,8 @@ UX.md, and several items in PERFORMANCE.md, are symptoms of one or the
 other.
 
 Then, in whatever order suits: the one palette; Del that loses
-nothing, with `+Recovered`; the table of words; one model of
-attention.
+nothing, with `+Recovered`; the table of words (built:
+`words::WORDS`); one model of attention.
 
 ## Decided
 

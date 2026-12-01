@@ -395,8 +395,9 @@ column and y). Move the button mapping and the previews to the client.
   - Look in pages.
 - Hidden: the dirty check for `Get`, a server built-in, runs in core
   (`node.rs:1916`).
-- Inconsistent lists: the two built-in lists (`plumb.rs::BUILTINS` and
-  `Node::resolve`) are kept separately.
+- ~~Inconsistent lists: the two built-in lists (`plumb.rs::BUILTINS` and
+  `Node::resolve`) are kept separately.~~ Mended: both read the one
+  table of apex's words (`apex-core/src/words.rs`).
 
 **Placement and attention policy in the core.**
 - Diagnostic windows are made stashed (`node.rs:651`).

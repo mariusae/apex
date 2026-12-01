@@ -226,7 +226,7 @@ windows put away out of the tiling, which is the core's
   window's edge once did, over the content, on Liquid Glass): the button
   is always there. There is no tab strip.
 - **The windows' menu and what was closed** (`finder.rs`): the
-  sidebar's foot's chevron or ⌘⇧A (File ▸ Windows…) opens a
+  sidebar's foot's chevron or ⌘⇧A (Go ▸ Windows…) opens a
   browser's tab search, a popover over the foot (in the middle of the
   window, where the palettes come, when the sidebar is hidden): a
   search field, then *Open windows* (this session's, the latest used
@@ -568,7 +568,9 @@ windows put away out of the tiling, which is the core's
   matched (the pickers' scorer; apex's own by their other names a
   little behind, and by what they say after every name); return runs
   one there as B2 would, or what was typed. Every match is listed,
-  twelve in view. Go to in All Tabs moves to ⌘⇧O.
+  twelve in view. Go to in All Tabs moves to ⌘⇧O. *Since:* what it
+  lists and says is the table of words' (below, *One table of
+  words*).
 - **Windows glide** (`glide.rs`): what the tiling moves -- a grow, a
   stash or a recall, a drag, a close -- is drawn part of the way from
   where it was to where it is, for a sixth of a second; one that appears
@@ -797,7 +799,8 @@ windows put away out of the tiling, which is the core's
   user's exactly as written; and what ssh says for itself is on the
   Offline page ("box: closed before welcome: Permission denied
   (publickey)").
-- **apex's verbs as icons** (`icons::VERBS`, `Node::window_verbs`):
+- **apex's verbs as icons** (`Node::window_verbs`; a word's icon is
+  the one its row in the table of words names, `icons::verb`):
   `Del` (×), `Snarf` (two sheets), `Undo` and `Redo` (an arrow turned
   back under itself), `Put` (an arrow into a tray), `Get` (two arrows
   round), `Send` (an arrow up), `Back` and `Fwd` (arrows). B1 or B2 on
@@ -1182,7 +1185,7 @@ windows put away out of the tiling, which is the core's
   look too; the title bar's menu of sessions and the picker's rows
   (⌘T) carry each session's mark; and with the sidebar in, the shown
   session's mark is after its name in the title bar. **Mark All Seen**
-  (File menu; the word `Seen`; no key) reads everything done or failed
+  (Go ▸ Mark All Seen; the word `Seen`; no key) reads everything done or failed
   in every session and leaves what is blocked.
 - **The Mac is told what comes to want you out of sight** (`notify.rs`;
   Manifold's policy): what needs you, always, unless its window is in
@@ -1226,6 +1229,46 @@ windows put away out of the tiling, which is the core's
   on the remembered one, which is where the menu opens; the lane down
   its right with a slim thumb. It fades in over 90 ms; let go on an
   item, the item blinks and the menu fades out (the command has run).
+- **One table of words** (`apex_core::words`). Each of apex's words
+  is declared once: what it does, the other names it is looked for by,
+  what it destroys, who performs it, where it applies, its icon, and
+  each of its meanings where it has several (`Send`'s three). ⌘⇧P's
+  rows and what they say, the B4 menu, a tag's icons, the menu bar and
+  the keys all read it, and the leader's, the server's and the
+  client's dispatch are held to it by the compiler and a test. ⌘⇧P
+  finds `End` now, lists only the words that apply where it was
+  opened, and says what a tool's verb's rule says where it said
+  "tool".
+- **What destroys is never the default.** `Get`, `Del`, `Delete`,
+  `Delcol`, `Kill`, `Exit` and `End` say what they destroy on their
+  rows in ⌘⇧P ("Close this window · destroys the window (⌘⇧T opens it
+  again)"), are listed after every match that destroys nothing unless
+  typed whole (by name or by another name: `close`, `quit`), and where
+  one is the first row all the same no row is chosen until the cursor
+  goes to it. The B4 menu never opens with one under the pointer.
+  Nothing is asked.
+- **The B4 menu on any window.** Where no tool offers a window a verb
+  it showed nothing; it shows the window's own words (those its tag
+  draws as icons), what destroys last.
+- **A key runs a word** (`keys::KEYS`). The one list of keys says what
+  each does: ⌘S is `Put`, ⌘W `Del`, ⌘C `Snarf`, ⌘F `Look`, ⌘M `Stash`,
+  ⌘⇧T `Reopen`, ⌘E `View`, ⌘↩ `View` or, in an input strip, `Send`;
+  the rest are the app's own doings. The bindings, the keys beside the
+  menus' items and Help ▸ Keys are made from it. No key changed.
+- **The menu bar is the Mac's**: Apex, File, Edit, View, Go, Session,
+  Window, Help, each item a word with its key beside it or one of the
+  app's doings. It says session, never tab. File ▸ Close Window (⌘W)
+  is apex's window, the one ringed; the Mac's window is Window ▸ Exit,
+  with no key. Enter Full Screen is under View. Session ▸ Close
+  Session says the session stays on its host; End Session… asks
+  first. Window has Stash Window (⌘M), the Mac's Minimize to Dock and
+  Zoom.
+- **About and Help.** About Apex is `+About`, a scratch window: the
+  version, the build and protocol, the daemon's, the credits. Help ▸
+  Apex User's Guide opens the guide as a page in the session (in the
+  Mac's browser for a session on another host); Help ▸ Keys is
+  `+Keys`, every key and what it does; Help ▸ Show Logs is `+Logs`,
+  the paths of the app's log and the daemon's, opened beside it.
 - **Columns on paper.** A column is the body's paper where its windows
   leave it (a body's part line at its foot, the gaps), with a hairline
   where each window meets the one above, as acme's column is white with

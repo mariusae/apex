@@ -80,6 +80,12 @@ and move <code>target/Apex.app</code> to wherever you keep
 applications. Then choose <i>Apex ▸ Install Command Line Tool…</i>, so that the
 <code>apex</code> command is on your path; you will want it.</p>
 
+<p>This guide is <b>Help ▸ Apex User's Guide</b> in the app, where it
+opens as a page in your session. <b>Help ▸ Keys</b> lists every key and
+what it does, <b>Help ▸ Show Logs</b> opens the app's log and the
+daemon's, and <b>Apex ▸ About Apex</b> says which build you have, and
+which the daemon is.</p>
+
 <p>When Apex starts, it attaches to the daemon on this machine, starting
 one if none is running, and reopens the sessions you had open last time.
 The first time, that is a single session called <code>default</code>.
@@ -186,9 +192,12 @@ look at or run there.</p>
 <p>Apex adds a fourth button. B4 (or ⇧-click) on a window opens a menu of
 the commands that tools and plumbing rules offer for that window, such as
 <code>Preview</code> on a Markdown file or <code>Def</code> once a
-language server is running. The menu opens with the last choice under
-the pointer, so a plain B4 click repeats it. B4 on a handle folds the
-window or column instead. B5, a mouse's forward button, runs
+language server is running. Where no tool offers the window anything,
+the menu holds the window's own words, the ones its tag draws as icons.
+The menu opens with the last choice under the pointer, so a plain B4
+click repeats it; it never opens on a word that destroys something,
+such as <code>Del</code>. B4 on a handle folds the window or column
+instead. B5, a mouse's forward button, runs
 <code>Back</code>.</p>
 
 <h2 id="commands">Commands</h2>
@@ -561,14 +570,16 @@ session used last.</p>
 
 <p>A session is a whole workspace: its columns, windows, terminals, and
 the programs running in them. It lives in the daemon, not in the app. The
-app shows one session at a time, and keeps others open as tabs, listed
+app shows one session at a time, and keeps the others open, listed
 in the sidebar. They stay attached in the background, so switching is
 instant. ⌘T opens the session picker, which lists the sessions on every
 host you know, lets you make new ones, and adds hosts.</p>
 
-<p>Click the session's name in the title bar to rename it. Closing a tab
-(⌘⇧W, or × in the sidebar) leaves the session running on its host;
-<code>End</code>, or <code>apex end-session</code>, ends it.</p>
+<p>Click the session's name in the title bar to rename it (or choose
+<b>Session ▸ Rename Session…</b>). Closing a session (<b>Session ▸ Close
+Session</b>, ⌘⇧W, or × in the sidebar) lets go of it here and leaves it
+running on its host; <code>End</code>, <b>Session ▸ End Session…</b> or
+<code>apex end-session</code> ends it.</p>
 
 <p>Sessions outlive the daemon. It writes each one down as it changes, in
 <code>~/.apex/sessions</code>, and has them back when it starts again,

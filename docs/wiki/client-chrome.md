@@ -10,7 +10,9 @@ None of this chrome changes the replicated model, with two exceptions. Stashing 
 |---|---|
 | `pool.rs` | `Pool` global: the app's tabs (`TabId`, `Tab`, `State`), the parked sessions, recency order, launching links in the background |
 | `app.rs` (parts) | `switch_to`, `park`, `adopt_parked`, `leave`, `close_current_session`, `tab_word`, `tab_notified`, `other_badge`, `next_notification`, `tabs_tick`, the 100 ms tick |
-| `shell.rs` (parts) | The key bindings, `SIDEBAR_W`, and the session picker (`Selector`, `Row`, `Host`, `Loading`), known hosts and sessions, recent sessions |
+| `keys.rs` | `KEYS`: every key and what it does (a word, or an action that is no word); gpui's bindings and Help ▸ Keys' text made from it |
+| `help.rs` | What apex says of itself: `+About`, `+Keys`, `+Logs`, and the user's guide |
+| `shell.rs` (parts) | The menu bar (`menus`), `SIDEBAR_W`, and the session picker (`Selector`, `Row`, `Host`, `Loading`), known hosts and sessions, recent sessions |
 | `activity.rs` | How a window's work stands and a session's (`Look`, `look`, `urgency`, `session_look`, `finished`), and the shared drawings: the corner mark, the row glyph and its wave |
 | `titlebar.rs` | Session name (click to rename), the chevron's session menu |
 | `sidebar.rs` | Vertical tabs per host, the shown session's windows as one flat list of quiet rows under it (stashed and hidden ones last), the windows of other sessions that wait for the user, the foot's chevron for the windows' menu, and the sidebar button's glyph and badge |
@@ -124,7 +126,7 @@ Three things end a tab's life in the window:
 - **A session ended under the window** (a `Ended` report during sync, or `End` finishing in `end_session`) sets `leave_requested`. `leave` then lets the tab go and switches to `next_tab`, or closes the window with `close_now` when nothing else is connected.
 - **Closing the window** parks the session through `park_into_pool`.
 
-The other keyboard path is ⌃Tab (`switcher.rs`); ⌘⇧W is bound to `CloseTab`.
+The other keyboard path is ⌃Tab (`switcher.rs`); ⌘⇧W is bound to `CloseSession` (Session ▸ Close Session (It Stays on Its Host)).
 
 ```mermaid
 sequenceDiagram
@@ -396,7 +398,7 @@ Everything that says "something wants you" across sessions reads this set:
 
 ⌘J is bound in `shell::bindings`. It switches tabs if needed (deferring through `pending_note` if the tab is still attaching), then `take_note` dismisses the notifications of the place's chain, shows the window and warps the pointer to it. Because a blocked place stays in the set after its notification is taken, pressing ⌘J again moves on to the next place and eventually comes round to it.
 
-**Mark All Seen** (`Acme::mark_all_seen`; File menu, and the command word `Seen`; no key) reads every place `attention::unseen(node)` returns (done or failed, not seen) in the shown session as `attend` would, and sends `Unnotify` for the same places of each parked session (`Pool::mark_seen`). Blocked places and bare notifications are left.
+**Mark All Seen** (`Acme::mark_all_seen`; Go ▸ Mark All Seen, which runs the command word `Seen`; no key) reads every place `attention::unseen(node)` returns (done or failed, not seen) in the shown session as `attend` would, and sends `Unnotify` for the same places of each parked session (`Pool::mark_seen`). Blocked places and bare notifications are left.
 
 **The queue.** Each session's notifications are ordered by `Notification::at`, a sequence number in that session's metalog, so they cannot be compared across sessions. `attention::tick`, called at the end of every 100 ms tick, collects `(TabId, [(WindowId, Seq)])` from the parked sessions (`Pool::notifications`) and from the window's own node. `advance` then updates a global `Queue` of `Note = (TabId, WindowId, Seq)`. It drops notifications that have gone and appends new ones in the order first seen. It reports news only for tabs already in `Looked`, so a session seen for the first time brings no bounce for what it already had. The queue is used for two things only: the Dock's bounce, and the order of the bare notifications at the end of the set.
 
@@ -492,6 +494,52 @@ When an attach to a local URL fails with `Unsupported` (the daemon "speaks apex 
 `restart_server` calls `remote::stop_any` on the default socket and then `reattach_on(None)`. That reconnects this window if its session is local, calls `Pool::start` for every other local tab not shown, and reconnects other windows on that daemon. The first attach brings up a fresh server. Tabs are kept, and each attaches to a fresh session of its name. It is called Restart Daemon everywhere (`restart::RESTART`): the menu, the questions and the buttons. For a remote session, the standing card's and waiting page's **Restart Daemon** (`restart_daemon_asked`) runs `providers::deploy` and then `apex stop` on the destination, off the UI thread, before calling `reattach_on(Some(dest))`. See [Remote Hosts and Providers](remote-hosts.md) and [The Attach Protocol](attach-protocol.md) for the build id and protocol check.
 
 Sources: [restart.rs:1-172](crates/apex-client/src/restart.rs#L1-L172), [pool.rs:398-410](crates/apex-client/src/pool.rs#L398-L410), [main.rs:827-892](crates/apex-client/src/main.rs#L827-L892)
+
+## Keys and menus
+
+### A key runs a word
+
+`keys::KEYS` is the one list of keys. A `Key` is its keystrokes, as gpui writes them, and what it `does`:
+
+| `Does` | Meaning | Examples |
+|---|---|---|
+| `Word(w)` | runs word `w` in the subject's window | ⌘S `Put`, ⌘R `Get`, ⌘W `Del`, ⌘N `New`, ⌥⌘N `Newterm`, ⌘⇧N `Win`, ⌘Z `Undo`, ⌘⇧Z `Redo`, ⌘X `Cut`, ⌘C `Snarf`, ⌘V `Paste`, ⌘F `Look`, ⌘E `View`, ⌘[ `Back`, ⌘] `Fwd`, ⌘M `Stash`, ⌘⇧T `Reopen` |
+| `WordOr(w, strip)` | `w`, or `strip` where an input strip has the keys and something is typed | ⌘↩: `View`, or `Send` |
+| `Act(act)` | something of the app's that is no word | ⌘O, ⌘A, ⌘G, ⌘⇧G, ⌃⌘S, ⌘⇧\, ⌘= ⌘- ⌘0, ⌃⌘F, ⌘⇧A, ⌘⇧O, ⌘⇧P, ⌘J, ⌘T, ⌘⇧W, ⌘⇧R, ⌘,, ⌘<, ⌘H, ⌘Q |
+| `Heard(says)` | not a binding: heard in `key_down` or the modifiers' handler | ⌃Tab, ⌃⇧Tab, ⌃⌥, ^F, a terminal's ⌘↑ ⌘↓ ⌘⇧C |
+
+A word's key is bound to the action `keys::Run { word, strip }`, and `Acme::run_word` is the one handler (see [Input](client-input.md) for where it sends each word). `Key::action` gives a key's action, `keys::bindings` (called by `shell::bindings`) makes a `KeyBinding` for every keystroke that has one, and `keys::text` writes the list out for Help ▸ Keys, with the words no key runs under it. Tests check that every word a key names is a row of `apex_core::words::WORDS`, that no keystroke is bound twice, that the removed keys (⌘P, ⌘⇧J, ⌘1 to ⌘9, ⌘⇧K, ⌘⇧[ and ⌘⇧]) stay removed, and that docs/userguide.html has every key and every word.
+
+Nothing reads the list from a file. A settings file for keys would replace `KEYS` with what it read.
+
+### The menu bar
+
+`shell::menus` builds the menus: Apex, File, Edit, View, Go, Session, Window, Help. An item is made by `keys::word_item(label, word)`, whose action is `Run::word(word)`, or by `keys::act_item(label, act)`. gpui shows beside an item the first key bound to an equal action, so the key hints come from `KEYS` without being written in the menu.
+
+| Menu | Items (the word run, or the action) |
+|---|---|
+| Apex | About Apex (`About`), Settings… ⌘,, Profile… ⌘<, Install Command Line Tool…, Restart Daemon ▸, Hide Apex ⌘H, Quit Apex ⌘Q |
+| File | New ⌘N (`New`), New Terminal ⌥⌘N (`Newterm`), New Win ⌘⇧N (`Win`), New Web Page (`Web`), Open… ⌘O, Put ⌘S, Putall, Get ⌘R, Reopen Closed Window ⌘⇧T (`Reopen`), Close Window ⌘W (`Del`) |
+| Edit | Undo ⌘Z, Redo ⌘⇧Z, Cut ⌘X, Copy ⌘C (`Snarf`), Paste ⌘V, Select All ⌘A, Copy Address (`Addr`), Find… ⌘F (`Look`), Find Next ⌘G, Find Previous ⌘⇧G, Run a Command… ⌘⇧P |
+| View | View Another Way ⌘E (`View`), Send What Is Typed, or View ⌘↩, Outline (`Outline`), Show/Hide Sidebar ⌃⌘S, Show All Sessions ⌘⇧\, Bigger Text ⌘=, Smaller Text ⌘-, Actual Size ⌘0, a grey note that these zoom a web page under the pointer, Enter Full Screen ⌃⌘F |
+| Go | Windows… ⌘⇧A, All Sessions' Windows… ⌘⇧O, Back ⌘[ (`Back`), Forward ⌘] (`Fwd`), Next Notification ⌘J, Mark All Seen (`Seen`) |
+| Session | New Session… ⌘T, Rename Session… (`session_edit_start`), Reconnect ⌘⇧R, Close Session (It Stays on Its Host) ⌘⇧W, End Session… (`ask_end_session`) |
+| Window | Stash Window ⌘M (`Stash`), Minimize to Dock (`Window::minimize_window`), Zoom (`Window::zoom_window`), Exit (`Exit`) |
+| Help | Apex User's Guide (`show_guide`), Keys (`show_keys`), Show Logs (`show_logs`) |
+
+File ▸ Close Window is apex's window, the ringed one: `Del`. The Mac's window is closed by Window ▸ Exit, the word, which parks the session as it always did. gpui hands a menu named "Window" to AppKit as the app's windows menu, so the Mac lists the app's windows under these items.
+
+Session ▸ End Session… is the word `End` behind a prompt (`Acme::ask_end_session`), as Apex ▸ Restart Daemon asks. `End` typed or chosen in the palette asks nothing.
+
+`menu_tests` in `shell.rs` check the order of the menus, that no item says "tab", that every item that runs a word runs a row of the table, and that every bound key is beside some item. The `Heard` keys cannot be beside an item, since they are not bindings; Help ▸ Keys lists them.
+
+### About and Help
+
+`help.rs` writes three scratch windows in the shown session with `Node::written`: `+About` (the version, `apex_server::BUILD_ID` and `PROTOCOL`, what the session's daemon said of its build from `restart::said_of`, and `help::CREDITS`), `+Keys` (`keys::text`) and `+Logs` (the paths of the app's log and this Mac's `apexd.log`). `show_logs` also opens the two logs with `New path` when the session is on this Mac, and reveals them in the Finder when it is not.
+
+`show_guide` finds docs/userguide.html with `help::guide`: `Contents/Resources/guide/userguide.html` in the app bundle, where `mac/build-app.sh` copies the guide and its pictures, or the repository's copy when run from a build directory. If the shown session is on this Mac and a rule offers `Web`, it runs `Web PATH` and the guide opens as a page in the session. Otherwise it runs `open PATH`, and the guide opens in the Mac's browser.
+
+Sources: [keys.rs](crates/apex-client/src/keys.rs), [shell.rs](crates/apex-client/src/shell.rs), [help.rs](crates/apex-client/src/help.rs), [words.rs](crates/apex-core/src/words.rs)
 
 ## The tick that drives the chrome
 

@@ -256,7 +256,7 @@ Sources: [crates/apex-server/src/daemon.rs:169](crates/apex-server/src/daemon.rs
 
 ## Claiming built-in words such as Put
 
-A rule may take a word apex has its own meaning for. The list is `apex_core::plumb::BUILTINS`: the leader's built-ins (`Cut`, `Paste`, `Undo`, `Del`, `Look`, `Edit`, ...) and the server's (`Put`, `Get`, `New`, `Win`, `Kill`, ...), tested by `is_builtin` ([crates/apex-core/src/plumb.rs:233-243](crates/apex-core/src/plumb.rs#L233-L243)).
+A rule may take a word apex has its own meaning for. The list is `apex_core::plumb::BUILTINS`: the leader's built-ins (`Cut`, `Paste`, `Undo`, `Del`, `Look`, `Edit`, ...) and the server's (`Put`, `Get`, `New`, `Win`, `Kill`, ...), which are the rows of the table of apex's words that are theirs ([crates/apex-core/src/words.rs](crates/apex-core/src/words.rs)), tested by `is_builtin`. The client's own words (`End`, `Addr`, `Reopen`, `Seen`, `Open`, `Inspect`) are not in it.
 
 Such a rule must say where it applies, with `.window`, `.file` or `.kind`. `PlumbRule::check` refuses an unscoped claim, so `offer(Rule::verb("Put"))` returns `Err` ([crates/apex-core/src/plumb.rs:132-151](crates/apex-core/src/plumb.rs#L132-L151)).
 

@@ -229,10 +229,28 @@ A window's execs are stored in its window shard (`WindowOp::Exec` and `WindowOp:
 
 ### Resolution
 
-`Node::resolve(text)` is a static list ([node.rs:2063-2074](crates/apex-core/src/node.rs#L2063-L2074)):
+`Node::resolve(text)` asks the table of apex's words ([words.rs](crates/apex-core/src/words.rs)):
 - Text starting with `|`, `<` or `>` goes to the server.
-- These first words are `Leader`: `Cut Paste Snarf Undo Redo Look Edit Newcol Delcol Del Delete Zerox Stash Swap Font Sort Exit Tab Indent ID Send`. So is `New` with no argument.
+- A first word that is a `words::LeaderWord` is `Leader`: `Cut Paste Snarf Undo Redo Look Edit New Newcol Delcol Del Delete Zerox Stash Font Sort Exit Tab Indent ID Send View Back Fwd`. `New` with an argument is the exception, and an `Edit` with file or shell commands is taken out before (`edit_is_servers`): both are the server's.
 - Everything else is `Server`, including `Get`, `Put`, `Kill`, `New name` and external commands.
+
+### The table of words
+
+`apex_core::words::WORDS` is the one declaration of apex's own words. A row (`Word`) has the word's `name`, what it `says` in a line, the other names people look for it by (`also`), what it `destroys` if it destroys something, who has a hand in performing it (`by`: `By::Leader`, `Server`, `Client`, `Tool`), where it applies (`on`: `Anywhere`, `Window`, or `Kinds` of window), the `icon` it draws as in a tag, and `cases` for a word that means different things by where it is run (`Send`: in an input strip, in a window of text, in a terminal).
+
+| Reads the table | How |
+|---|---|
+| `plumb::BUILTINS`, `is_builtin` | the rows that are the leader's or the server's (`Word::sessions`), collected at compile time |
+| `Node::resolve`, `Node::builtin` | `LeaderWord::of(word)`; `builtin`'s `match` is over `LeaderWord` with no wildcard arm |
+| `Server::perform` | a `match` over `ServerWord::of(cmd)`; `None` is a rule's verb or a shell command |
+| the client's `Acme::client_word` | a `match` over `ClientWord` |
+| the palette, the B4 menu, tag icons, menus and keys | see [Pickers and Overlays](client-overlays.md) and [Sessions, Tabs and Window Chrome](client-chrome.md) |
+
+`LeaderWord`, `ServerWord` and `ClientWord` are enums made by the `performs!` macro, each with `ALL`, `name()` and `of(&str)`. Because each performer matches over its enum exhaustively, a word given to a performer and not performed does not compile, and an arm for a word that is not the performer's cannot be written. The test `a_word_is_a_performers_if_and_only_if_its_row_says_so` holds each enum to the rows whose `by` names that performer, in both directions. Other tests check that every row says what it does, that no two rows share a name or another name (case aside), and which words destroy.
+
+The table also has rows for the bundled tools' verbs that stand in apex's tags and menus (`Web`, `Newweb`, `Outline`, `Preview`, `Clear`, `Snarfout`, `Snarfcmd`). They are `By::Tool` only, so no list of apex's own has them; they are still offered by their rules, and the row only describes them.
+
+`Node::window_sort(w)` gives a window's `words::Kind` (`Text`, `Dir`, `Term`, `Web`, `Page`) for `Word::applies`. `Node::written(log, name, text)` makes or rewrites a scratch window of a name; the client uses it for `+About`, `+Keys` and `+Logs`.
 
 `resolve_in` asks the replicated rule table first. If a plumbing rule restricted to some windows claims the verb (`claimed`, which calls `plumb::claims_verb`), the handler is `Server`, and the server walks the rules ([node.rs:2081-2096](crates/apex-core/src/node.rs#L2081-L2096)). `Send` in a terminal window is also forced to `Server` so the shell receives it. If a claiming tool declines, the server sends `Proposal::Builtin` ([lib.rs:1106-1107](crates/apex-server/src/lib.rs#L1106-L1107)), which calls `run_builtin`. That runs apex's own meaning without appending another status, because the walk owns the exec entry ([node.rs:2154-2163](crates/apex-core/src/node.rs#L2154-L2163), [proposal.rs:373-376](crates/apex-server/src/proposal.rs#L373-L376)).
 
@@ -286,7 +304,6 @@ Sources: [crates/apex-core/src/node.rs:2016-2333](crates/apex-core/src/node.rs#L
 `window_verbs(w)` computes the words drawn before the tag's text, as acme's `winsettag1` does ([node.rs:1251-1296](crates/apex-core/src/node.rs#L1251-L1296)):
 - always `Del` and `Snarf`;
 - for a window with a file menu (not owned by a tool, not scratch): `Undo` and `Redo` when their stacks are non-empty, `Put` when the buffer is dirty, named, not a directory and not live, and `Get` only when the buffer is stale;
-- `Swap` when the window covers another;
 - `Back Fwd Get` on URL pages;
 - `Send` on terminals.
 
@@ -412,7 +429,7 @@ ARCHITECTURE.md §2, "UI in the core", criticises `node.rs`:
 - `seltext` and `activecol` are per-node focus, yet they decide the targets of replicated commands, so the same command can resolve differently on the server and on the UI.
 - The layout API is in mouse vocabulary (button numbers, 5-pixel preview thresholds).
 - Tag chrome (`window_verbs`, `look_arg`), UI built-ins (`Font`, `Exit`, `ID`, Look in pages) and `Get`'s dirty check sit in the core.
-- `Node::resolve` keeps its own built-in list, separate from `plumb.rs::BUILTINS`.
+- ~~`Node::resolve` keeps its own built-in list, separate from `plumb.rs::BUILTINS`.~~ Mended: both read `words::WORDS` (see "The table of words" above).
 - Placement policy, such as diagnostic windows made stashed and `notice`, belongs to the caller.
 
 Some details of the review predate the current code. It names `page_finds` and `find_in_page`, which are now `client_finds` and `find_in_client`. It mentions a `Web` built-in in the core, but `Web` is no longer in `Node::resolve`. It says `web_navigate` pushes onto the back stack, but the code now says it does not. Its line numbers are also stale.

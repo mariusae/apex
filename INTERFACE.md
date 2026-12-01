@@ -35,7 +35,8 @@ state), large (the protocol, and the tools that speak it).
 - the window's verbs and the words in its tag,
 - the verbs tools offer for it (the B4 menu's),
 - the forty commands run most recently anywhere in the session,
-- apex's own commands (`plumb::BUILTINS`).
+- apex's own commands (`plumb::BUILTINS`; since, the table of apex's
+  words: "As built", below).
 
 What is typed is matched against each as a subsequence. Return runs
 the chosen match as B2 would. Each row shows the command and where it
@@ -121,11 +122,44 @@ All of the above, in `commands.rs`, with tests for the matching, the
 typed row and the tag's split. The typed row is found by ⇧↩ from any
 row.
 
+*Since:* the table is not the client's. It is the one table of apex's
+words in the core (`apex_core::words::WORDS`; MODEL.md, "Words that
+say what they are, once"), which the builtins, the menus, the keys and
+the icons read too, and the rows above have changed with it:
+
+- `End` has a row, and is found: it was in no list, so the palette had
+  it only when it had been run lately. So have the client's own words
+  (`Addr`, `Reopen`, `Seen`, `Open`, `Inspect`).
+- `Send` says it is three things, by where it is run, and what each
+  is. `Win` says it is a shell in a window of text, where it said what
+  `Newterm` says.
+- No two rows share a name or another name: `New` is no longer found
+  by "open", which is a word, nor `View` by "preview", which is
+  another, nor `Win` by `Newterm`'s "shell" and "terminal". `Stash`
+  is found by "hide", "put away" and "shelve", and not by "minimize",
+  which is the Mac's word for a window gone to the Dock.
+- The palette lists apex's words that apply where it was opened:
+  `Put` in a window of text and not in a terminal, and with no window
+  the words that need none.
+- A word that destroys something says what, after what it does, and
+  Return does not run it by default: typed in part, it is listed after
+  every match that destroys nothing (`e` no longer has `End` or `Exit`
+  first); typed whole, by its name or another of its names, it is
+  where it was (`close` is `Del`). Where it is the first row all the
+  same, no row is chosen until the cursor goes to one.
+
 ### Not in this change
 
 A tool saying what its verbs do. That needs a description on a plumb
 rule, which is a change to the protocol and to every tool that brings
 rules. The palette would show it in the same place when it comes.
+
+*Since, short of that:* a tool's verb's row says what its rule does
+say (`plumb::says`): whose it is ("the agent tool's") or what it runs
+("runs make test"), where it said only "tool". The bundled tools'
+verbs that stand in apex's tags and menus (`Web`, `Newweb`, `Outline`,
+`Preview`, `Clear`, `Snarfout`, `Snarfcmd`) have rows in the table of
+words, and say what they do.
 
 ---
 
