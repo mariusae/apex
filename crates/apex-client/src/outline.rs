@@ -463,8 +463,13 @@ pub enum Key {
     /// Escape: put away, at once, whatever is typed -- as the windows'
     /// menu goes.
     Close,
-    /// Return: to the row chosen, as B3 on it, and put away.
+    /// Return, and ⌥Return: to the row chosen, as B3 on it, and put
+    /// away. (⌥ is B3's modifier at a trackpad.)
     Go,
+    /// ⌘Return: the row chosen sent, as B2 on it -- a prompt asked
+    /// again, a command run again. (⌘ is B2's modifier, and ⌘↩ is Send
+    /// in an input strip.)
+    Send,
     /// ↑ ↓ and the lists' other moves (`list::Move`): another row chosen.
     Move(crate::list::Move),
     /// Any other: the field's, to edit with or to type.
@@ -474,6 +479,7 @@ pub enum Key {
 pub fn key(key: &str, mods: &gpui::Modifiers) -> Key {
     match key {
         "escape" => Key::Close,
+        "enter" if mods.platform => Key::Send,
         "enter" => Key::Go,
         _ => crate::list::Move::of(key, mods.control, mods.platform, mods.shift).map_or(Key::Field, Key::Move),
     }
@@ -979,6 +985,16 @@ impl Acme {
                 let Some(i) = self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)) else { return };
                 self.outline_go(w, i);
                 self.outline_close();
+            }
+            Key::Send => {
+                let Some(i) = self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)) else { return };
+                // (what B2 let go on its row does, its blink and all;
+                // a row with nothing to send: the key has nothing to do)
+                if self.outline_sendable(w, i) {
+                    self.outline_send(w, i, cx);
+                } else {
+                    crate::attention::beep();
+                }
             }
             Key::Move(m) => {
                 let page = (f32::from(tall(self.outline.rows.len(), self.outline.window_h)) / ROW) as usize;
@@ -1679,6 +1695,9 @@ mod tests {
         // escape puts it away, at once; return goes to the row chosen
         assert_eq!(key("escape", &plain), Key::Close);
         assert_eq!(key("enter", &plain), Key::Go);
+        // with the mouse's modifiers: ⌥ goes, as B3; ⌘ sends, as B2
+        let alt = gpui::Modifiers { alt: true, ..Default::default() };
+        assert_eq!((key("enter", &alt), key("enter", &cmd)), (Key::Go, Key::Send));
         // the arrows and the lists' other moves choose a row
         assert_eq!(key("up", &plain), Key::Move(Move::Up));
         assert_eq!(key("down", &plain), Key::Move(Move::Down));

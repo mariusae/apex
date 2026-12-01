@@ -6904,6 +6904,14 @@ impl Acme {
     /// Stash asks the ring itself; and ⌘↩ in an input strip is the
     /// strip's word, not the window's (`strip_waiting`).
     pub fn run_word(&mut self, run: &crate::keys::Run, window: &mut Window, cx: &mut Context<Self>) {
+        // ⌘↩ with the whole outline up: its chosen row sent, as the key
+        // sends what is typed in a strip (the key comes as View's
+        // action, not as a key the outline's field would hear)
+        if run.strip == Some("Send") && self.outline.whole {
+            let mods = gpui::Modifiers { platform: true, ..Default::default() };
+            self.outline_key("enter", None, &mods, cx);
+            return;
+        }
         if let Some(strip) = run.strip {
             if let Some(w) = self.strip_waiting(window, cx) {
                 self.execute(ExecCtx::Window(w), strip, cx);

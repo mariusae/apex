@@ -748,7 +748,11 @@ windows put away out of the tiling, which is the core's
   belongs (a tool call under its prompt); the arrows pass those over.
   Nothing matching, the list says "Nothing matches". The field's keys
   are a field's (the arrows across, ⌫, ⌘A, ⌘V); escape puts the list
-  away at once, whatever is typed, as the windows' menu goes. The
+  away at once, whatever is typed, as the windows' menu goes. Return
+  goes to the chosen row, as B3 on it; and with the mouse's own
+  modifiers the keyboard has both buttons -- ⌥↩ goes, as B3, and ⌘↩
+  sends, as B2 (a prompt asked again, a command run again; a row with
+  nothing to send, a beep). The
   panel keeps its top and its width as the rows narrow, and is shorter
   by those that are gone. It narrows the outline as its lane already
   keeps it: a key gathers nothing. The scrub list has no field.
