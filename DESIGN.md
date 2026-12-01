@@ -3084,6 +3084,30 @@ status says it here too, and there is one account of it.
   (`apex-tool-agent/src/page.rs`); `View` on a markdown file is one
   (`apex-tool-preview`).
 
+### What a conversation writes
+
+All of it markdown and the containers above, nothing of its own
+(`page::told`; apex-tool-agent's README has one written out):
+
+- **A call is an item of its fold's list, what it was under it**, set
+  in as the item's: a block of `sh` (the command, where the title is
+  the agent's description of it), a block of `diff` (an edit, its
+  title its file and, where the agent says, `:LINE`), a block of what
+  a failed call answered. A block in a list's item in a fold is read
+  as code, a line of colons in it too.
+- **A turn's plan is a list of tasks in an aside** (`- [x]`, `- [ ]`,
+  the step in hand in bold), one a turn, after its folds: a step
+  ticked is written where it stands.
+- **A permission asked is an aside** after the call it is for: what
+  it asks, in bold's company; the command or the diff; and a line of
+  the words that answer it, which its tool offers on the window while
+  they do, so B2 on one is the answer. Answered, it is one line that
+  says how. No container is a question's own: an aside whose words
+  are verbs is one.
+- **A prompt sent and not yet taken is a prompt** at the end, as any,
+  under an aside that says it is queued when it is. The outline has
+  it when it is a turn.
+
 ### As built
 
 - **A fold is known by its number** among its document's folds, not

@@ -824,7 +824,16 @@ windows put away out of the tiling, which is the core's
   its end the first time, following what comes, and back where it was
   left after (only the user's own scrolling takes a page off its end;
   WebKit holding what was in view in place as the page is written anew
-  does not).
+  does not). A call in one of its folds has what it was under it --
+  the command it ran, to copy or run again; an edit's diff, its file
+  and line a place for B3; what a failed one answered -- cut to a few
+  lines, the whole in its Transcript. A turn's plan is a list of
+  tasks, ticked as it goes. A permission the agent asks is the
+  conversation's last lines, with Allow Deny Ask to B2 there (words
+  of its tag too, for as long as it asks), and answered, a line that
+  says how. A prompt sent is at its end at once, under "Queued" while
+  the agent is at work, and the turn it becomes when the agent takes
+  it. Changes, in its tag, is what the agent has changed.
 - **A terminal's commands are its outline**: each command its shell
   marked (OSC 133) a stop down its scrollbar at its prompt, listed by
   what ran -- as the shell says it (`C`'s `cmdline_url`, fish's and

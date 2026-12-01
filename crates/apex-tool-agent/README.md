@@ -94,8 +94,68 @@ same way.
 What the tool says back to an agent goes the way apex already has. A
 decision on a permission is an event in the agent's log, which the hook
 that asked is waiting to read. A prompt is typed into the agent's
-terminal by `apex term send`. An agent is started by `Newterm`. Nothing
+terminal: by the tool itself where the terminal is in its own session,
+and by `apex term send` for an agent in another. An agent is started by
+`Newterm`. Nothing
 is added to the agents, and nothing to apex.
+
+## The conversation
+
+`View` (⌘↩) in an agent's terminal puts its conversation there, a lens
+on the terminal: markdown in a text of the tool's, which apex draws as
+a document (DESIGN.md "Documents"), kept up as the agent goes, with a
+strip under it for the next prompt. `View` again is the terminal back.
+Its tag has `Changes` and `Stop` (Escape, the agents' interrupt); what
+is in the strip is sent with ⌘↩.
+
+    :::prompt
+    fix the build
+    :::
+
+    :::fold Read a file · ran a command · made an edit
+    - Read: Makefile
+    - Bash: Run the tests
+      ```sh
+      cargo test -p apex-core
+      ```
+    - Edit: src/main.rs:12
+      ```diff
+      -let a = 1;
+      +let a = 2;
+      ```
+    :::
+
+    :::aside
+    - [x] Read the Makefile
+    - [ ] **Fix it**
+    - [ ] Test
+    :::
+
+    Fixed: `make` passes.
+
+What was asked is a prompt; what the agent said on the way an aside;
+each run of its calls a fold under a line that says what they did; its
+answer the markdown it wrote. The latest forty turns are there.
+
+- **A call has what it was under it**, in its fold: the command it ran
+  as a block of `sh`, to be copied or run again (its title may be the
+  agent's description of it); an edit as its diff, and for Claude Code
+  the line it landed at after the file's name, for B3; a call that
+  failed, struck through, with the first lines of what it answered. 16
+  lines of a command or a diff, 8 of a failure, 240 runes of a line,
+  60 such lines in a fold: each cut says how many more, and
+  `Transcript`, a word of the conversation, has all of it.
+- **The plan is a list of tasks**: the turn's to-do list as it last
+  set it, a step done ticked and the one in hand in bold, after what
+  the turn did. Twenty steps at the most.
+- **A permission is asked there** (see Answering): its last lines,
+  with `Allow Deny Ask`.
+- **A prompt sent is there at once**, at the end, as the prompt it
+  will be; under a line that says `Queued` when the agent is at work
+  or another waits before it. It is the turn it becomes when the agent
+  takes it, and goes if the agent never does: ended, or its turn over
+  and nothing heard for five seconds, or another prompt taken in the
+  place of one sent to an agent with nothing to do.
 
 ## Notifications
 

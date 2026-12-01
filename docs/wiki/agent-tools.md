@@ -1,6 +1,6 @@
 # Coding Agents: apex tool agent and apex-acp
 
-apex hosts coding agents (Claude Code, Codex and Muse) in its [terminals](terminals.md), and `apex tool agent` is the bundled tool that serves them. For each agent it provides a transcript window, a page holding the agent's last answer, a diff of the agent's changes, `Allow`/`Deny`/`Ask` answers to permission questions, and a status on the agent's terminal window that says when the agent is working or needs you. apex turns that status into a notification. Nothing is added to the agents themselves. The tool runs on the hooks each agent already offers, and it is written only against the public [tool SDK](tool-sdk.md) (`apex-tool`), like every other bundled tool. The command line reaches it through `apex tool agent …`, which [`apex-cli`](cli.md) hands straight to `apex_tool_agent::cmd::run` ([crates/apex-cli/src/main.rs:1116](crates/apex-cli/src/main.rs#L1116)).
+apex hosts coding agents (Claude Code, Codex and Muse) in its [terminals](terminals.md), and `apex tool agent` is the bundled tool that serves them. For each agent it provides its conversation drawn as a document over its terminal, a transcript window, a page holding the agent's last answer, a diff of the agent's changes, `Allow`/`Deny`/`Ask` answers to permission questions, and a status on the agent's terminal window that says when the agent is working or needs you. apex turns that status into a notification. Nothing is added to the agents themselves. The tool runs on the hooks each agent already offers, and it is written only against the public [tool SDK](tool-sdk.md) (`apex-tool`), like every other bundled tool. The command line reaches it through `apex tool agent …`, which [`apex-cli`](cli.md) hands straight to `apex_tool_agent::cmd::run` ([crates/apex-cli/src/main.rs:1116](crates/apex-cli/src/main.rs#L1116)).
 
 An agent that reports its own state with the [Program Status Protocol](program-status.md) (OSC 7501; Claude Code does) is a special case. apex marks that agent's terminal from the report, and the tool leaves the window's status (and so its notification) alone. See "On the agent's own window" below.
 
@@ -10,7 +10,7 @@ The page also covers `apex-acp`, an experiment in `exp/acp`. It is an [Agent Cli
 
 The design rests on one decision: **the hook and the tool share no socket and no daemon; they share files.** Each agent runs the hook command at every event. The hook appends one JSON line to `~/.apex/agent/SESSION.jsonl` and exits. The tool reads those logs and nothing else. So nothing has to be running when an agent starts, nothing is lost if the tool isn't running, a tool started late sees everything that came before, and two tools see the same thing ([crates/apex-tool-agent/src/event.rs:1-11](crates/apex-tool-agent/src/event.rs#L1-L11)).
 
-Replies to the agent also go through channels that already exist. A permission decision is written into the agent's log as a `Decision` event, where the waiting hook reads it. A prompt is typed into the agent's terminal with `apex term send`. A new agent is started with `Newterm` ([crates/apex-tool-agent/src/win.rs:19-22](crates/apex-tool-agent/src/win.rs#L19-L22)).
+Replies to the agent also go through channels that already exist. A permission decision is written into the agent's log as a `Decision` event, where the waiting hook reads it. A prompt is typed into the agent's terminal: by the tool itself through the SDK (`Tool::term_send`, or `term_keys` and `term_enter` for a prompt of several lines to Claude Code) when the terminal is in the tool's own session, and by running `apex term send` only for an agent in another session, which the tool is not attached to (`send_to`, `type_prompt`). A new agent is started with `Newterm` ([crates/apex-tool-agent/src/win.rs:19-22](crates/apex-tool-agent/src/win.rs#L19-L22)).
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
     P -->|"Decision event"| L
     L -->|"await_decision"| H
     P -->|"apex tool API"| D["apexd session"]
-    P -->|"apex term send / Newterm"| A
+    P -->|"typed prompt / Newterm"| A
     S["ls / wait / events (cmd.rs)"] -->|"read"| L
 ```
 
@@ -32,8 +32,8 @@ flowchart LR
 | `event.rs` | The `Event` line format, log paths, the pane presence files, and `Tail`, which reads a file as it grows |
 | `install.rs` | Writes the hooks into each agent's settings file, and takes them out again |
 | `agent.rs` | `Agent`/`Agents`: folds events into per-agent state, and renders the overview pane's text |
-| `transcript.rs` | Parsers for the three agents' own transcript formats, plus `Writer`, which renders them |
-| `page.rs` | The last exchange as markdown, run through the session's `Preview.md` converter |
+| `transcript.rs` | Parsers for the agents' own transcript formats into `Item`s, each call with what it was (`Show`: its command, its diff, the plan it set), plus `Writer`, which renders them for the transcript window |
+| `page.rs` | The conversation as a document: `Doc`, markdown with the `:::prompt`, `:::aside` and `:::fold` containers, which the client draws natively (`told`, `conversation`, `change`). Also the `Preview` page: the last exchange as markdown, run through the session's `Preview.md` converter |
 | `vcs.rs` | Repository detection and the diff since the session began (git, Sapling, Mercurial) |
 | `history.rs` | Past sessions on disk, Muse transcript lookup, Muse parent resolution |
 | `win.rs` | `Pane`: the tool proper. Windows, verbs, statuses, watches |
@@ -226,14 +226,14 @@ The filters are applied in `render_pane` and `under()`:
 
 `current_in_windows` finds the agents of this apex session whose recorded window still exists. If a terminal has been reused for a new agent session, the most recently active agent wins ([crates/apex-tool-agent/src/win.rs:225-241](crates/apex-tool-agent/src/win.rs#L225-L241)). Three passes use that list:
 
-- **`sync_targets`** offers `Transcript`, `Preview` and `Changes` on the window as priority-5 window rules. While the agent is asking and nothing has been decided, it also offers `Allow`, `Deny` and `Ask`. Rules are withdrawn when the agent or the window goes ([crates/apex-tool-agent/src/win.rs:426-472](crates/apex-tool-agent/src/win.rs#L426-L472)).
+- **`sync_targets`** offers `Transcript`, `Preview` and `Changes` on the window as priority-5 window rules. While the agent is asking a permission that apex can still answer (`Agent::answerable`: its hook is waiting on a call, nothing has been decided, and the hook's 90 seconds are not up), it also offers `Allow`, `Deny` and `Ask`, plus `View`, which puts the conversation over the terminal. Rules are withdrawn when the agent or the window goes ([crates/apex-tool-agent/src/win.rs:426-472](crates/apex-tool-agent/src/win.rs#L426-L472)).
 - **`sync_status`** gives the window a status for the agent, as a program speaking OSC 7501 would. `status_of` maps the agent's state ([crates/apex-tool-agent/src/win.rs:181-203](crates/apex-tool-agent/src/win.rs#L181-L203)):
 
 | Agent state | Status |
 |---|---|
 | `Working` | `Working`, with `progress` as the percentage of the plan done and the running call as the message |
 | `Starting` | `Working`, message "Starting" |
-| `Asking` | `Blocked`, kind `Permission` with the call as the message, or kind `Question` when no call is known |
+| `Asking` | `Blocked`. While apex can answer, kind `Permission` and the message is the call followed by "Allow, Deny or Ask". Once apex has answered, the call alone. For a question with no call to answer (the agent's own `AskUserQuestion`, a dialog), a permission handed on with `Ask`, or one whose hook has stopped waiting, the message ends "answer in its terminal (⌘↩)" |
 | `Idle` | `Done` until the user has seen it, then `Idle` |
 | `Failed` | `Error`, with the reason as the message |
 | `Ended` | none |
@@ -250,9 +250,11 @@ Sources: [crates/apex-tool-agent/src/win.rs:50-409](crates/apex-tool-agent/src/w
 
 ## Answering permissions
 
-A question is answered through the log. The hook asks only when three things are true: the event is a `PermissionRequest`, it is not a subagent's, and `pane_present` finds a presence file whose PID is alive. Without a live tool the hook doesn't wait at all.
+A question is answered through the log. The hook asks only when four things are true: the event is a `PermissionRequest`, it is not a subagent's, it names a call, and `pane_present` finds a presence file whose PID is alive. Every running tool writes a presence file, with `-a` or without, so the hook waits whenever a tool is running. Without a live tool it doesn't wait at all.
 
-When it does ask, it remembers the log's length before appending. `await_decision` then polls the log every 100 ms from that offset, for up to 90 seconds (`WAIT`), looking for a `Decision` with the same `call`. If the answer is `allow` or `deny`, the hook prints Claude Code's `hookSpecificOutput` decision JSON, which Codex shares. If the answer is `ask`, or the wait times out, it prints nothing, and the agent falls back to its own prompt ([crates/apex-tool-agent/src/hook.rs:50-65](crates/apex-tool-agent/src/hook.rs#L50-L65), [crates/apex-tool-agent/src/hook.rs:209-236](crates/apex-tool-agent/src/hook.rs#L209-L236), [crates/apex-tool-agent/src/event.rs:92-119](crates/apex-tool-agent/src/event.rs#L92-L119)).
+The call needs a note. Claude Code's `PreToolUse` carries a `tool_use_id` but the `PermissionRequest` that follows it a few milliseconds later does not, and neither does Muse's. `event_from` therefore makes an id from the request itself (`request_id`: the agent's name and a hash of the tool and its input), so that the `Decision` can be matched. Without it the hook had no call to wait for and an answer given in apex went nowhere. The agent's state keeps both ids: `asking` is the request's, which the `Decision` names, and `asked_call` is the call as the transcript knows it, taken from the running call with the same title. One tool is excluded: `AskUserQuestion` asks permission like any call, but allowing it does not answer it, so `question()` gives it no id, the hook does not wait, and the question is left to the agent's own prompt.
+
+When it does ask, it remembers the log's length before appending. `await_decision` then polls the log every 100 ms from that offset, for up to 90 seconds (`WAIT`), looking for a `Decision` with the same `call`. If the answer is `allow` or `deny`, the hook prints Claude Code's `hookSpecificOutput` decision JSON, which Codex shares (`{"behavior":"allow"}`, or `deny` with a message for the agent). If the answer is `ask`, or the wait times out, it prints nothing, and the agent falls back to its own prompt ([crates/apex-tool-agent/src/hook.rs:50-65](crates/apex-tool-agent/src/hook.rs#L50-L65), [crates/apex-tool-agent/src/hook.rs:209-236](crates/apex-tool-agent/src/hook.rs#L209-L236), [crates/apex-tool-agent/src/event.rs:92-119](crates/apex-tool-agent/src/event.rs#L92-L119)).
 
 ```mermaid
 sequenceDiagram
@@ -271,7 +273,7 @@ sequenceDiagram
     Hk->>Ag: hookSpecificOutput behavior allow
 ```
 
-`decide` picks the agent from the block that dot is in. With dot outside any block it uses the single agent that is asking, and otherwise reports in `+Errors`. `decide_for` appends the `Decision` event ([crates/apex-tool-agent/src/win.rs:911-944](crates/apex-tool-agent/src/win.rs#L911-L944)).
+The same answer can be given in three places: the pane, the agent's terminal, and its conversation, where the question is written out with the words to B2 (see [The conversation](#the-conversation)). All three end in `decide_for`. `decide` picks the agent from the block that dot is in. With dot outside any block it uses the single agent that is asking, and otherwise reports in `+Errors`. `decide_for` appends the `Decision` event ([crates/apex-tool-agent/src/win.rs:911-944](crates/apex-tool-agent/src/win.rs#L911-L944)).
 
 The same event updates the tool's own state. `allow` and `deny` return the agent to `Working`, and `ask` changes the line to "asked at the terminal". `heard` turns the transcript's glyph to `▶` or `✗`. If not `-quiet`, it also writes `KIND ID asks: …` or `failed: …` to `+Errors` when an agent enters `Asking` or `Failed` ([crates/apex-tool-agent/src/win.rs:645-677](crates/apex-tool-agent/src/win.rs#L645-L677)).
 
@@ -313,6 +315,76 @@ The user's edits arrive as `Event::Edit` and go to `Writer::shift` ([crates/apex
 
 Sources: [crates/apex-tool-agent/src/transcript.rs:1-745](crates/apex-tool-agent/src/transcript.rs#L1-L745), [crates/apex-tool-agent/src/win.rs:1223-1334](crates/apex-tool-agent/src/win.rs#L1223-L1334)
 
+## The conversation
+
+`View` (⌘↩) in an agent's terminal puts the agent's conversation in the terminal's place. It is a lens on the terminal (`Tool::lens_text`): a text window owned by the tool whose buffer holds markdown, flagged as a document (`set_doc`) so that the client draws it natively, with an input strip under it (`set_input`) for the next prompt. The window's status, drawn at the document's foot, is the terminal's, so how the agent stands is never written into the text. `View` again gives the terminal back. The draft left in the strip and the place the document was scrolled to are kept per session (`drafts`, `spots`) and restored the next time.
+
+The lens's tag reads `Look Changes Stop`. Its words are `View`, `Send`, `Changes`, `Stop` and `Transcript` (`LENS_VERBS`), and while the agent asks a permission that apex can answer, `Allow`, `Deny` and `Ask` are added to both the rules and the tag (`lens_asking`, `lens_tag`).
+
+### From transcript to markdown
+
+`render_lenses` keeps each lens current. It reads the agent's own transcript as it grows, through the same parsers the transcript window uses, and hands the accumulated `Item`s to `page::told`. An agent whose hooks name no transcript gets `page::conversation` instead, built from the exchanges its hooks reported. Both take a `Standing`: what the hooks and apex know that the transcript does not (the permission being asked, the decisions apex made, the prompts sent and not yet taken).
+
+`told` groups the items into turns and `doc` writes them:
+
+| Part of a turn | Written as |
+|---|---|
+| What the user asked | `:::prompt`, escaped by `plain` so it is drawn as typed. A harness notification is an `:::aside` instead |
+| What the agent said between calls | `:::aside` |
+| Each run of calls | `:::fold SUMMARY` holding a list, one item per call. The summary counts by kind: "Read 2 files · ran a command" |
+| The turn's plan | `:::aside` holding a task list |
+| A permission asked or answered | `:::aside`, after the call it is about |
+| The answer (everything after the last call) | The agent's markdown as written, passed through `guard` |
+
+Only the latest 40 turns are written (`MOST`); earlier ones are counted in one line at the top. `Doc::turns` gives the rune offset and title of each prompt, which becomes the window's outline.
+
+`page::change` compares the new markdown with what the buffer holds and returns the single rune range that differs, so a conversation that grew at its end is written at its end and the view does not move.
+
+### What a call was
+
+Each item of a fold is the call's title, struck through if the call failed. Under it, indented as part of the list item, `item` writes what the call was, taken from `Item::Call::show`:
+
+- A command is a fenced `sh` block. A call's title is often the agent's description ("Run the tests"), which cannot be run again; the block holds the real command, so the block's copy handle and B2 work on it. The block is left out when the title already is the command.
+- An edit is a fenced `diff` block. For Claude Code the transcript's result carries the patch's position (`Item::At`), and the title gains `:LINE` after the file's name so that B3 opens the file there. Other agents' titles name the file alone.
+- A failed call adds an unlabelled fenced block with the first lines of its output.
+- A read or a search adds nothing: its title is already its path.
+
+The fence is one backtick longer than the longest run in the content. The amounts are capped so forty turns stay a document:
+
+| Constant | Value | Applies to |
+|---|---|---|
+| `CALL_LINES` | 16 | Lines of one command or one diff. A long diff keeps as many added lines as removed ones |
+| `FAILED_LINES` | 8 | Lines of a failed call's output |
+| `FOLD_LINES` | 60 | Detail lines in one fold. Calls past that are titles only, and the fold ends with a line pointing at `Transcript` |
+| `LINE_RUNES` | 240 | Runes in one line |
+| `PLAN_STEPS` | 20 | Steps of a plan |
+
+Each cut says how many lines it dropped. The transcript window keeps everything.
+
+### The plan
+
+A call that sets the agent's plan (Claude Code's `TodoWrite`, Antigravity's `write_todos`, Codex's `update_plan`) is read into `Show::Plan`. The turn's latest plan is written once, by `checklist`, as a task list in an aside placed after the turn's folds and before its answer: `- [x]` for a finished step, `- [ ]` otherwise, and the step in progress in bold. While the turn is going this is the last thing in the document, so a step being ticked changes a few runes in place and a new call is inserted above it.
+
+### Permissions
+
+When the agent asks a permission, `told` places a `Part::Ask` after the call it is about, found by `asked_call` or failing that by title, or at the end if the transcript does not have the call yet. `ask` writes it as an aside: a bold "It asks:" with the call's title, the command or diff as a fenced block, and the line `Allow Deny Ask`. B2 on one of those words runs the lens's rule, which calls `decide_for` exactly as the terminal's verb does.
+
+When apex cannot answer (the question has no call, or the hook's 90 seconds are up) the last line reads "It is answered in its terminal: View" and the three words are not offered. Once answered, the `Decision` is kept in `Agent::decisions` and the aside becomes one line, such as "Allowed: Bash: rm -rf build", "Denied: …" or "Left to its terminal: …". It stays after its call as a record.
+
+### Prompts sent and not yet taken
+
+`Send` types the strip's text into the terminal. `note_sent` also keeps it in `Pane::sent` and the document shows it at once, at the end, as a `:::prompt`. If the agent was working, or another sent prompt was still waiting, an aside reading "Queued" precedes it. Several keep their order. A line starting with `/` is a command for the agent itself and is not shown.
+
+`settle` removes a sent prompt when:
+
+- the transcript has one more prompt with the same words (compared ignoring whitespace) than it had, in which case the real turn stands where the sent one did;
+- there is no transcript and the agent's `UserPromptSubmit` hook reported those words;
+- the agent ended;
+- the agent's turn is over or failed and nothing has been heard from it for 5 seconds (`SETTLE`), which covers an interrupted turn;
+- it was sent to an idle agent and the agent then took a different prompt.
+
+Sources: [crates/apex-tool-agent/src/page.rs](crates/apex-tool-agent/src/page.rs), [crates/apex-tool-agent/src/win.rs](crates/apex-tool-agent/src/win.rs) (`view_for`, `lens_verb`, `render_lenses`, `lens_asking`, `settle`), [crates/apex-tool-agent/src/transcript.rs](crates/apex-tool-agent/src/transcript.rs) (`Show`, `call_show`), [crates/apex-tool-agent/src/agent.rs](crates/apex-tool-agent/src/agent.rs) (`answerable`, `Decision`)
+
 ## Preview pages and changes
 
 ### The page
@@ -348,12 +420,14 @@ Sources: [crates/apex-tool-agent/src/page.rs:1-67](crates/apex-tool-agent/src/pa
 |---|---|---|
 | `Open` / `Transcript` | pane / agent window | Opens the transcript, or brings it forward if it is already open |
 | `Goto` | pane | `t.switch(session, window)` to the recorded apex session and window. An agent started outside apex gets an error |
-| `Preview`, `Changes` | both | As described above |
-| `Send [ID] TEXT` | pane, transcript | `apex -session=S term send WIN "TEXT\n"`. Needs `apex` on `PATH`, beside the binary, or in `~/.apex/bin` |
+| `Preview`, `Changes` | both; `Changes` in the conversation too | As described above |
+| `Send [ID] TEXT` | pane, transcript, conversation | Types the text into the agent's terminal and enters it, through the SDK when the terminal is in the tool's session. For an agent in another session it runs `apex -session=S term send WIN "TEXT\n"`, which needs `apex` on `PATH`, beside the binary, or in `~/.apex/bin`. The prompt is then shown in the conversation until the agent takes it |
 | `Start [AGENT] [DIR]` | pane | `Newterm AGENT`, or `Newterm cd DIR && exec AGENT`, via `exec_in` |
 | `Resume ID` | pane, history | Runs `Start` with `--resume ID` (claude) or `resume ID` (codex, muse) in the session's directory |
 | `History` | pane | Toggles `DIR/-agent+history` (label `agent history`) |
-| `Allow`, `Deny`, `Ask` | both | Writes a `Decision` |
+| `Allow`, `Deny`, `Ask` | pane, agent window, conversation | Writes a `Decision` |
+| `View` | agent window, conversation | Puts the conversation over the terminal, or takes it away again |
+| `Stop` | conversation | Sends Escape to the terminal, the agents' interrupt |
 | `CopyContext` | any file, dir or errors window | Snarfs `NAME:LINE:` followed by the selection fenced, or the current line when the selection is empty |
 
 Sources for the table: [crates/apex-tool-agent/src/win.rs:877-1058](crates/apex-tool-agent/src/win.rs#L877-L1058), [crates/apex-tool-agent/src/win.rs:1358-1407](crates/apex-tool-agent/src/win.rs#L1358-L1407), [crates/apex-tool-agent/src/win.rs:474-490](crates/apex-tool-agent/src/win.rs#L474-L490).
@@ -397,14 +471,19 @@ Unit tests sit beside each module. They cover:
 - state transitions and pane text;
 - the three transcript parsers;
 - the git diff end to end (skipped when `git` is absent);
-- in `win.rs`, the agent-to-status mapping, `CopyContext`'s quoting and the rule that a reused window belongs to the most recent agent session ([crates/apex-tool-agent/src/win.rs:1409-1473](crates/apex-tool-agent/src/win.rs#L1409-L1473)).
+- in `page.rs`, the markdown of a conversation: folds and what is under each call, the caps, the plan, a permission asked and answered, prompts sent;
+- in `win.rs`, the agent-to-status mapping, when a sent prompt settles, `CopyContext`'s quoting and the rule that a reused window belongs to the most recent agent session ([crates/apex-tool-agent/src/win.rs:1409-1473](crates/apex-tool-agent/src/win.rs#L1409-L1473)).
 
-`tests/pane.rs` runs a real `Daemon` on a thread and drives the pane through a `Remote`. It has four tests:
+`tests/pane.rs` runs a real `Daemon` on a thread and drives the pane through a `Remote`. It has seven tests:
 
 - A log becomes a block, and B3 on it opens the transcript, which then follows both the file and the hooks. The same test covers `Changes` and `History`, using a real git repository and past Claude and Muse sessions in a temporary directory.
 - The same for a Muse agent.
 - With no pane, a ready agent's window gets a notification attributed to the tool (apex raising it from the status the tool set): raised as the turn ends, lowered as the next begins, raised for a question, not raised again after the user has taken it while the agent goes on wanting the same thing, and gone when the agent ends.
 - An agent that reports its state by OSC 7501 is left to apex: the test starts a terminal whose program prints the report, then sends the hook events for a finished turn, and checks that the tool raises no notification and that the window's status is the server's, in state `Working`.
+
+- `View` on an agent's terminal: the lens is a document with a strip, its words include `Changes`, `Send` types into the terminal and shows the prompt at once (queued behind one not yet taken, gone when the agent never takes it), a permission asked becomes the document's last lines with `Allow Deny Ask` offered only while it is asked, and `Allow` there reaches `await_decision`.
+- A resumed session's lens is its whole transcript.
+- The first test again for an Antigravity agent.
 
 Waits in these tests are shorter than the 5-second slow pass, so they prove the watches work ([crates/apex-tool-agent/tests/pane.rs:1-5](crates/apex-tool-agent/tests/pane.rs#L1-L5)).
 
