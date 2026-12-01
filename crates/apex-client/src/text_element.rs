@@ -2496,7 +2496,10 @@ impl<'a> DocSet<'a> {
             deco.mark = Some(Mark::Chevron(self.open.contains(&(f as usize)), x + px(FOLD_IN / 2. - 2.)));
             x += px(FOLD_IN);
         }
-        let mut right = left + avail;
+        // running text is set to a measure (`measured`), from the
+        // document's left; what is centred is centred in all the room
+        let edge = left + avail;
+        let mut right = left + px(measured(dl, f32::from(avail), em));
         // a figure: set in as a code block there is, in the room from
         // there to the right, in its middle where that is said. (An
         // image not read is no figure yet: the line's text, its
@@ -2634,7 +2637,7 @@ impl<'a> DocSet<'a> {
         if dl.center {
             let lay = &shaped.unwrapped_layout;
             let widest = subs.iter().map(|&(ds, de)| lay.x_for_index(de) - lay.x_for_index(ds)).fold(px(0.), |a, b| a.max(b));
-            x += ((right - x - widest) / 2.).max(px(0.));
+            x += ((edge - x - widest) / 2.).max(px(0.));
         }
         LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
     }
@@ -2873,6 +2876,20 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
         span = Some((f32::from(high) / lh).ceil().max(1.) as usize + total.saturating_sub(first + lines.len()));
     }
     DocLaid { lines, rows, row_px, top_row, rows_end, shown, first, top, shift, span }
+}
+
+/// How much of `avail`, the room a document's line has, the line is set
+/// in, the prose face `em` in size: running text -- a paragraph's line,
+/// an item's, a quote's, a heading -- the measure at most
+/// (`doc::measure`), so that a wide window's lines are no longer than
+/// are read with ease; a narrow one's are as they were. Code, a table's
+/// row, a figure, a rule, a fold's summary, front matter and a list's
+/// entries have all of it, and a prompt, which has a width of its own
+/// (`PROMPT_MOST`).
+fn measured(dl: &crate::doc::Line, avail: f32, em: f32) -> f32 {
+    use crate::doc::{Block, Container};
+    let running = matches!(dl.block, Block::Paragraph | Block::Heading(_)) && !matches!(dl.container, Container::Prompt(_) | Container::List(_));
+    if running { crate::doc::measure(avail, em) } else { avail }
 }
 
 /// A table's row laid out again with each of its cells (display bytes)
@@ -3939,6 +3956,26 @@ mod doc_tests {
         l.disp = "x".repeat(rows * 10).into();
         l.subs = (0..rows).map(|r| (r * 10, r * 10 + 10)).collect();
         l
+    }
+
+    #[test]
+    fn running_text_wraps_at_the_measure_in_a_wide_room_and_code_and_tables_have_the_room() {
+        let src = "# Head\n\nA paragraph of words.\n\n- an item\n\n> a quote\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n:::prompt\nasked\n:::\n:::fold more\nfolded\n:::\n";
+        let d = crate::doc::Doc::parse(src);
+        let line = |word: &str| &d.lines[src[..src.find(word).unwrap()].matches('\n').count()];
+        let most = crate::doc::MEASURE * 13.;
+        // a wide room: running text no wider than the measure
+        for word in ["# Head", "A paragraph", "- an item", "> a quote", "folded"] {
+            assert_eq!(measured(line(word), 1600., 13.), most, "{word}");
+        }
+        // what is not running text has the room
+        for word in ["code", "| a | b |", "| 1 | 2 |", "---\n\n:::", "asked", ":::fold more"] {
+            assert_eq!(measured(line(word), 1600., 13.), 1600., "{word}");
+        }
+        // a narrow room: every line as it was
+        for l in &d.lines {
+            assert_eq!(measured(l, 300., 13.), 300.);
+        }
     }
 
     #[test]

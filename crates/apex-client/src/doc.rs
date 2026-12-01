@@ -1719,6 +1719,19 @@ pub fn display(src: &str, doc: &Doc, n: usize) -> Display {
     d
 }
 
+/// The measure: how wide running text is set at most, in ems of the
+/// prose face at the text's size -- 36, which is about 75 characters of
+/// it, a line an eye comes back from without losing its place. A
+/// window wider than that leaves the room at the right empty; what is
+/// no running text (code, a table, a figure, a rule) has it.
+pub const MEASURE: f32 = 36.;
+
+/// How wide running text is set in `room`, the prose face `em` in
+/// size: the room, and the measure at most.
+pub fn measure(room: f32, em: f32) -> f32 {
+    room.min(em * MEASURE)
+}
+
 /// A table's columns, each as wide as its widest cell: `rows`, each its
 /// cells' widths.
 pub fn column_widths(rows: &[Vec<f32>]) -> Vec<f32> {
@@ -2584,6 +2597,18 @@ mod tests {
         assert_eq!(detail_start(100., 60., 400., 16.), 340.);
         assert_eq!(detail_start(360., 60., 400., 16.), 376., "they would collide: after it and a gap");
         assert_eq!(detail_start(0., 0., 400., 16.), 400.);
+    }
+
+    #[test]
+    fn running_text_is_as_wide_as_the_measure_at_most_and_a_narrow_room_is_as_it_was() {
+        // a wide column: 36 ems of the text's size, whatever the room
+        assert_eq!(measure(1600., 13.), 468.);
+        assert_eq!(measure(2400., 13.), 468.);
+        assert_eq!(measure(1600., 16.), 576.);
+        // a room under the measure is all the text's, as it always was
+        assert_eq!(measure(400., 13.), 400.);
+        assert_eq!(measure(468., 13.), 468.);
+        assert_eq!(measure(0., 13.), 0.);
     }
 
     #[test]
