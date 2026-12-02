@@ -621,6 +621,20 @@ impl Daemon {
         view.load_dump(&mut log, d, &mut crate::persist::Loader { server: &mut server, shell, scrollback }).map_err(|e| e.to_string())?;
         log.meta(server.place());
         view.catch_up(&log).map_err(|e| e.to_string())?;
+        // the tools its windows wait for, started as each said it is
+        // (`WindowOp::Start`), each command once: the session is made
+        // again, and nobody ended them in it
+        let mut starts: Vec<(String, String)> = Vec::new();
+        for w in view.state.windows.keys() {
+            if let (Some(name), Some(cmd)) = (view.window_waiting(*w), view.window_start(*w)) {
+                if !starts.iter().any(|(_, c)| c == cmd) {
+                    starts.push((name.to_string(), cmd.to_string()));
+                }
+            }
+        }
+        for (name, cmd) in starts {
+            server.start_tool(&view, &name, &cmd);
+        }
         self.sessions.insert(key.clone(), Session { id: sid, label: d.label.clone(), log, server, view, leader: None, last_key: None });
         eprintln!("apexd: session {} ({key}) restored", d.label);
         self.after(&key, Vec::new());

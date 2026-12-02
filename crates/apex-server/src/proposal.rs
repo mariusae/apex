@@ -136,6 +136,9 @@ pub enum Proposal {
     Own { window: WindowId, by: Option<AttachmentId> },
     /// The owning tool's note on the window (`WindowOp::Note`).
     Note { window: WindowId, note: Option<String> },
+    /// How the owning tool is started to serve the window again, as a
+    /// session made from a dump does (`WindowOp::Start`).
+    Start { window: WindowId, start: Option<String> },
     /// A tool's process is behind this window (`by` its attachment), or
     /// no longer is (`None`).
     Live { window: WindowId, by: Option<AttachmentId> },
@@ -458,6 +461,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Note { window, note } => {
             node.append(log, Shard::Window(window), Op::Window(WindowOp::Note { note }))?;
+            Ok(None)
+        }
+        Proposal::Start { window, start } => {
+            node.append(log, Shard::Window(window), Op::Window(WindowOp::Start { start }))?;
             Ok(None)
         }
         Proposal::Live { window, by } => {

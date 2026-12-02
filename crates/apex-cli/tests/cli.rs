@@ -1125,6 +1125,11 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     let text_of = |r: &Remote, w: WindowId| r.node.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|bb| r.node.state.buffer(bb).ok()).map(|x| x.text.to_string()).unwrap_or_default();
     assert!(until(&mut ui, &|r| text_of(r, pb).contains("two")), "b rendered from the file: {}", text_of(&ui, pb));
     assert!(ui.node.window_of(&b, WinKind::File).is_none(), "b.md not opened");
+    // each says how it is started again, in a session made from a dump:
+    // a's from its window, b's alone, as a link's
+    let q = |p: &str| apex_server::shell_quote(p);
+    assert_eq!(ui.node.window_start(page), Some(format!("apex tool preview {}", q(&a)).as_str()));
+    assert!(until(&mut ui, &|r| r.node.window_start(pb) == Some(format!("apex tool preview -alone {}", q(&b)).as_str())), "{:?}", ui.node.window_start(pb));
     // the jump was from a's page to b's; Back in b's page goes to a's,
     // and b's page is what Fwd returns to
     assert_eq!(ui.node.state.layout.nav_back.last().map(|l| l.name.clone()), Some(page.0.to_string()), "the jump from a's page");
@@ -1267,6 +1272,30 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     }
     assert!(c.node.state.window(l).is_err(), "the lens gone");
     assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Outline(1)), "the page where it was");
+}
+
+/// `apex tool preview -alone FILE`: the file's preview alone, as a
+/// link's, its window not opened.
+#[test]
+fn a_preview_alone_does_not_open_its_file() {
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-alone-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.join("d.md");
+    std::fs::write(&d, "# D\n\nalone\n").unwrap();
+    let d = d.display().to_string();
+    let mut tool = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "tool", "preview", "-alone", &d]).spawn().unwrap();
+    let mut ui = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let text_of = |r: &Remote, w: WindowId| r.node.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|bb| r.node.state.buffer(bb).ok()).map(|x| x.text.to_string()).unwrap_or_default();
+    while Instant::now() < deadline && !ui.node.window_of(&d, WinKind::Page).is_some_and(|w| text_of(&ui, w).contains("alone")) {
+        let _ = ui.step(Duration::from_millis(50));
+    }
+    assert!(ui.node.window_of(&d, WinKind::Page).is_some_and(|w| text_of(&ui, w).contains("alone")), "d's preview, from the file");
+    assert!(ui.node.window_of(&d, WinKind::File).is_none(), "d.md not opened");
+    let _ = tool.kill();
+    let _ = tool.wait();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
