@@ -1,6 +1,6 @@
 ---
 name: apex
-description: Use when running in an apex terminal (the environment has apexsession set) and the user asks to show, render or open something in a window ("show this in a new window", "put the plan beside me", "open that file at the error"), refers to what is on their screen ("this file", "what I selected", "the other terminal"), or wants something run, typed or flagged in the editor. The apex command reads and drives the apex session you are in.
+description: Use when running in an apex terminal (the environment has apexsession set) and the user asks to show, render or open something in a window ("show this in a new window", "put the plan beside me", "open that file at the error"), refers to what is on their screen ("this file", "what I selected", "the other terminal"), wants something run, typed or flagged in the editor, or their message has an apex reference in it -- a window `%12`, a place in one `%12:@34` or `%12%conversation:@7`, or a file with an address a plain path does not have, `src/lane.rs:@paint_lane`, `notes.md%preview:@intro`, `notes.md:'m3`, or an `apex://` address -- which is what they mean by "this" ("fix this %12:@34"). The apex command reads and drives the apex session you are in.
 ---
 
 # apex: the apex command
@@ -64,9 +64,25 @@ is what the user sees, which may be newer than the file.
 
 ## References
 
-A place in the session is written `NAME[:ADDRESS]`. When the user says
-"this" ("fix this", "why did this fail") and pastes one, that is what
-they mean: read it first.
+A place in the session is written `NAME[:ADDRESS]`. The user makes one
+by pointing at something and pasting it; when they say "this" ("fix
+this", "why did this fail", "edit this") beside one, or paste one alone,
+that is what they mean. Do this with it, before anything else:
+
+    apex text read "REF"          # 1. read what it names: the text itself
+    apex edit FILE "ADDR ="       # 2. for a file: where that is now, as path:LINE,LINE
+
+Then act on what you read. A reference to a terminal's command
+(`%12:@34`) is the command line and everything it printed: a failure to
+explain or fix. A reference into a file is text to change: take its
+lines from step 2 and edit the file as you edit any file (a `'m3` or
+`@name` address has no meaning to your other tools, and line numbers
+you were told earlier may have moved; ask again). If the file's window
+has unsaved text (`*` in `apex win list`), say so and ask before
+writing the file under it. If a reference does not resolve (`no
+section`, `no mark`, `no window`), say that and ask, rather than guess.
+
+The forms:
 
     %12                           # window 12, by its id (apex win list)
     %12%conversation              # a face of it: the conversation over an agent's terminal
