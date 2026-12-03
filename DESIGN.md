@@ -3932,7 +3932,7 @@ client's own special cases; the docs.
 
 ## Diffs
 
-*Built (protocol 83).* A diff is shown as a document is: its text in a
+*Built (protocol 83; 84 once joined with the upstream `Start`).* A diff is shown as a document is: its text in a
 window, and the window drawn as what the text says. `apex diff` (and
 `Tool::diff`, the bridge's `diff`, Go's `Diff`) puts the unified diff
 in a scratch window at the directory its paths are under, labelled

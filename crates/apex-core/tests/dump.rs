@@ -316,6 +316,9 @@ fn a_session_saved_before_faces_with_a_lens_up_loads_as_one_window() {
     let was: serde_json::Value = serde_json::from_str(BEFORE_FACES).unwrap();
     let is = serde_json::to_value(&now).unwrap();
     assert_eq!(keys(&is), keys(&was));
-    assert_eq!(keys(&is["windows"][0]), keys(&was["windows"][0]));
+    // (but for how a window's tool is started again, which a dump has
+    // had since that one was written: `DumpWindow::start`)
+    let since: Vec<String> = keys(&is["windows"][0]).into_iter().filter(|k| k != "start").collect();
+    assert_eq!(since, keys(&was["windows"][0]));
     assert_eq!(keys(&is["layout"]), keys(&was["layout"]));
 }
