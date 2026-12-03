@@ -78,6 +78,7 @@ they mean: read it first.
     src/lane.rs:@paint_lane       # a function by its name, where a language server serves the file
     src/lane.rs:@impl_Lane.paint  # a method, by its container as the server names it (Rust: `impl Lane`)
     src/lane.rs:120@              # the function line 120 is in;  apex edit FILE '120@ =@' says its name
+    notes.md:'m3                  # a marked range, which follows the text as it is edited;  apex text read "REF" prints it;  set your own with apex edit WIN "ADDR k NAME"
 
     apex text read 'REF'          # print what one names
     apex plumb 'REF'              # take the user there, the place selected
@@ -92,7 +93,8 @@ gone to (`apex plumb '%14:@install'`), and its text is not read.
 A terminal is read like any window (`apex text read '%12:$@'` is its last
 command and what it printed) but not written: `apex edit` on one only
 prints. `apex win list -names` prints each window's name last on its
-line. Quote a reference that has `#`, `$` or a regexp in it. Any WIN
+line. Quote a reference that has `#`, `$` or a regexp in it, and one
+with a mark's `'` in double quotes. Any WIN
 below can be a name.
 
 ## Doing things in the session

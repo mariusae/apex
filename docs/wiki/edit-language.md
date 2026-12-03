@@ -141,7 +141,7 @@ Sources: [crates/apex-edit/src/regx.rs:1-122](crates/apex-edit/src/regx.rs#L1-L1
 
 ### The command table
 
-`CMDTAB` is acme's `cmdtab`, copied verbatim. Each row says whether the command takes text, a regexp or a target address (`m`, `t`). It also gives the default sub-command (`p` for `x y g v`, `f` for `X Y`), the default address (`DefAddr::No`, `Dot` or `All`), whether the command takes a count (`1` unsigned for `s`, `2` signed for `u`), and the characters that end a token argument (`LINEX` = newline, `WORDX` = blank or newline) ([crates/apex-edit/src/parse.rs:10-92](crates/apex-edit/src/parse.rs#L10-L92)).
+`CMDTAB` is acme's `cmdtab`, copied verbatim, with one row more: sam's `k`, which acme leaves out (see [Marks](#marks--and-k)). Each row says whether the command takes text, a regexp or a target address (`m`, `t`). It also gives the default sub-command (`p` for `x y g v`, `f` for `X Y`), the default address (`DefAddr::No`, `Dot` or `All`), whether the command takes a count (`1` unsigned for `s`, `2` signed for `u`), and the characters that end a token argument (`LINEX` = newline, `WORDX` = blank or newline) ([crates/apex-edit/src/parse.rs:10-92](crates/apex-edit/src/parse.rs#L10-L92)).
 
 | Commands | Address default | Argument |
 |---|---|---|
@@ -150,7 +150,8 @@ Sources: [crates/apex-edit/src/regx.rs:1-122](crates/apex-edit/src/regx.rs#L1-L1
 | `s` | dot | count, `/re/rhs/`, optional `g` |
 | `m t` | dot | a target address |
 | `x y g v` | dot | `/re/` (optional for `x`), then a command or `p` |
-| `=` | dot | token: empty, `#` or `+` |
+| `=` | dot | token: empty, `#`, `+`, `@` (a reference) or `'` (the marks) |
+| `k` | dot | token: empty, `NAME`, or `-NAME` |
 | `w` | whole file | file name |
 | `r` | dot | file name |
 | `e f b B D u X Y` | none (an address is an error) | name, list or count |
@@ -171,7 +172,7 @@ Some small rules come from acme:
 
 ### Addresses
 
-An `Addr` is a linked list. `typ` is one of `# l / ? . $ + - , ; " '`, plus the internal `*` for "whole file", and `@` and `S` for sections (below). `next` chains simple addresses, and `left`/`next` hold the two sides of `,` and `;` ([crates/apex-edit/src/parse.rs:94-111](crates/apex-edit/src/parse.rs#L94-L111)).
+An `Addr` is a linked list. `typ` is one of `# l / ? . $ + - , ; " '`, plus the internal `*` for "whole file", and `@` and `S` for sections (below). `'` is a mark, with its name in `id` when it has one. `next` chains simple addresses, and `left`/`next` hold the two sides of `,` and `;` ([crates/apex-edit/src/parse.rs:94-111](crates/apex-edit/src/parse.rs#L94-L111)).
 
 `simpleaddr` parses one element and recurses. When two elements are juxtaposed, it inserts the `+` that sam implies, so `./x/` becomes `. + /x/` and `$-1` stays as written. It rejects juxtaposed forms that make no sense ("bad address syntax"). `compoundaddr` builds the right-recursive `,` and `;` nodes ([crates/apex-edit/src/parse.rs:466-533](crates/apex-edit/src/parse.rs#L466-L533)).
 
@@ -201,9 +202,32 @@ The rules `sectionaddr` and `sectionstep` implement:
 
 Because a section evaluates to an ordinary range, every command works on one: `@icons d`, `@7 s/u/U/g`, `@2,@3 x/error/ p`.
 
-`=@` prints a reference to the command's range (`eq_cmd`): `NAME:@ID` when the range is a caret in a section or is exactly a section's extent; otherwise the range itself, in lines when it is whole lines or a caret (what `=` prints) and in runes when it is part of a line (`#q0,#q1`, what `=#` prints). NAME is the outline's `name` when it has one, else the name `=` uses.
+`=@` prints a reference to the command's range (`eq_cmd`): `NAME:@ID` when the range is a caret in a section or is exactly a section's extent; else `NAME:'ID` when a named mark is exactly the range (below); otherwise the range itself, in lines when it is whole lines or a caret (what `=` prints) and in runes when it is part of a line (`#q0,#q1`, what `=#` prints). NAME is the outline's `name` when it has one, else the name `=` uses. `=@` only prints: it sets no mark.
 
 `crates/apex-edit/tests/sections.rs` covers each form against a small nested outline, and that the addresses there always were are untouched.
+
+### Marks: `'` and `k`
+
+Sam has one mark a file: `k` sets it to the range, and the address `'` is it. Acme's Edit parses `'` and refuses it ("can't handle '") and has no `k`. Apex has sam's mark and gives marks **names** (DESIGN.md "Names", its marks), so that a range can be written down and still be right after the text round it is edited.
+
+| Form | Meaning |
+|---|---|
+| `'NAME` | The range of the mark NAME. A name is an id as a section's is (`is_id`): letters, digits and `_`, then also `.` and `-` |
+| `'` | Sam's: the mark with no name |
+| `k NAME` | Set the mark NAME to the command's range (dot, with no address), in place of any of that name |
+| `k` | Set the mark with no name |
+| `k -NAME`, `k -` | Take the mark away. Sam has no such command; a name cannot begin with `-`, so this is free |
+| `='` | Print every mark, in the text's order, a line each: `NAME:'ID`, a tab, the first line of what it covers (cut at 72 runes) |
+
+A mark is where an address starts, as `.` and `$` are, so it composes: `'a,'b`, `'a+1`, `'a/re/`, `'a@` (the section it is in). A name runs as far as its runes go, as an id does, so what follows is set off by a blank: `'keep p`, `'keep -1`, and `' p` where sam writes `'p`. A mark that is not set is an error, `no mark 'x`.
+
+The crate keeps no marks, as it keeps no outline. Whoever runs a program hands them in beside the sections, `Outline::marks` (a `Mark { name, q0, q1 }` each, in the order they were set), and what the program's `k`s did comes back in `Outcome::marks`: a `Marking { name, range }` each, the range in the text the program ran over, `None` for one taken away. The caller sets them **before** it makes the program's changes, which then move them as any edit does. That is the rule every address has (everything is relative to the original text), so `3,4 k a` followed by `1d` marks the old lines 3 and 4. Inside the run, `Exec::marks` is the caller's marks as the program's own `k`s have left them, so a program reads a mark it has just set.
+
+`k` prints nothing, records no change and leaves dot where it was, as sam's does. It writes the session's state and not the text, so the node allows it where it refuses a write (a document a tool keeps), and a terminal takes it (`TERM_READS`). `mark_exactly`, for `=@`, prefers a mark somebody named to one apex named (`m3`, `minted`), then the older, and never says the mark with no name, which the next `k` moves.
+
+How a mark moves when the text is edited is the buffer's business (`Buffer::adjust_views`; [Buffers, Views and Undo](buffers-and-text.md)): text put in before it moves it, inside it is in it, and at either edge is outside it; a deletion of all of it leaves a caret.
+
+`crates/apex-edit/tests/marks.rs` covers the address and its compositions, `k` in each form, `=@` and `='`.
 
 ## Command semantics (`exec.rs`)
 
@@ -218,6 +242,7 @@ Every command, including commands inside loops and after earlier changes, reads 
 - **`a`, `i`** insert at the end or start of the address and set dot to the empty range there. **`c`** records a replace and sets dot to the address. **`d`** records a delete and leaves dot empty at the start.
 - **`s`** first collects every match in the range, honouring the count (`s2/…/` starts at the second match). An empty match at the position where the previous match ended is skipped, so `s/x*/-/g` substitutes once per position. It then builds each replacement, handling `&`, `\1`–`\9` and escaped characters, and records it. Without `g` it stops after the first. "no substitution" is an error only at nesting depth 0, so `s` inside an `x` loop can quietly find nothing ([crates/apex-edit/src/exec.rs:440-507](crates/apex-edit/src/exec.rs#L440-L507)).
 - **`m`** deletes and copies, in whichever order keeps the log in sequence. If the source and destination overlap it fails with "move overlaps itself", unless they are identical, in which case it does nothing. **`t`** copies. Neither changes dot ([crates/apex-edit/src/exec.rs:509-539](crates/apex-edit/src/exec.rs#L509-L539)).
+- **`k`** sets or takes away a mark (`k_cmd`; see [Marks](#marks--and-k)) and leaves dot alone.
 - **`p`** pushes `Printed::Text` of the range and sets dot. **`=`** prints a line address (`2`, `1,3`), a rune address (`=#` gives `#3,#6`) or the mixed form (`=+` gives `2+#1`), prefixed with `name:` if there is a name ([crates/apex-edit/src/exec.rs:365-438](crates/apex-edit/src/exec.rs#L365-L438)).
 - **Newline** with no address extends dot to whole lines. If dot already covers whole lines, it moves to the next line ([crates/apex-edit/src/exec.rs:349-363](crates/apex-edit/src/exec.rs#L349-L363)).
 - **`g` / `v`** run their sub-command with dot set to the range if the regexp does (or, for `v`, does not) match within it ([crates/apex-edit/src/exec.rs:541-553](crates/apex-edit/src/exec.rs#L541-L553)).
@@ -234,7 +259,8 @@ Every command, including commands inside loops and after earlier changes, reads 
 - `/re/` and `?re?` go through `nextmatch`. It searches forward from the end of the current range with wrap-around, or backward from its start. If the match is empty and sits exactly at the start point, it searches again one rune further on, so that repeated searches make progress ([crates/apex-edit/src/exec.rs:652-682](crates/apex-edit/src/exec.rs#L652-L682)).
 - A bare `+` or `-` (one followed by another `+`/`-` or by nothing) means one line.
 - `a,b` evaluates both sides from the same starting dot. `a;b` sets dot to `a` before evaluating `b`. The result is `a.q0..b.q1`, or "addresses out of order".
-- `"file"` addresses fail with "file addresses are not supported", and `'` fails with "can't handle '", as it does in acme.
+- `"file"` addresses fail with "file addresses are not supported".
+- `'NAME` and `'` are the range of that mark among those the caller handed in, or `no mark 'NAME`. (acme's fails with "can't handle '".)
 
 Compiled regexps are cached by source in `Exec::re`, so a loop that applies the same pattern repeatedly does not recompile it ([crates/apex-edit/src/exec.rs:172-181](crates/apex-edit/src/exec.rs#L172-L181)).
 
@@ -286,7 +312,7 @@ The crate follows **acme** wherever acme's and sam's implementations differ. The
 - **Moving a range into itself.** acme errors unless source and destination are identical. sam only rejects a destination that ends inside the source.
 - **The bare newline command** prints dot in `sam -d`; acme only selects it, so its output is not compared.
 
-The crate also departs from acme in a few places: its tables are dynamic, `X`/`Y` are unsupported, and file addresses are errors.
+The crate also departs from acme in a few places: its tables are dynamic, `X`/`Y` are unsupported, and file addresses are errors. Sections (`@`) and marks (`'NAME`, `k`) are apex's own; the differential tests generate neither.
 
 Sources: [crates/apex-edit/README.md:41-71](crates/apex-edit/README.md#L41-L71), [crates/apex-edit/tests/common/mod.rs:211-309](crates/apex-edit/tests/common/mod.rs#L211-L309)
 

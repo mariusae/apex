@@ -122,6 +122,8 @@ The leader applies `SetContent` as a whole-buffer `Edit`, made by `Node::set_con
 | `ViewAdd` / `ViewDel { view }` | A text starts or stops showing the buffer |
 | `Select { view, q0, q1 }` | `set_select`, clamped to the text, with `q1 >= q0` |
 | `Origin { view, origin }` | `set_origin`, clamped |
+| `SetMark { name, q0, q1, by, at }` | `Buffer::set_mark`: the named mark set to the range, in place of the one of that name; version unchanged |
+| `ClearMark { name }` | `Buffer::clear_mark` |
 
 Sources: [crates/apex-core/src/buffer.rs:1-265](crates/apex-core/src/buffer.rs#L1-L265), [crates/apex-core/src/entry.rs:116-141](crates/apex-core/src/entry.rs#L116-L141), [crates/apex-core/src/state.rs:598-650](crates/apex-core/src/state.rs#L598-L650), [crates/apex-server/src/lib.rs:312-360](crates/apex-server/src/lib.rs#L312-L360), [crates/apex-server/src/lib.rs:906-935](crates/apex-server/src/lib.rs#L906-L935), [crates/apex-server/src/proposal.rs:239-251](crates/apex-server/src/proposal.rs#L239-L251)
 
@@ -154,6 +156,25 @@ if ni > 0 {
 The comparisons are strict, as in acme. An insertion exactly at a view's `q0` (or `q1`, or `origin`) does not move it. So when you type at a caret, the edit alone leaves the caret before the new text, and the leader moves it with an explicit `Select` after the `Edit` ([crates/apex-core/src/node.rs:1450-1452](crates/apex-core/src/node.rs#L1450-L1452)). A deletion that overlaps a selection shrinks it. A deletion that covers the origin moves the origin to the start of the deletion. The tests `views_follow_edits_like_acme` and `origin_tracks_deletions` cover these cases ([crates/apex-core/src/buffer.rs:296-338](crates/apex-core/src/buffer.rs#L296-L338)).
 
 The node depends on views moving with the edit alone. `Node::insert_text` and `replace_text`, used by tools such as win to write a shell's output, append only the `Edit`, each in a group of its own (`replace_text`, like `set_content` and `delete_runs`, also ends any run of typing; `insert_text` does not). Every other view's selection stays wherever the shift rules put it ([crates/apex-core/src/node.rs:1125-1152](crates/apex-core/src/node.rs#L1125-L1152)).
+
+### Marks
+
+A buffer also keeps its **marks** (`Buffer::marks`; DESIGN.md "Names", its marks): named ranges that an Edit address finds by name (`'keep`) and that `Addr` sets for a selection it makes a reference to. A `Mark` is a name, `q0` and `q1`, who set it and when. `Node::set_mark`, `clear_mark` and `marks` are in `apex_core::marks`, with `Addr`'s decision (`Node::addr_of`, which reads the state and changes nothing, and `Node::addr`, which acts on it). Setting a mark does not change the version, so it makes no buffer dirty and is nothing to undo.
+
+`adjust_views` moves the marks with every splice, undo and redo, by the rule an outline's entry and its end have, not a view's:
+
+| The edit | The mark |
+|---|---|
+| Text put in before it | moves along |
+| Text put in after it | does not move |
+| Text put in inside it | has that text in it |
+| Text put in at its start | is after that text (a view's selection would take the text in) |
+| Text put in at its end | ends where it did |
+| Text put in at a mark that is a caret | stays before that text |
+| Part of it deleted | is what is left |
+| All of it deleted | is a caret where it was, and still a mark |
+
+A deletion undone does not give a mark its extent back: it stays the caret. A buffer keeps `MAX_MARKS` (256). One more drops the oldest of those apex named (`m3`; `apex_edit::minted`), and `Buffer::minted` is the highest number such a name has had, so the next is never one that was used. A mark somebody named is never dropped for room; `Node::set_mark` refuses a new one when all 256 are such. Marks are written in a dump (`DumpBuffer::marks`, `minted`) and set again when it is loaded, clamped to the text there is.
 
 ### Zerox
 
@@ -237,7 +258,7 @@ pub struct Expansion {
 }
 ```
 
-The character classes are acme's: `isfilec` is alphanumeric (by `acme_isalnum`) or one of `.-+/:@`, plus `~` so that `~/x` and backup names like `x~` are names. `isaddrc` is `0-9+-/$.#,;?`. `isregexc` is alphanumeric or one of `^+-.*?#,;[]()$` ([crates/apex-core/src/expand.rs:9-24](crates/apex-core/src/expand.rs#L9-L24), [crates/apex-core/src/node.rs:145-156](crates/apex-core/src/node.rs#L145-L156)).
+The character classes are acme's: `isfilec` is alphanumeric (by `acme_isalnum`) or one of `.-+/:@`, plus `~` so that `~/x` and backup names like `x~` are names. `isaddrc` is `0-9+-/$.#,;?`. After a name's colon an address may also begin with `@` (a section) or `'` (a mark), which are apex's (`starts_addr`): `notes.md:@intro` and `notes.md:'m3` are a file and its address, and what closes a sentence after one (`.`, `,`) is left off it. `isregexc` is alphanumeric or one of `^+-.*?#,;[]()$` ([crates/apex-core/src/expand.rs:9-24](crates/apex-core/src/expand.rs#L9-L24), [crates/apex-core/src/node.rs:145-156](crates/apex-core/src/node.rs#L145-L156)).
 
 `expandfile` runs first ([crates/apex-core/src/expand.rs:64-149](crates/apex-core/src/expand.rs#L64-L149)):
 
@@ -290,6 +311,7 @@ Sources: [crates/apex-core/src/transcript.rs:1-62](crates/apex-core/src/transcri
 ## Working on this code
 
 - **Changing `Buffer`'s fields** changes the snapshot format and `State::hash`. Add any new state field to `hash_into`, or divergence between replicas will go unnoticed. Anything derived and per-replica, like `Memo`, must be skipped by serde and ignored by equality and hashing.
+- **A mark's rule at its edges** is one condition in `adjust_views` (`before`). The tests in `buffer.rs` state each case; `text_put_at_a_marks_edges_is_outside_it` holds a selection on the same range beside it to show the difference.
 - **Changing `adjust_views`** changes every replica's caret behaviour, and every tool that writes text, such as win, relies on it. Keep the strict comparisons unless acme's behaviour is the thing you mean to change, and extend `views_follow_edits_like_acme`.
 - **New editing actions** should go through `Node::edit_op` with a deliberate choice of group. Reuse `typing_group` only for keystroke-like input. Call `end_typing` and `new_group` for anything a user would expect to undo as a unit.
 - **Text offsets are runes** everywhere in the core. Convert at the boundary: the client converts for display, and the LSP tool converts to UTF-16.

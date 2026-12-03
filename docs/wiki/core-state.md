@@ -249,7 +249,7 @@ flowchart TD
 
 ### Per-shard rules
 
-**Buffers.** `Create` fails with `Exists` if the id is taken. `Edit`, `Undo` and `Redo` must name the buffer's current version or fail with `Version`; this optimistic check is what catches an edit composed against stale text. `Clean` sets the clean version and disk hash and clears `stale`. `Stale` sets the flag and the new hash. View ops call `Buffer::set_select` and `set_origin` ([state.rs:598-658](crates/apex-core/src/state.rs#L598-L658)).
+**Buffers.** `Create` fails with `Exists` if the id is taken. `Edit`, `Undo` and `Redo` must name the buffer's current version or fail with `Version`; this optimistic check is what catches an edit composed against stale text. `Clean` sets the clean version and disk hash and clears `stale`. `Stale` sets the flag and the new hash. `SetMark` and `ClearMark` set and take away a named mark (`Buffer::marks`) and leave the version alone. View ops call `Buffer::set_select` and `set_origin` ([state.rs:598-658](crates/apex-core/src/state.rs#L598-L658)).
 
 **Windows.** `Tab` clamps the tab stop to at least 1. `ProgramStatus` stores the status as given, or clears it. `Exec` inserts a record under the entry's own sequence. `Status` fails with `Missing` if that exec does not exist. `Delete` removes the window and also calls `Layout::unplace`, so a layout never refers to a deleted window ([state.rs:660-697](crates/apex-core/src/state.rs#L660-L697)). `unplace` removes the window from every column, the stash and the cover stacks. If the window was in the middle of a stack, the window above it is joined to the one below, keeping the stack whole ([state.rs:352-365](crates/apex-core/src/state.rs#L352-L365)).
 

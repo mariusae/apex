@@ -326,7 +326,9 @@ previewed document and what is under it
 language server is on (<code>src/lane.rs:@paint_lane</code>, a method
 <code>src/lane.rs:@impl_Lane.paint</code>, by its container as the server names it; <code>src/lane.rs:120@</code> is
 the function line 120 is in), a heading of a page
-(<code>%14:@install</code>).</p>
+(<code>%14:@install</code>). A <em>mark</em>, <code>'</code> and its
+name, is a range that was marked and follows the text as it is edited
+(<code>notes.md:'m3</code>).</p>
 
 <p>A section is an entry of the window's outline, the one its
 scrollbar shows, and an outline is something a window is given: a
@@ -341,20 +343,35 @@ of what is selected in the window the pointer is in; the window's path
 in its tag flashes as it is taken. Two cases cover most of it:</p>
 
 <ul>
-<li><b>Some text.</b> Select it and press ⌘⇧C: you have its lines
-(<code>src/lane.rs:120,148</code>), or its section where it is one.
-Paste it into an agent's strip after "fix".</li>
+<li><b>Some text.</b> Select it and press ⌘⇧C: you have its section
+where it is one, and otherwise a mark on it,
+<code>src/lane.rs:'m3</code>. The mark stays on that text while the
+file is edited round it, where line numbers
+(<code>src/lane.rs:120,148</code>) would be wrong after the first line
+added above. Paste it into an agent's strip after "fix". With nothing
+selected you have the caret's section, or its line.</li>
 <li><b>A command that failed.</b> Click in it in the terminal, or its
 row in the outline, and press ⌘⇧C: you have <code>%12:@34</code>, the
 command and all it printed. With nothing selected in a terminal it is
 the last command.</li>
 </ul>
 
+<p>You can mark text by name yourself, in the Edit language:
+<code>Edit 3,5 k keep</code> marks lines 3 to 5 as <code>keep</code>,
+<code>Edit 'keep p</code> prints them wherever they are now,
+<code>Edit k -keep</code> takes the mark away, and <code>Edit ='</code>
+lists a window's marks. Marking changes no text, so it works in a
+conversation and in a terminal too; in a terminal a mark lasts until
+its lines scroll out of the history. Marks are kept with the session
+and are not drawn anywhere.</p>
+
 <p>B3 on a reference goes there, the window or its face shown and the
 place selected (a terminal is scrolled to it, and a page to the
 heading). In a shell,
 <code>apex text read '%12:@34'</code> prints what one names (but for a
-page's, whose text apex does not have).
+page's, whose text apex does not have); a mark's quote is a quote to
+the shell too, so write
+<code>apex text read "notes.md:'m3"</code>.
 <code>apex://</code> and a session's id in front names a place in
 another session, and B3 on that switches to it.</p>
 
@@ -451,7 +468,7 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘W</td><td><code>Del</code> in the window itself: close the window the pointer is in, with any lens on it</td></tr>
 <tr><td>⌘Z ⌘⇧Z</td><td><code>Undo</code>, <code>Redo</code></td></tr>
 <tr><td>⌘X ⌘C ⌘V</td><td><code>Cut</code>, <code>Snarf</code> (copy), <code>Paste</code></td></tr>
-<tr><td>⌘⇧C</td><td><code>Addr</code>: copy a reference to what is selected (<a href="#pointing">Pointing at things</a>); in the whole outline, to the chosen row</td></tr>
+<tr><td>⌘⇧C</td><td><code>Addr</code>: copy a reference to what is selected, marking it first where it is no section (<a href="#pointing">Pointing at things</a>); in the whole outline, to the chosen row</td></tr>
 <tr><td>⌘A</td><td>select all</td></tr>
 <tr><td>⌘F ⌘G ⌘⇧G</td><td><code>Look</code> as you type; look again forwards, backwards</td></tr>
 <tr><td>⌘P</td><td>run a command</td></tr>

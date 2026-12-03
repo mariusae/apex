@@ -3057,7 +3057,8 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Names
 
-*Built (protocol 79), but for what its foot says is later.* A thing in
+*Built (protocol 81: names 77, sections 78, one outline 79, faces 80,
+marks 81).* A thing in
 apex can be **named**, so that it can be pointed at: above all so that
 an agent can be told "fix this" -- some text selected in a window, a
 shell command that failed -- and be given the name of what "this" is.
@@ -3081,6 +3082,7 @@ A reference is `NAME[:ADDRESS]`.
 | `%12%conversation:@3` | its third turn |
 | `notes.md%preview:@intro` | the section `intro` of the preview of `notes.md` |
 | `src/lane.rs:120,148` | lines 120 to 148 of a file, as ever |
+| `src/lane.rs:'m3` | the mark `m3` of that file: a range that follows the text |
 | `%12%conversation%outline` | the outline of that conversation |
 | `apex://SESSION/%12%conversation:@3` | the same turn, from another session or host |
 
@@ -3122,14 +3124,17 @@ that are the faces taken off it.
 single words in rc, zsh, bash and fish, unquoted. (`^` was the other
 candidate; it is rc's concatenation.) In rc `#` begins a comment even
 inside a word, so `x:#3,#9` is quoted there, and a reference apex
-makes prefers a form without `#` where there is one.
+makes prefers a form without `#` where there is one. A mark's `'` is
+a quote in all four, and a reference with one is quoted ("Marks",
+its table).
 
 ### A terminal is a buffer that refuses writes
 
 A terminal's text -- its scrollback and then its screen -- is read as
 a buffer's is. Every Edit address works in it, and every command that
-only reads (`p`, `=`, the loops and guards round them); anything that
-would change it is refused with one error, and nothing is changed. The
+only reads (`p`, `=`, the loops and guards round them), and `k`, which
+marks it and changes nothing of it ("Marks"); anything that would
+change it is refused with one error, and nothing is changed. The
 scrollback is the daemon's, which leads terminals, so an address in a
 terminal is evaluated there, as a terminal's Look is.
 
@@ -3262,12 +3267,17 @@ section where there is one, and what `=` prints otherwise.
 
 - a caret in a section, or a selection that is exactly a section:
   `NAME:@ID`;
+- a selection that is exactly a mark somebody named or apex made
+  (`k NAME`, `Addr`): `NAME:'ID` ("Marks");
 - any other selection: its range, exactly, under the new NAME -- as
   `=` prints it, in lines, where it is whole lines (`3,5`), and in
   runes where it is part of one (`#38,#43`: the one form that is
   exact, and the one rc wants quoted);
 - a caret in no section, and a buffer with no outline: as `=`, its
   line.
+
+`=@` prints and does nothing else: it sets no mark, and a state is the
+same after it as before.
 
 NAME is the window's path when it is a saved file's, and `%N`
 otherwise, with its face where it is one. In a terminal with nothing
@@ -3276,10 +3286,182 @@ command.
 
 ⌘⇧C (copy, with a shift) puts what `Edit =@` prints on the
 clipboard and in the snarf buffer, for the window the keys act on; the
-word `Addr` is this. In the whole outline, pinned, ⌘⇧C is the chosen
-row's: `NAME:@ID`. Pasted anywhere -- an agent's input strip, a
-shell -- the reference can be read (`apex text read REF`), gone to
-(B3) and edited through.
+word `Addr` is this. Before it prints, it marks: a selection that is
+no section, and that no mark covers exactly, is given one (`k`, under
+a name apex makes: `m1`, `m2`), so that what is copied is
+`NAME:'m3` and not a range of lines that the next edit above it makes
+wrong. So the key is `k` and then `=@`. In the whole outline, pinned,
+⌘⇧C is the chosen row's: `NAME:@ID`. Pasted anywhere -- an agent's
+input strip, a shell -- the reference can be read (`apex text read
+REF`), gone to (B3) and edited through.
+
+| what is selected | ⌘⇧C copies | a mark is set |
+|---|---|---|
+| nothing, the caret in a section | `NAME:@ID` | no |
+| exactly a section | `NAME:@ID` | no |
+| anything else: a word, three lines of a function, lines across two sections | `NAME:'mN`, the next of the text's numbers | yes |
+| the same again, or a range `k NAME` marked | `NAME:'mN` (`NAME:'NAME`), the mark there is | no |
+| nothing, the caret in no section (or a text with no outline) | `NAME:LINE` | no: a line is what was meant |
+| a page | `NAME` | no: a page has no text here |
+| a terminal: a click in a command, or nothing selected | `%N:@ID`, that command or the last | no |
+| a terminal: a sweep that is no command | `%N:'mN` | yes, by its host |
+| a row of the whole outline | `NAME:@ID` | no |
+
+Where the mark cannot be set -- the text is another's to lead, or it
+has its 256 marks and every one was named by somebody -- what is
+copied is the range, as before there were marks.
+
+### Marks
+
+A reference that is made should be exact and should last. A section's
+id does; a range of lines does not: `path:3,5` is exact when it is
+made and wrong as soon as a line goes in above it. Sam has the answer
+in small -- `k` sets the file's one mark to the range, and the address
+`'` is that mark -- and apex gives the mark a **name**.
+
+A mark is a named range of a text that **moves with the text**.
+
+| written | means |
+|---|---|
+| `'keep` | the range of the mark `keep` |
+| `'` | sam's: the mark that has no name, the one `k` alone sets |
+| `'a,'b` | from the mark `a` through the mark `b` |
+| `'a+1`, `'a/re/` | the line after it; the next match after it |
+| `'a@` | the section it is in |
+| `k NAME` | set the mark NAME to the range (dot, with no address): `3,5 k keep` |
+| `k` | set the mark with no name |
+| `k -NAME` | take the mark NAME away; `k -` the one with no name |
+| `='` | print every mark of the text, in the text's order |
+
+- **A name** is an id as a section's is (`apex_edit::is_id`): letters,
+  digits and `_`, and after the first rune `.` and `-` too. It runs as
+  far as its runes do, so a command after one, and a step back, is set
+  off by a blank: `'keep p`, `'keep -1`, and `' p` for sam's mark,
+  where sam writes `'p`. A mark nobody set is said: `no mark 'x`.
+- **`k` writes the state and not the text.** It prints nothing, makes
+  nothing dirty, is nothing to undo, and leaves dot alone (sam's does
+  too). So it is allowed where a write is not: in a document a tool
+  keeps (a conversation, a preview drawn as a document), and in a
+  terminal, which refuses every command that would change it
+  (`TERM_READS` has `k`). Sam has no way to take a mark away; `k -NAME`
+  is ours, the smallest that fits: a name cannot begin with `-`.
+- **Every address in a program is in the text as it was**, a mark's
+  too: `3,4 k a` and then `1d` in one program marks lines 3 and 4 of
+  the text the program ran over, and the deletion then moves the mark
+  as it moves any. A program reads the marks it has just set.
+- **`='`** prints a line a mark: its reference, a tab, and the first
+  line of what it covers (cut at 72 runes). The language had no way to
+  list marks, sam having one; this is `=` with one more argument, as
+  `=#` and `=@` are.
+
+**How a mark moves.** As an outline's entry does, by the same code
+(`Buffer::adjust_views`), so that it stays what was marked:
+
+| the edit | the mark |
+|---|---|
+| text put in before it | moves along, the same runes |
+| text put in after it | is where it was |
+| text put in inside it | has that text in it |
+| text put in at its start | is after that text: what was put in is before it, outside |
+| text put in at its end | ends where it did: what was put in is after it, outside |
+| text put in at a mark that is a caret | stays before that text |
+| part of it deleted | is what is left |
+| all of it deleted, or more | is a caret where it was: it is not removed |
+| that deletion undone | is still the caret: what a mark covered is not remembered |
+
+A selection is not held to this: acme's selection takes text typed at
+its start into itself. A mark does not, because a mark is a name for
+some text and the text put in beside it was not named. (It is one
+condition in `adjust_views` to have it the other way.)
+
+**Whose it is.** A mark is a body's, as a dot is, and is kept on the
+buffer (`Buffer::marks`: a name, the range, who set it and when), so
+two bodies on one text -- a file and its preview drawn as a document
+-- have the same marks, as they have the same sections:
+`notes.md:'m3` and `notes.md%preview:'m3` are one range.
+`BufferOp::SetMark` and `ClearMark` are the ops; `Node::set_mark`,
+`clear_mark`, `marks`. The evaluator is handed them beside the
+sections, in the one `apex_edit::Outline` every site already hands in
+(`Node::sections` fills them), and what a program's `k`s did comes
+back in its `Outcome` (`marks`) for the leader to do before the
+program's changes (`Node::marking`).
+
+- *A terminal* has no runes in the state, only rows, so its marks are
+  its host's (`TermHost::named`): each the two places it runs between,
+  `(column, history line)` as a selection in a terminal is said, taken
+  to the text and back by the mapping the sections use
+  (`body_places`, `places_of`). Rows are numbered from the oldest
+  kept, and the scrollback is pruned from that end once it is full,
+  by whole pages and with nothing to say by how much. So a mark also
+  keeps the lines it was on as they read, and is those rows for as
+  long as they still read so. Once they do not -- pruned, or moved up
+  by the pruning of rows above them, or drawn over by a program on
+  the screen -- the mark is lost and the address says `no mark 'm3`.
+  A mark that might be somewhere else now would be worse than none.
+  With the default scrollback that is some 10000 lines printed after
+  it. `Clear` renumbers the rows, and the marks are lost with it. A
+  terminal restored is a new one, with no marks.
+- *A page* has no text here and no marks: `no text to mark`.
+
+**The names apex makes.** `m` and a number, counted per buffer from 1
+(`Buffer::minted`; a terminal's by its host) and never given twice
+while the buffer lives, whatever marks have gone. A mark with exactly
+the selection's range, with a name, is used again and none made, a
+name somebody gave before one of apex's, so pressing ⌘⇧C twice is one
+mark and one reference. A name of that form somebody sets (`k m7`) is
+one of apex's from then on, and takes its number.
+
+**Lifetime.** A mark goes with its buffer, and is kept with the
+session: a dump writes a buffer's marks and its count (`DumpBuffer::
+marks`, `minted`; neither for a buffer with none, so a session with no
+marks is written as it was), and a dump from before there were marks
+reads with none. A file read again from disk when the session is made
+again holds its marks to the text there is. A buffer keeps at most 256
+(`MAX_MARKS`): one more drops the oldest of those apex named, since a
+reference copied and never used is clutter and nobody's to clear. A
+mark somebody named is never dropped for room; with 256 of those the
+next is refused (`too many marks (256): take one away first`).
+
+**Not seen.** A mark is not in the tag, does not make its buffer
+dirty, and is drawn nowhere: the lane has stops, Look's ticks and the
+failed rows' diamonds already, and nobody has asked to see a mark.
+`Edit ='` lists them.
+
+**In a shell.** `'` is a quote in every shell, so a reference with a
+mark in it is quoted when it is typed. What each makes of
+`apex text read x:'m3`, tried in each:
+
+| written | rc | zsh | bash | fish |
+|---|---|---|---|---|
+| `x:'m3` | error: the line ends inside a quote | error: unmatched `'` | error: unexpected EOF | error: quotes are not balanced |
+| `x:'m3 y:'m4` (two on a line) | one word, `x:m3 y:m4`, and no error | the same | the same | the same |
+| `"x:'m3"` | error (`"` is no quote in rc) | `x:'m3` | `x:'m3` | `x:'m3` |
+| `x:\'m3` | error (`\` is no escape in rc) | `x:'m3` | `x:'m3` | `x:'m3` |
+| `'x:''m3'` | `x:'m3` | `x:m3`, the quote lost | `x:m3` | `x:m3` |
+
+So: **double quotes** in zsh, bash and fish, `apex text read
+"notes.md:'m3"`; in rc the quote doubled inside single quotes,
+`apex text read 'notes.md:''m3'`. No one spelling is right in all
+four, and the bare word is an error in each (or, two to a line,
+silently two other words). Pasted into an agent's strip or B3'd in a
+window no shell reads it, which is where a reference made by ⌘⇧C
+mostly goes.
+
+*Proposed, not adopted:* a second spelling of the same address with a
+sigil no shell reads, for what apex writes. `~` is free in the Edit
+language and is one word everywhere after a name's colon:
+
+| written | rc | zsh | bash | fish |
+|---|---|---|---|---|
+| `x:~m3`, `x:~m3,~m4`, `a.md%preview:~m3` | as written | as written | as written | as written |
+| `x:!m3` | as written | as written; typed at a prompt, `event not found` | the same | as written |
+| `x:=m3`, `x:%m3` | as written | as written | as written | as written |
+| `x:^m3` | `x:m3` (rc's concatenation) | as written | as written | as written |
+
+`=` is a command in the language and `%` a face in a name; `!` is
+history at a prompt. With `~`, `'NAME` would stay what is typed in an
+Edit program, sam's, and `~NAME` be read as the same thing and be
+what `=@` writes. The default remains `'`.
 
 ### One parser, one resolver
 
@@ -3498,8 +3680,9 @@ client's own special cases; the docs.
    the text; `Server::term_edit` runs an Edit program over it and
    refuses, whole and before it runs, one with any command but a bare
    address, `p`, `=`, `x`, `y`, `g`, `v` and a block of them
-   (`TERM_READS`): "Edit: a terminal is read, not written". `>` and
-   `w`, which would only read it, are refused with the rest for now.
+   (`TERM_READS`; and `k`, since marks): "Edit: a terminal is read,
+   not written". `>` and `w`, which would only read it, are refused
+   with the rest for now.
    - `Edit` as a word in a terminal's window is the server's
      (`Node::resolve_in`), its printing in `+Errors` as any Edit's.
    - `ClientMsg::TermEdit` / `TermEdited` and `Remote::term_edit`
@@ -3667,11 +3850,58 @@ client's own special cases; the docs.
    - *Saved sessions:* unchanged in form; `a_session_saved_before_
      faces_with_a_lens_up_loads_as_one_window` reads one the build
      before wrote.
-7. *Later:* named marks that move with the text (`'name`), for a
-   selection's reference that survives edits. A mark is a body's, as
-   a dot is: kept on the buffer beside its views, moved by `apply` as
-   an outline's places are, and named after the body (`%12%preview:'a`),
-   so it needs `FaceRef` and nothing a second window had.
+7. **Marks** (protocol 81): "Marks" above.
+   - *The language* (`apex-edit`). `'NAME` and `'` in `simpleaddr`
+     (the parser read `'` before, and the evaluator refused it, as
+     acme's does); `k` in the command table, which acme's leaves out
+     (`k_cmd`); `='` (`marks_cmd`); `=@` saying a mark that is exactly
+     the range (`mark_exactly`). `Outline::marks` is what an
+     evaluation is handed and `Outcome::marks` (`Marking`) what its
+     `k`s did. `is_id` is the one rule for a section's id and a mark's
+     name, and `minted` reads `m3`.
+   - *Core.* `buffer::Mark`, `Buffer::marks` and `minted`,
+     `Buffer::set_mark` (the cap) and `adjust_views` (the moving);
+     `BufferOp::SetMark` and `ClearMark`; `apex_core::marks`:
+     `Node::marks`, `set_mark`, `clear_mark`, `marking`, and `Addr`'s
+     decision, `Node::addr_of` (pure) and `addr` (which does it), over
+     `wants_mark`, the one rule a terminal's host uses too.
+     `Node::sections` hands the marks in, so `names::range`,
+     `Node::run_edit`, `Server::run_edit` and the CLI's local runs
+     have them with no change of their own. `Node::run_edit` sets what
+     `k` marked before it makes the program's changes, and a program
+     that marks and would also write a read-only body is refused
+     whole.
+   - *A reference with a mark.* `names::starts_address` takes `'`, so
+     `NAME:'m3` splits as any reference; `expand` (B3 on a path) reads
+     `path:'m3` and `path:@id` as a file and its address, which before
+     it read only where the address began as acme's do, and leaves a
+     sentence's full stop off one. Gone to like any address
+     (`Pos::Addr`): the range selected, and in a terminal scrolled to
+     (`Server::term_show`).
+   - *Server.* A program the server runs (one with file or shell
+     commands) sends its marks with its changes (`Proposal::EditDone
+     { marks }`), held to the version it ran over. `TermHost::named`,
+     `set_mark`, `clear_mark`, `body_marks`, `places_of`;
+     `Server::term_edit` does a terminal program's `k`s, and
+     `term_sections` hands the terminal's marks in; `TERM_READS` has
+     `k`. `Server::term_addr` is `Addr` in a terminal, asked for by
+     `ClientMsg::TermEdit { addr: true }`.
+   - *The client.* `Acme::addr` is `Node::addr` for a text and
+     `term_addr` for a terminal. Marks are drawn nowhere.
+   - *The CLI.* `apex edit WIN 'ADDR k NAME'` sets one (a program with
+     `k` in it is the leader's to run, though it writes no text, so
+     what such a program prints goes to `+Errors`, as an editing
+     program's does); `apex edit WIN "='"` lists them; `apex text
+     read "NAME:'ID"`, `apex sel`, `apex show` and `apex plumb` take
+     the reference.
+   - *Saved sessions.* `DumpBuffer::marks` and `minted`, absent for a
+     buffer with none; `a_session_saved_before_marks_loads_with_none_
+     and_one_with_none_is_written_as_before` holds the form to that.
+   - *Not done:* a terminal's command sections are numbered by rows
+     that the same pruning moves, and nothing corrects them: after
+     30000 lines in a terminal keeping 10000, `@1 p` prints the three
+     rows now where command 1 was. A mark is held to its lines' text
+     for that reason, and a section is not yet.
 
 ## Documents
 

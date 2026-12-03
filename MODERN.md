@@ -1424,11 +1424,32 @@ windows put away out of the tiling, which is the core's
   its last command's output, the two having changed places): a reference to what is selected in the window the keys
   act on, as `Edit =@` prints it, in the snarf buffer and on the
   clipboard -- the section where the selection is one or a caret is
-  in one, else its range; in a terminal with nothing selected, its
-  last command. It is what "this" is, said to an agent: select, ⌘⇧C,
-  paste into its strip. In the whole outline, pinned, ⌘⇧C is the
-  chosen row's. It copied an `apex://` address before, which is still
-  read.
+  in one; a caret in no section, its line; in a terminal with nothing
+  selected, its last command. Any other selection -- a word, three
+  lines of a function -- it **marks** first, and what is copied is the
+  mark's reference, `notes.md:'m3`, which follows the text where
+  `notes.md:3,5` is wrong as soon as a line goes in above it. So the
+  key is `k` and then `=@`; `=@` by itself only prints. The same
+  selection again is the same mark. It is what "this" is, said to an
+  agent: select, ⌘⇧C, paste into its strip. In the whole outline,
+  pinned, ⌘⇧C is the chosen row's. It copied an `apex://` address
+  before, which is still read.
+- **Marks** (DESIGN.md "Names", its marks). Sam's mark, with a name:
+  `Edit 3,5 k keep` marks lines 3 to 5 as `keep`, and `'keep` is that
+  range in any address after it (`'keep p`, `'a,'b`, `'keep@` the
+  section it is in), wherever the text's edits have taken it. `k`
+  alone and `'` alone are sam's one mark with no name; `k -NAME` takes
+  one away; `Edit ='` lists them. A mark moves with the text: what is
+  put in before it moves it, what is put in inside it is in it, what
+  is put in at either edge is outside it, and deleting all of it
+  leaves a caret that is still the mark. `k` writes no text, so it
+  works in a document a tool keeps and in a terminal, makes nothing
+  dirty, and is not undone. A terminal's mark is its host's, kept by
+  its rows, and is lost (`no mark 'm3`) once the scrollback's pruning
+  takes or moves them. Marks are kept with the session, 256 a buffer
+  (the oldest of those ⌘⇧C made goes first; one you named never
+  does), and are drawn nowhere. In a shell the quote wants quoting:
+  `apex text read "notes.md:'m3"` (rc: `'notes.md:''m3'`).
 - **A key runs a word** (`keys::KEYS`). The one list of keys says what
   each does: ⌘S is `Put`, ⌘W `Del`, ⌘C `Snarf`, ⌘F `Look`, ⌘M `Stash`,
   ⌘⇧T `Reopen`, ⌘E `View`, ⌘↩ `View` or, in an input strip, `Send`;
