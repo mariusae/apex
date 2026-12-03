@@ -624,11 +624,21 @@ impl Tool {
         loop {
             let mut busy = false;
             // the session: edits go to servers before they land in the replica
-            while let Ok(m) = self.remote.link.rx.try_recv() {
-                busy = true;
-                self.before(&m);
-                if !self.remote.handle(m) {
-                    return Ok(()); // the link ended
+            loop {
+                match self.remote.link.rx.try_recv() {
+                    Ok(m) => {
+                        busy = true;
+                        self.before(&m);
+                        if !self.remote.handle(m) {
+                            return Ok(()); // the link ended
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // the daemon is gone, its end of the link with it:
+                    // so are we. (Taken for "nothing yet", this loop
+                    // went round for ever, and the tool and its servers
+                    // outlived every daemon that had started them.)
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
                 }
             }
             let plumbs: Vec<ToolPlumb> = std::mem::take(&mut self.remote.link.plumbs);

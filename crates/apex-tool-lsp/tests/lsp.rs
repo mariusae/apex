@@ -184,3 +184,25 @@ fn a_files_symbols_are_its_outline_and_its_sections() {
     assert_eq!(run(&c.node, "@f p").unwrap(), "func f() {\n\tvar x int\n}\n");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The tool goes when its daemon does. Its loop asks the link for what
+/// has come without waiting, and "the link is gone" was taken for
+/// "nothing yet": it went round for ever, and `apex tool lsp` -- with
+/// every language server it had started -- outlived the daemon.
+#[test]
+fn the_tool_ends_when_its_daemon_is_gone() {
+    let sock = daemon();
+    // attached, and settled into its loop
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s2 = sock.clone();
+    std::thread::spawn(move || {
+        let _ = apex_tool_lsp::run(&s2, "main", false);
+        let _ = tx.send(());
+    });
+    // (long enough for it to attach and settle into its loop)
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(rx.try_recv().is_err(), "and is running");
+    // the daemon stopped, as `apex stop` stops it
+    apex_server::remote::stop_any(&sock).unwrap();
+    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the tool went with its daemon");
+}

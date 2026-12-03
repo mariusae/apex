@@ -327,16 +327,29 @@ impl Win {
     fn main_loop(&mut self) -> Result<(), String> {
         loop {
             let mut busy = false;
-            while let Ok(m) = self.remote.link.rx.try_recv() {
-                busy = true;
-                self.before(&m);
-                if !self.remote.handle(m) {
-                    if debug() {
-                        eprintln!("win: link ended");
+            loop {
+                match self.remote.link.rx.try_recv() {
+                    Ok(m) => {
+                        busy = true;
+                        self.before(&m);
+                        if !self.remote.handle(m) {
+                            if debug() {
+                                eprintln!("win: link ended");
+                            }
+                            return Ok(());
+                        }
+                        self.settle();
                     }
-                    return Ok(());
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // the daemon is gone: so are we, and our shell with
+                    // us (taken for "nothing yet", win went on without it)
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        if debug() {
+                            eprintln!("win: the daemon is gone");
+                        }
+                        return Ok(());
+                    }
                 }
-                self.settle();
             }
             if self.remote.node.state.window(self.window).is_err() {
                 if debug() {
