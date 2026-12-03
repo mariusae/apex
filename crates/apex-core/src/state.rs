@@ -798,6 +798,12 @@ impl State {
                     o
                 });
             }
+            BufferOp::SetMark { name, q0, q1, by, at } => {
+                self.buffer_mut(id)?.set_mark(name, *q0, *q1, *by, *at);
+            }
+            BufferOp::ClearMark { name } => {
+                self.buffer_mut(id)?.clear_mark(name);
+            }
         }
         Ok(Applied::Ok)
     }

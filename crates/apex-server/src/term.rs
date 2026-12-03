@@ -282,6 +282,12 @@ pub struct TermHost {
     pub progress: Option<u8>,
     /// The commands the shell has marked (OSC 133), the latest last.
     pub marks: Vec<apex_core::PromptMark>,
+    /// The marks set in its text (`'NAME`; DESIGN.md "Names", its
+    /// marks), the oldest first, and the highest number one apex named
+    /// has had (`m3`: 3). They are the host's alone: the session has a
+    /// terminal's rows, and no text for a mark to be in.
+    pub named: Vec<TermMark>,
+    pub minted: u64,
     /// How many commands have been run in it since it began: the next
     /// one's number is one more (`PromptMark::seq`), whatever scrollback
     /// and marks have gone since.
@@ -307,6 +313,30 @@ pub struct TermHost {
     pub resume_token: String,
     pub resume: Option<crate::resume::Record>,
     pub resume_pending: Option<apex_core::dump::DumpResume>,
+}
+
+/// A mark in a terminal's text: sam's mark, named, as a buffer's is
+/// (`apex_core::buffer::Mark`). A terminal has no runes that stay put,
+/// only rows, so a mark is kept as the places it runs between,
+/// `(column, history line)` as a selection in the terminal is said, and
+/// with it the lines it was on as they read when it was set.
+///
+/// The rows are numbered from the oldest kept, and the scrollback is
+/// pruned from that end once it is full; nothing says by how much. So a
+/// mark is those rows for as long as they still read as they did. Once
+/// they do not -- pruned away, or moved up by the pruning of rows above
+/// them, or drawn over -- the mark is lost, and an address by it says
+/// so (`no mark 'm3`): a mark that may be somewhere else now is worse
+/// than none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermMark {
+    pub name: String,
+    pub p0: (u16, u64),
+    pub p1: (u16, u64),
+    /// The whole lines of the text it was set on.
+    pub lines: String,
+    /// When it was set, ms since the epoch.
+    pub at: u64,
 }
 
 struct Published {
@@ -410,7 +440,7 @@ impl TermHost {
         let event_loop = EventLoop::new(term.clone(), pty, report).map_err(|e| e.to_string())?;
         let notifier = event_loop.channel();
         let _ = event_loop.spawn();
-        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), commands: 0, input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
+        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), named: Vec::new(), minted: 0, commands: 0, input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
     }
 
     pub fn write(&self, data: &[u8]) {
@@ -511,6 +541,90 @@ impl TermHost {
                 (start + within).min(end.max(start))
             })
             .collect()
+    }
+
+    /// `body_places` the other way: the `(column, history line)` place
+    /// of each offset in `body`. An offset at the end of a line that
+    /// fills its last row is that row's end, not the next line's start.
+    pub fn places_of(&self, body: &[char], offsets: &[usize]) -> Vec<(u16, u64)> {
+        let total = self.term.lock().map(|mut t| t.size().1).unwrap_or(0);
+        let (_, first) = self.lines_of_rows(total.saturating_sub(1));
+        let cols = self.cols.max(1) as usize;
+        offsets
+            .iter()
+            .map(|&q| {
+                let q = q.min(body.len());
+                let line = body[..q].iter().filter(|c| **c == '\n').count();
+                let start = body[..q].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+                let Some(&row) = first.get(line) else { return (0, total) };
+                // the rows the line has: to the next line's first
+                let rows = first.get(line + 1).map_or(1, |n| n.saturating_sub(row)).max(1);
+                let within = q - start;
+                let down = (within / cols).min(rows - 1);
+                ((within - down * cols).min(u16::MAX as usize) as u16, (row + down) as u64)
+            })
+            .collect()
+    }
+
+    /// The whole lines of `body` that `q0..q1` is on: what a mark is
+    /// held to.
+    fn lines_at(body: &[char], q0: usize, q1: usize) -> String {
+        let (q0, q1) = (q0.min(body.len()), q1.min(body.len()));
+        let from = body[..q0].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+        // (a range that ends at a line's start ends with the line before)
+        let last = if q1 > q0 && body[q1 - 1] == '\n' { q1 - 1 } else { q1 };
+        let to = body[last..].iter().position(|c| *c == '\n').map_or(body.len(), |i| last + i);
+        body[from..to].iter().collect()
+    }
+
+    /// Mark `name` set to `q0..q1` of `body`, the text `body()` gave,
+    /// in place of the one of that name (`TermMark`). The cap is a
+    /// buffer's (`apex_core::buffer::MAX_MARKS`): one more drops the
+    /// oldest that apex named, and with none of those to drop the mark
+    /// is refused.
+    pub fn set_mark(&mut self, body: &[char], name: &str, q0: usize, q1: usize) -> Result<(), String> {
+        use apex_core::buffer::MAX_MARKS;
+        let minted = |m: &TermMark| apex_edit::minted(&m.name).is_some();
+        let had = self.named.iter().any(|m| m.name == name);
+        if self.named.len() >= MAX_MARKS && !had && !self.named.iter().any(minted) {
+            return Err(format!("too many marks ({MAX_MARKS}): take one away first (k -NAME)"));
+        }
+        let at = self.places_of(body, &[q0, q1]);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        self.named.retain(|m| m.name != name);
+        self.named.push(TermMark { name: name.to_string(), p0: at[0], p1: at[1], lines: Self::lines_at(body, q0, q1), at: now });
+        if let Some(k) = apex_edit::minted(name) {
+            self.minted = self.minted.max(k);
+        }
+        while self.named.len() > MAX_MARKS {
+            let Some(i) = self.named[..self.named.len() - 1].iter().position(minted) else { break };
+            self.named.remove(i);
+        }
+        Ok(())
+    }
+
+    /// Mark `name` taken away; whether there was one.
+    pub fn clear_mark(&mut self, name: &str) -> bool {
+        let had = self.named.len();
+        self.named.retain(|m| m.name != name);
+        self.named.len() != had
+    }
+
+    /// The marks that are still there, as ranges of `body`, the text
+    /// `body()` gave: each whose rows read as they did when it was set
+    /// (`TermMark`). One whose rows have gone or moved is left out, and
+    /// is then no mark to an address.
+    pub fn body_marks(&self, body: &[char]) -> Vec<apex_edit::Mark> {
+        let places: Vec<(u16, u64)> = self.named.iter().flat_map(|m| [m.p0, m.p1]).collect();
+        if places.is_empty() {
+            return Vec::new();
+        }
+        let at = self.body_places(body, &places);
+        let here = |(i, m): (usize, &TermMark)| {
+            let (q0, q1) = (at[2 * i], at[2 * i + 1]);
+            (q0 <= q1 && Self::lines_at(body, q0, q1) == m.lines).then(|| apex_edit::Mark { name: m.name.clone(), q0, q1 })
+        };
+        self.named.iter().enumerate().filter_map(here).collect()
     }
 
     /// The history line the text's line `line` (from 0) begins on.

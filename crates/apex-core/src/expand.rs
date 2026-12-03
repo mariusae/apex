@@ -18,6 +18,19 @@ pub fn isaddrc(c: char) -> bool {
     "0123456789+-/$.#,;?".contains(c)
 }
 
+/// A rune an address after a name's colon can start with: acme's
+/// `isaddrc`, and the sigils of apex's own addresses, `@` (a section)
+/// and `'` (a mark), so that `notes.md:@intro` and `notes.md:'m3` are a
+/// file and its address as `notes.md:12` is.
+fn starts_addr(c: char) -> bool {
+    isaddrc(c) || c == '@' || c == '\''
+}
+
+/// A rune of a section's id or a mark's name (`apex_edit::is_id`).
+fn isidc(c: char) -> bool {
+    c.is_alphanumeric() || "._-".contains(c)
+}
+
 /// acme's `isregexc` (addr.c).
 pub fn isregexc(c: char) -> bool {
     acme_isalnum(c) || "^+-.*?#,;[]()$".contains(c)
@@ -112,7 +125,8 @@ fn expandfile(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
         }
         while q0 > 0 && {
             let c = t.char_at(q0 - 1);
-            isfilec(c) || isaddrc(c) || isregexc(c)
+            // (and a mark's quote where it starts an address, `x:'m3`)
+            isfilec(c) || isaddrc(c) || isregexc(c) || (c == '\'' && q0 >= 2 && t.char_at(q0 - 2) == ':')
         } {
             q0 -= 1;
             if colon.is_none() && t.char_at(q0) == ':' && !has_at(t, q0 as isize - 4, "http://") && !has_at(t, q0 as isize - 5, "https://") {
@@ -123,10 +137,14 @@ fn expandfile(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
         // after : ; otherwise terminate expansion at :
         if let Some(c) = colon {
             q1 = c;
-            if c + 1 < nc && isaddrc(t.char_at(c + 1)) {
+            if c + 1 < nc && starts_addr(t.char_at(c + 1)) {
                 q1 = c + 1;
-                while q1 < nc && isaddrc(t.char_at(q1)) {
+                while q1 < nc && (starts_addr(t.char_at(q1)) || isidc(t.char_at(q1))) {
                     q1 += 1;
+                }
+                // (what closes a sentence is not the id's)
+                while q1 > c + 2 && ".,;?".contains(t.char_at(q1 - 1)) && !isaddrc(t.char_at(c + 1)) {
+                    q1 -= 1;
                 }
             }
         }
@@ -160,7 +178,7 @@ fn expandfile(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
     let mut nname: Option<usize> = None;
     for (i, &c) in r.iter().enumerate() {
         if c == ':' && nname.is_none() {
-            if q0 + i + 1 < nc && (i == n - 1 || isaddrc(t.char_at(q0 + i + 1))) {
+            if q0 + i + 1 < nc && (i == n - 1 || starts_addr(t.char_at(q0 + i + 1))) {
                 amin = q0 + i;
             } else {
                 return None;
@@ -178,7 +196,13 @@ fn expandfile(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
         return None;
     }
     // Isfile: the address is what follows the colon, up to white space
-    let addr = if amin < amax { t.slice(amin + 1, amax) } else { String::new() };
+    let mut addr = if amin < amax { t.slice(amin + 1, amax) } else { String::new() };
+    // a section or a mark is named by an id, which what closes a
+    // sentence round it is no part of
+    if addr.starts_with(['@', '\'']) {
+        let n = addr.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"', '\'', '`']).len();
+        addr.truncate(n.max(1));
+    }
     Some(Expansion { q0, q1, file: Some((name, addr)) })
 }
 
@@ -209,6 +233,32 @@ mod tests {
         assert_eq!(e.file, None);
         let e = expand(&t, 15, 15, &none).unwrap();
         assert_eq!(t.slice(e.q0, e.q1), "CHANGES");
+    }
+
+    #[test]
+    fn a_section_and_a_mark_after_a_name_are_its_address() {
+        let t = Text::new("see notes.md:'m3. and notes.md:@intro, then notes.md:'keep@\n");
+        let f = files(&["notes.md"]);
+        let at = |needle: &str| t.to_string().find(needle).unwrap();
+        // a click on the name, and on the address: the file and the mark,
+        // the sentence's full stop left out
+        for q in [at("notes.md:'m3") + 2, at("'m3") + 2] {
+            let e = expand(&t, q, q, &f).unwrap();
+            assert_eq!(t.slice(e.q0, e.q1), "notes.md:'m3");
+            assert_eq!(e.file, Some(("notes.md".into(), "'m3".into())));
+        }
+        let q = at("notes.md:@intro") + 2;
+        let e = expand(&t, q, q, &f).unwrap();
+        assert_eq!(t.slice(e.q0, e.q1), "notes.md:@intro");
+        assert_eq!(e.file, Some(("notes.md".into(), "@intro".into())));
+        let q = at("notes.md:'keep@") + 2;
+        assert_eq!(expand(&t, q, q, &f).unwrap().file, Some(("notes.md".into(), "'keep@".into())));
+        // swept, and given as text (`apex plumb`): the same
+        let t = Text::new("notes.md:'m3");
+        assert_eq!(expand(&t, 0, t.len(), &f).unwrap().file, Some(("notes.md".into(), "'m3".into())));
+        // a line's address is read as it was, its full stop and all
+        let t = Text::new("notes.md:12.");
+        assert_eq!(expand(&t, 2, 2, &f).unwrap().file, Some(("notes.md".into(), "12.".into())));
     }
 
     #[test]

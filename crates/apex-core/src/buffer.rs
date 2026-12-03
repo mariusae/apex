@@ -95,6 +95,37 @@ pub struct OutlineItem {
     pub id: Option<String>,
 }
 
+/// A mark: a range of the text with a name, which an address finds it
+/// by (`'NAME`; DESIGN.md "Names", its marks) and which stays on the
+/// text it was set on as the text round it is edited. Sam's mark, with
+/// a name: set by `k NAME`, or by `Addr` for a selection it makes a
+/// reference to.
+///
+/// It moves as an outline's entry does (`Buffer::adjust_views`): text
+/// put in before it moves it, text put in inside it is in it, and text
+/// put in at either of its edges is outside it -- before its start,
+/// after its end -- so that it stays what was marked. What is deleted
+/// of it is gone from it, and a deletion that takes all of it leaves it
+/// a caret where it was: it is not removed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    /// Its name: an id as a section's is, or empty, sam's one mark (`'`
+    /// alone). One apex named for a reference is `m` and a number
+    /// (`apex_edit::minted`).
+    pub name: String,
+    pub q0: usize,
+    pub q1: usize,
+    /// Who set it, and when by that one's clock (ms since the epoch).
+    pub by: AttachmentId,
+    pub at: u64,
+}
+
+/// How many marks a buffer keeps. One more set, the oldest of those
+/// apex named (`m3`) goes; a mark somebody named is never dropped for
+/// room, and with none of apex's to drop the new mark is refused
+/// (`Node::set_mark`).
+pub const MAX_MARKS: usize = 256;
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Buffer {
     pub id: BufferId,
@@ -123,6 +154,15 @@ pub struct Buffer {
     /// edits as a view's dot does.
     #[serde(default)]
     pub outline: Option<Outline>,
+    /// The text's marks (`BufferOp::SetMark`), in the order they were
+    /// set, the oldest first; at most `MAX_MARKS`.
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+    /// The highest number a mark apex named has had here (`m3`: 3): the
+    /// next is one more, so a number is never another mark's while the
+    /// buffer lives.
+    #[serde(default)]
+    pub minted: u64,
     pub undo: Vec<Group>,
     pub redo: Vec<Group>,
     /// The text's content hash at `version`, worked out when asked
@@ -173,6 +213,8 @@ impl Buffer {
             marked: false,
             views: BTreeMap::new(),
             outline: None,
+            marks: Vec::new(),
+            minted: 0,
             undo: Vec::new(),
             redo: Vec::new(),
             hashed: Memo::default(),
@@ -226,10 +268,62 @@ impl Buffer {
         Rec { q0, deleted, inserted: text.to_string() }
     }
 
+    /// Mark `name` set to `q0..q1` by `by` at `at`, in place of the one
+    /// of that name: the newest of the marks. Over `MAX_MARKS`, the
+    /// oldest of those apex named goes.
+    pub fn set_mark(&mut self, name: &str, q0: usize, q1: usize, by: AttachmentId, at: u64) {
+        let n = self.text.len();
+        let q0 = q0.min(n);
+        self.marks.retain(|m| m.name != name);
+        self.marks.push(Mark { name: name.to_string(), q0, q1: q1.min(n).max(q0), by, at });
+        if let Some(k) = apex_edit::minted(name) {
+            self.minted = self.minted.max(k);
+        }
+        while self.marks.len() > MAX_MARKS {
+            // (never the one just set, which is last)
+            let Some(i) = self.marks[..self.marks.len() - 1].iter().position(|m| apex_edit::minted(&m.name).is_some()) else { break };
+            self.marks.remove(i);
+        }
+    }
+
+    /// Mark `name` taken away, if there is one.
+    pub fn clear_mark(&mut self, name: &str) -> bool {
+        let had = self.marks.len();
+        self.marks.retain(|m| m.name != name);
+        self.marks.len() != had
+    }
+
+    pub fn mark(&self, name: &str) -> Option<&Mark> {
+        self.marks.iter().find(|m| m.name == name)
+    }
+
     /// acme's `textdelete` then `textinsert` rules, for every view; and
     /// the outline's places, an item in what went at where it went, and
-    /// one where text went in after it.
+    /// one where text went in after it; and the marks, by the same rule
+    /// as an item and its end.
     fn adjust_views(&mut self, q0: usize, nd: usize, ni: usize) {
+        for m in &mut self.marks {
+            if nd > 0 {
+                if q0 < m.q0 {
+                    m.q0 -= nd.min(m.q0 - q0);
+                }
+                if q0 < m.q1 {
+                    m.q1 -= nd.min(m.q1 - q0);
+                }
+            }
+            if ni > 0 {
+                // text put in at its start is before it, and at its end
+                // after it; a mark that is a caret has only an end, and
+                // stays before what is put in at it
+                let before = q0 < m.q0 || (q0 == m.q0 && m.q0 < m.q1);
+                if q0 < m.q1 {
+                    m.q1 += ni;
+                }
+                if before {
+                    m.q0 += ni;
+                }
+            }
+        }
         if let Some(o) = self.outline.as_mut() {
             for it in &mut o.items {
                 if nd > 0 && q0 < it.at {
@@ -346,6 +440,7 @@ impl Buffer {
             h.update(&v.origin.to_le_bytes());
         }
         h.update(&postcard::to_stdvec(&self.outline).unwrap_or_default());
+        h.update(&postcard::to_stdvec(&(&self.marks, self.minted)).unwrap_or_default());
         for stack in [&self.undo, &self.redo] {
             h.update(&(stack.len() as u64).to_le_bytes());
             for g in stack {
@@ -408,6 +503,135 @@ mod tests {
         b.set_select(v, 3, 3);
         b.edit(3, 0, "abc", GroupId(5));
         assert_eq!(b.view(v), View { q0: 3, q1: 3, origin: 0 });
+    }
+
+    fn marked(s: &str, q0: usize, q1: usize) -> Buffer {
+        let mut b = buf(s);
+        b.set_mark("a", q0, q1, AttachmentId(1), 7);
+        b
+    }
+
+    fn at(b: &Buffer) -> (usize, usize) {
+        let m = b.mark("a").unwrap();
+        (m.q0, m.q1)
+    }
+
+    #[test]
+    fn a_mark_moves_with_text_put_in_before_it_and_not_with_text_after() {
+        let mut b = marked("hello world", 6, 11); // "world"
+        b.edit(0, 0, "XX", GroupId(1));
+        assert_eq!(at(&b), (8, 13));
+        assert_eq!(b.text.slice(8, 13), "world");
+        b.edit(14, 0, "!", GroupId(2)); // past its end
+        assert_eq!(at(&b), (8, 13));
+        b.edit(0, 2, "", GroupId(3)); // text before it deleted
+        assert_eq!(at(&b), (6, 11));
+    }
+
+    #[test]
+    fn text_put_inside_a_mark_is_in_it() {
+        let mut b = marked("hello world", 6, 11);
+        b.edit(8, 0, "XX", GroupId(1));
+        assert_eq!(at(&b), (6, 13));
+        assert_eq!(b.text.slice(6, 13), "woXXrld");
+    }
+
+    #[test]
+    fn text_put_at_a_marks_edges_is_outside_it() {
+        // at its start, before it: the mark is still what was marked
+        let mut b = marked("hello world", 6, 11);
+        b.edit(6, 0, "big ", GroupId(1));
+        assert_eq!(at(&b), (10, 15));
+        assert_eq!(b.text.slice(10, 15), "world");
+        // at its end, after it
+        b.edit(15, 0, "!", GroupId(2));
+        assert_eq!(at(&b), (10, 15));
+        // a selection on the same range takes what is typed at its
+        // start (acme's rule); a mark does not
+        let v = ViewId::Body(WindowId(1));
+        let mut b = marked("hello world", 6, 11);
+        b.set_select(v, 6, 11);
+        b.edit(6, 0, "big ", GroupId(1));
+        assert_eq!((b.view(v).q0, b.view(v).q1), (6, 15));
+        assert_eq!(at(&b), (10, 15));
+        // a mark that is a caret stays before what is put in at it
+        let mut b = marked("hello world", 5, 5);
+        b.edit(5, 0, ",", GroupId(1));
+        assert_eq!(at(&b), (5, 5));
+    }
+
+    #[test]
+    fn a_deletion_takes_what_it_covers_from_a_mark_and_never_the_mark() {
+        // part of it, from inside
+        let mut b = marked("hello world", 6, 11);
+        b.edit(8, 2, "", GroupId(1));
+        assert_eq!(at(&b), (6, 9));
+        // across its start, and across its end
+        let mut b = marked("hello world", 6, 11);
+        b.edit(4, 4, "", GroupId(1)); // "o wo"
+        assert_eq!(at(&b), (4, 7));
+        assert_eq!(b.text.slice(4, 7), "rld");
+        let mut b = marked("hello world!!", 6, 11);
+        b.edit(9, 3, "", GroupId(1)); // "ld!"
+        assert_eq!(at(&b), (6, 9));
+        // across all of it: a caret where it was, and still a mark
+        let mut b = marked("hello world!!", 6, 11);
+        b.edit(4, 8, "", GroupId(1));
+        assert_eq!(at(&b), (4, 4));
+        // undone, the text is back and the mark is the caret before it:
+        // what a mark covered is not remembered
+        b.undo();
+        assert_eq!(b.text.to_string(), "hello world!!");
+        assert_eq!(at(&b), (4, 4));
+        // one replacement of all of it is a deletion and then text put
+        // in at the caret left: after it
+        let mut b = marked("hello world", 6, 11);
+        b.edit(6, 5, "there", GroupId(1));
+        assert_eq!(at(&b), (6, 6));
+    }
+
+    #[test]
+    fn a_mark_is_set_replaced_and_cleared_by_its_name() {
+        let mut b = marked("hello world", 0, 5);
+        b.set_mark("b", 6, 11, AttachmentId(2), 8);
+        assert_eq!(b.marks.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        // set again it is the newest, where it was last set, clamped to the text
+        b.set_mark("a", 3, 99, AttachmentId(2), 9);
+        assert_eq!(b.marks.iter().map(|m| (m.name.as_str(), m.q0, m.q1, m.by, m.at)).collect::<Vec<_>>(), [("b", 6, 11, AttachmentId(2), 8), ("a", 3, 11, AttachmentId(2), 9)]);
+        assert!(b.clear_mark("b"));
+        assert!(!b.clear_mark("b"));
+        assert_eq!(b.marks.len(), 1);
+        // the mark with no name is a mark like another
+        b.set_mark("", 1, 2, AttachmentId(1), 1);
+        assert_eq!(b.mark("").map(|m| (m.q0, m.q1)), Some((1, 2)));
+    }
+
+    #[test]
+    fn the_cap_drops_the_oldest_mark_apex_named_and_never_one_somebody_named() {
+        let mut b = buf("0123456789");
+        b.set_mark("mine", 0, 1, AttachmentId(1), 0);
+        for i in 1..=MAX_MARKS as u64 {
+            b.set_mark(&format!("m{i}"), 1, 2, AttachmentId(1), i);
+        }
+        // one over: m1, the oldest of apex's, went
+        assert_eq!(b.marks.len(), MAX_MARKS);
+        assert!(b.mark("m1").is_none() && b.mark("m2").is_some() && b.mark("mine").is_some());
+        assert_eq!(b.minted, MAX_MARKS as u64, "and its number is not given again");
+        // a named one over the cap drops another of apex's
+        b.set_mark("yours", 2, 3, AttachmentId(1), 0);
+        assert!(b.mark("m2").is_none() && b.mark("yours").is_some());
+        assert_eq!(b.marks.len(), MAX_MARKS);
+        // a name of apex's form somebody set counts as apex's, and its
+        // number is taken
+        b.set_mark("m900", 0, 0, AttachmentId(1), 0);
+        assert_eq!(b.minted, 900);
+        // with none of apex's to drop, nothing is: the refusal is the
+        // leader's (`Node::set_mark`)
+        let mut b = buf("0123456789");
+        for i in 0..=MAX_MARKS {
+            b.set_mark(&format!("n{i}"), 0, 1, AttachmentId(1), 0);
+        }
+        assert_eq!(b.marks.len(), MAX_MARKS + 1);
     }
 
     #[test]

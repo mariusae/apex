@@ -13,7 +13,9 @@
 //! Known, deliberate departures from acme:
 //! - the fixed-size tables of the C code (NLIST, NPROG, NSTACK) are dynamic;
 //! - `X`/`Y` (loops over files) are not supported: apex has no file menu;
-//! - nor is `b`: a program edits one window's text.
+//! - nor is `b`: a program edits one window's text;
+//! - sections (`@`) and named marks (`'NAME`, `k NAME`) are apex's own:
+//!   acme has neither, and sam's one mark is the mark with no name.
 
 pub mod elog;
 pub mod exec;
@@ -22,8 +24,8 @@ pub mod parse;
 pub mod regx;
 
 pub use elog::Change;
-pub use exec::{commands, Edit, Host, Intent, NoHost, Outcome, Printed, Ran, WORLDLY};
-pub use outline::{Outline, Section};
+pub use exec::{commands, Edit, Host, Intent, Marking, NoHost, Outcome, Printed, Ran, WORLDLY};
+pub use outline::{is_id, minted, Mark, Outline, Section};
 pub use regx::{Range, Rangeset, Regex};
 
 /// Read-only, rune-indexed text.

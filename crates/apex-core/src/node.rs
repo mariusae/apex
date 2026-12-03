@@ -2184,6 +2184,13 @@ impl Node {
         let sections = self.sections(window);
         let out = self.edit.run_over(&text, &sections, dot, name, program, &mut apex_edit::NoHost)?;
         let changes: Vec<(usize, usize, String)> = out.changes.iter().map(|c| (c.q0, c.nd, c.text.iter().collect())).collect();
+        if !changes.is_empty() {
+            self.writable(view)?;
+        }
+        // the marks `k` set are in the text as it was: set first, and
+        // moved by the changes as any mark is. They write no text, and
+        // are allowed where the changes would not be
+        self.marking(log, window, &out.marks)?;
         self.lower_edit(log, view, &changes, out.dot)?;
         let output = out.output_string();
         let warnings = out.warnings.clone();
@@ -2221,14 +2228,19 @@ impl Node {
     /// the text the program ran over. Then the buffer is clean at the
     /// version that leaves, with `clean` on disk, if its file commands
     /// left it so, or marked changed (`mark`).
-    pub fn apply_edit(&mut self, log: &mut Log, window: impl Into<FaceRef>, version: Version, changes: &[(usize, usize, String)], dot: (usize, usize), clean: Option<String>, mark: bool) -> Result<()> {
+    pub fn apply_edit(&mut self, log: &mut Log, window: impl Into<FaceRef>, version: Version, changes: &[(usize, usize, String)], marks: &[apex_edit::Marking], dot: (usize, usize), clean: Option<String>, mark: bool) -> Result<()> {
         self.end_typing();
-        let view = window.into().view();
+        let window = window.into();
+        let view = window.view();
         let b = self.view_buffer(view)?;
         let now = self.state.buffer(b)?.version;
         if now != version {
             return Err(CoreError::Missing("Edit: not applied: the window changed while it ran".into()));
         }
+        if !changes.is_empty() {
+            self.writable(view)?;
+        }
+        self.marking(log, window, marks)?;
         self.lower_edit(log, view, changes, dot)?;
         if let Some(hash) = clean {
             let version = self.state.buffer(b)?.version;

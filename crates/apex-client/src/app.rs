@@ -7878,15 +7878,22 @@ impl Acme {
     /// reference to what is selected there, as `Edit =@` prints it (a
     /// face's by its name, `%12%conversation:3`), into the snarf buffer
     /// and onto the clipboard.
-    /// A text's, and a page's name, are read here (`Node::reference_of`).
-    /// A terminal's is its host's to say, which has its text and its
-    /// commands: it is asked, with the selection there is here, and what
-    /// it answers is copied when it comes (`addr_answered`).
+    ///
+    /// A selection that is no section is marked first (`k`), and the
+    /// reference is then the mark's (`notes.md:'m3`), which follows the
+    /// text where a range written down would not: `Node::addr` decides
+    /// and does it (`Node::addr_of` is the decision). `=@` itself only
+    /// prints.
+    /// A text's, and a page's name, are made here. A terminal's is its
+    /// host's to say, which has its text, its commands and its marks:
+    /// it is asked, with the selection there is here
+    /// (`Server::term_addr`), and what it answers is copied when it
+    /// comes (`addr_answered`).
     pub fn addr(&mut self, at: FaceRef) -> bool {
         let Some(pane) = self.node.pane(at) else { return false };
         let w = at.window;
         if !matches!(pane.body, Body::Term(_)) {
-            return match self.node.reference_of(at) {
+            return match self.node.addr(&mut self.log, at) {
                 Some(r) => {
                     self.snarf_text(r);
                     true
@@ -7895,11 +7902,10 @@ impl Acme {
             };
         }
         let dot = self.term_sel.filter(|(sw, _, _)| *sw == w).map(|(_, a, b)| ((a.0 as u16, a.1), (b.0 as u16, b.1)));
-        let program = "=@".to_string();
         let said = match &mut self.backend {
-            Backend::Local(server) => Some(server.term_edit(&self.node, w, &program, dot)),
+            Backend::Local(server) => Some(server.term_addr(&self.node, w, dot)),
             Backend::Remote(link) => {
-                link.send(&ClientMsg::TermEdit { window: w, program, dot });
+                link.send(&ClientMsg::TermEdit { window: w, program: "=@".to_string(), dot, addr: true });
                 self.addr_asked.push(w);
                 None
             }

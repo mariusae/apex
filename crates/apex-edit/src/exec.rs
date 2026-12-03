@@ -6,7 +6,7 @@
 //! [`Intent`]s instead of performing anything.
 
 use crate::elog::{adjust_dot, Change, Elog};
-use crate::outline::Outline;
+use crate::outline::{is_id, minted, Mark, Outline};
 use crate::parse::{lookup, Addr, Arg, Cmd, DefAddr, Parser};
 use crate::regx::{Rangeset, Regex, INFINITY};
 use crate::{Error, Result, Text};
@@ -120,6 +120,18 @@ pub enum Printed {
     Address(String),
 }
 
+/// A mark `k` set or took away: for whoever keeps the text's marks to
+/// do, before the program's changes are made, which then move it as
+/// they move any mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marking {
+    /// The mark's name; empty, the one with none.
+    pub name: String,
+    /// Where it is set, in the text the program ran over; None, taken
+    /// away (`k -NAME`).
+    pub range: Option<(usize, usize)>,
+}
+
 /// The result of running a program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -130,6 +142,9 @@ pub struct Outcome {
     /// What `p` and `=` printed, in order.
     pub output: Vec<Printed>,
     pub intents: Vec<Intent>,
+    /// What `k` did to the text's marks, in order, in original
+    /// coordinates. The text is not changed by them.
+    pub marks: Vec<Marking>,
     /// acme's warnings (changes out of sequence).
     pub warnings: Vec<String>,
     /// How the file commands left the buffer against its file:
@@ -192,7 +207,8 @@ impl Edit {
     }
 
     /// [`Edit::run_with`], over a text that has `outline`: its sections
-    /// are what `@` addresses, and what `=@` names.
+    /// are what `@` addresses and what `=@` names, its marks what `'`
+    /// addresses.
     pub fn run_over(
         &mut self,
         text: &dyn Text,
@@ -206,6 +222,8 @@ impl Edit {
         let mut ex = Exec {
             t: text,
             outline,
+            marks: outline.marks.clone(),
+            marking: Vec::new(),
             name: name.map(String::from),
             host,
             dot: Rg::new(dot.0.min(text.len()), dot.1.min(text.len())),
@@ -232,7 +250,7 @@ impl Edit {
             _ => None,
         };
         let name = if ex.renamed { ex.name } else { None };
-        Ok(Outcome { changes, dot, output: ex.out, intents: ex.intents, warnings, clean, name })
+        Ok(Outcome { changes, dot, output: ex.out, intents: ex.intents, marks: ex.marking, warnings, clean, name })
     }
 }
 
@@ -240,6 +258,10 @@ struct Exec<'a> {
     t: &'a dyn Text,
     /// the text's sections (`@`)
     outline: &'a Outline,
+    /// the text's marks (`'`), as the program's own `k`s have left them
+    marks: Vec<Mark>,
+    /// what `k` did, for the caller to do
+    marking: Vec<Marking>,
     name: Option<String>,
     host: &'a mut dyn Host,
     /// the current selection (acme's `t->q0`, `t->q1`)
@@ -261,6 +283,9 @@ struct Exec<'a> {
     /// `w` wrote to the buffer's own file: all of it (`true`) or part
     wrote: Option<bool>,
 }
+
+/// How much of a mark's first line `='` shows, in runes.
+const MARK_LINE: usize = 72;
 
 fn err<T>(s: impl Into<String>) -> Result<T> {
     Err(Error(s.into()))
@@ -362,6 +387,7 @@ impl<'a> Exec<'a> {
             's' => self.s_cmd(cp),
             'm' | 't' => self.m_cmd(cp),
             'p' => self.p_cmd(),
+            'k' => self.k_cmd(cp),
             '=' => self.eq_cmd(cp),
             'x' | 'y' => {
                 if cp.re.is_some() {
@@ -542,6 +568,65 @@ impl<'a> Exec<'a> {
         Ok(())
     }
 
+    /// sam's `k`, with a name: the mark NAME set to the range (`k
+    /// NAME`), or with no name the one mark sam has; `k -NAME` takes
+    /// the mark away (`k -`, the one with no name). The text is not
+    /// changed, and dot is left where it was, as in sam.
+    fn k_cmd(&mut self, cp: &Cmd) -> Result<()> {
+        let arg = to_string(cp.text());
+        let arg = arg.trim();
+        let (clear, name) = match arg.strip_prefix('-') {
+            Some(name) => (true, name.trim_start()),
+            None => (false, arg),
+        };
+        if !name.is_empty() && !is_id(name) {
+            return err(format!("bad mark name {name}"));
+        }
+        let had = self.marks.iter().position(|m| m.name == name);
+        if let Some(i) = had {
+            self.marks.remove(i);
+        }
+        if clear {
+            if had.is_none() {
+                return err(format!("no mark '{name}"));
+            }
+            self.marking.push(Marking { name: name.to_string(), range: None });
+            return Ok(());
+        }
+        let a = self.addr;
+        self.marks.push(Mark { name: name.to_string(), q0: a.q0, q1: a.q1 });
+        self.marking.push(Marking { name: name.to_string(), range: Some((a.q0, a.q1)) });
+        Ok(())
+    }
+
+    /// The mark that is exactly `a`, for a reference to say (`=@`): one
+    /// with a name, a name somebody gave it before one apex made up
+    /// (`m3`), and of those the one set first.
+    fn mark_exactly(&self, a: Rg) -> Option<&Mark> {
+        let exact = || self.marks.iter().filter(|m| !m.name.is_empty() && m.q0 == a.q0 && m.q1 == a.q1);
+        exact().find(|m| minted(&m.name).is_none()).or_else(|| exact().next())
+    }
+
+    /// `='`: every mark of the text, in the text's order, one a line:
+    /// its reference, a tab, and the first line of what it covers.
+    fn marks_cmd(&mut self, name: &str) {
+        let mut marks: Vec<&Mark> = self.marks.iter().collect();
+        marks.sort_by_key(|m| (m.q0, m.q1));
+        let mut out = String::new();
+        for m in marks {
+            let (q0, q1) = (m.q0.min(self.len()), m.q1.min(self.len()));
+            let mut first: Vec<char> = (q0..q1).map(|i| self.t.char_at(i)).take_while(|c| *c != '\n').take(MARK_LINE + 1).collect();
+            if first.len() > MARK_LINE {
+                first.truncate(MARK_LINE);
+                first.push('\u{2026}');
+            }
+            out.push_str(&format!("{name}'{}\t{}\n", m.name, to_string(&first)));
+        }
+        if !out.is_empty() {
+            self.out.push(Printed::Address(out));
+        }
+    }
+
     fn p_cmd(&mut self) -> Result<()> {
         let a = self.addr;
         let q1 = a.q1.min(self.len());
@@ -572,17 +657,23 @@ impl<'a> Exec<'a> {
             1 if text[0] == '#' => 1,
             1 if text[0] == '+' => 2,
             1 if text[0] == '@' => 3,
+            1 if text[0] == '\'' => 4,
             _ => return err("newline expected"),
         };
         let a = self.addr;
         let mut line = String::new();
-        // `=@` names the text as a reference does, where it is told how
+        // `=@` and `='` name the text as a reference does, where they
+        // are told how
         match (mode, &self.outline.name, &self.name) {
-            (3, Some(name), _) | (_, _, Some(name)) => {
+            (3 | 4, Some(name), _) | (_, _, Some(name)) => {
                 line.push_str(name);
                 line.push(':');
             }
             _ => {}
+        }
+        if mode == 4 {
+            self.marks_cmd(&line);
+            return Ok(());
         }
         if mode == 3 {
             // the section: the one a caret is in, or the one that is
@@ -591,6 +682,13 @@ impl<'a> Exec<'a> {
             let found = if a.q0 == a.q1 { o.containing(a.q0, a.q1, self.len()) } else { o.exactly(a.q0, a.q1) };
             if let Some(i) = found {
                 line.push_str(&format!("@{}\n", o.sections[i].id));
+                self.out.push(Printed::Address(line));
+                return Ok(());
+            }
+            // else a mark that is exactly the range, which follows the
+            // text where a range written down does not
+            if let Some(m) = self.mark_exactly(a) {
+                line.push_str(&format!("'{}\n", m.name));
                 self.out.push(Printed::Address(line));
                 return Ok(());
             }
@@ -897,7 +995,13 @@ impl<'a> Exec<'a> {
                 }
                 '.' => a = self.dot,
                 '$' => a = Rg::new(self.len(), self.len()),
-                '\'' => return err("can't handle '"),
+                '\'' => {
+                    let name = cur.id.as_deref().unwrap_or("");
+                    match self.marks.iter().find(|m| m.name == name) {
+                        Some(m) => a = Rg::new(m.q0.min(self.len()), m.q1.min(self.len())),
+                        None => return err(format!("no mark '{name}")),
+                    }
+                }
                 '?' | '/' => {
                     if cur.typ == '?' {
                         sign = -sign;

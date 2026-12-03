@@ -149,6 +149,12 @@ pub enum BufferOp {
     Origin { view: ViewId, origin: usize },
     /// The text's outline (`Buffer::outline`), a tool's, or none.
     Outline { outline: Option<crate::buffer::Outline> },
+    /// Mark `name` set to `q0..q1` (`Buffer::marks`), by `by` at `at`
+    /// (ms since the epoch): in place of the one of that name. The
+    /// text is not changed, and the buffer no dirtier.
+    SetMark { name: String, q0: usize, q1: usize, by: AttachmentId, at: u64 },
+    /// Mark `name` taken away.
+    ClearMark { name: String },
 }
 
 // ---- window ---------------------------------------------------------------

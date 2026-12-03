@@ -129,7 +129,8 @@ impl Node {
 
     /// Body `w`'s sections, for an Edit program run over it (`@`,
     /// `=@`): its outline (`Node::outline`) where it is a text here,
-    /// with its name as a reference writes it. A text nobody has
+    /// with its name as a reference writes it, and its marks
+    /// (`Node::marks`), which are handed in beside them. A text nobody has
     /// outlined has none; nor has a page, whose text is not in the
     /// session, nor a terminal, whose text is its host's
     /// (`Server::term_sections` makes its sections, from this outline's
@@ -141,9 +142,10 @@ impl Node {
             Some(Body::Text(b)) => self.state.buffer(b).ok().map(|b| b.text.len()),
             _ => None,
         };
-        match (text, self.outline(w)) {
-            (Some(len), Some(items)) => sections(&items, len).named(name),
-            _ => apex_edit::Outline::none().named(name),
-        }
+        let o = match (text, self.outline(w)) {
+            (Some(len), Some(items)) => sections(&items, len),
+            _ => apex_edit::Outline::none(),
+        };
+        o.named(name).marked(self.marks(w))
     }
 }

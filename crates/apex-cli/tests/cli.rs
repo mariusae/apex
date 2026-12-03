@@ -2280,6 +2280,48 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A mark set with `apex edit FILE 'ADDR k NAME'` follows the text:
+/// read by its name after lines are put in above it, named by `=@`,
+/// listed by `='`, gone to, and taken away.
+#[test]
+fn a_mark_follows_the_text_and_is_read_named_listed_and_gone_to() {
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-marks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let path = dir.join("notes.txt").display().to_string();
+    std::fs::write(&path, "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    ok(&sock, &["open", &path]);
+    // k prints nothing, and the file is no dirtier for it
+    assert_eq!(ok(&sock, &["edit", &path, "3,4 k keep"]), "");
+    let marked = format!("{path}:'keep");
+    assert_eq!(ok(&sock, &["text", "read", &marked]), "three\nfour\n");
+    assert!(!ok(&sock, &["win", "list"]).lines().any(|l| l.contains(&path) && l.contains("\t*\t")), "not dirty");
+    // two lines in at the top: lines 3 and 4 are others, the mark is not
+    ok(&sock, &["edit", &path, "0a\nnew\nnew\n."]);
+    assert_eq!(ok(&sock, &["text", "read", &format!("{path}:3,4")]), "one\ntwo\n");
+    assert_eq!(ok(&sock, &["text", "read", &marked]), "three\nfour\n");
+    assert_eq!(ok(&sock, &["text", "read", "-addr='keep", &path]), "three\nfour\n");
+    assert_eq!(ok(&sock, &["edit", &path, "'keep ="]), format!("{path}:5,6\n"));
+    // =@ on exactly a mark is the mark; the listing; a mark and a print
+    // in one program
+    assert_eq!(ok(&sock, &["edit", &path, "'keep =@"]), format!("{marked}\n"));
+    ok(&sock, &["edit", &path, "/five/ k"]);
+    assert_eq!(ok(&sock, &["edit", &path, "='"]), format!("{marked}\tthree\n{path}:'\tfive\n"));
+    assert_eq!(ok(&sock, &["edit", &path, "' p"]), "five");
+    // gone to: the mark selected
+    ok(&sock, &["plumb", &marked]);
+    assert_eq!(ok(&sock, &["sel", &path]).trim(), "16 27");
+    ok(&sock, &["sel", &format!("{path}:1")]);
+    ok(&sock, &["sel", &marked]);
+    assert_eq!(ok(&sock, &["sel", &path]).trim(), "16 27");
+    // taken away, and then no mark
+    ok(&sock, &["edit", &path, "k -keep"]);
+    let (success, _, err) = apex(&sock, &["text", "read", &marked]);
+    assert!(!success && err.contains("no mark 'keep"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `apex new -scratch -view PATH` again at the same PATH: the same
 /// window, what it shows replaced, and its View left up -- one preview,
 /// a face of the one window.

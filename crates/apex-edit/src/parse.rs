@@ -55,7 +55,8 @@ macro_rules! row {
     };
 }
 
-/// acme's `cmdtab`, verbatim.
+/// acme's `cmdtab`, verbatim, and sam's `k` (the mark), which acme left
+/// out.
 pub const CMDTAB: &[CmdTab] = &[
     //   cmdc  text   regexp addr   defcmd     defaddr       count token
     row!('\n', false, false, false, None, DefAddr::Dot, 0, None),
@@ -67,6 +68,7 @@ pub const CMDTAB: &[CmdTab] = &[
     row!('f', false, false, false, None, DefAddr::No, 0, Some(WORDX)),
     row!('g', false, true, false, Some('p'), DefAddr::Dot, 0, None),
     row!('i', true, false, false, None, DefAddr::Dot, 0, None),
+    row!('k', false, false, false, None, DefAddr::Dot, 0, Some(LINEX)),
     row!('m', false, false, true, None, DefAddr::Dot, 0, None),
     row!('p', false, false, false, None, DefAddr::Dot, 0, None),
     row!('r', false, false, false, None, DefAddr::Dot, 0, Some(WORDX)),
@@ -99,11 +101,14 @@ pub fn lookup(c: char) -> Option<&'static CmdTab> {
 /// (`@/re/`), or with `num` negative the one before (`@?re?`); with
 /// neither, the innermost the address so far is in. `S` is `@n` after a
 /// sign (`+@2`): `num` sections on, or back.
+///
+/// `'` is a mark: with `id`, the mark of that name (`'keep`); with
+/// none, sam's, the one mark that has no name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Addr {
     pub typ: char,
     pub re: Option<Vec<char>>,
-    /// a section's id (`@ID`)
+    /// a section's id (`@ID`), a mark's name (`'NAME`)
     pub id: Option<String>,
     /// left side of `,` and `;`
     pub left: Option<Box<Addr>>,
@@ -527,7 +532,21 @@ impl<'a> Parser<'a> {
                 addr.typ = d;
                 addr.re = Some(self.getregexp(d)?);
             }
-            Some('.') | Some('$') | Some('+') | Some('-') | Some('\'') => {
+            Some('\'') => {
+                addr.typ = self.getch().unwrap();
+                // a mark's name, by the rule a section's id has; with
+                // none, sam's one mark. A command after a bare `'` is
+                // set off by a blank (`' p`), as after any id
+                if self.nextc().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    let mut id = String::new();
+                    while let Some(c) = self.nextc().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+                        id.push(c);
+                        self.getch();
+                    }
+                    addr.id = Some(id);
+                }
+            }
+            Some('.') | Some('$') | Some('+') | Some('-') => {
                 addr.typ = self.getch().unwrap();
             }
             _ => return Ok(None),

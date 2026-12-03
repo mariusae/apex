@@ -795,7 +795,40 @@ impl Server {
         if !out.changes.is_empty() || !out.intents.is_empty() {
             return Err(TERM_READ_ONLY.into());
         }
+        // what `k` marked: the host's to keep, by the rows it is on
+        if let Some(h) = self.terms.get_mut(&t) {
+            for m in &out.marks {
+                match m.range {
+                    Some((q0, q1)) => h.set_mark(&text, &m.name, q0, q1)?,
+                    None => {
+                        h.clear_mark(&m.name);
+                    }
+                }
+            }
+        }
         Ok(out.output_string())
+    }
+
+    /// `Addr` in a terminal, window `w`: the reference to `dot`, a
+    /// client's selection there (the text's end with none), as `Edit
+    /// =@` prints it -- after the selection is marked, where it is one
+    /// that is exactly no command and no mark (`marks::wants_mark`, the
+    /// rule a text's `Addr` has): under the next of the terminal's
+    /// numbers, `m1`, `m2`. So the same selection asked of twice is one
+    /// mark, and a click, which is a caret, is its command.
+    pub fn term_addr(&mut self, view: &Node, w: WindowId, dot: Option<((u16, u64), (u16, u64))>) -> Result<String, String> {
+        let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return Err(format!("%{}: not a terminal", w.0)) };
+        let (text, sections) = self.term_sections(view, w).ok_or_else(|| format!("%{}: its terminal is not running here", w.0))?;
+        if let (Some((p0, p1)), Some(h)) = (dot, self.terms.get_mut(&t)) {
+            let at = h.body_places(&text, &[p0, p1]);
+            let (q0, q1) = (at[0].min(at[1]), at[0].max(at[1]));
+            if apex_core::marks::wants_mark(&sections, q0, q1) {
+                let name = format!("m{}", h.minted + 1);
+                // (refused, a terminal full of named marks: the range is said)
+                let _ = h.set_mark(&text, &name, q0, q1);
+            }
+        }
+        self.term_edit(view, w, "=@", dot)
     }
 
     /// The text of terminal window `w` (`TermHost::body`) and its
@@ -805,7 +838,9 @@ impl Server {
     /// to its place in the text, which only the host can do: the text
     /// joins rows that wrapped (`TermHost::body_offsets`). A command
     /// runs from its prompt's line to the next command's, or the text's
-    /// end. None when its terminal is not hosted here.
+    /// end. With them, the terminal's marks that are still there
+    /// (`TermHost::body_marks`). None when its terminal is not hosted
+    /// here.
     pub fn term_sections(&self, view: &Node, w: WindowId) -> Option<(Vec<char>, apex_edit::Outline)> {
         let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return None };
         let h = self.terms.get(&t)?;
@@ -816,7 +851,7 @@ impl Server {
         for (it, at) in items.iter_mut().zip(starts) {
             it.at = at;
         }
-        let sections = apex_core::outline::sections(&items, text.len()).named(view.name_of(w));
+        let sections = apex_core::outline::sections(&items, text.len()).named(view.name_of(w)).marked(h.body_marks(&text));
         Some((text, sections))
     }
 
@@ -1823,11 +1858,12 @@ impl Server {
         let clean = if out.clean == Some(true) { own_hash } else { None };
         let mark = out.clean == Some(false);
         let changes: Vec<(usize, usize, String)> = out.changes.iter().map(|c| (c.q0, c.nd, c.text.iter().collect())).collect();
-        if changes.is_empty() && clean.is_none() && !mark {
+        let marks: Vec<(String, Option<(usize, usize)>)> = out.marks.iter().map(|m| (m.name.clone(), m.range)).collect();
+        if changes.is_empty() && clean.is_none() && !mark && marks.is_empty() {
             // nothing to hold to the text it ran over: dot, wherever it is
             props.push(Proposal::Select { view: w.view(), q0: out.dot.0, q1: out.dot.1 });
         } else {
-            props.push(Proposal::EditDone { window: w, version, changes, dot: out.dot, clean, mark });
+            props.push(Proposal::EditDone { window: w, version, changes, dot: out.dot, clean, mark, marks });
         }
         if let Some(name) = out.name {
             props.push(Proposal::SetPath { window: w, path: name });
@@ -2541,8 +2577,10 @@ impl Server {
 
 /// The Edit commands that only read, which are all a terminal's text
 /// takes (`Server::term_edit`): a bare address, `p` and `=`, the loops
-/// and guards round them, and a block of them.
-pub const TERM_READS: &[char] = &['\n', 'p', '=', 'x', 'y', 'g', 'v', '{'];
+/// and guards round them, and a block of them. And `k`, which writes a
+/// mark and no text: nothing a reader of the terminal sees is changed
+/// by it.
+pub const TERM_READS: &[char] = &['\n', 'p', '=', 'k', 'x', 'y', 'g', 'v', '{'];
 
 /// What an Edit program that would write to a terminal is told.
 pub const TERM_READ_ONLY: &str = "Edit: a terminal is read, not written";

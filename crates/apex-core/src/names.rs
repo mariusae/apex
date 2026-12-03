@@ -53,9 +53,9 @@ pub enum Named {
 }
 
 /// A rune an address can start with after a name's colon: acme's
-/// `isaddrc`, and `@`, a section.
+/// `isaddrc`, and `@`, a section, and `'`, a mark.
 pub fn starts_address(c: char) -> bool {
-    crate::expand::isaddrc(c) || c == '@'
+    crate::expand::isaddrc(c) || c == '@' || c == '\''
 }
 
 /// Is `s` a face's name: `[a-z][a-z0-9-]*`?
@@ -516,6 +516,8 @@ mod tests {
             ("%12:/re/", r(None, win(12), &[], Some("/re/"))),
             ("%12:#3,#9", r(None, win(12), &[], Some("#3,#9"))),
             ("%12:$", r(None, win(12), &[], Some("$"))),
+            ("%12:'m3", r(None, win(12), &[], Some("'m3"))),
+            ("notes.md%preview:'keep@", r(None, path("notes.md"), &["preview"], Some("'keep@"))),
             ("/a/b.c", r(None, path("/a/b.c"), &[], None)),
             // a colon nothing an address starts with follows is the name's
             ("a:b.c:12", r(None, path("a:b.c"), &[], Some("12"))),

@@ -151,6 +151,58 @@ fn a_file_marked_changed_is_still_marked() {
 }
 
 #[test]
+fn a_buffers_marks_are_made_again_where_they_were() {
+    let (mut log, mut node, col) = session();
+    // a file as it is on disk, and a scratch text written into the dump
+    let f = file(&mut log, &mut node, col, "/w/f.txt", "one\ntwo\nthree\n");
+    let sb = node.create_buffer_as(&mut log, "/w/+notes", "alpha beta\n", None, WinKind::File, true).unwrap();
+    let s = node.open_window(&mut log, col, sb).unwrap();
+    node.set_mark(&mut log, f, "keep", 4, 8).unwrap();
+    node.set_mark(&mut log, f, "m1", 0, 3).unwrap();
+    node.set_mark(&mut log, f, "m2", 8, 13).unwrap();
+    node.clear_mark(&mut log, f, "m2").unwrap();
+    node.set_mark(&mut log, s, "", 6, 10).unwrap();
+    let d = again(&dump::dump(&node.state, &mut |_| None));
+    let (mut log2, mut node2) = bare();
+    let mut disk = Disk(BTreeMap::from([("/w/f.txt".into(), "one\ntwo\nthree\n".into())]));
+    node2.load_dump(&mut log2, &d, &mut disk).unwrap();
+    let f = named(&node2, "/w/f.txt")[0];
+    let marks = |w: WindowId| body(&node2, w).marks.iter().map(|m| (m.name.clone(), m.q0, m.q1)).collect::<Vec<_>>();
+    assert_eq!(marks(f), vec![("keep".to_string(), 4, 8), ("m1".to_string(), 0, 3)]);
+    assert!(body(&node2, f).mark("keep").unwrap().at > 0, "and when it was set");
+    assert!(!body(&node2, f).dirty(), "a mark does not make a buffer dirty");
+    // the number apex's marks had reached is kept, though its mark is gone
+    assert_eq!(body(&node2, f).minted, 2);
+    assert_eq!(marks(named(&node2, "/w/+notes")[0]), vec![(String::new(), 6, 10)]);
+    // a file that is shorter now than when it was marked holds its
+    // marks to what there is
+    let (mut log3, mut node3) = bare();
+    node3.load_dump(&mut log3, &d, &mut Disk(BTreeMap::from([("/w/f.txt".into(), "one\nt".into())]))).unwrap();
+    let f = named(&node3, "/w/f.txt")[0];
+    assert_eq!(body(&node3, f).mark("keep").map(|m| (m.q0, m.q1)), Some((4, 5)));
+}
+
+#[test]
+fn a_session_saved_before_marks_loads_with_none_and_one_with_none_is_written_as_before() {
+    let d: Dump = serde_json::from_str(BEFORE_FACES).expect("the older dump reads");
+    assert!(d.buffers.iter().all(|b| b.marks.is_empty() && b.minted == 0));
+    let (mut log, mut node) = bare();
+    node.load_dump(&mut log, &d, &mut Disk(BTreeMap::from([("/w/notes.md".to_string(), "# Title\n".to_string())]))).unwrap();
+    let w = node.window_at("/w/notes.md").unwrap();
+    assert!(body(&node, w).marks.is_empty());
+    // a buffer with no marks is written with the keys it had
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let was: serde_json::Value = serde_json::from_str(BEFORE_FACES).unwrap();
+    let is = serde_json::to_value(again(&dump::dump(&node.state, &mut |_| None))).unwrap();
+    assert_eq!(is["buffers"].as_array().unwrap().iter().map(keys).collect::<Vec<_>>(), was["buffers"].as_array().unwrap().iter().map(keys).collect::<Vec<_>>());
+    // and with one, has them
+    node.set_mark(&mut log, w, "a", 0, 1).unwrap();
+    let is = serde_json::to_value(dump::dump(&node.state, &mut |_| None)).unwrap();
+    let b = is["buffers"].as_array().unwrap().iter().find(|b| b["name"] == "/w/notes.md").unwrap();
+    assert_eq!(b["marks"][0]["name"], "a");
+}
+
+#[test]
 fn a_tiling_that_does_not_read_places_every_window() {
     let (mut log, mut node, col) = session();
     file(&mut log, &mut node, col, "/w/a.txt", "a\n");

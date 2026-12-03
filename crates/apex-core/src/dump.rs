@@ -84,6 +84,30 @@ pub struct DumpBuffer {
     /// even when its text is the file's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked: bool,
+    /// Its marks (`Buffer::marks`), the oldest first, and the highest
+    /// number one apex named has had (`Buffer::minted`). Neither is
+    /// written for a buffer with none, so a dump of a session with no
+    /// marks is as it was before there were any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<DumpMark>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub minted: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A mark: its name, where it was, and when it was set. Who set it is
+/// not written: an attachment does not outlive the daemon, and a mark
+/// read back is the session's.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct DumpMark {
+    pub name: String,
+    pub q0: usize,
+    pub q1: usize,
+    #[serde(default)]
+    pub at: u64,
 }
 
 /// A window: its tag, what it shows, and how.
@@ -230,7 +254,8 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
         // what is on disk as it was read is read again (a buffer never
         // read nor put has no file to be read from)
         let on_disk = matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty();
-        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked });
+        let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
+        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked, marks, minted: b.minted });
     }
     let l = &state.layout;
     d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
@@ -301,6 +326,20 @@ impl Node {
                 }
                 Some(text) => self.create_buffer_as(log, &b.name, text, b.disk_hash.clone(), b.kind, b.scratch)?,
             };
+            // its marks, where they were (held to the text there is: a
+            // file read again may be another than the one marked), and
+            // the number apex's had reached, taken by a mark of that
+            // number set and taken away
+            let by = self.attachment;
+            let highest = b.marks.iter().filter_map(|m| apex_edit::minted(&m.name)).max().unwrap_or(0);
+            if b.minted > highest {
+                let name = format!("m{}", b.minted);
+                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: name.clone(), q0: 0, q1: 0, by, at: 0 }))?;
+                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::ClearMark { name }))?;
+            }
+            for m in &b.marks {
+                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: m.name.clone(), q0: m.q0, q1: m.q1, by, at: m.at }))?;
+            }
             bufs.insert(b.id, id);
         }
         // the windows, nowhere yet

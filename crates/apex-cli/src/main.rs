@@ -1957,8 +1957,10 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
     }
     // a program that only reads -- addresses, and what prints -- is run
     // on the text as it is here and prints here, as it does on a
-    // terminal; the dot it leaves is the window's, as Edit leaves it
-    let reads = apex_edit::commands(program).is_ok_and(|cs| cs.iter().all(|c| apex_server::TERM_READS.contains(c)) && cs.iter().any(|c| matches!(c, 'p' | '=')));
+    // terminal; the dot it leaves is the window's, as Edit leaves it.
+    // One that marks (`k`) writes the session's state, though no text,
+    // and is the leader's to run as a program that edits is
+    let reads = apex_edit::commands(program).is_ok_and(|cs| cs.iter().all(|c| apex_server::TERM_READS.contains(c) && *c != 'k') && cs.iter().any(|c| matches!(c, 'p' | '=')));
     if reads {
         let v = w.view();
         let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;

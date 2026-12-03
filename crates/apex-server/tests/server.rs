@@ -326,6 +326,21 @@ fn edit_shell_commands_run_on_the_server_in_program_order() {
     // a program with only text commands is still the leader's, done at once
     assert!(matches!(node.exec(&mut log, ExecCtx::Window(s), "Edit ,x/c/ c/bar/").unwrap(), Executed::Done(_)));
     assert_eq!(body_text(&node, s), "b\na\nbar\nd\n");
+    // a mark set by a program the server runs comes back with its
+    // changes: set in the text it ran over, and moved by them
+    let mark = |n: &Node, name: &str| n.state.buffer(n.state.window(s).unwrap().body_buffer().unwrap()).unwrap().mark(name).map(|m| (m.q0, m.q1));
+    node.exec(&mut log, ExecCtx::Window(s), "Edit 3 k third\n1,1|tr b B | sed s/B/BB/").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| body_text(n, s) == "BB\na\nbar\nd\n"), "{}", body_text(&node, s));
+    assert_eq!(mark(&node, "third"), Some((5, 9)));
+    // and one from a program that changes nothing
+    node.exec(&mut log, ExecCtx::Window(s), "Edit 2 k second\n,>true").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| mark(n, "second").is_some()));
+    assert_eq!(mark(&node, "second"), Some((3, 5)));
+    node.undo(&mut log, ViewId::Body(s)).unwrap();
+    assert_eq!(body_text(&node, s), "b\na\nbar\nd\n");
+    assert_eq!(mark(&node, "third"), Some((4, 8)));
     // an error stops the program and nothing of it is applied
     node.exec(&mut log, ExecCtx::Window(s), "Edit ,x/a/ c/A/\nr /nonexistent/file").unwrap();
     poll(&mut server, &mut log, &mut node);
@@ -934,6 +949,89 @@ fn a_terminals_commands_are_its_sections() {
     node.catch_up(&log).unwrap();
     assert!(node.state.terms[&t].marks.is_empty());
     assert_eq!(server.term(t).unwrap().commands, 3, "the next is the fourth, whatever was cleared");
+}
+
+/// A terminal's marks are its host's, kept by the rows they are on:
+/// set by `k`, which a terminal takes though it takes no write, and by
+/// `Addr` for a selection; read by name while more is printed below;
+/// and lost, and said to be, once the scrollback's pruning has taken
+/// their rows.
+#[test]
+fn a_terminals_marks_are_kept_by_their_rows_and_lost_with_them() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    let dir = std::env::temp_dir().join(format!("apex-termmark-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (g1, g2) = (dir.join("g1"), dir.join("g2"));
+    let wait = |g: &std::path::Path| format!("while [ ! -e {} ]; do sleep 0.05; done", g.display());
+    // three lines, then two more when let go, then more than the
+    // scrollback keeps
+    let script = format!("echo one; echo two words; echo three; {}; echo four; echo five; {}; seq 1 30000; echo done; sleep 30", wait(&g1), wait(&g2));
+    node.exec(&mut log, ExecCtx::Top, &format!("Newterm sh -c '{script}'")).unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let w = node.state.windows.values().find(|w| matches!(w.body, Body::Term(_))).map(|w| w.id).expect("terminal window");
+    let Body::Term(t) = node.state.window(w).unwrap().body else { unreachable!() };
+    server.close_orphan_terms(&mut log, &node);
+    let rows = |n: &Node| n.state.terms.get(&t).map(|t| t.grid.iter().map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| rows(n).contains("three")), "grid:\n{}", rows(&node));
+    let name = format!("%{}", w.0);
+    let body = "one\ntwo words\nthree\n";
+    assert_eq!(server.term(t).unwrap().body(), body);
+
+    // k marks, prints nothing and changes nothing; a write is refused still
+    assert_eq!(server.term_edit(&node, w, "2 k keep", None).as_deref(), Ok(""));
+    assert_eq!(server.term_edit(&node, w, "/words/ k w", None).as_deref(), Ok(""));
+    assert_eq!(server.term(t).unwrap().body(), body);
+    assert_eq!(server.term_edit(&node, w, "'keep p", None).as_deref(), Ok("two words\n"));
+    assert_eq!(server.term_edit(&node, w, "'w p", None).as_deref(), Ok("words"));
+    assert_eq!(server.term_edit(&node, w, "'keep =", None), Ok(format!("{name}:2\n")));
+    assert_eq!(server.term_edit(&node, w, "'keep d", None).unwrap_err(), "Edit: a terminal is read, not written");
+    assert_eq!(server.term_edit(&node, w, "'nope p", None).unwrap_err(), "no mark 'nope");
+    // kept as places in rows, (column, history line), with the lines they are on
+    let kept: Vec<_> = server.term(t).unwrap().named.iter().map(|m| (m.name.clone(), m.p0, m.p1, m.lines.clone())).collect();
+    assert_eq!(kept, vec![("keep".to_string(), (0, 1), (0, 2), "two words".to_string()), ("w".to_string(), (4, 1), (9, 1), "two words".to_string())]);
+
+    // Addr: a selection that is no command is marked, and the mark is
+    // the reference; the same selection again is the same mark
+    let two = Some(((0, 1), (3, 1)));
+    assert_eq!(server.term_addr(&node, w, two), Ok(format!("{name}:'m1\n")));
+    assert_eq!(server.term_addr(&node, w, two), Ok(format!("{name}:'m1\n")));
+    assert_eq!(server.term(t).unwrap().named.len(), 3);
+    assert_eq!(server.term_edit(&node, w, "'m1 p", None).as_deref(), Ok("two"));
+    // one that somebody marked by name is that mark's
+    assert_eq!(server.term_addr(&node, w, Some(((4, 1), (9, 1)))), Ok(format!("{name}:'w\n")));
+    // a caret is its line (there are no commands marked here), and no mark
+    assert_eq!(server.term_addr(&node, w, Some(((2, 0), (2, 0)))), Ok(format!("{name}:1\n")));
+    assert_eq!(server.term(t).unwrap().named.len(), 3);
+    // =@ itself only prints: a selection with no mark is its range
+    assert_eq!(server.term_edit(&node, w, "=@", Some(((0, 0), (2, 0)))), Ok(format!("{name}:#0,#2\n")));
+    assert_eq!(server.term(t).unwrap().named.len(), 3);
+    // the listing, in the text's order
+    assert_eq!(server.term_edit(&node, w, "='", None), Ok(format!("{name}:'m1\ttwo\n{name}:'keep\ttwo words\n{name}:'w\twords\n")));
+    // gone to as any address is
+    assert_eq!(server.term_show(&node, w, "'keep"), Ok(()));
+    assert_eq!(server.term_show(&node, w, "'nope").unwrap_err(), "'nope: no mark 'nope");
+
+    // more is printed below: the marks are where they were
+    std::fs::write(&g1, "").unwrap();
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| rows(n).contains("five")), "grid:\n{}", rows(&node));
+    assert_eq!(server.term_edit(&node, w, "'keep p", None).as_deref(), Ok("two words\n"));
+    assert_eq!(server.term_edit(&node, w, "'m1,'w p", None).as_deref(), Ok("two words"));
+    assert_eq!(server.term_edit(&node, w, "'keep+1 p", None).as_deref(), Ok("three\n"));
+    // taken away
+    assert_eq!(server.term_edit(&node, w, "k -w", None).as_deref(), Ok(""));
+    assert_eq!(server.term_edit(&node, w, "'w p", None).unwrap_err(), "no mark 'w");
+
+    // thirty thousand lines on: the rows the marks were on are pruned,
+    // and what is there now is not what was marked
+    std::fs::write(&g2, "").unwrap();
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| rows(n).contains("done")), "grid:\n{}", rows(&node));
+    assert!(!server.term(t).unwrap().body().contains("two words"));
+    assert_eq!(server.term_edit(&node, w, "'keep p", None).unwrap_err(), "no mark 'keep");
+    assert_eq!(server.term_edit(&node, w, "'m1 p", None).unwrap_err(), "no mark 'm1");
+    assert_eq!(server.term_edit(&node, w, "='", None).as_deref(), Ok(""));
+    // a number is not given again, though its mark is lost
+    assert!(server.term_addr(&node, w, Some(((0, 3), (2, 3)))).unwrap().ends_with(":'m2\n"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

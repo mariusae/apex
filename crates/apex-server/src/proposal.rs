@@ -113,8 +113,19 @@ pub enum Proposal {
     /// application order, made as one undo step only if the body is still
     /// at `version`, and its dot. The buffer is then clean with `clean` on
     /// disk (`e`, `w` of all of it), or marked changed (`mark`: part of it
-    /// written to its file).
-    EditDone { window: FaceRef, version: Version, changes: Vec<(usize, usize, String)>, dot: (usize, usize), clean: Option<String>, mark: bool },
+    /// written to its file). `marks` are the marks its `k`s set (a name
+    /// and a range) or took away (a name), in the text it ran over: done
+    /// before the changes, which move them.
+    EditDone {
+        window: FaceRef,
+        version: Version,
+        changes: Vec<(usize, usize, String)>,
+        dot: (usize, usize),
+        clean: Option<String>,
+        mark: bool,
+        #[serde(default)]
+        marks: Vec<(String, Option<(usize, usize)>)>,
+    },
     /// Text for `dir`'s errors window (acme's errorwin), or the session's.
     Errors { dir: Option<String>, text: String },
     /// The outcome of an exec.
@@ -418,8 +429,9 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.replace_runs(log, buffer, &runs)?;
             Ok(None)
         }
-        Proposal::EditDone { window, version, changes, dot, clean, mark } => {
-            node.apply_edit(log, window, version, &changes, dot, clean, mark)?;
+        Proposal::EditDone { window, version, changes, dot, clean, mark, marks } => {
+            let marks: Vec<apex_edit::Marking> = marks.into_iter().map(|(name, range)| apex_edit::Marking { name, range }).collect();
+            node.apply_edit(log, window, version, &changes, &marks, dot, clean, mark)?;
             Ok(None)
         }
         Proposal::Errors { dir, text } => {

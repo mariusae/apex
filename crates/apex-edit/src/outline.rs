@@ -23,14 +23,45 @@ pub struct Section {
     pub end: usize,
 }
 
-/// A text's sections, in the order of the text, and what the text is
-/// called where a reference to it is written (`=@`).
+/// A mark: a range of the text that has a name (`'NAME`), sam's mark
+/// with a name to it. Whoever keeps the text keeps its marks and moves
+/// them as the text is edited; here one is where it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// What `'NAME` finds it by: an id as a section's is ([`is_id`]),
+    /// or empty, the one mark sam has (`'` alone, set by `k` alone).
+    pub name: String,
+    pub q0: usize,
+    pub q1: usize,
+}
+
+/// Can `s` be written after `@` as a section's id, or after `'` as a
+/// mark's name: a letter, a digit or `_`, and after it those and `.`
+/// and `-`?
+pub fn is_id(s: &str) -> bool {
+    let mut cs = s.chars();
+    cs.next().is_some_and(|c| c.is_alphanumeric() || c == '_') && cs.all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The number of a mark apex named for itself (`m3`: 3), which a
+/// reference made of a selection is given: `m` and digits. None for any
+/// other name.
+pub fn minted(name: &str) -> Option<u64> {
+    let n = name.strip_prefix('m')?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
+}
+
+/// What an evaluation is handed beside the text: its sections, in the
+/// order of the text, its marks, and what the text is called where a
+/// reference to it is written (`=@`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outline {
     /// The text's name as a reference writes it (`%12`, a path, either
     /// with a face); `=@` prints it. None: the name `=` prints.
     pub name: Option<String>,
     pub sections: Vec<Section>,
+    /// The text's marks (`'NAME`), in the order they were set.
+    pub marks: Vec<Mark>,
 }
 
 impl Outline {
@@ -58,12 +89,18 @@ impl Outline {
                 Section { id: id.clone().unwrap_or_else(|| (i + 1).to_string()), level: *level, title: title.clone(), start, end }
             })
             .collect();
-        Outline { name: None, sections }
+        Outline { name: None, sections, marks: Vec::new() }
     }
 
     /// The outline, its text called `name` in a reference.
     pub fn named(mut self, name: impl Into<String>) -> Outline {
         self.name = Some(name.into());
+        self
+    }
+
+    /// The outline, its text marked with `marks`.
+    pub fn marked(mut self, marks: impl IntoIterator<Item = Mark>) -> Outline {
+        self.marks = marks.into_iter().collect();
         self
     }
 
