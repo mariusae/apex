@@ -188,8 +188,18 @@ An `OutlineItem` has `level` (1 is the top), `title`, `at` (a rune offset, moved
 |---|---|
 | `id` | What the entry is addressed by as a section (`NAME:@ID`). Keep it stable while the text changes. Letters, digits and `_`, then also `.` and `-`. Without one the entry has its place in the outline, from 1. |
 | `end` | Where the entry's extent ends, when the tool knows. Without one it runs to the next entry at its level or a shallower one. |
+| `crop` | Where the title is cut when it is too long for its row in the outline's list: `Crop::End` (the default), `Crop::Start` (a path, which says most by its end) or `Crop::Middle`. |
 | `started`, `ended`, `exit`, `output` | For a command: when it ran, how it went, and where its output is. |
 | `of` | A lens's line standing for entry `of` of the body under it, in the same window (the Outline lens). Such lines are no outline of their own. |
+
+`Tool::set_outline_shown(w, Some(items), show)` is `set_outline` with how the list is to be shown, an `OutlineShow`. Apex has the means and the tool chooses, since it knows what its entries are:
+
+| Field | Meaning |
+|---|---|
+| `lead` | Text the titles share that need be said once (the directory a diff's files are in). A title that begins with it is listed without it, and it is shown once over the rows. The title is still the whole of it to a search or an address. |
+| `wide` | The pinned list opens as wide as its longest row needs, up to six tenths of the window. Without it the list has its usual width and titles are cut. |
+
+`Tool::outline_show(w)` reads it back, and each `OutlineEntry` from `Tool::outline` has its `crop`.
 
 `Tool::outline(w)` reads any window's outline, whoever said it (`Node::outline`): a text's, a terminal's commands, a page's headings. Each `OutlineEntry` has its `id` and an `at` to give `Tool::reveal`.
 

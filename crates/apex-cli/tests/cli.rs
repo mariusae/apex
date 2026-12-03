@@ -1259,7 +1259,7 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     // (as a client would say it, from the page's own script)
     let head = |level, title: &str, at| apex_core::OutlineItem { level, title: title.into(), at, id: Some(title.to_lowercase()), ..Default::default() };
     let by = c.attachment();
-    c.propose(apex_server::Proposal::PageOutline { window: page.into(), by, items: Some(vec![head(1, "One", 0), head(2, "Two", 1), head(2, "Three", 2)]) }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::PageOutline { window: page.into(), by, items: Some(vec![head(1, "One", 0), head(2, "Two", 1), head(2, "Three", 2)]), show: Default::default() }, Duration::from_secs(5)).unwrap();
     // a section of it is gone to, and its text is not read
     ok(&sock, &["show", &format!("%{}:@three", page.0)]);
     let deadline = Instant::now() + Duration::from_secs(10);

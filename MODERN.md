@@ -789,6 +789,12 @@ windows put away out of the tiling, which is the core's
   `data-apex-outline="LEVEL"`, titled by `data-apex-title` or their
   text, are its entries and nothing else (an agent's conversation, a
   turn each, the headings of its answers not among them).
+  How the list is shown is whoever said the outline's to choose, from
+  what apex has (DESIGN.md "Names", its sections): where a title too
+  long for its row is cut (its end, its start -- a path, by its file
+  -- or its middle), a lead the titles share that is said once over
+  the rows and left off each, and a list opened as wide as its rows
+  need. A diff's files are listed so. A row is one line always.
 - **A conversation scrolled up says how to get back.** A page its log
   keeps at its end (an agent's conversation), scrolled up from it, has
   a round pill at its foot, as Manifold's has: an arrow down, and a

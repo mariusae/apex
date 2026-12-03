@@ -327,7 +327,7 @@ mod tests {
     use apex_tool::OutlineAt;
 
     fn entry(level: u8, title: &str, detail: Option<&str>, failed: bool, at: usize) -> OutlineEntry {
-        OutlineEntry { level, title: title.into(), detail: detail.map(String::from), failed, at: OutlineAt::Text(at), id: None }
+        OutlineEntry { level, title: title.into(), detail: detail.map(String::from), failed, at: OutlineAt::Text(at), id: None, crop: Default::default() }
     }
 
     fn lens(entries: Vec<OutlineEntry>, query: &str) -> Lens {

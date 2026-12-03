@@ -38,7 +38,13 @@ pub enum Proposal {
     FacesGone { by: AttachmentId },
     /// Buffer `buffer`'s outline, `by`'s (`Buffer::outline`): its items, or
     /// none.
-    Outline { buffer: BufferId, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
+    Outline {
+        buffer: BufferId,
+        by: AttachmentId,
+        items: Option<Vec<apex_core::OutlineItem>>,
+        #[serde(default)]
+        show: apex_core::buffer::Show,
+    },
     /// Page `window`'s outline, `by`'s (`Pane::outline`): what the
     /// page says its headings are, passed on by the client showing it,
     /// each item's `at` its place among them; or none. Written only
@@ -46,7 +52,13 @@ pub enum Proposal {
     ///
     /// Here and below a `window` that is a `FaceRef` is a body: a
     /// window's own (what a `WindowId` reads as), or a face of it.
-    PageOutline { window: FaceRef, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
+    PageOutline {
+        window: FaceRef,
+        by: AttachmentId,
+        items: Option<Vec<apex_core::OutlineItem>>,
+        #[serde(default)]
+        show: apex_core::buffer::Show,
+    },
     /// Body `window`'s input strip made, with `text` in it, or taken
     /// away (`None`): text the user writes there, for its tool.
     Input { window: FaceRef, text: Option<String> },
@@ -309,14 +321,14 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.take_face(log, face)?;
             Ok(None)
         }
-        Proposal::Outline { buffer, by, items } => {
+        Proposal::Outline { buffer, by, items, show } => {
             node.catch_up(log)?;
-            node.set_outline(log, buffer, by, items)?;
+            node.set_outline_shown(log, buffer, by, items, show)?;
             Ok(None)
         }
-        Proposal::PageOutline { window, by, items } => {
+        Proposal::PageOutline { window, by, items, show } => {
             node.catch_up(log)?;
-            node.set_page_outline(log, window, by, items)?;
+            node.set_page_outline_shown(log, window, by, items, show)?;
             Ok(None)
         }
         Proposal::Input { window, text } => {

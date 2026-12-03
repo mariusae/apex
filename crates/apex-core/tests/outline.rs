@@ -133,8 +133,16 @@ fn a_pages_outline_is_the_windows_and_is_written_only_when_it_differs() {
     // another outline is written
     let mut grown = heads();
     grown.push(item(1, "More", 3, Some("more")));
-    node.set_page_outline(&mut log, w, me, Some(grown)).unwrap();
+    node.set_page_outline(&mut log, w, me, Some(grown.clone())).unwrap();
     assert_eq!((len(&log), node.outline(w).map(|o| o.len())), (before + 2, Some(4)));
+    // as is the same one to be shown another way, once
+    let wide = apex_core::buffer::Show { lead: None, wide: true };
+    for _ in 0..3 {
+        node.set_page_outline_shown(&mut log, w, me, Some(grown.clone()), wide.clone()).unwrap();
+    }
+    assert_eq!((len(&log), node.outline_show(w)), (before + 3, wide));
+    node.set_page_outline(&mut log, w, me, Some(grown)).unwrap();
+    assert_eq!((len(&log), node.outline_show(w)), (before + 4, Default::default()));
     // a section of it is an entry to go to; nothing else is an address in a page
     assert_eq!(node.page_entry(w, "@icons"), Ok(1));
     assert_eq!(node.page_entry(w, "@nope"), Err("no section @nope".to_string()));
@@ -172,4 +180,42 @@ fn ids_are_told_apart_in_order_and_an_id_may_begin_with_an_underscore() {
     for (id, ok) in [("paint_lane", true), ("__init__", true), ("A.b-c", true), ("34", true), ("-x", false), (".x", false), ("a b", false), ("", false)] {
         assert_eq!(apex_core::names::is_section_id(id), ok, "{id}");
     }
+}
+
+/// How an outline's list is shown is its provider's to say, with the
+/// outline: where each title is cut when it is too long, what the
+/// titles share that is said once, and whether the list is made wide
+/// for them. It is kept as said and read back by whoever draws it;
+/// nothing said is nothing asked, and a terminal's, the daemon's, asks
+/// nothing.
+#[test]
+fn how_an_outline_is_shown_is_its_providers_to_say() {
+    use apex_core::buffer::{Crop, Show};
+    let (mut log, mut node, col, _) = session();
+    let w = node.new_window(&mut log, col, "/a/x.diff", "one\ntwo\n").unwrap();
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    assert_eq!(node.outline_show(w), Show::default(), "no outline");
+    node.set_outline(&mut log, b, SERVER, Some(vec![item(1, "src/a.rs", 0, None)])).unwrap();
+    assert_eq!(node.outline_show(w), Show::default(), "nothing said");
+    assert_eq!(node.outline(w).unwrap()[0].crop, Crop::End);
+    let plain = node.outline_stamp(w);
+    // said: kept, an entry's rule with the entry
+    let show = Show { lead: Some("src/".into()), wide: true };
+    let path = OutlineItem { crop: Crop::Start, ..item(1, "src/a.rs", 0, None) };
+    node.set_outline_shown(&mut log, b, SERVER, Some(vec![path.clone()]), show.clone()).unwrap();
+    assert_eq!(node.outline_show(w), show);
+    assert_eq!(node.outline(w).unwrap()[0].crop, Crop::Start);
+    assert_eq!(node.outline(w).unwrap()[0].title, "src/a.rs", "the title is the whole of it still");
+    // what is drawn from it is made again: it is another outline
+    assert_ne!(node.outline_stamp(w), plain);
+    let wide = node.outline_stamp(w);
+    node.set_outline_shown(&mut log, b, SERVER, Some(vec![path]), Show { lead: None, wide: true }).unwrap();
+    assert_ne!(node.outline_stamp(w), wide);
+    // a replica has it as it was said
+    let mut other = Node::new(log.attach(AttachmentKind::Ui, "other").0);
+    other.catch_up(&log).unwrap();
+    assert_eq!(other.outline_show(w), Show { lead: None, wide: true });
+    assert_eq!(other.outline(w).unwrap()[0].crop, Crop::Start);
+    // as a tool or a page writes a rule
+    assert_eq!([Crop::named("start"), Crop::named("middle"), Crop::named("end"), Crop::named("left")], [Some(Crop::Start), Some(Crop::Middle), Some(Crop::End), None]);
 }

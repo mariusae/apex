@@ -120,7 +120,7 @@ The bridge has its own small standard base64 encoder and decoder, so it does not
 
 Sources: [crates/apex-tool-bridge/src/lib.rs:206-445](crates/apex-tool-bridge/src/lib.rs#L206-L445), [crates/apex-tool-bridge/src/lib.rs:460-507](crates/apex-tool-bridge/src/lib.rs#L460-L507), [crates/apex-core/src/entry.rs:446-482](crates/apex-core/src/entry.rs#L446-L482), [crates/apex-core/src/status.rs:17-68](crates/apex-core/src/status.rs#L17-L68), [crates/apex-tool/src/lib.rs:83-111](crates/apex-tool/src/lib.rs#L83-L111), [crates/apex-tool/src/lib.rs:619-622](crates/apex-tool/src/lib.rs#L619-L622), [crates/apex-tool/src/lib.rs:971-993](crates/apex-tool/src/lib.rs#L971-L993)
 
-The `outline` command takes `items: [{level, title, at, id?, end?}]` (or null): `id` is the entry's section id and `end` where its extent ends, both optional, as `OutlineItem` has them (Go: `OutlineItem.ID`, `.End`). `outline_of` returns each entry's `id` with it (Go: `OutlineEntry.ID`).
+The `outline` command takes `items: [{level, title, at, id?, end?}]` (or null): `id` is the entry's section id and `end` where its extent ends, both optional, as `OutlineItem` has them (Go: `OutlineItem.ID`, `.End`). How the outline's list is shown is the tool's to say: an item's `crop` (`"start"`, `"middle"` or `"end"`, the default) is where its title is cut when it is too long for its row (Go: `OutlineItem.Crop`, `CropStart`), and the command's `show: {lead?, wide?}` gives a lead the titles share, listed once and left off each, and whether the list opens wide enough for them (Go: `Window.SetOutlineShown`, `OutlineShow`). `outline_of` returns `crop` with each entry and `show` beside them. `outline_of` returns each entry's `id` with it (Go: `OutlineEntry.ID`).
 
 ## Events
 

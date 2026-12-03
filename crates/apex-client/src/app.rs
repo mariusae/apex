@@ -5989,10 +5989,10 @@ impl Acme {
                 // the session is told only of another outline
                 // (`Node::set_page_outline`)
                 WebEvent::Toc(text) => {
-                    if let Some(items) = self.webs.set_toc(w, &text) {
+                    if let Some((items, show)) = self.webs.set_toc(w, &text) {
                         let by = self.node.attachment;
                         if self.node.pane(w).is_some_and(|x| x.is_page()) {
-                            perform(&mut self.node, &mut self.log, vec![Proposal::PageOutline { window: w, by, items }]);
+                            perform(&mut self.node, &mut self.log, vec![Proposal::PageOutline { window: w, by, items, show }]);
                         }
                     }
                 }

@@ -45,6 +45,7 @@ use apex_core::FaceRef;
 
 use crate::app::Acme;
 use crate::web::{Toc, TocHead};
+use apex_core::buffer::Crop;
 
 /// A row of the outline's list: a popover's.
 const ROW: f32 = crate::shell::POPOVER_ROW_H;
@@ -282,6 +283,8 @@ pub struct Outline {
     /// opens where the scrub list was.
     pub left: bool,
     pub room: Pixels,
+    /// How wide the whole outline is, as it was opened (`width`).
+    pub wide: f32,
     /// The window's height, as the pointer last moved in it.
     pub window_h: Pixels,
     /// B2 down on this row: let go on it, it is sent (`outline_send`);
@@ -311,6 +314,83 @@ fn widest(toc: &Toc) -> f32 {
     if toc.heads.iter().any(|h| h.detail.is_some()) { 520. } else { 320. }
 }
 
+/// How much of the window's width a list made wide for its titles
+/// (`Show::wide`) may take.
+const WIDE: f32 = 0.6;
+
+/// How wide the whole outline is, opened: `base` (`widest`), or, for
+/// one whose provider would have its entries read whole (`wide`), as
+/// wide as the longest of its rows needs (`needs`), up to `WIDE` of a
+/// window `window_w` wide. Reckoned once, as it opens, and held: what
+/// is typed in its field takes rows away and leaves its width alone.
+pub fn width(base: f32, wide: bool, needs: impl IntoIterator<Item = f32>, window_w: f32) -> f32 {
+    if !wide {
+        return base;
+    }
+    needs.into_iter().fold(base, f32::max).min((window_w * WIDE).max(base)).ceil()
+}
+
+/// `text` as it fits in `room`, by `measure` (a string's width): whole
+/// if it does, else cut where `crop` says, an ellipsis where the cut
+/// is, and as much kept as there is room for -- its end, for a cut at
+/// its start; both its ends, the start the longer by the odd rune, for
+/// one in its middle. A room too small for anything: the ellipsis.
+pub fn fit(text: &str, crop: Crop, room: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(text) <= room {
+        return text.to_string();
+    }
+    let runes: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| -> String {
+        match crop {
+            Crop::End => runes[..keep].iter().chain(&['…']).collect(),
+            Crop::Start => ['…'].iter().chain(&runes[runes.len() - keep..]).collect(),
+            Crop::Middle => {
+                let tail = keep / 2;
+                runes[..keep - tail].iter().chain(&['…']).chain(&runes[runes.len() - tail..]).collect()
+            }
+        }
+    };
+    // the most runes kept that fit: a longer string is no narrower
+    let (mut lo, mut hi) = (0, runes.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if measure(&cut(mid)) <= room {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
+/// A title in a row of a list, on one line, cut where its provider
+/// says when it is too long (`Crop`): at its end, the row's own
+/// ellipsis; at its start or its middle, fitted to the room the row
+/// has when it is drawn (`fit`), in the row's own font and ink.
+fn cropped(text: &str, crop: Crop) -> gpui::Div {
+    let cell = div().flex_1().min_w_0().overflow_hidden();
+    if crop == Crop::End {
+        return cell.text_ellipsis().child(text.to_string());
+    }
+    let text = text.to_string();
+    cell.h_full().child(
+        gpui::canvas(|_, _, _| {}, move |b, _, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let run = |s: &str| gpui::TextRun { len: s.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };
+            let shape = |s: &str| window.text_system().shape_line(s.to_string().into(), size, &[run(s)], None);
+            let line = shape(&fit(&text, crop, f32::from(b.size.width), |s| f32::from(shape(s).width)));
+            let high = window.line_height();
+            let _ = line.paint(point(b.left(), b.top() + (b.size.height - high) / 2.), high, gpui::TextAlign::Left, None, window, cx);
+        })
+        .size_full(),
+    )
+}
+
+/// The line over the whole outline's rows that says what their titles
+/// share (`Toc::lead`), once: how high it is.
+const LEAD: f32 = 20.;
+
 /// Which side of `bar` the outline goes in a window `width` wide, for a
 /// list as wide as `want`: the right, where it fits; else the side with
 /// more room. Whether left, and the room there.
@@ -335,19 +415,22 @@ const FOOT: f32 = crate::shell::POPOVER_PAD + 2. * crate::shell::HAIRLINE;
 /// `window_h` high: its field and its rows, no taller than the window
 /// has room for; a list that scrolls has no height of its own it would
 /// take from its rows.
-fn tall(n: usize, window_h: Pixels) -> Pixels {
-    px(FIELD + ROW * n as f32 + FOOT).min(window_h - px(2. * EDGE)).max(px(FIELD + ROW + FOOT))
+///
+/// `head` is what else is over its rows: the line of what their titles
+/// share (`LEAD`), where it has one.
+fn tall(n: usize, head: f32, window_h: Pixels) -> Pixels {
+    px(FIELD + head + ROW * n as f32 + FOOT).min(window_h - px(2. * EDGE)).max(px(FIELD + head + ROW + FOOT))
 }
 
 /// Where the whole outline of `n` stops goes, opened with row `i` at
 /// `y` (the pointer's height) in a window `window_h` high: its top, and
 /// how far its list is scrolled -- the panel moved for the row, within
 /// the window, and where it can go no further, the list scrolled for it.
-fn placed(n: usize, i: usize, y: Pixels, window_h: Pixels) -> (Pixels, Pixels) {
-    let tall = tall(n, window_h);
-    let row = px(crate::shell::HAIRLINE + FIELD + ROW * (i as f32 + 0.5));
+fn placed(n: usize, i: usize, y: Pixels, head: f32, window_h: Pixels) -> (Pixels, Pixels) {
+    let tall = tall(n, head, window_h);
+    let row = px(crate::shell::HAIRLINE + FIELD + head + ROW * (i as f32 + 0.5));
     let top = (y - row).min(window_h - px(EDGE) - tall).max(px(EDGE));
-    let off = (top + row - y).max(px(0.)).min(px(FIELD + ROW * n as f32 + FOOT) - tall);
+    let off = (top + row - y).max(px(0.)).min(px(FIELD + head + ROW * n as f32 + FOOT) - tall);
     (top, off)
 }
 
@@ -524,14 +607,28 @@ fn lane_stops(toc: &Toc, scroll: Option<(f64, f64, f64)>) -> Vec<crate::lane::St
     toc.heads.iter().enumerate().map(|(i, h)| crate::lane::Stop { at: toc.at(i, scroll), level: h.level, failed: h.failed }).collect()
 }
 
-/// A heading's title as the outline shows it: a path by its end, which
-/// says most, when it is long.
-fn title(h: &TocHead) -> String {
-    if h.path && h.title.chars().count() > 44 {
-        format!("…{}", h.title.chars().skip(h.title.chars().count() - 43).collect::<String>())
-    } else {
-        h.title.clone()
+/// How wide the whole outline of `toc` opens (`width`): its rows
+/// measured as they are drawn -- a title without the lead, in from the
+/// left by its depth, bold where a first level is; what a command says
+/// of its run and its dot after it -- within the panel's own edges.
+fn outline_width(toc: &Toc, window: &gpui::Window) -> f32 {
+    let base = widest(toc);
+    if !toc.show.wide {
+        return base;
     }
+    let nested = toc.heads.iter().any(|h| h.level > 1);
+    let needs = toc.heads.iter().map(|h| {
+        let weight = if h.level == 1 && nested { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL };
+        let title = crate::titlefit::ui_w(window, toc.listed(h), crate::shell::POPOVER_TEXT, crate::fonts::weight(weight));
+        let detail = h.detail.as_deref().map_or(0., |d| 10. + crate::titlefit::ui_w(window, d, 12., gpui::FontWeight::NORMAL) + 24.);
+        2. * (crate::shell::POPOVER_PAD + crate::shell::HAIRLINE) + 12. + 12. * h.level.saturating_sub(1) as f32 + title + detail + 8. + 1.
+    });
+    width(base, true, needs, f32::from(window.viewport_size().width))
+}
+
+/// What is over the whole outline's rows beside its field (`tall`).
+fn head_of(toc: &Toc) -> f32 {
+    if toc.lead().is_some() { LEAD } else { 0. }
 }
 
 impl Acme {
@@ -552,8 +649,8 @@ impl Acme {
         // yet, has no lane
         if self.node.pane(w)?.is_page() {
             let said = self.webs.said(w).filter(|t| t.heads.len() == entries.len() && entries.len() >= 2)?;
-            let heads = entries.into_iter().zip(&said.heads).map(|(e, h)| TocHead { level: e.level, title: e.title, top: h.top, path: h.path, detail: e.detail, failed: e.failed, send: h.send.clone(), id: e.id }).collect();
-            let toc = Toc { height: said.height, heads };
+            let heads = entries.into_iter().zip(&said.heads).map(|(e, h)| TocHead { level: e.level, title: e.title, top: h.top, crop: e.crop, detail: e.detail, failed: e.failed, send: h.send.clone(), id: e.id }).collect();
+            let toc = Toc { height: said.height, heads, show: self.node.outline_show(w) };
             let scroll = self.webs.page_scroll(w);
             let current = toc.current(scroll);
             return Some((toc, scroll, current));
@@ -564,19 +661,19 @@ impl Acme {
                 if entries.len() < 2 {
                     return None;
                 }
-                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Term(l) => l as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
+                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Term(l) => l as f64, _ => 0. }, crop: e.crop, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
                 (heads, scroll.1)
             }
             apex_core::Body::Text(b) => {
                 let buf = self.node.state.buffer(b).ok()?;
                 let n = buf.text.line_count().max(1);
-                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Text(a) => buf.text.line_of(a.min(buf.text.len())) as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
+                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Text(a) => buf.text.line_of(a.min(buf.text.len())) as f64, _ => 0. }, crop: e.crop, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
                 (heads, n as f64)
             }
             // (a page's, above)
             apex_core::Body::Page(_) => return None,
         };
-        let toc = Toc { height, heads };
+        let toc = Toc { height, heads, show: self.node.outline_show(w) };
         let current = toc.current(Some(scroll));
         Some((toc, Some(scroll), current))
     }
@@ -811,13 +908,13 @@ impl Acme {
     /// outline, pinned, this row under the pointer and chosen; there it
     /// chooses a row and does nothing more (and, held, B2 with it
     /// copies a command and its output, as on its dot).
-    fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, cx: &mut Context<Self>) {
+    fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
         match press(b, o.whole, o.b1 == Some(i), o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) {
             Press::Expand => {
-                self.outline_expand(i, y, cx);
+                self.outline_expand(i, y, window, cx);
                 self.outline.b1 = Some(i);
             }
             Press::Choose => (self.outline.near, self.outline.b1) = (Some(i), Some(i)),
@@ -839,9 +936,11 @@ impl Acme {
     /// at `y`, under the pointer (`placed`). It is pinned: it stays
     /// without the pointer, until escape, a press elsewhere, or a row
     /// gone to. Its field is empty and has the keys (`has_field`).
-    fn outline_expand(&mut self, i: usize, y: Pixels, cx: &mut Context<Self>) {
-        let Some(n) = self.outline_toc().map(|toc| toc.heads.len()) else { return };
-        let (top, off) = placed(n, i, y, self.outline.window_h);
+    fn outline_expand(&mut self, i: usize, y: Pixels, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(toc) = self.outline_toc() else { return };
+        let n = toc.heads.len();
+        self.outline.wide = outline_width(&toc, window);
+        let (top, off) = placed(n, i, y, head_of(&toc), self.outline.window_h);
         self.outline.top = top;
         self.outline.scroll.set_offset(point(px(0.), -off));
         (self.outline.whole, self.outline.near, self.outline.hold, self.outline.hover) = (true, Some(i), Hold::Gone, None);
@@ -894,9 +993,9 @@ impl Acme {
                 let Some(toc) = kept.toc.clone() else { return };
                 let i = toc.current(self.outline_scroll(w)).unwrap_or(0);
                 let y = bar.top() + px(kept.last.places.get(i).map_or(0., |p| p.0));
-                (self.outline.left, self.outline.room) = side(bar, size.width, widest(&toc));
+                (self.outline.left, self.outline.room) = side(bar, size.width, outline_width(&toc, window));
                 (self.outline.open, self.outline.bar, self.outline.window_h) = (Some(w), Some(bar), size.height);
-                self.outline_expand(i, y, cx);
+                self.outline_expand(i, y, window, cx);
             }
             (Recall::Close, _) => self.outline_close(),
             _ => crate::attention::beep(),
@@ -1032,7 +1131,7 @@ impl Acme {
                 }
             }
             Key::Move(m) => {
-                let page = (f32::from(tall(self.outline.rows.len(), self.outline.window_h)) / ROW) as usize;
+                let page = (f32::from(tall(self.outline.rows.len(), 0., self.outline.window_h)) / ROW) as usize;
                 self.outline.near = step(&self.outline.rows, self.outline.near, m, page.saturating_sub(2)).or(self.outline.near);
                 self.outline_show_chosen();
             }
@@ -1250,7 +1349,7 @@ impl Acme {
                 .when(h.level == 1 && nested, |d| d.font_weight(crate::fonts::weight(gpui::FontWeight::SEMIBOLD)))
                 .child(div().flex_none().w(px(12. * (h.level.saturating_sub(1)) as f32)))
                 // a heading kept over a match, not one itself: fainter
-                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().when(!matches && self.outline.near != Some(i), |d| d.text_color(rgb(t.panel_dim))).child(title(h)))
+                .child(cropped(toc.listed(h), h.crop).when(!matches && self.outline.near != Some(i), |d| d.text_color(rgb(t.panel_dim))))
                 // what more it says (a command's run), quieter, at the right
                 .when_some(h.detail.clone(), |d, detail| d.child(div().flex_none().pl(px(10.)).text_size(px(12.)).font_weight(crate::fonts::weight(gpui::FontWeight::NORMAL)).text_color(rgb(if h.failed { t.text } else { t.panel_dim })).child(detail)))
                 // a command's dot: the command's own buttons, as by its prompt
@@ -1310,9 +1409,11 @@ impl Acme {
             .pb(px(crate::shell::POPOVER_PAD))
             .children(rows)
             .when(n == 0, |d| d.child(crate::shell::empty(crate::shell::NOTHING)));
-        // one width, whatever its titles and whatever is typed (as the
-        // scrub list has one): the panel's top and its width stay, and
-        // it is shorter by the rows that are gone. (It was as wide as
+        // one width, whatever is typed (as the scrub list has one): the
+        // one it opened at (`width`), which is its titles' only where
+        // its provider asked for that, and then reckoned once. The
+        // panel's top and its width stay, and it is shorter by the rows
+        // that are gone. (It was as wide as
         // its titles made it, and held with something typed at the
         // width it was last drawn at -- measured inside its hairline,
         // so each drawing was a point narrower than the last, and a
@@ -1321,12 +1422,15 @@ impl Acme {
             .relative()
             .flex()
             .flex_col()
-            .w(px(widest(&toc)).min(self.outline.room))
-            .h(tall(n.max(1), self.outline.window_h))
+            .w(px(self.outline.wide).min(self.outline.room))
+            .h(tall(n.max(1), head_of(&toc), self.outline.window_h))
             .overflow_hidden()
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
             .child(field)
+            // what the titles share, said once: quiet, and by its end
+            // where it is too long, which is nearest what it leads
+            .children(toc.lead().map(|lead| div().flex_none().h(px(LEAD)).flex().items_start().pl(px(crate::shell::POPOVER_PAD + 12.)).pr(px(crate::shell::POPOVER_PAD + 8.)).text_size(px(11.5)).text_color(rgb(t.panel_dim)).whitespace_nowrap().child(cropped(lead, Crop::Start))))
             .child(list);
         Some(deferred(self.beside(bar, self.outline.top).child(crate::shell::fade_in("toc-panel", panel))).with_priority(2).into_any_element())
     }
@@ -1382,7 +1486,7 @@ impl Acme {
                     .cursor_default()
                     .text_size(px(size))
                     .children(mark)
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().when(!picked, |d| d.text_color(rgb(faded(if h.failed { t.tone_failed } else { t.panel_text })))).child(title(h)))
+                    .child(cropped(toc.listed(h), h.crop).when(!picked, |d| d.text_color(rgb(faded(if h.failed { t.tone_failed } else { t.panel_text })))))
                     .children(self.dot_view(w, i, cx).map(|d| d.opacity(if picked { 1. } else { strength })));
                 Some(self.outline_row(row, w, i, high, cx))
             })
@@ -1409,9 +1513,9 @@ impl Acme {
     fn outline_row(&self, row: gpui::Stateful<gpui::Div>, w: FaceRef, i: usize, high: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let exec = self.outline.b2 == Some(i) || self.outline.sent.is_some_and(|(j, at)| j == i && crate::app::ran_fade(at.elapsed()).is_some_and(|f| f > 0.));
         let row = row
-            .on_mouse_down(MouseButton::Left, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, crate::app::laptop_button(e), e.position.y, cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, MouseButton::Middle, e.position.y, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, MouseButton::Right, e.position.y, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |acme, e: &gpui::MouseDownEvent, window, cx| acme.outline_row_down(w, i, crate::app::laptop_button(e), e.position.y, window, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |acme, e: &gpui::MouseDownEvent, window, cx| acme.outline_row_down(w, i, MouseButton::Middle, e.position.y, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |acme, e: &gpui::MouseDownEvent, window, cx| acme.outline_row_down(w, i, MouseButton::Right, e.position.y, window, cx)))
             // B2 let go on the row it went down on: sent (option-click's
             // B2 lets go as B1)
             .on_mouse_up(MouseButton::Middle, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)))
@@ -1498,6 +1602,68 @@ pub fn row_reference(node: &apex_core::Node, w: FaceRef, i: usize) -> Option<Str
 mod tests {
     use super::*;
     use apex_core::WindowId;
+
+    /// A width a rune, for what is measured.
+    fn runes(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    #[test]
+    fn a_title_too_long_is_cut_where_its_provider_says() {
+        let path = "src/channel/net/server.rs";
+        // what fits is whole, whatever the rule
+        for crop in [Crop::End, Crop::Start, Crop::Middle] {
+            assert_eq!(fit(path, crop, 25., runes), path);
+            assert_eq!(fit(path, crop, 100., runes), path);
+        }
+        // else as much as there is room for, the ellipsis where the cut is
+        assert_eq!(fit(path, Crop::End, 12., runes), "src/channel…");
+        assert_eq!(fit(path, Crop::Start, 12., runes), "…t/server.rs", "a path by its file");
+        assert_eq!(fit(path, Crop::Middle, 12., runes), "src/ch…er.rs", "the start the longer by the odd rune");
+        assert_eq!(fit(path, Crop::Middle, 11., runes), "src/c…er.rs");
+        // runes, not bytes
+        assert_eq!(fit("naïve/café/résumé.md", Crop::Start, 10., runes), "…résumé.md");
+        // no room: the ellipsis alone, and nothing panics
+        for crop in [Crop::End, Crop::Start, Crop::Middle] {
+            assert_eq!(fit(path, crop, 1., runes), "…");
+            assert_eq!(fit(path, crop, 0., runes), "…");
+            assert_eq!(fit("", crop, 0., runes), "");
+        }
+    }
+
+    #[test]
+    fn the_list_is_as_wide_as_its_rows_need_only_where_its_provider_asks() {
+        // not asked: the one width, whatever its titles
+        assert_eq!(width(320., false, [900.], 1600.), 320.);
+        // asked: the longest row's, no narrower than the one width
+        assert_eq!(width(320., true, [200., 410.2, 380.], 1600.), 411.);
+        assert_eq!(width(320., true, [200., 120.], 1600.), 320.);
+        assert_eq!(width(320., true, [], 1600.), 320.);
+        // and no wider than its share of the window
+        assert_eq!(width(320., true, [2000.], 1000.), 600.);
+        // a window too small for that still has the one width (its room
+        // beside the lane is what bounds it then)
+        assert_eq!(width(320., true, [2000.], 400.), 320.);
+    }
+
+    #[test]
+    fn what_the_titles_share_is_said_once_and_left_off_each() {
+        use apex_core::buffer::Show;
+        let head = |title: &str| TocHead { detail: None, failed: false, level: 2, title: title.into(), top: 0., crop: Crop::Start, send: None, id: None };
+        let mut toc = Toc { height: 1., heads: vec![head("src/a/x.rs"), head("src/b/y.rs"), head("Summary"), head("src/")], show: Show { lead: Some("src/".into()), wide: true } };
+        assert_eq!(toc.lead(), Some("src/"));
+        assert_eq!(toc.heads.iter().map(|h| toc.listed(h)).collect::<Vec<_>>(), vec!["a/x.rs", "b/y.rs", "Summary", "src/"], "a title that is the lead and no more is itself");
+        assert_eq!(head_of(&toc), LEAD);
+        // a lead no title has is not said; nor one that is empty
+        toc.show.lead = Some("lib/".into());
+        assert_eq!((toc.lead(), toc.listed(&toc.heads[0]), head_of(&toc)), (None, "src/a/x.rs", 0.));
+        toc.show.lead = Some(String::new());
+        assert_eq!((toc.lead(), toc.listed(&toc.heads[0])), (None, "src/a/x.rs"));
+        // the line over the rows is in the panel's height and in where a row is
+        assert_eq!(tall(10, LEAD, px(900.)), tall(10, 0., px(900.)) + px(LEAD));
+        let ((top, _), (lower, _)) = (placed(10, 4, px(300.), 0., px(900.)), placed(10, 4, px(300.), LEAD, px(900.)));
+        assert_eq!(lower, top - px(LEAD), "the row is still under the pointer");
+    }
 
     #[test]
     fn the_outline_goes_where_it_fits_the_right_first() {
@@ -1668,25 +1834,25 @@ mod tests {
         // where row `i` is down the panel: under its hairline and its field
         let row = |i: f32| px(crate::shell::HAIRLINE + FIELD + ROW * (i + 0.5));
         // few rows: as tall as its field and they are, the row put at the pointer
-        let (top, off) = placed(10, 4, px(300.), px(900.));
+        let (top, off) = placed(10, 4, px(300.), 0., px(900.));
         assert_eq!(top + row(4.), px(300.));
         assert_eq!(off, px(0.));
-        assert_eq!(tall(10, px(900.)), px(FIELD + ROW * 10. + FOOT));
+        assert_eq!(tall(10, 0., px(900.)), px(FIELD + ROW * 10. + FOOT));
         // more than the window holds: all of the window but its edges,
         // and the list scrolled to bring the row to the pointer
         let n = 200;
-        assert_eq!(tall(n, px(900.)), px(900. - 2. * EDGE));
-        let (top, off) = placed(n, 120, px(300.), px(900.));
+        assert_eq!(tall(n, 0., px(900.)), px(900. - 2. * EDGE));
+        let (top, off) = placed(n, 120, px(300.), 0., px(900.));
         assert_eq!(top, px(EDGE));
         assert_eq!(top + row(120.) - off, px(300.));
         // the last row, the pointer near the top: scrolled as far as it goes
-        let (top, off) = placed(n, n - 1, px(20.), px(900.));
-        assert_eq!((top, off), (px(EDGE), px(FIELD + ROW * n as f32 + FOOT) - tall(n, px(900.))));
+        let (top, off) = placed(n, n - 1, px(20.), 0., px(900.));
+        assert_eq!((top, off), (px(EDGE), px(FIELD + ROW * n as f32 + FOOT) - tall(n, 0., px(900.))));
         // near the window's foot the panel is kept in it
-        let (top, _) = placed(10, 0, px(890.), px(900.));
-        assert_eq!(top + tall(10, px(900.)), px(900. - EDGE));
+        let (top, _) = placed(10, 0, px(890.), 0., px(900.));
+        assert_eq!(top + tall(10, 0., px(900.)), px(900. - EDGE));
         // narrowed to nothing it still has its field and a row to say so
-        assert_eq!(tall(0, px(900.)), px(FIELD + ROW + FOOT));
+        assert_eq!(tall(0, 0., px(900.)), px(FIELD + ROW + FOOT));
     }
 
     /// A conversation: prompts, and under each the tools it called.
@@ -1923,8 +2089,8 @@ mod tests {
 
     #[test]
     fn a_lanes_stops_are_placed_by_how_long_the_text_is_now() {
-        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, path: false, send: None, id: None };
-        let toc = Toc { height: 1000., heads: vec![head(0., 1, false), head(250., 2, true), head(1000., 1, false)] };
+        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, crop: Crop::End, send: None, id: None };
+        let toc = Toc { height: 1000., heads: vec![head(0., 1, false), head(250., 2, true), head(1000., 1, false)], show: Default::default() };
         let stops = lane_stops(&toc, Some((0., 1000., 100.)));
         assert_eq!(stops.iter().map(|s| (s.at, s.level, s.failed)).collect::<Vec<_>>(), vec![(0., 1, false), (0.25, 2, true), (1., 1, false)]);
         // a terminal whose history has grown since: its commands higher

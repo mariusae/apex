@@ -77,7 +77,7 @@ use apex_server::remote::{Remote, ToolPlumb};
 use apex_server::Proposal;
 
 pub use apex_core::entry::{AttachmentKind, Scroll, WinKind};
-pub use apex_core::buffer::OutlineItem;
+pub use apex_core::buffer::{Crop, OutlineItem, Show as OutlineShow};
 /// A window's outline's entries, and where each is (`Tool::outline`).
 pub use apex_server::outline::{At as OutlineAt, Entry as OutlineEntry};
 pub use apex_core::ids::{FaceId, FaceRef, RuleId, WindowId};
@@ -828,11 +828,27 @@ impl Tool {
     /// edits -- or none. The client shows it down the window's scrollbar,
     /// and the pointer there lists it to go to; it goes with this tool.
     pub fn set_outline(&mut self, w: impl Into<FaceRef>, items: Option<Vec<apex_core::OutlineItem>>) -> Result<()> {
+        self.set_outline_shown(w, items, OutlineShow::default())
+    }
+
+    /// `set_outline`, with how its list is to be shown (`OutlineShow`):
+    /// a lead its titles share, listed once over them and left off each
+    /// (a diff's files' directory), and whether the list is made wide
+    /// enough to read them whole. Where a title too long for its row is
+    /// cut is each item's own to say (`OutlineItem::crop`). The means
+    /// are apex's; which to use is the tool's, which knows what its
+    /// entries are.
+    pub fn set_outline_shown(&mut self, w: impl Into<FaceRef>, items: Option<Vec<apex_core::OutlineItem>>, show: OutlineShow) -> Result<()> {
         let w = w.into();
         let b = self.body_of(w)?;
         let by = self.remote.attachment();
-        self.propose(Proposal::Outline { buffer: b, by, items })?;
+        self.propose(Proposal::Outline { buffer: b, by, items, show })?;
         Ok(())
+    }
+
+    /// How window `w`'s outline is to be shown, as its provider said.
+    pub fn outline_show(&self, w: impl Into<FaceRef>) -> OutlineShow {
+        self.remote.node.outline_show(w)
     }
 
     /// A text lens of the tool's on window `base` (DESIGN.md "Lenses"):

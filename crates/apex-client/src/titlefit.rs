@@ -183,7 +183,7 @@ fn chevron(ink: u32) -> impl IntoElement {
     div().flex_none().w(px(CHEVRON_W)).h(px(12.)).flex().justify_center().child(crate::icons::element(crate::icons::CHEVRON, 12., ink))
 }
 
-fn ui_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
+pub(crate) fn ui_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
     if s.is_empty() {
         return 0.;
     }

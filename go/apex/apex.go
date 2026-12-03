@@ -526,13 +526,35 @@ func (w *Window) NoInput() error {
 // changes; left empty, the item has its place in the outline, from 1.
 // End is where the item's extent ends, when the tool knows (a
 // function's body's end); left 0, it runs to the next item at its level
-// or a shallower one.
+// or a shallower one. Crop is where its title is cut when it is too long
+// for its row in the list: CropEnd (the default: prose, a command),
+// CropStart (a path, which says most by its end) or CropMiddle.
 type OutlineItem struct {
 	Level int    `json:"level"`
 	Title string `json:"title"`
 	At    int    `json:"at"`
 	ID    string `json:"id,omitempty"`
 	End   int    `json:"end,omitempty"`
+	Crop  string `json:"crop,omitempty"`
+}
+
+// Where an outline item's title is cut when it does not fit its row.
+const (
+	CropEnd    = "end"
+	CropStart  = "start"
+	CropMiddle = "middle"
+)
+
+// An OutlineShow is how a tool would have its outline's list shown. The
+// means are apex's and the choice the tool's, which knows what its
+// entries are. Lead is what the titles begin with that need be said
+// once (the directory a diff's files share): a title that begins with it
+// is listed without it, and it is shown once over the list; the title is
+// still the whole of it to a search or an address. Wide has the list
+// made as wide as its longest title needs, where there is the room.
+type OutlineShow struct {
+	Lead string `json:"lead,omitempty"`
+	Wide bool   `json:"wide,omitempty"`
 }
 
 // SetOutline gives the window's text an outline, its items in order, each
@@ -544,6 +566,15 @@ func (w *Window) SetOutline(items []OutlineItem) error {
 		v = items
 	}
 	return w.t.call("outline", w.at(map[string]any{"items": v}), nil)
+}
+
+// SetOutlineShown is SetOutline with how the list is to be shown.
+func (w *Window) SetOutlineShown(items []OutlineItem, show OutlineShow) error {
+	var v any
+	if items != nil {
+		v = items
+	}
+	return w.t.call("outline", w.at(map[string]any{"items": v, "show": show}), nil)
 }
 
 // LensText makes text of the tool's, a scratch buffer at path, a lens on
@@ -585,6 +616,7 @@ type OutlineEntry struct {
 	Failed bool      `json:"failed"`
 	At     OutlineAt `json:"at"`
 	ID     string    `json:"id,omitempty"`
+	Crop   string    `json:"crop,omitempty"`
 }
 
 // Outline is the window's outline, as its scrollbar shows it, and the

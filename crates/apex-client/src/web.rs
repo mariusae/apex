@@ -338,8 +338,15 @@ const FILE_SCRIPT: &str = r#"(function () {
 
 /// A page's outline, as the page says it (`Toc`): its headings (h1 to
 /// h4, a diff's files among them), each line `level TAB top TAB
-/// p-for-a-path TAB what-B2-sends TAB id TAB title` after the page's
-/// height, said to the client whenever it changes; and
+/// crop TAB what-B2-sends TAB id TAB title` after a first line, `height
+/// TAB wide TAB lead`, said to the client whenever it changes. How the
+/// list is shown is the page's to say, as it is any provider's
+/// (`apex_core::buffer::Show`, `Crop`): an entry's element says where
+/// its title is cut when it is too long, `data-apex-crop="start"` (or
+/// `middle`, `end`); the page's root element (or its body) what its
+/// titles share that is listed once, `data-apex-outline-lead="src/"`,
+/// and that the list is to be wide enough for them,
+/// `data-apex-outline-wide`. And
 /// `__apexTocGo(i)`, the page scrolled to heading `i`. The client
 /// passes what is the outline's on to the session (`Toc::items`,
 /// `Proposal::PageOutline`), where every reader of outlines finds it;
@@ -367,7 +374,9 @@ const TOC_SCRIPT: &str = r#"(function () {
       const marked = body ? Array.from(body.querySelectorAll('[data-apex-outline]')) : [];
       const title = (h) => (h.getAttribute('data-apex-title') || h.textContent).trim().replace(/\s+/g, ' ');
       heads = (marked.length ? marked : Array.from(body ? body.querySelectorAll('h1,h2,h3,h4') : [])).filter((h) => title(h));
-      const lines = [String(Math.round(view().scrollHeight))];
+      const said = (n) => { const r = document.documentElement.getAttribute(n); return r !== null ? r : (body ? body.getAttribute(n) : null); };
+      const wide = said('data-apex-outline-wide') !== null ? '1' : '';
+      const lines = [Math.round(view().scrollHeight) + '\t' + wide + '\t' + encodeURIComponent(said('data-apex-outline-lead') || '')];
       for (const h of heads) {
         // a diff's file: its name alone
         const name = h.querySelector('.name');
@@ -377,7 +386,7 @@ const TOC_SCRIPT: &str = r#"(function () {
         // so its tabs and newlines stay in its field
         const send = marked.length ? (h.getAttribute('data-apex-send') || '') : '';
         const id = h.getAttribute('data-apex-id') || h.id || '';
-        lines.push(level + '\t' + Math.round(at(h)) + '\t' + (h.closest('section.file') ? 'p' : '') + '\t' + encodeURIComponent(send) + '\t' + encodeURIComponent(id) + '\t' + label);
+        lines.push(level + '\t' + Math.round(at(h)) + '\t' + (h.getAttribute('data-apex-crop') || '') + '\t' + encodeURIComponent(send) + '\t' + encodeURIComponent(id) + '\t' + label);
       }
       const now = lines.join('\n');
       if (now !== last) {
@@ -704,6 +713,9 @@ impl Drop for WebHost {
 pub struct Toc {
     pub height: f64,
     pub heads: Vec<TocHead>,
+    /// How its list is shown, as whoever said the outline would have
+    /// it: a lead the titles share, whether it is wide.
+    pub show: apex_core::buffer::Show,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -717,8 +729,10 @@ pub struct TocHead {
     pub title: String,
     /// Where it is, from the page's top.
     pub top: f64,
-    /// A path (a diff's file): its end says most.
-    pub path: bool,
+    /// Where the title is cut when it does not fit its row, as its
+    /// provider says (a diff's file, a path: its start, its end saying
+    /// most).
+    pub crop: apex_core::buffer::Crop,
     /// What B2 on it sends, when it is something to send again: an
     /// agent's turn's prompt (the page's `data-apex-send`).
     pub send: Option<String>,
@@ -749,22 +763,37 @@ pub(crate) fn percent_decode(s: &str) -> String {
 }
 
 impl Toc {
+    /// What is said once over the list and left off its titles: the
+    /// lead its provider said they share (`Show::lead`), when any
+    /// begins with it.
+    pub fn lead(&self) -> Option<&str> {
+        self.show.lead.as_deref().filter(|l| !l.is_empty() && self.heads.iter().any(|h| h.title.starts_with(l)))
+    }
+
+    /// Heading `h`'s title as a list has it: without the lead.
+    pub fn listed<'a>(&self, h: &'a TocHead) -> &'a str {
+        self.show.lead.as_deref().filter(|l| !l.is_empty()).and_then(|l| h.title.strip_prefix(l)).filter(|rest| !rest.is_empty()).unwrap_or(&h.title)
+    }
+
     /// What `TOC_SCRIPT` says: the height, then a line a heading.
     pub fn parse(text: &str) -> Option<Toc> {
         let mut lines = text.lines();
-        let height = lines.next()?.trim().parse().ok()?;
+        let mut first = lines.next()?.split('\t');
+        let height = first.next()?.trim().parse().ok()?;
+        let wide = first.next() == Some("1");
+        let lead = first.next().map(percent_decode).filter(|s| !s.is_empty());
         let heads = lines
             .filter_map(|l| {
                 let mut f = l.splitn(6, '\t');
                 let level = f.next()?.parse().ok()?;
                 let top = f.next()?.parse().ok()?;
-                let path = f.next()? == "p";
+                let crop = apex_core::buffer::Crop::named(f.next()?).unwrap_or_default();
                 let send = Some(percent_decode(f.next()?)).filter(|s| !s.is_empty());
                 let id = Some(percent_decode(f.next()?)).filter(|s| !s.is_empty());
-                Some(TocHead { level, top, path, title: f.next()?.to_string(), detail: None, failed: false, send, id })
+                Some(TocHead { level, top, crop, title: f.next()?.to_string(), detail: None, failed: false, send, id })
             })
             .collect();
-        Some(Toc { height, heads })
+        Some(Toc { height, heads, show: apex_core::buffer::Show { lead, wide } })
     }
 
     /// What of this is the page's outline, as the session keeps one
@@ -782,7 +811,7 @@ impl Toc {
             .iter()
             .zip(ids)
             .enumerate()
-            .map(|(i, (h, id))| apex_core::OutlineItem { level: h.level.clamp(1, 4), title: h.title.clone(), at: i, id: Some(id).filter(|id| apex_core::names::is_section_id(id)), ..Default::default() })
+            .map(|(i, (h, id))| apex_core::OutlineItem { level: h.level.clamp(1, 4), title: h.title.clone(), at: i, id: Some(id).filter(|id| apex_core::names::is_section_id(id)), crop: h.crop, ..Default::default() })
             .collect()
     }
 
@@ -2239,10 +2268,11 @@ impl Webs {
     /// The page's outline, as it said it (`TOC_SCRIPT`): kept, and
     /// returned as the session is to have it (`Toc::items`; none for a
     /// page with no headings). None for a page not shown here.
-    pub fn set_toc(&mut self, w: FaceRef, text: &str) -> Option<Option<Vec<apex_core::OutlineItem>>> {
+    pub fn set_toc(&mut self, w: FaceRef, text: &str) -> Option<(Option<Vec<apex_core::OutlineItem>>, apex_core::buffer::Show)> {
         let h = self.hosts.get_mut(&w)?;
         h.toc = Toc::parse(text);
-        Some(h.toc.as_ref().map(Toc::items).filter(|items| !items.is_empty()))
+        let items = h.toc.as_ref().map(Toc::items).filter(|items| !items.is_empty());
+        Some((items, h.toc.as_ref().map(|t| t.show.clone()).unwrap_or_default()))
     }
 
     /// Where the page's Look's word is, as it said (`Looks`).
@@ -3238,9 +3268,16 @@ mod tests {
 
     #[test]
     fn a_pages_outline_is_read_and_placed_down_its_bar() {
-        let toc = Toc::parse("4000\n1\t0\t\t\t\tapex\n2\t1000\t\t\twhat\tWhat changed\n2\t3000\tp\t\t\tcrates/apex-client/src/a.rs\nbad line").unwrap();
+        use apex_core::buffer::{Crop, Show};
+        let toc = Toc::parse("4000\n1\t0\t\t\t\tapex\n2\t1000\t\t\twhat\tWhat changed\n2\t3000\tstart\t\t\tcrates/apex-client/src/a.rs\nbad line").unwrap();
         assert_eq!(toc.height, 4000.);
-        assert_eq!(toc.heads.iter().map(|h| (h.level, h.top, h.path, h.title.as_str())).collect::<Vec<_>>(), vec![(1, 0., false, "apex"), (2, 1000., false, "What changed"), (2, 3000., true, "crates/apex-client/src/a.rs")]);
+        assert_eq!(toc.show, Show::default(), "a page that says nothing of how its list is shown");
+        assert_eq!(toc.heads.iter().map(|h| (h.level, h.top, h.crop, h.title.as_str())).collect::<Vec<_>>(), vec![(1, 0., Crop::End, "apex"), (2, 1000., Crop::End, "What changed"), (2, 3000., Crop::Start, "crates/apex-client/src/a.rs")]);
+        // what the page says of the list: wide, and a lead its titles share
+        let said = Toc::parse("4000\t1\tcrates%2Fapex-client%2F\n2\t0\tmiddle\t\t\tcrates/apex-client/src/a.rs").unwrap();
+        assert_eq!(said.show, Show { lead: Some("crates/apex-client/".into()), wide: true });
+        assert_eq!(said.heads[0].crop, Crop::Middle);
+        assert_eq!(said.items()[0].crop, Crop::Middle, "the session has it as the page said it");
         // down the bar as the page is long now
         assert_eq!(toc.at(1, Some((0., 4000., 1000.))), 0.25);
         assert_eq!(toc.at(1, Some((0., 8000., 1000.))), 0.125, "grown since");

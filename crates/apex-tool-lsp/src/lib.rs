@@ -827,7 +827,7 @@ impl Tool {
         }
         let items = outline_of(&buf.text, result);
         let by = self.remote.attachment();
-        let _ = self.propose(Proposal::Outline { buffer, by, items: Some(items) }, TIMEOUT);
+        let _ = self.propose(Proposal::Outline { buffer, by, items: Some(items), show: Default::default() }, TIMEOUT);
     }
 
     fn errors(&mut self, dir: Option<&str>, text: &str) {

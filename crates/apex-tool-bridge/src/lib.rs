@@ -294,8 +294,9 @@ impl Bridge {
                 let w = self.body(v)?;
                 let Some(entries) = self.tool.outline(w) else { return Ok(json!({ "entries": null })) };
                 let current = self.tool.outline_current(w, &entries);
-                let entries: Vec<Value> = entries.iter().map(|x| json!({ "level": x.level, "title": x.title, "detail": x.detail, "failed": x.failed, "at": at_json(x.at), "id": x.id })).collect();
-                Ok(json!({ "entries": entries, "current": current }))
+                let entries: Vec<Value> = entries.iter().map(|x| json!({ "level": x.level, "title": x.title, "detail": x.detail, "failed": x.failed, "at": at_json(x.at), "id": x.id, "crop": crop_name(x.crop) })).collect();
+                let show = self.tool.outline_show(w);
+                Ok(json!({ "entries": entries, "current": current, "show": { "lead": show.lead, "wide": show.wide } }))
             }
             "reveal" => {
                 // the window shown at an outline entry's "at"
@@ -318,17 +319,23 @@ impl Bridge {
                 Ok(json!({}))
             }
             "outline" => {
-                // [{level, title, at, id?, end?}], or null for none; "id"
+                // [{level, title, at, id?, end?, crop?}], or null for none,
+                // and "show": {lead?, wide?}, how the list is shown: a
+                // lead the titles share, listed once and left off each,
+                // and whether the list is made wide enough for them;
+                // "crop" is where a title too long for its row is cut,
+                // "start", "middle" or "end" (the default); "id"
                 // is what the entry is addressed by as a section (`@ID`),
                 // its place in the list when it gives none; "end" where
                 // its extent ends, when the tool knows (else it runs to
                 // the next entry at its level or a shallower one)
                 let items = match &v["items"] {
                     Value::Null => None,
-                    Value::Array(a) => Some(a.iter().map(|x| apex_tool::OutlineItem { level: x["level"].as_u64().unwrap_or(1) as u8, title: x["title"].as_str().unwrap_or("").to_string(), at: x["at"].as_u64().unwrap_or(0) as usize, id: x["id"].as_str().map(str::to_string).or_else(|| x["id"].as_u64().map(|n| n.to_string())), end: x["end"].as_u64().map(|n| n as usize), ..Default::default() }).collect()),
+                    Value::Array(a) => Some(a.iter().map(|x| apex_tool::OutlineItem { level: x["level"].as_u64().unwrap_or(1) as u8, title: x["title"].as_str().unwrap_or("").to_string(), at: x["at"].as_u64().unwrap_or(0) as usize, id: x["id"].as_str().map(str::to_string).or_else(|| x["id"].as_u64().map(|n| n.to_string())), end: x["end"].as_u64().map(|n| n as usize), crop: x["crop"].as_str().and_then(apex_tool::Crop::named).unwrap_or_default(), ..Default::default() }).collect()),
                     _ => return Err("items: a list".into()),
                 };
-                self.tool.set_outline(self.body(v)?, items).map_err(e)?;
+                let show = apex_tool::OutlineShow { lead: v["show"]["lead"].as_str().filter(|s| !s.is_empty()).map(str::to_string), wide: v["show"]["wide"].as_bool().unwrap_or(false) };
+                self.tool.set_outline_shown(self.body(v)?, items, show).map_err(e)?;
                 Ok(json!({}))
             }
             "take_input" => Ok(json!({ "text": self.tool.take_input(self.body(v)?).map_err(e)? })),
@@ -625,6 +632,15 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Where a title is cut, as the bridge says it.
+fn crop_name(c: apex_tool::Crop) -> &'static str {
+    match c {
+        apex_tool::Crop::End => "end",
+        apex_tool::Crop::Start => "start",
+        apex_tool::Crop::Middle => "middle",
+    }
 }
 
 /// Where an outline's entry is, as the bridge says it: `{"text": n}`,

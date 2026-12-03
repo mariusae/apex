@@ -41,6 +41,9 @@ pub struct Entry {
     /// or its place in the outline (`Node::outline` gives every entry
     /// one).
     pub id: Option<String>,
+    /// Where its title is cut when it does not fit, as its provider
+    /// said (`apex_core::buffer::Crop`).
+    pub crop: apex_core::buffer::Crop,
 }
 
 /// Window `w`'s outline (`Node::outline`), as it is shown at `now_ms`
@@ -66,6 +69,7 @@ pub fn of(node: &Node, w: FaceRef, now_ms: u64) -> Option<Vec<Entry>> {
                 Body::Page(_) => At::Page(it.at as u32),
             },
             id: it.id,
+            crop: it.crop,
             // (a command the shell did not say the words of)
             title: if it.title.is_empty() && matches!(win.body, Body::Term(_)) { "a command".into() } else { it.title },
         })

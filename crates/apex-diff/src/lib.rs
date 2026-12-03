@@ -488,6 +488,21 @@ fn esc(s: &str) -> String {
     out
 }
 
+/// The directory `names` (paths) share, with its slash: what all of
+/// them begin with, cut back to a whole component, and never the whole
+/// of a name (its file is its own). Nothing shared, or no names: empty.
+pub fn shared_dir<'a>(names: impl IntoIterator<Item = &'a str>) -> &'a str {
+    let mut names = names.into_iter();
+    let Some(first) = names.next() else { return "" };
+    // (one name: its directory)
+    let mut n = first.rfind('/').map_or(0, |i| i + 1);
+    for name in names {
+        let same = first.bytes().zip(name.bytes()).take(n).take_while(|(a, b)| a == b).count();
+        n = first[..same].rfind('/').map_or(0, |i| i + 1);
+    }
+    &first[..n]
+}
+
 /// The page: a summary, then each file -- its name (a link to the file,
 /// at its first hunk), how much it changed, what the diff said of it,
 /// and its hunks side by side, each after a dim line saying where it
@@ -495,9 +510,15 @@ fn esc(s: &str) -> String {
 pub fn page(files: &[File], base: &Path) -> String {
     let mut out = String::new();
     let (adds, dels) = files.iter().map(File::counts).fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
+    // the outline's list of its files (`data-apex-*`, which apex reads
+    // off any page): the directory they share said once and left off
+    // each, the list wide enough to read them, and a name too long
+    // still cut at its start, its end being the file
+    let lead = shared_dir(files.iter().map(File::name));
+    let _ = write!(out, "<!doctype html><html data-apex-outline-wide data-apex-outline-lead=\"{}\"><head>", esc(lead));
     // Prev and Next are the page's own: B2 on them in its tag runs them
     // here (a page says the words it answers, and apex asks it)
-    let _ = write!(out, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"apex-verbs\" content=\"Prev Next\"><title>Diff</title><style>{STYLE}</style></head><body>");
+    let _ = write!(out, "<meta charset=\"utf-8\"><meta name=\"apex-verbs\" content=\"Prev Next\"><title>Diff</title><style>{STYLE}</style></head><body>");
     let _ = write!(
         out,
         "<div class=\"summary\">{} file{} changed, <span class=\"plus\">+{adds}</span> <span class=\"minus\">\u{2212}{dels}</span></div>",
@@ -512,7 +533,7 @@ pub fn page(files: &[File], base: &Path) -> String {
         let link = |line: usize| f.new.as_deref().map(|p| file_url(base, p, line));
         let first = f.hunks.first().map(|h| h.new_start.max(1)).unwrap_or(1);
         let (a, d) = f.counts();
-        out.push_str("<section class=\"file\"><h2>");
+        out.push_str("<section class=\"file\"><h2 data-apex-crop=\"start\">");
         match link(first) {
             Some(u) => {
                 let _ = write!(out, "<a class=\"name\" href=\"{}\">{}</a>", esc(&u), esc(f.name()));
@@ -766,6 +787,24 @@ const SCRIPT: &str = r#"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_directory_paths_share_is_whole_components_and_never_a_file() {
+        assert_eq!(shared_dir(["a/b/c.rs", "a/b/d/e.rs", "a/b/f.rs"]), "a/b/");
+        assert_eq!(shared_dir(["a/bc/x.rs", "a/bd/y.rs"]), "a/", "not half a name");
+        assert_eq!(shared_dir(["a/b/c.rs", "a/b/c.rs"]), "a/b/", "the file is its own");
+        assert_eq!(shared_dir(["a/b/c.rs"]), "a/b/");
+        assert_eq!(shared_dir(["a/b.rs", "c/d.rs"]), "");
+        assert_eq!(shared_dir(["main.rs", "lib.rs"]), "");
+        assert_eq!(shared_dir(std::iter::empty()), "");
+    }
+
+    #[test]
+    fn the_page_says_how_its_outline_is_listed() {
+        let html = render("diff --git a/src/a/x.rs b/src/a/x.rs\n--- a/src/a/x.rs\n+++ b/src/a/x.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/src/b/y.rs b/src/b/y.rs\n--- a/src/b/y.rs\n+++ b/src/b/y.rs\n@@ -1 +1 @@\n-a\n+b\n", Path::new("/r"));
+        assert!(html.contains("<html data-apex-outline-wide data-apex-outline-lead=\"src/\">"), "{}", &html[..120]);
+        assert_eq!(html.matches("<h2 data-apex-crop=\"start\">").count(), 2);
+    }
 
     const GIT: &str = "\
 commit 1234

@@ -3057,8 +3057,8 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Names
 
-*Built (protocol 81: names 77, sections 78, one outline 79, faces 80,
-marks 81).* A thing in
+*Built (protocol 82: names 77, sections 78, one outline 79, faces 80,
+marks 81, how an outline is shown 82).* A thing in
 apex can be **named**, so that it can be pointed at: above all so that
 an agent can be told "fix this" -- some text selected in a window, a
 shell command that failed -- and be given the name of what "this" is.
@@ -3254,6 +3254,33 @@ form, one way to define it, one reader.
   `T.Close`. So `src/lane.rs:@paint_lane` is that function,
   `src/lane.rs:120@` the function line 120 is in, and `Edit =@` with
   a caret in it mints `src/lane.rs:@paint_lane`.
+- *How its list is shown is the provider's to say.* The list of an
+  outline (the scrollbar's, pinned or scrubbed) has one row an entry,
+  one line a row, and titles that do not always fit. What to do about
+  that depends on what the entries are -- a path says most by its end,
+  a prompt by its start -- and apex does not guess what they are. It
+  has the means, and whoever says the outline chooses among them, with
+  the outline (`buffer::Show`, `buffer::Crop`; nothing said is today's
+  list):
+
+  | said | of | what the list does |
+  |---|---|---|
+  | `crop`: `end` (the default), `start`, `middle` | an entry | where its title is cut, an ellipsis there, when it is too long for its row: the row's room is measured as it is drawn, and as much kept as fits |
+  | `lead`: some text | the outline | a title that begins with it is listed without it, and it is shown once, quiet, over the rows (cut at its own start if it is too long). The title is still the whole of it to the field's search, `@/re/` and `=@` |
+  | `wide` | the outline | the pinned list opens as wide as its longest row needs, between its usual width and six tenths of the window (and the room beside the lane). Reckoned once as it opens and held: what is typed takes rows away and leaves the width alone. The scrub list keeps its one width |
+
+  A tool says them through the SDK (`set_outline_shown`,
+  `OutlineItem::crop`), the bridge (`"show": {lead, wide}`, an item's
+  `"crop"`) and Go (`SetOutlineShown`, `OutlineItem.Crop`). A page
+  says them in its markup, as it says the rest of its outline:
+  `data-apex-crop="start"` on an entry's element, and
+  `data-apex-outline-lead="…"` and `data-apex-outline-wide` on its
+  root element or its body. The diff page is the one that does so far:
+  its files are cut at their starts, the directory they share
+  (`apex_diff::shared_dir`) is the lead, and its list is wide. (It was
+  apex that knew a diff's file was a path, by its markup, and cut it
+  at a rune count; that is gone.) A row stays one line whatever it
+  holds: the list does not change shape under the pointer.
 - *A page's sections are gone to, not read.* `%N:@id` on a page
   scrolls it to that heading (`Scroll::Outline`), from B3, `apex
   plumb` and `apex show`. Its text is not in the session, so `apex

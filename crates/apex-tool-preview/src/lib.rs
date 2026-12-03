@@ -328,7 +328,7 @@ fn keep_outline(remote: &mut Remote, buf: apex_core::BufferId, me: apex_core::At
     if b.outline.as_ref().is_some_and(|o| o.by == me && o.items == items) {
         return;
     }
-    let _ = remote.propose(Proposal::Outline { buffer: buf, by: me, items: Some(items) }, TIMEOUT);
+    let _ = remote.propose(Proposal::Outline { buffer: buf, by: me, items: Some(items), show: Default::default() }, TIMEOUT);
 }
 
 struct Tool {

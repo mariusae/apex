@@ -43,6 +43,7 @@ pub fn of_marks(marks: &[PromptMark]) -> Vec<OutlineItem> {
             of: None,
             end: None,
             id: (m.seq > 0).then(|| m.seq.to_string()),
+            crop: Default::default(),
         })
         .collect()
 }
@@ -92,6 +93,12 @@ impl Node {
         (!items.is_empty()).then(|| numbered(items))
     }
 
+    /// How body `w`'s outline is to be shown, as its provider said
+    /// (`Show`): nothing said, or no outline, nothing asked.
+    pub fn outline_show(&self, w: impl Into<FaceRef>) -> crate::buffer::Show {
+        self.said_outline(w).map(|o| o.show.clone()).unwrap_or_default()
+    }
+
     /// Body `w`'s outline (`Node::outline`) as one number that is
     /// another when the outline is -- its entries' places, depths,
     /// titles and how each went -- and how many entries it has. For
@@ -110,7 +117,9 @@ impl Node {
             }
             Body::Text(_) | Body::Page(_) => {
                 let items = self.said_outline(w)?.items.iter().filter(|it| it.of.is_none());
-                items.inspect(|it| (it.at, it.level, it.exit, &it.id, &it.title).hash(&mut h)).count()
+                let o = self.said_outline(w)?;
+                (&o.show.lead, o.show.wide).hash(&mut h);
+                items.inspect(|it| (it.at, it.level, it.exit, &it.id, &it.title, it.crop).hash(&mut h)).count()
             }
         };
         (n > 0).then(|| (h.finish(), n))

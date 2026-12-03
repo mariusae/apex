@@ -48,6 +48,52 @@ pub struct Group {
 pub struct Outline {
     pub by: AttachmentId,
     pub items: Vec<OutlineItem>,
+    /// How its provider would have it shown (`Show`).
+    #[serde(default)]
+    pub show: Show,
+}
+
+/// How an outline's provider would have its list shown: the means are
+/// apex's, the choice the provider's, which knows what its entries are
+/// (DESIGN.md "Names", its sections). Nothing said: titles whole from
+/// their starts, in a list as wide as any.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Show {
+    /// What its titles begin with that need be said once: the directory
+    /// a diff's files share. A title that begins with it is listed
+    /// without it, and it is shown once, over the list. The title is
+    /// the whole of it still, to what searches or addresses by it.
+    #[serde(default)]
+    pub lead: Option<String>,
+    /// Its entries are to be read whole: the list is made as wide as
+    /// its longest needs, where there is the room.
+    #[serde(default)]
+    pub wide: bool,
+}
+
+/// Where an entry's title is cut when it does not fit its row: what
+/// its provider says of it, which knows where it says most.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
+pub enum Crop {
+    /// Its end is cut and its start kept: prose, a command.
+    #[default]
+    End,
+    /// Its start is cut and its end kept: a path, by its file.
+    Start,
+    /// Its middle is cut and both ends kept.
+    Middle,
+}
+
+impl Crop {
+    /// As a tool or a page writes it: `start`, `middle`, `end`.
+    pub fn named(s: &str) -> Option<Crop> {
+        match s {
+            "end" => Some(Crop::End),
+            "start" => Some(Crop::Start),
+            "middle" => Some(Crop::Middle),
+            _ => None,
+        }
+    }
 }
 
 /// One of an outline's items, the one form an outline's entry has
@@ -93,6 +139,9 @@ pub struct OutlineItem {
     /// stands, from 1.
     #[serde(default)]
     pub id: Option<String>,
+    /// Where its title is cut when it is too long for its row (`Crop`).
+    #[serde(default)]
+    pub crop: Crop,
 }
 
 /// A mark: a range of the text with a name, which an address finds it

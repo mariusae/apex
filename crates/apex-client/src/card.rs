@@ -550,7 +550,7 @@ mod tests {
         let (mut log, mut node, col) = session();
         let w = node.new_window(&mut log, col, "/tmp/proj/", "% make test\nboom\n% ").unwrap();
         let b = node.state.window(w).unwrap().body_buffer().unwrap();
-        let item = |title: &str, at, started, ended, exit| apex_core::OutlineItem { level: 1, title: title.to_string(), at, started: Some(started), ended, exit, output: None, of: None, end: None, id: None };
+        let item = |title: &str, at, started, ended, exit| apex_core::OutlineItem { level: 1, title: title.to_string(), at, started: Some(started), ended, exit, output: None, of: None, end: None, id: None, crop: Default::default() };
         // (win's outline: each command at its prompt, and how it ran)
         let mut items = vec![item("ls", 0, NOW - 90_000, Some(NOW - 89_000), Some(0)), item("make test", 0, NOW - 60_000, Some(NOW - 55_000), Some(2))];
         node.set_outline(&mut log, b, SERVER, Some(items.clone())).unwrap();
@@ -558,7 +558,7 @@ mod tests {
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.lines.clone(), s.tone, s.note.as_deref(), s.code), (vec!["make test".to_string()], Tone::Failed, Some("failed after 5.0s (exit 2)"), true));
         // one still going
-        items.push(apex_core::OutlineItem { level: 1, title: "sleep 100".into(), at: 0, started: Some(NOW - 12_000), ended: None, exit: None, output: None, of: None, end: None, id: None });
+        items.push(apex_core::OutlineItem { level: 1, title: "sleep 100".into(), at: 0, started: Some(NOW - 12_000), ended: None, exit: None, output: None, of: None, end: None, id: None, crop: Default::default() });
         node.set_outline(&mut log, b, SERVER, Some(items)).unwrap();
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.lines.clone(), s.tone, s.note.as_deref()), (vec!["sleep 100".to_string()], Tone::Running, Some("running 12s")));

@@ -1624,7 +1624,13 @@ impl Node {
     /// Buffer `b`'s outline, given by `by` (`Buffer::outline`), or taken
     /// away (`None`).
     pub fn set_outline(&mut self, log: &mut Log, b: BufferId, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>) -> Result<()> {
-        let outline = items.map(|items| crate::buffer::Outline { by, items });
+        self.set_outline_shown(log, b, by, items, Default::default())
+    }
+
+    /// `set_outline`, with how its provider would have its list shown
+    /// (`Show`).
+    pub fn set_outline_shown(&mut self, log: &mut Log, b: BufferId, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>, show: crate::buffer::Show) -> Result<()> {
+        let outline = items.map(|items| crate::buffer::Outline { by, items, show });
         self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Outline { outline }))?;
         Ok(())
     }
@@ -1635,16 +1641,22 @@ impl Node {
     /// when it is another than the one there, so a page that says its
     /// outline again and again writes nothing.
     pub fn set_page_outline(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>) -> Result<()> {
+        self.set_page_outline_shown(log, w, by, items, Default::default())
+    }
+
+    /// `set_page_outline`, with how the page would have its list shown
+    /// (`Show`): another showing is another outline, and is written.
+    pub fn set_page_outline_shown(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>, show: crate::buffer::Show) -> Result<()> {
         let w = w.into();
         let win = self.state.pane(w)?;
         if !win.is_page() {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
-        let outline = items.map(|items| crate::buffer::Outline { by, items });
+        let outline = items.map(|items| crate::buffer::Outline { by, items, show });
         // (whose it is counts only while that one is here to say it)
         let here = |o: &crate::buffer::Outline| o.by == SERVER || self.state.meta.attachments.contains_key(&o.by);
         let same = match (&win.outline, &outline) {
-            (Some(a), Some(b)) => a.items == b.items && (a.by == b.by || here(a)),
+            (Some(a), Some(b)) => a.items == b.items && a.show == b.show && (a.by == b.by || here(a)),
             (None, None) => true,
             _ => false,
         };
