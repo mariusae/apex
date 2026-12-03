@@ -4,7 +4,7 @@ Three bundled programs show HTML in apex's Page windows. None of them gets speci
 
 - **`apex tool preview`** pipes a file's buffer through a converter and writes the HTML into a page beside the file. It re-renders as the buffer changes and scrolls the page to follow the file's caret. It also owns the page's links, so a link to another convertible file opens that file's preview, and it answers `Back`, `Fwd` and `Source` in its pages. The converter for an extension is named by a `Preview.EXT` setting; Markdown uses `apex md` by default.
 - **`apex tool web`** answers the `Web` and `Newweb` verbs by opening pages at URLs. It owns those pages and keeps each one's Back/Fwd history itself, because the log only records where a page currently is.
-- **apex-diff** is a library. It lays out a unified diff side by side, and every line number links into the file. It is reached through `apex diff`, the SDK's `Tool::diff` and the JSON bridge's `diff` command.
+- **apex-diff** is a library, and no longer makes a page by default. `apex diff`, the SDK's `Tool::diff` and the JSON bridge's `diff` put the diff's own text in a scratch window flagged as a diff (`Proposal::Diff`), and the client draws it natively from `apex_diff::view` (DESIGN.md "Diffs"): stacked or side by side by width, pills between hunks that bring more context, B3 on a line number to open the file there. The older HTML renderer (`apex_diff::render`) is still in the crate but nothing calls it.
 
 Preview and Web are not resident by default. The session's default rules name them with a `start` command, so the daemon launches each one the first time its verb is used. Each exits again after a minute with nothing to do. How Page windows, `apexfile://` and the I/O plane work is covered on [The I/O Plane and Pages](io-plane-and-pages.md).
 
@@ -17,8 +17,8 @@ flowchart LR
   P -->|"attaches, held plumbs replayed"| T
   P -->|"Proposals"| L["leader of the shards"]
   CLI["apex diff / bridge diff"] --> TD["apex_tool::Tool::diff"]
-  TD --> AD["apex_diff::render"]
-  TD -->|"new_page / replace"| L
+  TD --> AD["apex_diff::uncoloured"]
+  TD -->|"new_scratch / replace / Proposal::Diff"| L
 ```
 
 ## Starting on first use and stopping when idle
