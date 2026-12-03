@@ -9,3 +9,6 @@ description = "apex tool lsp: language servers as an apex tool, through the publ
 apex-core = { path = "../apex-core" }
 apex-server = { path = "../apex-server" }
 serde_json = "1"
+
+[dev-dependencies]
+apex-edit = { path = "../apex-edit" }

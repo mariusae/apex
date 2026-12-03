@@ -77,17 +77,26 @@ while True:
         lines = len(text.split("\n"))
         send({"jsonrpc": "2.0", "id": id_, "result": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": lines, "character": 0}}, "newText": "package main\n\nfunc f() {}\n"}]})
     elif method == "textDocument/documentSymbol":
-        # each `func NAME` a symbol, at its name; a `var NAME` in one its
-        # child
+        # each `func NAME` a symbol: its range from `func` to the line
+        # that closes it (its own, or the next that is `}`), its
+        # selection its name; a `var NAME` in one its child, its range
+        # the rest of its line
         uri = m["params"]["textDocument"]["uri"]
         syms = []
-        for n, line in enumerate(docs.get(uri, "").split("\n")):
+        lines = docs.get(uri, "").split("\n")
+        for n, line in enumerate(lines):
             words = line.split()
             if len(words) >= 2 and words[0] in ("func", "var"):
                 name = words[1].split("(")[0]
-                col = line.index(name, line.index(words[0]) + len(words[0]))
-                r = {"start": {"line": n, "character": col}, "end": {"line": n, "character": col + len(name)}}
-                sym = {"name": name, "kind": 12, "range": r, "selectionRange": r, "children": []}
+                first = line.index(words[0])
+                col = line.index(name, first + len(words[0]))
+                last = n
+                if words[0] == "func" and "}" not in line:
+                    while last + 1 < len(lines) and lines[last].strip() != "}":
+                        last += 1
+                r = {"start": {"line": n, "character": first}, "end": {"line": last, "character": len(lines[last])}}
+                sel = {"start": {"line": n, "character": col}, "end": {"line": n, "character": col + len(name)}}
+                sym = {"name": name, "kind": 12, "range": r, "selectionRange": sel, "children": []}
                 if words[0] == "var" and line.startswith(("\t", " ")) and syms:
                     syms[-1]["children"].append(sym)
                 else:

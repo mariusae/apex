@@ -15,9 +15,12 @@
 //! acme's look). `Back` and `Fwd`, which return from where `Def` went,
 //! are apex's own words, the tool running or not. Diagnostics go to
 //! `root/+lsp`. Each file a server serves has its symbols for an
-//! outline (`textDocument/documentSymbol`, nested a level a parent),
-//! asked for as it opens and again once its edits settle; the client
-//! shows it down the window's scrollbar.
+//! outline (`textDocument/documentSymbol`, `outline_of`), asked for as
+//! it opens and again once its edits settle: each symbol an entry
+//! under its qualified name, its extent the symbol's range. The client
+//! shows it down the window's scrollbar, and the Edit language
+//! addresses the file by it: `src/lane.rs:@paint_lane` is that
+//! function, `120@` the one line 120 is in.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
@@ -154,6 +157,102 @@ fn root_of_with_marker(path: &Path, lang: &Language, marker: Option<&str>) -> Pa
             None => return dir.to_path_buf(),
         }
     }
+}
+
+/// A name as part of a section's id, which holds letters, digits, `_`,
+/// `-` and `.`: those are kept, and every run of anything else between
+/// them is one `_` -- but none before a `.` or a `-`, and none at the
+/// name's ends. So `impl Trait for Foo` is `impl_Trait_for_Foo`,
+/// `Vec<T>` is `Vec_T`, `(*T).Close` is `T.Close`, and `operator==`
+/// is `operator`. An id begins with a letter, a digit or `_`: a `.` or
+/// `-` a name begins with is dropped.
+pub fn id_part(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.chars() {
+        let word = c.is_alphanumeric() || c == '_';
+        if word || ((c == '.' || c == '-') && !out.is_empty()) {
+            if gap && word && !out.is_empty() {
+                out.push('_');
+            }
+            gap = false;
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    out
+}
+
+/// A document's symbols (`textDocument/documentSymbol`'s result) as the
+/// outline of its text `t`: one entry a symbol, in the order they come
+/// in the text.
+///
+/// - Its *extent* is the symbol's whole range -- a function's is its
+///   body, its attributes and comment where the server counts them --
+///   and not "to the next symbol": `at` its start and `end` its end,
+///   each taken out to the line's where the symbol has its lines to
+///   itself (only blanks before it on its first, after it on its last),
+///   so that a section is whole lines and line N is in the symbol it is
+///   in.
+/// - Its *level* is how deep it is nested, to four (`DocumentSymbol`'s
+///   children; `SymbolInformation` is flat, and all are 1).
+/// - Its *id* is its qualified name: its containers' names and its
+///   own, each cleaned (`id_part`), joined with `.` -- `Foo.bar`,
+///   `impl_Trait_for_Foo.method`. A name had already has `-1` after it,
+///   the next `-2`, in the outline's order (`names::distinct`). A
+///   symbol whose name has nothing an id can hold has its place in the
+///   outline, as any entry with no id.
+pub fn outline_of(t: &apex_core::text::Text, result: &Value) -> Vec<apex_core::OutlineItem> {
+    // (an entry, and the id it would have before any repeats are told apart)
+    fn walk(t: &apex_core::text::Text, syms: &[Value], level: u8, within: &str, out: &mut Vec<(apex_core::OutlineItem, String)>) {
+        for s in syms {
+            let range = s.get("range").or_else(|| s.get("location").map(|l| &l["range"])).or_else(|| s.get("selectionRange"));
+            let Some(range) = range.filter(|r| r.get("start").is_some()) else { continue };
+            let title = s["name"].as_str().unwrap_or("").to_string();
+            // a flat symbol says its container by name
+            let within = match s["containerName"].as_str().map(id_part).filter(|c| !c.is_empty()) {
+                Some(c) if within.is_empty() => c,
+                _ => within.to_string(),
+            };
+            let part = id_part(&title);
+            let id = match (within.is_empty(), part.is_empty()) {
+                (_, true) => String::new(),
+                (true, false) => part,
+                (false, false) => format!("{within}.{part}"),
+            };
+            if !title.is_empty() {
+                let (at, end) = lines(t, pos::offset(t, &range["start"]), range.get("end").map(|e| pos::offset(t, e)));
+                out.push((apex_core::OutlineItem { level, title, at, end, ..Default::default() }, id.clone()));
+            }
+            if let Some(kids) = s["children"].as_array() {
+                walk(t, kids, (level + 1).min(4), if id.is_empty() { &within } else { &id }, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(t, result.as_array().map(Vec::as_slice).unwrap_or(&[]), 1, "", &mut found);
+    // in the text's order (one that starts where another does stays
+    // after it: a parent before its first child)
+    found.sort_by_key(|(it, _)| it.at);
+    let ids = apex_core::names::distinct(found.iter().map(|(_, id)| id.clone()));
+    found.into_iter().zip(ids).map(|((it, id), distinct)| apex_core::OutlineItem { id: Some(distinct).filter(|_| !id.is_empty()), ..it }).collect()
+}
+
+/// A symbol's range `q0..q1` taken out to whole lines where it has
+/// them to itself: its start to its line's, when only blanks come
+/// before it there; its end past its line's newline, when only blanks
+/// come after.
+fn lines(t: &apex_core::text::Text, q0: usize, q1: Option<usize>) -> (usize, Option<usize>) {
+    let blank = |a: usize, b: usize| (a..b).all(|q| matches!(t.char_at(q), ' ' | '\t' | '\r'));
+    let start = t.line_start(t.line_of(q0));
+    let at = if blank(start, q0) { start } else { q0 };
+    let end = q1.map(|q1| {
+        let q1 = q1.clamp(q0, t.len());
+        let eol = (q1..t.len()).find(|&q| t.char_at(q) == '\n').unwrap_or(t.len());
+        if blank(q1, eol) { (eol + 1).min(t.len()) } else { q1 }
+    });
+    (at, end)
 }
 
 #[cfg(test)]
@@ -709,32 +808,14 @@ impl Tool {
         asked
     }
 
-    /// A document's symbols: its outline, each where its name is
-    /// (`DocumentSymbol`, nested a level a parent, to four) or where it
-    /// starts (`SymbolInformation`, flat), in the order they come in the
-    /// text. Not for a text that changed since it was asked: that one is
-    /// asked for again.
+    /// A document's symbols, its outline (`outline_of`). Not for a text
+    /// that changed since it was asked: that one is asked for again.
     fn on_symbols(&mut self, buffer: BufferId, version: Version, result: &Value) {
         let Ok(buf) = self.remote.node.state.buffer(buffer) else { return };
         if buf.version != version {
             return;
         }
-        fn walk(t: &apex_core::text::Text, syms: &[Value], level: u8, out: &mut Vec<apex_core::OutlineItem>) {
-            for s in syms {
-                let start = s.get("selectionRange").or_else(|| s.get("range")).or_else(|| s.get("location").map(|l| &l["range"])).map(|r| &r["start"]);
-                let Some(start) = start else { continue };
-                let title = s["name"].as_str().unwrap_or("").to_string();
-                if !title.is_empty() {
-                    out.push(apex_core::OutlineItem { level, title, at: pos::offset(t, start), ..Default::default() });
-                }
-                if let Some(kids) = s["children"].as_array() {
-                    walk(t, kids, (level + 1).min(4), out);
-                }
-            }
-        }
-        let mut items = Vec::new();
-        walk(&buf.text, result.as_array().map(Vec::as_slice).unwrap_or(&[]), 1, &mut items);
-        items.sort_by_key(|i| i.at);
+        let items = outline_of(&buf.text, result);
         let by = self.remote.attachment();
         let _ = self.propose(Proposal::Outline { buffer, by, items: Some(items) }, TIMEOUT);
     }
@@ -1147,5 +1228,67 @@ impl Drop for Tool {
         for (_, mut s) in self.servers.drain() {
             let _ = s.child.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    use super::*;
+
+    /// What a symbol is called as a section: its qualified name, with
+    /// what an id cannot hold made `_` or dropped.
+    #[test]
+    fn a_symbols_name_is_cleaned_to_what_an_id_holds() {
+        for (name, id) in [("paint_lane", "paint_lane"), ("impl Trait for Foo", "impl_Trait_for_Foo"), ("Vec<T>", "Vec_T"), ("(*T).Close", "T.Close"), ("operator==", "operator"), ("__init__", "__init__"), ("-webkit-box", "webkit-box"), (".hidden", "hidden"), ("a  b", "a_b"), ("==", ""), ("größe", "größe")] {
+            assert_eq!(id_part(name), id, "{name}");
+            assert!(id.is_empty() || apex_core::names::is_section_id(id), "{id}");
+        }
+    }
+
+    /// A server's symbols, nested (`DocumentSymbol`) and flat
+    /// (`SymbolInformation`), as an outline: ids qualified by the
+    /// containers and told apart where they repeat, levels from the
+    /// nesting, each extent the symbol's range in whole lines.
+    #[test]
+    fn symbols_are_entries_with_qualified_ids_and_their_ranges() {
+        let src = "use x;\n\nimpl Lane {\n    fn paint(&self) {\n    }\n\n    fn paint(&mut self) {}\n}\n\nstruct P { x: i32 }\nfn main() {}\n";
+        let t = apex_core::text::Text::new(src);
+        let at = |s: &str| src[..src.find(s).unwrap()].chars().count();
+        let r = |l0: u64, c0: u64, l1: u64, c1: u64| json!({ "start": { "line": l0, "character": c0 }, "end": { "line": l1, "character": c1 } });
+        let nested = json!([
+            { "name": "impl Lane", "range": r(2, 0, 7, 1), "selectionRange": r(2, 5, 2, 9), "children": [
+                { "name": "paint", "range": r(3, 4, 4, 5), "selectionRange": r(3, 7, 3, 12) },
+                { "name": "paint", "range": r(6, 4, 6, 26), "selectionRange": r(6, 7, 6, 12) },
+            ] },
+            { "name": "P", "range": r(9, 0, 9, 19), "selectionRange": r(9, 7, 9, 8), "children": [
+                { "name": "x", "range": r(9, 11, 9, 17), "selectionRange": r(9, 11, 9, 12) },
+            ] },
+            { "name": "main", "range": r(10, 0, 10, 12), "selectionRange": r(10, 3, 10, 7) },
+        ]);
+        let got: Vec<_> = outline_of(&t, &nested).into_iter().map(|i| (i.level, i.title, i.id.unwrap(), i.at, i.end.unwrap())).collect();
+        let e = |level: u8, title: &str, id: &str, at: usize, end: usize| (level, title.to_string(), id.to_string(), at, end);
+        assert_eq!(
+            got,
+            vec![
+                e(1, "impl Lane", "impl_Lane", at("impl Lane"), at("\nstruct")),
+                // its line's start, the blanks before it its own; through its line's end
+                e(2, "paint", "impl_Lane.paint", at("    fn paint(&self)"), at("\n    fn paint(&mut")),
+                e(2, "paint", "impl_Lane.paint-1", at("    fn paint(&mut"), at("}\n\nstruct")),
+                e(1, "P", "P", at("struct P"), at("fn main")),
+                // one that shares its line is its range and no more
+                e(2, "x", "P.x", at("x: i32"), at(" }\nfn main")),
+                e(1, "main", "main", at("fn main"), src.chars().count()),
+            ]
+        );
+        // flat: the container by its name, every level 1
+        let flat = json!([
+            { "name": "Close", "containerName": "(*T)", "location": { "uri": "file:///x", "range": r(3, 4, 4, 5) } },
+            { "name": "main", "location": { "uri": "file:///x", "range": r(10, 0, 10, 12) } },
+            { "name": "==", "location": { "uri": "file:///x", "range": r(0, 0, 0, 6) } },
+        ]);
+        let got: Vec<_> = outline_of(&t, &flat).into_iter().map(|i| (i.level, i.id, i.at)).collect();
+        // (a name with nothing an id holds has no id: its place in the outline)
+        assert_eq!(got, vec![(1, None, 0), (1, Some("T.Close".to_string()), at("    fn paint(&self)")), (1, Some("main".to_string()), at("fn main"))]);
+        assert!(outline_of(&t, &Value::Null).is_empty());
     }
 }

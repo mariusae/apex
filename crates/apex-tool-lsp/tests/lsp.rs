@@ -125,10 +125,13 @@ fn documents_sync_diagnostics_show_and_verbs_act() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A file's symbols, its outline: each where its name is, a child a
-/// level under its parent; asked again once an edit settles.
+/// A file's symbols, its outline, as a language server says them: each
+/// a section that is the symbol's whole range, under its qualified
+/// name, a child a level under its parent; asked again once an edit
+/// settles. So a function is addressed by its name, and a line is in
+/// the function it is in.
 #[test]
-fn a_files_symbols_are_its_outline() {
+fn a_files_symbols_are_its_outline_and_its_sections() {
     let sock = daemon();
     let root = std::env::temp_dir().join(format!("apex-lsp-outline-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -148,16 +151,36 @@ fn a_files_symbols_are_its_outline() {
     let win = |n: &Node| n.state.windows.keys().copied().find(|w| n.window_path(*w).ends_with("main.go"));
     assert!(until(&mut c, |n| win(n).is_some()), "its window");
     let w = win(&c.node).unwrap();
-    let outline = |n: &Node| n.window_outline(w).map(|o| o.items.iter().map(|i| (i.level, i.title.clone(), i.at)).collect::<Vec<_>>()).unwrap_or_default();
+    // through the one reader of outlines, as every consumer has it
+    let outline = |n: &Node| n.outline(w).unwrap_or_default().into_iter().map(|i| (i.level, i.title, i.id.unwrap(), i.at, i.end)).collect::<Vec<_>>();
     assert!(until(&mut c, |n| outline(n).len() == 3), "the outline: {:?}", outline(&c.node));
-    assert_eq!(outline(&c.node), vec![(1, "f".to_string(), 18), (2, "x".to_string(), 29), (1, "g".to_string(), 42)]);
+    let e = |level: u8, title: &str, id: &str, at: usize, end: usize| (level, title.to_string(), id.to_string(), at, Some(end));
+    // each its whole lines: f through its closing brace, x its line in f
+    assert_eq!(outline(&c.node), vec![e(1, "f", "f", 13, 37), e(2, "x", "f.x", 24, 35), e(1, "g", "g", 37, 49)]);
+    // a function by its name, and the function a line is in
+    let b = c.node.state.window(w).unwrap().body_buffer().unwrap();
+    let path = main.display().to_string();
+    let run = |n: &Node, program: &str| {
+        let text = &n.state.buffer(b).unwrap().text;
+        apex_edit::Edit::new().run_over(text, &n.sections(w), (0, 0), None, program, &mut apex_edit::NoHost).map(|o| o.output_string()).map_err(|e| e.0)
+    };
+    assert_eq!(run(&c.node, "@f p").unwrap(), "func f() {\n\tvar x int\n}\n");
+    assert_eq!(run(&c.node, "@g p").unwrap(), "func g() {}\n");
+    assert_eq!(run(&c.node, "@f.x p").unwrap(), "\tvar x int\n");
+    assert_eq!(run(&c.node, "3@ =@").unwrap(), format!("{path}:@f.x\n"), "the innermost symbol line 3 is in");
+    assert_eq!(run(&c.node, "4@ =@").unwrap(), format!("{path}:@f\n"));
+    assert_eq!(run(&c.node, "1@ p").unwrap_err(), "no section here", "the package line is in no symbol");
+    // a caret in a function is that function's reference
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: 40, q1: 40 }, Duration::from_secs(5)).unwrap();
+    assert_eq!(c.node.reference_of(w), Some(format!("{path}:@g")));
     // a function put in at the top: the outline moves at once, and is
     // asked again, the new one in it
-    let b = c.node.state.window(w).unwrap().body_buffer().unwrap();
     let version = c.node.state.buffer(b).unwrap().version;
     c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 13, q1: 13, text: "func e() {}\n".into() }, Duration::from_secs(5)).unwrap();
-    assert_eq!(outline(&c.node).first().map(|i| i.2), Some(30), "moved with the edit");
+    // (text put in where an entry starts goes before it; the ends go on)
+    assert_eq!(outline(&c.node).iter().map(|i| (i.3, i.4)).collect::<Vec<_>>(), vec![(25, Some(49)), (36, Some(47)), (49, Some(61))], "moved with the edit");
     assert!(until(&mut c, |n| outline(n).len() == 4), "asked again: {:?}", outline(&c.node));
-    assert_eq!(outline(&c.node).first(), Some(&(1, "e".to_string(), 18)));
+    assert_eq!(outline(&c.node).first(), Some(&e(1, "e", "e", 13, 25)));
+    assert_eq!(run(&c.node, "@f p").unwrap(), "func f() {\n\tvar x int\n}\n");
     let _ = std::fs::remove_dir_all(&root);
 }

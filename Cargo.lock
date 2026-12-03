@@ -369,6 +369,7 @@ name = "apex-tool-lsp"
 version = "0.1.0"
 dependencies = [
  "apex-core",
+ "apex-edit",
  "apex-server",
  "serde_json",
 ]
