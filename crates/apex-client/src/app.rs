@@ -803,6 +803,9 @@ pub struct Acme {
     /// B1 pressed on a folder of a tag's path or its name, and still
     /// held: B2 now is the 1-2 chord, which snarfs the path to there.
     pub head_b1: Option<(WindowId, Atom)>,
+    /// B2 with B1 held on a tag's path has snarfed it, and B1 is still
+    /// down: B3 now is the end of 1-2-3, which only copies (`chord`).
+    pub head_snarfed: bool,
     /// B2 pressed on a folder of a tag's path or its name, and still
     /// held: the path runs if it comes up on the path (`release_head`),
     /// with the selection after it if B1 went down meanwhile.
@@ -2247,6 +2250,7 @@ impl Acme {
             picker_opened: None,
             atom_down: None,
             head_b1: None,
+            head_snarfed: false,
             head_b2: None,
             head_ran: None,
             addr_asked: Vec::new(),
@@ -4524,6 +4528,7 @@ impl Acme {
             self.mouse.autoscroll = None;
             self.mouse.term_drag = None;
             self.head_b1 = None;
+            self.head_snarfed = false;
         }
         let button = self.logical_button(e);
         self.mouse.mods = e.modifiers;
@@ -4712,6 +4717,7 @@ impl Acme {
             match button {
                 MouseButton::Middle => {
                     self.head_b1 = None;
+                    self.head_snarfed = true;
                     self.snarf_head(w, atom, cx);
                     return true;
                 }
@@ -4722,6 +4728,11 @@ impl Acme {
                 }
                 _ => {}
             }
+        }
+        // B3 after that B2, B1 still down: 1-2-3, acme's copy -- the
+        // path is copied already, and B3 neither renames nor plumbs
+        if self.head_snarfed && button == MouseButton::Right {
+            return true;
         }
         // B2 held on a tag's path: B1 gives it the selection, as in text
         if self.head_b2.is_some() && button == MouseButton::Left {
@@ -4996,6 +5007,8 @@ impl Acme {
             MouseButton::Left | MouseButton::Middle => {
                 if e.button == MouseButton::Left {
                     self.outline.b1 = None;
+                    self.outline.b12 = false;
+                    self.head_snarfed = false;
                 }
                 if self.outline.b2.take().is_some() {
                     cx.notify();

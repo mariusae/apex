@@ -205,7 +205,16 @@ pub enum Press {
     Copy,
     /// B3 with B2 down: B2 taken back, as acme's B2 B3 does.
     TakeBack,
+    /// B3 after B2 with B1 held on this row, acme's 1-2-3, its copy: a
+    /// reference to the row's section copied, nothing sent or gone to.
+    Refer,
     Nothing,
+}
+
+/// Is button `b` down the end of 1-2-3 on a row: B3, with B1 held on
+/// the row (`b1`) and B2 pressed there since (`b12`).
+pub fn refers(b: MouseButton, b1: bool, b12: bool) -> bool {
+    b == MouseButton::Right && b1 && b12
 }
 
 /// What button `b` down on a row does: `whole`, the list is the whole
@@ -293,6 +302,11 @@ pub struct Outline {
     /// B1 down on this row: B2 with it copies the command and its output,
     /// as on its dot.
     pub b1: Option<usize>,
+    /// B2 has gone down on that row since B1 did: B3 then is 1-2-3.
+    pub b12: bool,
+    /// That B1 opened the whole outline from the scrub list: a copy
+    /// made by 1-2-3 puts it away again, the press having been for it.
+    pub b1_opened: bool,
     /// The row just sent, and when: it blinks as B2's run text does, then
     /// the outline goes (`outline_settle`).
     pub sent: Option<(usize, Instant)>,
@@ -912,12 +926,27 @@ impl Acme {
         cx.stop_propagation();
         let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
-        match press(b, o.whole, o.b1 == Some(i), o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) {
+        let held = o.b1 == Some(i);
+        let what = if refers(b, held, o.b12) { Press::Refer } else { press(b, o.whole, held, o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) };
+        if b == MouseButton::Middle && held {
+            self.outline.b12 = true;
+        }
+        match what {
             Press::Expand => {
                 self.outline_expand(i, y, window, cx);
-                self.outline.b1 = Some(i);
+                (self.outline.b1, self.outline.b12, self.outline.b1_opened) = (Some(i), false, true);
             }
-            Press::Choose => (self.outline.near, self.outline.b1) = (Some(i), Some(i)),
+            Press::Choose => (self.outline.near, self.outline.b1, self.outline.b12, self.outline.b1_opened) = (Some(i), Some(i), false, false),
+            Press::Refer => {
+                (self.outline.b2, self.outline.b12) = (None, false);
+                match row_reference(&self.node, w, i) {
+                    Some(r) => self.snarf_text(r),
+                    None => crate::attention::beep(),
+                }
+                if self.outline.b1_opened {
+                    self.outline_close();
+                }
+            }
             Press::Go { away } => {
                 self.outline_go(w, i);
                 if away {
@@ -1085,6 +1114,7 @@ impl Acme {
     pub fn outline_close(&mut self) {
         let o = &mut self.outline;
         (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
+        (o.b12, o.b1_opened) = (false, false);
         o.scrub = Scrub::default();
         o.panel_at.set(None);
         o.filter.clear();
@@ -1827,6 +1857,10 @@ mod tests {
         assert_eq!(press(Left, false, false, false, true, true, false), Press::Expand);
         assert_eq!(press(Left, true, false, false, true, true, false), Press::Choose);
         assert_eq!(press(Left, true, true, false, false, false, true), Press::Choose);
+        // 1-2-3 on a row copies a reference to it: B3 only after B2,
+        // and only with B1 held there
+        assert!(refers(Right, true, true));
+        assert!(!refers(Right, true, false) && !refers(Right, false, true) && !refers(Middle, true, true));
     }
 
     #[test]
