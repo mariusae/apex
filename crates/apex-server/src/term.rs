@@ -461,6 +461,26 @@ impl TermHost {
         lines[lines.len().saturating_sub(most)..].join("\n")
     }
 
+    /// The terminal read as a buffer is (DESIGN.md "Names"): all it has
+    /// shown that is kept, its scrollback and then its screen, a line of
+    /// the terminal a line -- one that wrapped joined, as a copy of it
+    /// joins it -- the blanks at a line's end dropped, and the blank
+    /// lines after the last; each line ended by a newline. Its lines
+    /// are numbered from the top of what scrollback is kept, so a
+    /// line's number drifts as the scrollback is trimmed.
+    pub fn body(&self) -> String {
+        let all = self.history(usize::MAX);
+        let mut out = String::with_capacity(all.len() + 1);
+        for line in all.split('\n') {
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+        if out == "\n" {
+            out.clear();
+        }
+        out
+    }
+
     /// The text between two positions, `(column, history line)` as the
     /// term shard numbers them, the end exclusive; wrapped lines join.
     pub fn text(&self, p0: (u16, u64), p1: (u16, u64)) -> String {

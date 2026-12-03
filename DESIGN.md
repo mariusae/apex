@@ -3241,9 +3241,26 @@ before `name:12` and `name:#12` were all it read.
      plumbing and the CLI can look, the name as written is tried
      first. A bare `Goto` to such a path while `x` is open with that
      face goes to the face.
-2. *To be built:* terminals read as buffers. `apex text read %T`,
-   `-addr`, and Edit's reading commands in a terminal, run by the
-   daemon; writes refused.
+2. **Terminals read as buffers** (protocol 77). `TermHost::body` is
+   the text; `Server::term_edit` runs an Edit program over it and
+   refuses, whole and before it runs, one with any command but a bare
+   address, `p`, `=`, `x`, `y`, `g`, `v` and a block of them
+   (`TERM_READS`): "Edit: a terminal is read, not written". `>` and
+   `w`, which would only read it, are refused with the rest for now.
+   - `Edit` as a word in a terminal's window is the server's
+     (`Node::resolve_in`), its printing in `+Errors` as any Edit's.
+   - `ClientMsg::TermEdit` / `TermEdited` and `Remote::term_edit`
+     carry one from anywhere; the CLI's `apex text read %T`, `-addr`
+     or a whole reference, and `apex edit %T PROGRAM` (which prints)
+     go through it.
+   - *Dot is the end.* A terminal's selection is each client's and
+     is not in the session, so there is none to read: `apex sel %T`
+     prints where the text ends, `apex sel %T:ADDR` the offsets the
+     address means, and neither sets anything. `=` names the text
+     `%N`.
+   - *Not yet:* going to an address in a terminal (B3 on `%T:3,5`)
+     shows the terminal and selects nothing; the selection would
+     have to be handed to the client, as a Look's finding is.
 3. *To be built:* sections -- `@` in `apex-edit`, an outline handed to
    it; ids kept stable by each provider (a terminal's command numbers,
    the agent's turns, Preview's slugs).

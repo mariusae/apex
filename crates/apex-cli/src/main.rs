@@ -309,6 +309,13 @@ Text read prints the body of window WIN. With -addr, only the text the
 address selects, in the Edit language's address syntax: a line range
 (2,5), a regexp (/func main/), or anything Edit takes.
 
+A terminal's text is read the same way: all it has shown that is kept,
+its scrollback and then its screen, a line of the terminal a line (one
+that wrapped joined), blanks at a line's end and blank lines after the
+last dropped. Its lines are numbered from the top of what scrollback
+is kept, so they drift as it is trimmed. apex term read prints only
+the screen, as it is.
+
 A whole reference, WIN:ADDR, is the same in one word, as it is written
 where it is pointed at (apex help windows):
 
@@ -322,12 +329,20 @@ in it for rc, and one with a regexp for any shell." },
 Edit runs PROGRAM, in acme's Edit language (sam's commands), on the body
 of window WIN, as `Edit PROGRAM` in its tag would:
 
-	apex edit main.go ',x/foo/ c/bar/'" },
+	apex edit main.go ',x/foo/ c/bar/'
+
+A terminal is read, not written: a program of addresses and the
+commands that only read (p, =, x, y, g, v) runs over its text and
+prints here, and any other is refused, nothing changed:
+
+	apex edit %12 ',x/error.*\\n/ p'" },
     Cmd { name: "sel", usage: "apex sel WIN [Q0 Q1] | apex sel REF", short: "read or set a window's selection", flags: &[], run: sel, long: "\
 Sel prints the selection of window WIN as two character offsets, or with
 Q0 and Q1 sets it. A whole reference, WIN:ADDR (apex sel '%12:3,5'),
 sets it to what the address means there. The window is not scrolled to
-it: see show." },
+it: see show. A terminal's selection is each client's and not the
+session's to read or set: sel prints where its text ends, and for a
+reference the offsets its address means, setting nothing." },
     Cmd { name: "show", usage: "apex show WIN [Q | :LINE] | apex show REF", short: "bring a place in a window on screen", flags: &[], run: show, long: "\
 Show brings the text at character offset Q, or the start of line LINE,
 of window WIN into view, scrolling only if it is off screen; with a
@@ -1830,7 +1845,7 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
         return Err("usage".into());
     }
     let f = parse(&[flag("addr", "")], rest).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
-    let c = tool(ctx)?;
+    let mut c = tool(ctx)?;
     match f.args.as_slice() {
         [spec] => {
             // a window, or a whole reference: its address is -addr's
@@ -1840,6 +1855,14 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
                 (Some(a), None) => Some(a.to_string()),
                 (None, a) => a,
             };
+            // a terminal's text is its host's, scrollback and all, and
+            // is read there, as a buffer's is here
+            if is_term(&c, w) {
+                let program = format!("{}p", addr.as_deref().unwrap_or(","));
+                print!("{}", c.term_edit(w, &program, TIMEOUT)?);
+                let _ = std::io::stdout().flush();
+                return Ok(());
+            }
             let text = body_text(&c, w)?;
             let out = match addr {
                 None => text,
@@ -1863,8 +1886,35 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
     let [spec, program] = p.args.as_slice() else { return Err("usage".into()) };
     let mut c = tool(ctx)?;
     let w = find_window(&c, spec)?;
+    // a terminal's text is read where it is, and what is read printed here
+    if is_term(&c, w) {
+        print!("{}", c.term_edit(w, program, TIMEOUT)?);
+        let _ = std::io::stdout().flush();
+        return Ok(());
+    }
     c.propose(Proposal::Edit { window: w, program: program.clone() }, TIMEOUT)?;
     Ok(())
+}
+
+fn is_term(c: &Remote, w: WindowId) -> bool {
+    matches!(c.node.state.window(w).map(|x| x.body), Ok(Body::Term(_)))
+}
+
+/// The range `addr` means in the text of terminal window `w`, as
+/// character offsets: asked of its host, which has the text, with `=#`.
+fn term_range(c: &mut Remote, w: WindowId, addr: &str) -> Result<(usize, usize), String> {
+    if !apex_core::names::is_address(addr) {
+        return Err(format!("{addr}: not an address"));
+    }
+    let said = c.term_edit(w, &format!("{addr}=#"), TIMEOUT)?;
+    // `#q0` or `#q0,#q1`, after the name and its colon
+    let offsets = said.trim().rsplit_once(':').map_or(said.trim(), |(_, a)| a);
+    let mut qs = offsets.split(',').map(|q| q.trim_start_matches('#').parse::<usize>());
+    match (qs.next(), qs.next()) {
+        (Some(Ok(q0)), None) => Ok((q0, q0)),
+        (Some(Ok(q0)), Some(Ok(q1))) => Ok((q0, q1)),
+        _ => Err(format!("{addr}: {said}")),
+    }
 }
 
 /// The range `addr` means in the body of window `w`, from its dot.
@@ -1890,6 +1940,14 @@ fn sel(ctx: &Ctx, p: &Parsed) -> R {
             // a whole reference selects what its address means
             let (w, addr) = find_reference(&c, spec)?;
             let v = ViewId::Body(w);
+            // a terminal's selection is each client's, not the session's:
+            // with none to read, the place one is at in a terminal is its
+            // end; what an address means there is said, and nothing set
+            if is_term(&c, w) {
+                let (q0, q1) = term_range(&mut c, w, addr.as_deref().unwrap_or("$"))?;
+                println!("{q0} {q1}");
+                return Ok(());
+            }
             match addr {
                 Some(a) => {
                     let (q0, q1) = address_range(&c, w, &a)?;
@@ -1914,6 +1972,9 @@ fn show(ctx: &Ctx, p: &Parsed) -> R {
         None => find_reference(&c, spec)?,
         Some(_) => (find_window(&c, spec)?, None),
     };
+    if is_term(&c, w) {
+        return Err("show: a terminal is scrolled by its client; apex plumb its reference to go there".into());
+    }
     let v = ViewId::Body(w);
     let at = match p.args.get(1) {
         None => match addr {

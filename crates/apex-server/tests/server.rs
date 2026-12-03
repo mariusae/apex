@@ -818,6 +818,71 @@ fn look_in_a_terminal_finds_in_its_rows() {
     assert_eq!(server.term_find(&mut log, t, "delta", (0, 0), false), None);
 }
 
+/// A terminal is a buffer that refuses writes: its text, scrollback and
+/// screen, is read whole, by lines and by pattern, where it is; a
+/// program that would change it is refused, and nothing is changed.
+#[test]
+fn a_terminal_is_read_as_a_buffer_and_refuses_writes() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    // forty lines on a screen of fewer, so some are scrollback; a long
+    // one, which wraps; blanks at a line's end; then it waits
+    let long = "w".repeat(300);
+    let script = format!("i=1; while [ $i -le 40 ]; do echo line$i; i=$((i+1)); done; echo {long}; echo \"alpha   \"; echo beta; echo gamma beta; sleep 30");
+    node.exec(&mut log, ExecCtx::Top, &format!("Newterm sh -c '{script}'")).unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let w = node.state.windows.values().find(|w| matches!(w.body, Body::Term(_))).map(|w| w.id).expect("terminal window");
+    let Body::Term(t) = node.state.window(w).unwrap().body else { unreachable!() };
+    server.close_orphan_terms(&mut log, &node);
+    server.term_resize(&mut log, t, 80, 10);
+    let rows = |n: &Node| n.state.terms.get(&t).map(|t| t.grid.iter().map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| rows(n).contains("gamma beta")), "grid:\n{}", rows(&node));
+    assert!(node.state.terms[&t].top > 0, "some of it is scrollback");
+
+    // whole: the scrollback then the screen, a line a line, the wrapped
+    // one joined, no blanks at a line's end and no blank lines after
+    let want: String = (1..=40).map(|i| format!("line{i}\n")).chain([format!("{long}\n"), "alpha\nbeta\ngamma beta\n".to_string()]).collect();
+    assert_eq!(server.term(t).unwrap().body(), want);
+    assert_eq!(server.term_edit(&node, w, ",p").as_deref(), Ok(want.as_str()));
+    // by line, counted from the top of the scrollback; by range; from the end
+    assert_eq!(server.term_edit(&node, w, "3p").as_deref(), Ok("line3\n"));
+    assert_eq!(server.term_edit(&node, w, "39,41p"), Ok(format!("line39\nline40\n{long}\n")));
+    assert_eq!(server.term_edit(&node, w, "$-2,$p").as_deref(), Ok("beta\ngamma beta\n"));
+    // by pattern: dot is the end, so forwards wraps to the first and
+    // backwards finds the last
+    assert_eq!(server.term_edit(&node, w, "/beta/p").as_deref(), Ok("beta"));
+    assert_eq!(server.term_edit(&node, w, "-/line[0-9]+/p").as_deref(), Ok("line40"));
+    assert_eq!(server.term_edit(&node, w, "/alpha/+p").as_deref(), Ok("beta\n"));
+    // the loops that only print, and =, which names it as a reference does
+    assert_eq!(server.term_edit(&node, w, ",x/line[0-9]*0\\n/ p").as_deref(), Ok("line10\nline20\nline30\nline40\n"));
+    assert_eq!(server.term_edit(&node, w, ",x/beta/ =#"), Ok(format!("%{0}:#{1},#{2}\n%{0}:#{3},#{4}\n", w.0, want.find("beta").unwrap(), want.find("beta").unwrap() + 4, want.rfind("beta").unwrap(), want.rfind("beta").unwrap() + 4)));
+    assert_eq!(server.term_edit(&node, w, "2="), Ok(format!("%{}:2\n", w.0)));
+    assert_eq!(server.term_edit(&node, w, "/nowhere/p").unwrap_err(), "no match for regexp");
+
+    // a write, of any kind, alone or inside a loop: one error, before
+    // anything runs, and the text as it was
+    for program in ["1d", ",c/gone/", "$a/more/", "1,2m$", "1t$", ",s/line/LINE/g", ",x/beta/ d", ",g/alpha/ i/x/", "u", ",|sort", "1,2>cat", "<date", "w /tmp/apex-term-text", "e /etc/passwd", "D", "{\n1p\n2d\n}"] {
+        assert_eq!(server.term_edit(&node, w, program).unwrap_err(), "Edit: a terminal is read, not written", "{program}");
+    }
+    assert_eq!(server.term(t).unwrap().body(), want);
+    // a window that is no terminal is not read this way
+    let other = node.state.windows.values().find(|x| !matches!(x.body, Body::Term(_))).map(|x| x.id);
+    if let Some(o) = other {
+        assert!(server.term_edit(&node, o, ",p").unwrap_err().ends_with("not a terminal"));
+    }
+
+    // Edit as a word in the terminal's window is the server's, and what
+    // it prints goes where an Edit's printing goes; a write fails there
+    assert!(matches!(node.exec(&mut log, ExecCtx::Window(w), "Edit 2,3p").unwrap(), Executed::Deferred(_)));
+    poll(&mut server, &mut log, &mut node);
+    assert!(errors_text(&node).contains("line2\nline3\n"), "errors: {}", errors_text(&node));
+    assert_eq!(exec_status(&node, w), ExecStatus::Done);
+    node.exec(&mut log, ExecCtx::Window(w), "Edit ,d").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert!(errors_text(&node).contains("Edit: a terminal is read, not written"), "errors: {}", errors_text(&node));
+    assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)));
+    assert_eq!(server.term(t).unwrap().body(), want);
+}
+
 #[test]
 fn a_name_typed_into_the_tag_is_where_put_writes() {
     let (mut log, mut node, _col, mut server, _rx) = session();

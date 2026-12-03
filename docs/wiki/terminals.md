@@ -221,6 +221,7 @@ The host also records what it needs for `ps`/`kill`: the pid, the name (the comm
 | `wheel(delta, at)` | With mouse reporting on: SGR or X10 wheel buttons 64/65, one per line. On the alternate screen with alternate scroll: up/down arrows. Otherwise `false`, meaning the display scrolls instead |
 | `page(delta)` | On the alternate screen only, a scrollbar click sends one PageUp/PageDown |
 | `text(p0, p1)` | Text between `(col, history line)` positions with the end exclusive, clamped to the screen |
+| `body()` | The terminal read as a buffer is: all it has shown that is kept, scrollback and then screen, one line per line of the terminal (a wrapped line joined, as a copy joins it), blanks at a line's end and blank lines after the last dropped, every line ended by a newline. Lines count from the top of the scrollback that is kept, so a line's number drifts as scrollback is trimmed |
 | `find(needle, from, reverse)` | Look over history and screen, wrapping, using `apex_core::text::find_match` row by row; scrolls the viewport so the match sits a third of the way down if it is out of view |
 | `clear_history` | Writes `ESC[3J` into the parser |
 | `set_colors` | Passes a client's `TermColors` to the parser if they changed |
@@ -318,10 +319,25 @@ The client never writes to a term shard. It sends these `ClientMsg`s, which the 
 | `TermScroll { delta, at }` | `term_wheel`: with a cell, the wheel; without one, the scrollbar |
 | `TermText`, `TermRead` | Text of a selection (answered with a `Snarf` proposal) or of history lines |
 | `TermFind` | Look in the terminal; answered by `TermFound` |
+| `TermEdit { window, program }` | `term_edit`: an Edit program that only reads, run over the terminal's `body()`; answered by `TermEdited` with what it printed, or why it was refused |
 | `TermFocus`, `TermClear` | Focus reports; `Clear` drops the scrollback and the marks |
 | `ClientConfig { term: TermColors }` | From a UI only: the ink, paper and 16 ANSI colours that OSC 4/10/11 queries are answered from |
 
 Sources: [crates/apex-server/src/proto.rs:28-37](crates/apex-server/src/proto.rs#L28-L37), [crates/apex-server/src/proto.rs:79-113](crates/apex-server/src/proto.rs#L79-L113), [crates/apex-server/src/proto.rs:338-340](crates/apex-server/src/proto.rs#L338-L340), [crates/apex-server/src/daemon.rs:695-715](crates/apex-server/src/daemon.rs#L695-L715)
+
+## A terminal is a buffer that refuses writes
+
+A terminal's text is read through the paths a text buffer's is (DESIGN.md "Names"), and the reading is done by the daemon, which has the scrollback; a replica has only the screen.
+
+`Server::term_edit(view, window, program)` runs an Edit program over `TermHost::body()`. It first lists the program's commands (`apex_edit::commands`) and refuses the whole program, before anything runs, unless every one is in `TERM_READS`: a bare address, `p`, `=`, `x`, `y`, `g`, `v` and a `{}` block of them. Anything else (`a c i d s m t u`, `< | >`, `e r w f`, `B D`) gets the one error `Edit: a terminal is read, not written`. Dot is the end of the text, because a terminal's selection belongs to each client and is not in the session; so `/re/` wraps to the first match and `-/re/` finds the last. `=` names the text by the window's reference name, `%N`.
+
+Three things reach it:
+
+- `Edit PROGRAM` as a word in a terminal's window. `Node::resolve_in` sends `Edit` in a window whose body is `Body::Term` to the server whatever the program is, and `perform` prints the output to `+Errors`, as any Edit's printing goes.
+- `ClientMsg::TermEdit`, answered at once with `TermEdited`; `Remote::term_edit` is the blocking call.
+- The CLI, through that message: `apex text read %T` is the program `,p`, `-addr=A` or a reference's address is `Ap`, and `apex edit %T PROGRAM` prints what the program prints. `apex sel %T` prints where the text ends, and `apex sel %T:ADDR` the offsets the address means (`ADDR=#`), setting nothing.
+
+Going to an address in a terminal (B3 on `%T:3,5`) shows the terminal and selects nothing yet.
 
 ## Painting the grid (`term_element.rs`)
 

@@ -2481,6 +2481,14 @@ impl Node {
             // the walk runs on the server, whatever the word means
             return Handler::Server;
         }
+        // Edit in a terminal: its text is where its scrollback is, with
+        // the server that hosts it, and is read there (DESIGN.md "Names")
+        if let ExecCtx::Window(w) = ctx {
+            let verb = look_spaced(text.trim_start()).split_whitespace().next().map(str::to_string);
+            if verb.as_deref() == Some("Edit") && matches!(self.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
+                return Handler::Server;
+            }
+        }
         Node::resolve(text)
     }
 

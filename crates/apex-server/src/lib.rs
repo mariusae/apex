@@ -763,6 +763,30 @@ impl Server {
         Some(Proposal::Snarf { text })
     }
 
+    /// An Edit program run over a terminal's text, window `w`'s
+    /// (`TermHost::body`), here where its scrollback is: what it
+    /// printed. A terminal is a buffer that refuses writes (DESIGN.md
+    /// "Names"): every address works in it, and the commands that only
+    /// read (`TERM_READS`); a program with any other in it is refused
+    /// whole, before anything runs. Its dot is its end -- a terminal's
+    /// selection is each client's, and with nothing selected the place
+    /// one is at is the end -- and `=` names it `%N`.
+    pub fn term_edit(&mut self, view: &Node, w: WindowId, program: &str) -> Result<String, String> {
+        let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return Err(format!("%{}: not a terminal", w.0)) };
+        let cmds = apex_edit::commands(program).map_err(|e| e.0)?;
+        if cmds.iter().any(|c| !TERM_READS.contains(c)) {
+            return Err(TERM_READ_ONLY.into());
+        }
+        let text: Vec<char> = self.terms.get(&t).ok_or_else(|| format!("%{}: its terminal is not running here", w.0))?.body().chars().collect();
+        let end = text.len();
+        let name = view.name_of(w);
+        let out = self.edit.run(&text, (end, end), Some(&name), program).map_err(|e| e.0)?;
+        if !out.changes.is_empty() || !out.intents.is_empty() {
+            return Err(TERM_READ_ONLY.into());
+        }
+        Ok(out.output_string())
+    }
+
     /// Look in a terminal: `text` found in its screen and history from
     /// `from` (`TermHost::find`), the view moved onto it; where it is.
     pub fn term_find(&mut self, log: &mut Log, id: TermId, text: &str, from: (u16, u64), reverse: bool) -> Option<((u16, u64), (u16, u64))> {
@@ -1513,6 +1537,15 @@ impl Server {
             Some(W::Edit) => {
                 // one with file or shell commands (`Node::edit_is_servers`)
                 let w = win.ok_or("Edit needs a window")?;
+                // or one in a terminal, whose text is here: read, and what
+                // it prints shown as any Edit's is
+                if matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
+                    let out = self.term_edit(view, w, text[cmd.len()..].trim())?;
+                    if !out.is_empty() {
+                        props.push(Proposal::Errors { dir: errdir, text: out });
+                    }
+                    return Ok(Some(props));
+                }
                 self.run_edit(view, w, seq, text[cmd.len()..].trim(), dir)?;
                 return Ok(None);
             }
@@ -2432,6 +2465,14 @@ impl Server {
     }
 
 }
+
+/// The Edit commands that only read, which are all a terminal's text
+/// takes (`Server::term_edit`): a bare address, `p` and `=`, the loops
+/// and guards round them, and a block of them.
+pub const TERM_READS: &[char] = &['\n', 'p', '=', 'x', 'y', 'g', 'v', '{'];
+
+/// What an Edit program that would write to a terminal is told.
+pub const TERM_READ_ONLY: &str = "Edit: a terminal is read, not written";
 
 /// The position an address after a name's colon means. A line (`12`)
 /// and a character (`#12`) are positions of their own, as they were

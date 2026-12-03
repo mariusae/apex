@@ -104,6 +104,8 @@ pub struct Link {
     sinks: crate::plane::IoSinks,
     /// Terminal text read with `TermRead`.
     pub term_lines: Vec<(TermId, String)>,
+    /// What `TermEdit`s printed, by window.
+    pub term_edited: Vec<(WindowId, Result<String, String>)>,
     /// Where `TermFind`s found their text.
     pub term_found: Vec<(TermId, Option<((u16, u64), (u16, u64))>)>,
     /// Texts programs put on the clipboard (OSC 52), for the UI's.
@@ -454,7 +456,7 @@ impl Link {
         }
         let base = sent.clone();
         let joined_watching = kind == AttachmentKind::Ui && log.lease(Shard::Layout).is_some_and(|l| l.holder != attachment || l.released.is_some());
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), base, made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), base, made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_edited: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {
@@ -643,6 +645,7 @@ impl Link {
             ServerMsg::RuleAdded { id } => self.rule_added = Some(id),
             ServerMsg::Io { stream, frame } => self.io.push((stream, frame)),
             ServerMsg::TermLines { term, text } => self.term_lines.push((term, text)),
+            ServerMsg::TermEdited { window, out } => self.term_edited.push((window, out)),
             ServerMsg::TermFound { term, at } => self.term_found.push((term, at)),
             ServerMsg::Clipboard { text } => self.clips.push(text),
             ServerMsg::ClipboardAsk { id, want } => self.clip_asks.push((id, want)),
@@ -1246,6 +1249,15 @@ impl Remote {
         self.link.rule_added = None;
         self.send(&ClientMsg::RuleAdd { rule, priority, mine });
         self.wait_for(timeout, |l| l.rule_added.take())
+    }
+
+    /// Run an Edit program that only reads over the text of window
+    /// `window`, a terminal's, on the host, where its scrollback is
+    /// (`ClientMsg::TermEdit`): what it printed, or why it was refused.
+    pub fn term_edit(&mut self, window: WindowId, program: &str, timeout: std::time::Duration) -> Result<String, String> {
+        self.link.term_edited.retain(|(w, _)| *w != window);
+        self.send(&ClientMsg::TermEdit { window, program: program.to_string() });
+        self.wait_for(timeout, |l| l.term_edited.iter().position(|(w, _)| *w == window).map(|i| l.term_edited.remove(i).1))?
     }
 
     /// What a plumb would do, rule by rule.

@@ -114,6 +114,11 @@ pub enum ClientMsg {
     /// included, answered by `TermLines` (what a client reads to find the
     /// last command's output).
     TermRead { term: TermId, from: u64, to: u64 },
+    /// An Edit program run over the text of window `window`, a
+    /// terminal's (`Server::term_edit`): one that only reads -- an
+    /// address, `p`, `=`, the loops round them -- since a terminal is
+    /// read, not written. Answered by `TermEdited`.
+    TermEdit { window: WindowId, program: String },
     /// Look in a terminal: `text` found in its screen and history from
     /// `from` (`(column, history line)`), forwards or back, wrapping
     /// round; the view moved onto it. Answered by `TermFound`.
@@ -355,6 +360,8 @@ pub enum ServerMsg {
     PostToPage { window: WindowId, json: String },
     RuleAdded { id: RuleId },
     TermLines { term: TermId, text: String },
+    /// What a `TermEdit` printed, or why it was refused.
+    TermEdited { window: WindowId, out: Result<String, String> },
     /// Where `TermFind` found its text (start, exclusive end), or None.
     TermFound { term: TermId, at: Option<((u16, u64), (u16, u64))> },
     /// A program in a terminal set the clipboard (OSC 52): the snarf

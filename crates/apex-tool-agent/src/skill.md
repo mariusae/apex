@@ -57,6 +57,7 @@ open any such text with the mouse's right button.
     apex text read WIN            # a window's text;  -addr=2,5 or -addr=/re/ for part
     apex sel WIN                  # its selection, as two character offsets
     apex term read TERM           # a terminal's screen
+    apex text read %12            # a terminal's window: its scrollback and screen, as text
 
 A `*` among a window's marks is unsaved text: what `apex text read` prints
 is what the user sees, which may be newer than the file.
@@ -74,6 +75,8 @@ you one ("fix `%12:40,52`"):
     apex text read 'REF'          # print what one names
     apex plumb 'REF'              # take the user there, the address selected
 
+A terminal is read like any window (`apex text read '%12:$-40,$'` is its
+last 40 lines) but not written: `apex edit` on one only prints.
 `apex win list -names` prints each window's name last on its line. Quote a
 reference that has `#` or a regexp in it. Any WIN below can be a name.
 

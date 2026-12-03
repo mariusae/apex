@@ -2082,3 +2082,31 @@ fn windows_are_taken_by_name_and_references_whole() {
     assert!(c.node.state.window(outline).is_err() && c.node.state.window(conv).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A terminal's text is read through the same commands a buffer's is,
+/// by the daemon, which has its scrollback; and it is not written.
+#[test]
+fn a_terminal_is_read_by_name_and_address_and_refuses_an_edit() {
+    let sock = daemon();
+    let t = ok(&sock, &["term", "new", "sh -c 'echo alpha; echo beta; echo gamma beta; sleep 30'"]).trim().to_string();
+    let c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let w = c.node.state.windows.values().find(|x| matches!(x.body, Body::Term(TermId(n)) if n.to_string() == t)).map(|x| x.id).expect("the terminal's window");
+    let name = format!("%{}", w.0);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ok(&sock, &["text", "read", &name]).contains("gamma beta") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(ok(&sock, &["text", "read", &name]), "alpha\nbeta\ngamma beta\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{name}:2,3")]), "beta\ngamma beta\n");
+    assert_eq!(ok(&sock, &["text", "read", "-addr=/gam+a/", &name]), "gamma");
+    assert_eq!(ok(&sock, &["edit", &name, ",x/beta/ ="]), format!("{name}:2\n{name}:3\n"));
+    // its selection is its client's: the place is its end, and an
+    // address is said as offsets, nothing set
+    assert_eq!(ok(&sock, &["sel", &name]).trim(), "22 22");
+    assert_eq!(ok(&sock, &["sel", &format!("{name}:2")]).trim(), "6 11");
+    for args in [vec!["edit", &name, ",d"], vec!["edit", &name, "1a/x/"], vec!["text", "read", "-addr=1d\n1", &name]] {
+        let (success, _, err) = apex(&sock, &args);
+        assert!(!success && err.contains("a terminal is read, not written"), "{args:?}: {err}");
+    }
+    assert_eq!(ok(&sock, &["text", "read", &name]), "alpha\nbeta\ngamma beta\n");
+}
