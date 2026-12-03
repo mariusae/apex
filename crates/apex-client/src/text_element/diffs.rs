@@ -25,6 +25,8 @@ use apex_diff::view::{File, Kind as FileKind, View, What};
 pub struct DiffSrc {
     /// The diff, as read for this version of its buffer.
     pub view: std::rc::Rc<View>,
+    /// Its files that are shut: drawn as their headers alone.
+    pub shut: Vec<usize>,
 }
 
 /// How many columns of code each side must have for the old to be set
@@ -63,7 +65,7 @@ pub struct DiffDeco {
     /// What a file's header says at its right: how much was added and
     /// removed, each where it is drawn; and the dot before its name.
     counts: Vec<(gpui::ShapedLine, Pixels)>,
-    dot: Option<(Pixels, Hsla)>,
+    dot: Option<(Pixels, Hsla, bool)>,
     /// Where this side starts, and the line set beside this one.
     x0: Pixels,
     beside: Option<Box<LineInfo>>,
@@ -169,7 +171,18 @@ pub(super) struct DiffSet<'a> {
     gutter: Pixels,
     /// There is the room for the old beside the new.
     wide: bool,
+    /// The files drawn as their headers alone.
+    shut: &'a [usize],
     inks: Inks,
+}
+
+/// The file a line is of.
+fn file_of(what: &What) -> Option<usize> {
+    match what {
+        What::Prose => None,
+        What::Head(f) | What::Meta(f) => Some(*f),
+        What::Hunk { file, .. } | What::Same { file, .. } | What::Del { file, .. } | What::Add { file, .. } | What::NoNewline { file, .. } => Some(*file),
+    }
 }
 
 impl<'a> DiffSet<'a> {
@@ -181,7 +194,12 @@ impl<'a> DiffSet<'a> {
         // two columns before the number and one after it, as Pierre's
         let gutter = cell * (digits + 3) as f32;
         let wide = room >= (gutter + cell * SPLIT_COLS) * 2. + px(SPLIT_GAP);
-        DiffSet { text, text_len: text.len(), view: &d.view, plain, mono, sans, cell, room, gutter, wide, inks: Inks::new() }
+        DiffSet { text, text_len: text.len(), view: &d.view, plain, mono, sans, cell, room, gutter, wide, shut: &d.shut, inks: Inks::new() }
+    }
+
+    /// Is the line one of a shut file's that its header stands for.
+    fn folded(&self, n: usize) -> bool {
+        self.what(n).is_some_and(|w| !matches!(w, What::Head(_)) && file_of(w).is_some_and(|f| self.shut.contains(&f)))
     }
 
     fn what(&self, n: usize) -> Option<&What> {
@@ -198,15 +216,19 @@ impl<'a> DiffSet<'a> {
     /// The removed line an added one is drawn beside.
     fn beside_of(&self, n: usize) -> Option<usize> {
         match self.what(n)? {
-            What::Add { file, pair: Some(p), .. } if self.split(*file) => Some(*p),
+            What::Add { file, pair: Some(p), .. } if self.split(*file) && !self.shut.contains(file) => Some(*p),
             _ => None,
         }
     }
 
     /// Has the line no row of its own: what a diff says of a file
     /// before its hunks, which its header says; a hunk's `@@` with
-    /// nothing hidden before it; an added line drawn beside another.
+    /// nothing hidden before it; an added line drawn beside another;
+    /// any line of a shut file but its header.
     fn gone(&self, n: usize) -> bool {
+        if self.folded(n) {
+            return true;
+        }
         match self.what(n) {
             Some(What::Meta(_)) => true,
             Some(What::Hunk { file, hunk }) => self.view.files.get(*file).and_then(|f| f.hunks.get(*hunk)).is_none_or(|h| h.before == 0),
@@ -307,7 +329,8 @@ impl<'a> DiffSet<'a> {
         own
     }
 
-    /// A file's header: a dot in the ink of what became of it, its name
+    /// A file's header: a chevron in the ink of what became of it (down
+    /// while its lines show, to the right while it is shut), its name
     /// (what it was called, when that is another), what the diff notes
     /// of it, and at the right how much was removed and added. Its name
     /// is the text's own where the line has it, so that it is selected,
@@ -338,11 +361,12 @@ impl<'a> DiffSet<'a> {
         li.indent = x;
         let (lift, tall) = ink(window, &fs);
         let mut d = DiffDeco::at(px(0.));
+        let shut = self.view.lines.iter().find(|l| l.start == s).and_then(|l| file_of(&l.what)).is_some_and(|f| self.shut.contains(&f));
         d.dot = Some((self.cell * 1.5, rgb(match f.kind {
             FileKind::New => self.inks.add,
             FileKind::Deleted => self.inks.del,
             _ => th.text_dim,
-        })));
+        }), shut));
         // what else is said of it, quieter, and its counts, from the right
         let said = |word: String, ink: u32, face: &FontSpec| {
             let run = TextRun { len: word.len(), font: face.font.clone(), color: rgb(ink), background_color: None, underline: None, strikethrough: None };
@@ -585,9 +609,18 @@ pub(super) fn paint_diff(window: &mut Window, d: &DiffDeco, lift: Pixels, line: 
             arrow(window, at, true);
         }
     }
-    if let Some((at, ink_)) = d.dot {
+    if let Some((at, ink_, shut)) = d.dot {
+        // a chevron: down over its lines, to the right when they are shut
         let c = point(origin.x + at, top + line.lh / 2.);
-        window.paint_quad(fill(Bounds::new(point(c.x - px(3.5), c.y - px(3.5)), size(px(7.), px(7.))), ink_).corner_radii(px(2.)));
+        let (a, b) = (px(4.), px(2.));
+        let pts = if shut { [point(c.x - b, c.y - a), point(c.x + b, c.y), point(c.x - b, c.y + a)] } else { [point(c.x - a, c.y - b), point(c.x, c.y + b), point(c.x + a, c.y - b)] };
+        let mut path = gpui::PathBuilder::stroke(px(1.5));
+        path.move_to(pts[0]);
+        path.line_to(pts[1]);
+        path.line_to(pts[2]);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, ink_);
+        }
     }
     for (word, at) in &d.counts {
         let _ = word.paint(point(origin.x + *at, top - lift), line.lh, gpui::TextAlign::Left, None, window, cx);
@@ -617,6 +650,16 @@ fn hatch(window: &mut Window, b: Bounds<Pixels>, ink_: Hsla) {
             window.paint_path(path, ink_);
         }
     });
+}
+
+/// The file header whose chevron `pos` is on: where its line starts.
+pub(super) fn chevron_under(lines: &[LineInfo], origin: Point<Pixels>, pos: Point<Pixels>) -> Option<usize> {
+    let x = pos.x - origin.x;
+    lines.iter().filter(|l| !l.gone).find_map(|l| {
+        l.diff()?.dot?;
+        let top = origin.y + l.y;
+        (pos.y >= top && pos.y < top + l.lh && x >= px(0.) && x < l.indent).then_some(l.start)
+    })
 }
 
 /// The pill at `pos`, and what a press there asks of it. `lines` and
@@ -712,7 +755,7 @@ new file mode 100644
         let view = apex_diff::view::view(text);
         let t = Text::new(text);
         let plain = font_for(true);
-        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(if wide { 1400. } else { 500. }), gutter: px(48.), wide, inks: Inks::new() };
+        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(if wide { 1400. } else { 500. }), gutter: px(48.), wide, shut: &[], inks: Inks::new() };
         f(&set, &t)
     }
 
@@ -733,6 +776,26 @@ new file mode 100644
             assert!(!set.gone(n("@@ -40,2 +41,2 @@ fn far()")), "one further on has its pill");
             assert!(set.gone(n("@@ -0,0 +1,2 @@")));
         });
+    }
+
+    #[test]
+    fn a_shut_file_is_its_header_alone() {
+        let view = apex_diff::view::view(DIFF);
+        let t = Text::new(DIFF);
+        let plain = font_for(true);
+        let shut = [0usize];
+        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(1400.), gutter: px(48.), wide: true, shut: &shut, inks: Inks::new() };
+        let n = |w: &str| line_of(DIFF, w);
+        assert!(!set.gone(n("diff --git a/src/a.rs b/src/a.rs")));
+        for l in [" one", "-two", "+TWO", "+more", "@@ -40,2 +41,2 @@ fn far()", "-y"] {
+            assert!(set.gone(n(l)), "{l}");
+        }
+        assert_eq!(set.owner(n("+TWO")), n("+TWO"), "beside nothing that is drawn");
+        // the next file is as it was
+        assert!(!set.gone(n("diff --git a/new.rs b/new.rs")) && !set.gone(n("+a")));
+        // a view that starts in it starts at the next row there is
+        let start = |w: &str| t.line_range(n(w)).unwrap().0;
+        assert_eq!(set.drawn(start("+TWO")), start("diff --git a/new.rs b/new.rs"));
     }
 
     #[test]
@@ -833,6 +896,21 @@ new file mode 100644
         assert_eq!(at(30., 25.), Some(20));
         assert_eq!(at(430., 25.), None, "nothing beside the second row");
         assert_eq!(at(30., 45.), None, "under the rows");
+    }
+
+    #[test]
+    fn a_files_chevron_is_pressed_before_its_name() {
+        let mut head = row(30, 0., None, None);
+        let d = head.deco.as_mut().unwrap();
+        d.mark = None;
+        d.diff.as_mut().unwrap().dot = Some((px(12.), gpui::black(), false));
+        head.indent = px(24.);
+        let lines = vec![head, row(40, 20., None, None)];
+        let o = point(px(100.), px(50.));
+        let at = |x: f32, y: f32| chevron_under(&lines, o, point(px(100. + x), px(50. + y)));
+        assert_eq!(at(10., 10.), Some(30));
+        assert_eq!(at(30., 10.), None, "on its name");
+        assert_eq!(at(10., 30.), None, "a line of code has none");
     }
 
     #[test]

@@ -1027,6 +1027,14 @@ impl TextLayout {
         diffs::pill_under(&self.lines, self.text_origin, pos)
     }
 
+    /// The diff's file header whose chevron `pos` is on: where it starts.
+    pub fn chevron_at(&self, pos: Point<Pixels>) -> Option<usize> {
+        if !self.doc || !self.bounds.contains(&pos) {
+            return None;
+        }
+        diffs::chevron_under(&self.lines, self.text_origin, pos)
+    }
+
     /// The diff's line whose number `pos` is on: where it starts.
     pub fn number_at(&self, pos: Point<Pixels>) -> Option<usize> {
         if !self.doc || !self.bounds.contains(&pos) {

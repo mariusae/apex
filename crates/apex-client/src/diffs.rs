@@ -73,6 +73,21 @@ impl Acme {
     /// the press a pill's.
     pub fn diff_press(&mut self, pos: Point<Pixels>) -> bool {
         let Some((at, v)) = self.diff_at(pos) else { return false };
+        // a file's chevron: its lines shut, or shown again
+        if let Some(q) = self.layouts.get(&v).and_then(|l| l.chevron_at(pos)) {
+            let name = self.diff_of(at).and_then(|view| {
+                let l = view.lines.iter().find(|l| l.start == q)?;
+                let apex_diff::view::What::Head(f) = l.what else { return None };
+                Some(view.files.get(f)?.name().to_string())
+            });
+            if let Some(name) = name {
+                let key = (at, name);
+                if !self.diff_shut.remove(&key) {
+                    self.diff_shut.insert(key);
+                }
+            }
+            return true;
+        }
         let Some(ask) = self.layouts.get(&v).and_then(|l| l.pill_at(pos)) else { return false };
         let (Some(view), Some(b)) = (self.diff_of(at), self.node.pane(at).and_then(|p| p.body_buffer())) else { return true };
         let Some(version) = self.node.state.buffer(b).ok().map(|b| b.version) else { return true };

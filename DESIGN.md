@@ -3959,8 +3959,12 @@ thing:
 The layout and its measures are after Pierre's diffs (diffs.com),
 which is where to look when in doubt about how something should sit.
 
-- **A file's header**: a dot in the ink of what became of it (added,
-  removed, or neither), its name -- the text's own, where its `diff`
+- **A file's header**: a chevron in the ink of what became of it
+  (added, removed, or neither) -- B1 on it shuts the file to its
+  header alone, the chevron then to the right, and again shows it;
+  which files are shut is the client's to keep, by their names, so a
+  diff written over or given more context is shut where it was -- its
+  name -- the text's own, where its `diff`
   line says it, so it is opened and looked for as any name is -- what
   it was called before a rename, what the diff notes of it, and at the
   right how much was removed and added. The lines a diff says of a

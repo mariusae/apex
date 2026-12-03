@@ -701,6 +701,9 @@ pub struct Acme {
     /// down on a fold's summary, with the selection there was, to toggle
     /// it if it comes up there with nothing swept.
     pub doc_cache: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
+    /// The files of diffs that are shut, each by its name: drawn as
+    /// its header alone, till its chevron is pressed again.
+    pub diff_shut: HashSet<(FaceRef, String)>,
     /// The files read for a diff's pills (`diffs::Reads`).
     pub diff_reads: crate::diffs::Reads,
     /// A body drawn as a diff, as read (`diff_of`).
@@ -2222,6 +2225,7 @@ impl Acme {
             doc_cache: Default::default(),
             diff_cache: Default::default(),
             diff_reads: Default::default(),
+            diff_shut: Default::default(),
             doc_open: Default::default(),
             pictures: Default::default(),
             fold_press: None,
@@ -3688,7 +3692,10 @@ impl Acme {
             column.is_some_and(|c| tiling::is_strip(c.r))
         };
         let want_visible = !stripped && !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view);
-        let diff = view.face().filter(|_| view.is_body() && !stripped).and_then(|at| self.diff_of(at)).map(|view| crate::text_element::DiffSrc { view });
+        let diff = view.face().filter(|_| view.is_body() && !stripped).and_then(|at| Some((at, self.diff_of(at)?))).map(|(at, view)| {
+            let shut = view.files.iter().enumerate().filter(|(_, f)| self.diff_shut.contains(&(at, f.name().to_string()))).map(|(i, _)| i).collect();
+            crate::text_element::DiffSrc { view, shut }
+        });
         let doc = match view.face().filter(|_| view.is_body() && !stripped) {
             Some(at) => self.doc_of(at).map(|doc| {
                 // a selection to be shown in a closed fold (Look found it
@@ -6353,6 +6360,7 @@ impl Acme {
         if !self.diff_cache.is_empty() {
             let diffs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.diff).map(|(at, _)| at).collect();
             self.diff_cache.retain(|w, _| diffs.contains(w));
+            self.diff_shut.retain(|(w, _)| diffs.contains(w));
         }
         self.ends_up = up;
     }
