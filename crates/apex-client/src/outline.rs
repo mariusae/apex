@@ -1121,13 +1121,23 @@ impl Acme {
         o.rows.clear();
     }
 
-    /// ⌘⇧C while the whole outline is out: a reference to the chosen
-    /// row, as a section of its window (`NAME:@ID`), into the snarf
+    /// Is an outline's row what the user is pointing at: the whole
+    /// outline out, or the pointer in a lane or on its scrub list with
+    /// a row chosen there.
+    pub fn outline_points(&self) -> bool {
+        let o = &self.outline;
+        o.open.is_some() && (o.whole || (matches!(o.hold, Hold::Lane | Hold::List) && o.near.is_some()))
+    }
+
+    /// ⌘⇧C while an outline's row is pointed at (`outline_points`): a
+    /// reference to the chosen row, as a section of its window (`NAME:@ID`), into the snarf
     /// buffer and onto the clipboard. Every row is a section now that
     /// every outline is one a provider said; with no row chosen the
     /// key beeps.
     pub fn outline_addr(&mut self) {
-        let chosen = self.outline.open.zip(self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)));
+        // (the whole outline's rows are those its field has narrowed
+        // them to; the scrub list has every stop)
+        let chosen = self.outline.open.zip(self.outline.near.filter(|n| !self.outline.whole || self.outline.rows.iter().any(|r| r.0 == *n)));
         match chosen.and_then(|(w, i)| row_reference(&self.node, w, i)) {
             Some(r) => self.snarf_text(r),
             None => crate::attention::beep(),

@@ -7045,9 +7045,11 @@ impl Acme {
             self.outline_key("enter", None, &mods, cx);
             return;
         }
-        // ⌘⇧C with the whole outline up: a reference to its chosen row,
-        // the section it is (`NAME:@ID`); ⌘C there is the field's still
-        if run.word == "Addr" && self.outline.whole {
+        // ⌘⇧C with the whole outline up, or the pointer scrubbing one
+        // (in its lane, on its scrub list): a reference to the row
+        // chosen, the section it is (`NAME:@ID`), not to where the caret
+        // is; ⌘C in the whole outline is the field's still
+        if run.word == "Addr" && self.outline_points() {
             self.outline_addr();
             return;
         }
