@@ -3873,7 +3873,11 @@ impl Element for TextElement {
                             }
                             if last && incl_nl && dlo <= de {
                                 x0 = Some(x0.unwrap_or(x(dlo.max(ds)) - x(ds)));
-                                x1 = Some(right - origin.x);
+                                // a text's line is selected to the edge;
+                                // a document's (and a diff's) is set in a
+                                // measure of its own, so its end is a
+                                // stub past its last rune and no further
+                                x1 = Some(if pp.doc { x(dhi.clamp(ds, de)) - x(ds) + lh * 0.3 } else { right - origin.x });
                             }
                             if let (Some(x0), Some(x1)) = (x0, x1) {
                                 let sy = ly + lh * i as f32;
