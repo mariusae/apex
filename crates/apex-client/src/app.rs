@@ -365,6 +365,8 @@ pub enum Badge {
     Mac,
     /// A command run.
     Run,
+    /// A tool asked: its rule takes the click.
+    Tool,
 }
 
 impl Badge {
@@ -381,6 +383,7 @@ impl Badge {
             Badge::Browser => "globe",
             Badge::Mac => "arrow.up.forward.app",
             Badge::Run => "terminal",
+            Badge::Tool => "wrench.and.screwdriver",
         }
     }
 
@@ -411,8 +414,7 @@ impl Badge {
 /// The badge for what a click would do, from the same line `hint_words`
 /// reads: a file by its kind (the line it opens at needs no badge of its
 /// own), a directory, another session's place, the browser, this Mac, a
-/// command. None where there is nothing to say, and for a tool asked,
-/// whose name the words give.
+/// command, a tool asked. None where there is nothing to say.
 pub fn hint_badge(last: &str) -> Option<Badge> {
     Some(match Would::read(last)? {
         Would::GoWindow(..) | Would::GoTo(..) => Badge::Elsewhere,
@@ -421,13 +423,14 @@ pub fn hint_badge(last: &str) -> Option<Badge> {
         Would::Run(_) => Badge::Run,
         Would::Client("open", args) if args.starts_with("http://") || args.starts_with("https://") => Badge::Browser,
         Would::Client("open", _) => Badge::Mac,
-        Would::Client(..) | Would::Ask(_) => return None,
+        Would::Ask(_) => Badge::Tool,
+        Would::Client(..) => return None,
     })
 }
 
 /// The words drawn by the hint's pill: none where the pointer wears a
 /// badge that says them (`badged`: the hand could be made with it), all
-/// of them otherwise -- a command, a tool, or no badge to show.
+/// of them otherwise -- a command, or no badge to show.
 pub fn words_drawn(says: Option<&str>, badge: Option<Badge>, badged: bool) -> Option<&str> {
     says.filter(|_| !(badged && badge.is_some_and(Badge::says_it)))
 }
@@ -8876,7 +8879,7 @@ mod hint_tests {
             ("1 (apex-ui, p0): would ask the client to open https://example.com/x", Some("Open in browser"), Some(Badge::Browser)),
             ("1 (apex-ui, p0): would ask the client to open /tmp/a.pdf", Some("Open on this Mac"), Some(Badge::Mac)),
             ("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", Some("reveal /tmp/a.pdf"), None),
-            ("9 (lsp, p5): would ask lsp", Some("Ask lsp"), None),
+            ("9 (lsp, p5): would ask lsp", Some("Ask lsp"), Some(Badge::Tool)),
             ("apex: would go to /src/main.rs:42 in session 3f2a9c1e-77", Some("Go to main.rs at line 42 in session 3f2a9c1e"), Some(Badge::Elsewhere)),
             ("apex: would go to /src/docs/ in session 3f2a", Some("Go to docs in session 3f2a"), Some(Badge::Elsewhere)),
             ("apex: would go to window 7 in session 3f2a", Some("Go to window 7 in session 3f2a"), Some(Badge::Elsewhere)),
@@ -8922,19 +8925,19 @@ mod hint_tests {
             assert_eq!(drawn(line, false), hint_words(line), "{line}");
         }
         // a command run keeps its words under its badge: which command is
-        // the news, as which window is of one gone to by its name; and a
-        // tool asked, or anything else of the client's,
-        // has only words
+        // the news, as which window is of one gone to by its name; and
+        // anything else of the client's has only words. A tool asked is
+        // its badge alone, where the hand can wear one
         assert_eq!(drawn("7 (session, p0): would run man 3 printf", true).as_deref(), Some("Run man 3 printf"));
         assert_eq!(drawn("apex: would go to %12:3,5 (zsh)", true).as_deref(), Some("Go to zsh at 3,5"));
-        assert_eq!(drawn("9 (lsp, p5): would ask lsp", true).as_deref(), Some("Ask lsp"));
+        assert_eq!(drawn("9 (lsp, p5): would ask lsp", true), None);
         assert_eq!(drawn("9 (lsp, p5): would ask lsp", false).as_deref(), Some("Ask lsp"));
         assert_eq!(drawn("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", false).as_deref(), Some("reveal /tmp/a.pdf"));
         // nothing to say: nothing drawn
         assert_eq!(drawn("no rule: Look", true), None);
         // every badge has its symbol, and only the command's and the
         // named window's leave the words
-        let all = [Badge::Text, Badge::Markdown, Badge::Picture, Badge::Pdf, Badge::Folder, Badge::Elsewhere, Badge::Window, Badge::Browser, Badge::Mac, Badge::Run];
+        let all = [Badge::Text, Badge::Markdown, Badge::Picture, Badge::Pdf, Badge::Folder, Badge::Elsewhere, Badge::Window, Badge::Browser, Badge::Mac, Badge::Run, Badge::Tool];
         let symbols: std::collections::HashSet<_> = all.iter().map(|b| b.symbol()).collect();
         assert_eq!(symbols.len(), all.len());
         assert_eq!(all.iter().filter(|b| !b.says_it()).collect::<Vec<_>>(), vec![&Badge::Window, &Badge::Run]);
