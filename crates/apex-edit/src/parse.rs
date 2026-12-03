@@ -490,7 +490,7 @@ impl<'a> Parser<'a> {
                         addr.re = Some(self.getregexp(d)?);
                         addr.num = if d == '/' { 1 } else { -1 };
                     }
-                    Some(c) if signed && !c.is_alphabetic() => {
+                    Some(c) if signed && !c.is_alphabetic() && c != '_' => {
                         addr.typ = 'S';
                         addr.num = self.getnum(1);
                     }
@@ -498,11 +498,12 @@ impl<'a> Parser<'a> {
                         addr.typ = 'S';
                         addr.num = 1;
                     }
-                    Some(c) if c.is_alphanumeric() => {
-                        // an id runs as far as its runes do -- letters
-                        // and digits (a slug's may be any script's), and
-                        // `.`, `_`, `-` after the first: a command after
-                        // one is set off by a blank (`@34 p`)
+                    Some(c) if c.is_alphanumeric() || c == '_' => {
+                        // an id runs as far as its runes do -- letters,
+                        // digits (a slug's may be any script's) and `_`
+                        // (a symbol's name may begin with one), and `.`
+                        // and `-` after the first: a command after one
+                        // is set off by a blank (`@34 p`)
                         let mut id = String::new();
                         while let Some(c) = self.nextc().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')) {
                             id.push(c);

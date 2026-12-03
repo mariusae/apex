@@ -1230,6 +1230,24 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     let col = c.node.state.layout.cols[0].id;
     let html = "<h1>One</h1><p>a</p><h2>Two</h2><p>b</p><h2>Three</h2>";
     let page = c.propose(apex_server::Proposal::open_html(col, "/tmp/outlined.html", html, None), Duration::from_secs(5)).unwrap().expect("a page");
+    // a page's outline is what the page says, passed on by the client
+    // showing it: with none showing it, it has none
+    assert_eq!(c.node.outline(page), None);
+    // (as a client would say it, from the page's own script)
+    let head = |level, title: &str, at| apex_core::OutlineItem { level, title: title.into(), at, id: Some(title.to_lowercase()), ..Default::default() };
+    let by = c.attachment();
+    c.propose(apex_server::Proposal::PageOutline { window: page, by, items: Some(vec![head(1, "One", 0), head(2, "Two", 1), head(2, "Three", 2)]) }, Duration::from_secs(5)).unwrap();
+    // a section of it is gone to, and its text is not read
+    ok(&sock, &["show", &format!("%{}:@three", page.0)]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && c.node.state.window(page).unwrap().scroll != Some(apex_core::Scroll::Outline(2)) {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Outline(2)));
+    let (success, _, err) = apex(&sock, &["text", "read", &format!("%{}:@three", page.0)]);
+    assert!(!success && err.contains("a page's text is not read"), "{err}");
+    let (success, _, err) = apex(&sock, &["show", &format!("%{}:@four", page.0)]);
+    assert!(!success && err.contains("no section @four"), "{err}");
     let lens = |c: &mut Remote| -> WindowId {
         c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(page), text: "Outline".into() }, Duration::from_secs(5)).unwrap();
         // made, its filter there, and dot on the entry it starts at
@@ -2130,14 +2148,21 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     let (success, _, err) = apex(&sock, &["text", "read", &format!("{path}:@use")]);
     assert!(!success && err.contains("no section @use"), "{err}");
     assert_eq!(ok(&sock, &["edit", &path, "/first/=@"]), format!("{path}:#{},#{}\n", text.find("first").unwrap(), text.find("first").unwrap() + 5));
-    // View: Preview makes its document lens, and gives the text its outline
+    // (apex reads no headings out of a text for itself: a markdown file
+    // nobody has outlined has no outline, and a caret in it is its line)
+    assert_eq!(c.node.outline(w), None);
+    assert_eq!(ok(&sock, &["edit", &path, "=@"]), format!("{path}:1\n"));
+    // View: Preview makes its document lens, and gives the text its
+    // outline -- before the lens, so that in every state the lens is in
+    // its stops are too: the first that has the lens is looked at as it
+    // is, nothing more awaited
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, Duration::from_secs(5)).unwrap();
-    let outlined = |r: &Remote| r.node.state.layout.lens_of(w).is_some() && r.node.window_outline(w).is_some_and(|o| o.items.len() == 4);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline && !outlined(&c) {
+    while Instant::now() < deadline && c.node.state.layout.lens_of(w).is_none() {
         let _ = c.step(Duration::from_millis(50));
     }
-    assert!(outlined(&c), "the preview's outline: {:?}", c.node.window_outline(w));
+    let lens = c.node.state.layout.lens_of(w).expect("the preview's lens");
+    assert_eq!(c.node.outline(lens).map(|o| o.into_iter().map(|i| i.id.unwrap()).collect::<Vec<_>>()), Some(vec!["guide".to_string(), "getting-started".into(), "icons".into(), "use".into()]), "the outline is there when the lens is");
     let preview = format!("{path}%preview");
     assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@use")]), "## Use\n\nu1\n");
     assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@getting-started")]), "## Getting Started\n\nfirst\n\n### Icons\n\ni1\n\n");

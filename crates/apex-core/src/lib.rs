@@ -7,6 +7,7 @@
 //! - [`log`]: the in-memory log store with leases and fencing.
 //! - [`node`]: a replica that leads shards: typing, commands, Edit lowering.
 //! - [`names`]: how a window, a face of it and a place in it are written down.
+//! - [`outline`]: a window's outline, whoever says it, read in one place.
 //! - [`words`]: apex's own words, in one table.
 
 pub mod buffer;
@@ -18,6 +19,7 @@ pub mod ids;
 pub mod log;
 pub mod names;
 pub mod node;
+pub mod outline;
 pub mod plumb;
 pub mod state;
 pub mod status;

@@ -36,6 +36,11 @@ pub enum Proposal {
     /// Buffer `buffer`'s outline, `by`'s (`Buffer::outline`): its items, or
     /// none.
     Outline { buffer: BufferId, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
+    /// Page `window`'s outline, `by`'s (`Window::outline`): what the
+    /// page says its headings are, passed on by the client showing it,
+    /// each item's `at` its place among them; or none. Written only
+    /// when it is another than the one there.
+    PageOutline { window: WindowId, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
     /// Window `window`'s input strip made, with `text` in it, or taken
     /// away (`None`): text the user writes there, for its tool.
     Input { window: WindowId, text: Option<String> },
@@ -284,6 +289,11 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         Proposal::Outline { buffer, by, items } => {
             node.catch_up(log)?;
             node.set_outline(log, buffer, by, items)?;
+            Ok(None)
+        }
+        Proposal::PageOutline { window, by, items } => {
+            node.catch_up(log)?;
+            node.set_page_outline(log, window, by, items)?;
             Ok(None)
         }
         Proposal::Input { window, text } => {

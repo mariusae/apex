@@ -85,6 +85,34 @@ pub fn slug(title: &str) -> String {
     out
 }
 
+/// Can `s` be written after `@` as a section's id: a letter, a digit
+/// or `_`, and after it those and `.` and `-` (the Edit language's
+/// rule, `apex_edit`'s parser)?
+pub fn is_section_id(s: &str) -> bool {
+    let mut cs = s.chars();
+    cs.next().is_some_and(|c| c.is_alphanumeric() || c == '_') && cs.all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The ids, each its own: the second of a name with `-1` after it, the
+/// third `-2`, in their order, as a document's headings of one title
+/// are told apart (`slugs`). For a provider whose names may repeat: two
+/// functions of one name in a file.
+pub fn distinct(ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for base in ids {
+        let mut name = base.clone();
+        while seen.contains_key(&name) {
+            let k = seen.entry(base.clone()).or_insert(0);
+            *k += 1;
+            name = format!("{base}-{k}");
+        }
+        seen.entry(name.clone()).or_insert(0);
+        out.push(name);
+    }
+    out
+}
+
 /// The name each of a document's headings goes by, in their order:
 /// each is the name it gives itself (`# Title {#name}`), in lower case,
 /// or else its title; a title's is its slug (`slug`), the second of a
@@ -293,22 +321,6 @@ impl Node {
         let own = |w: &WindowId| !matches!(self.window_kind(*w), WinKind::Errors | WinKind::Page);
         let rooted = path.starts_with('/');
         at.iter().copied().find(|w| own(w) && l.base_of(*w).is_none()).or(at.iter().copied().find(own)).or(at.iter().copied().find(|w| !rooted || self.window_kind(*w) != WinKind::Page))
-    }
-
-    /// Window `w`'s sections, for an Edit program run over its body
-    /// (`@`, `=@`): the outline a tool gave its text, each entry under
-    /// the id its provider gave it or its place in the outline, with
-    /// the window's name as a reference writes it. A body nobody has
-    /// outlined has none.
-    pub fn sections(&self, w: WindowId) -> apex_edit::Outline {
-        let name = self.name_of(w);
-        let len = self.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).map(|b| b.text.len());
-        match (self.window_outline(w), len) {
-            // (a lens's lines standing for its window's entries are no
-            // outline of their own)
-            (Some(o), Some(len)) => apex_edit::Outline::from_starts(o.items.iter().filter(|it| it.of.is_none()).map(|it| (it.id.clone(), it.level.max(1), it.title.clone(), it.at)), len).named(name),
-            _ => apex_edit::Outline::none().named(name),
-        }
     }
 
     /// The reference of what is selected in window `w`: what `Edit =@`
@@ -543,7 +555,7 @@ mod tests {
         assert!(range((0, 0), "/nowhere/").is_err());
         assert!(is_address("/nowhere/") && is_address("12,40") && !is_address(""));
         // a section, of the outline handed in
-        let o = apex_edit::Outline::from_starts([(None, 1, "a".to_string(), 0), (Some("two".to_string()), 1, "b".to_string(), 8)], t.len());
+        let o = apex_edit::Outline::from_starts([(None, 1, "a".to_string(), 0, None), (Some("two".to_string()), 1, "b".to_string(), 8, None)], t.len());
         assert_eq!(super::range(&t, &o, (0, 0), "@two"), Ok((8, 19)));
         assert_eq!(super::range(&t, &o, (0, 0), "$@"), Ok((8, 19)));
         assert_eq!(super::range(&t, &o, (0, 0), "@1,@two"), Ok((0, 19)));

@@ -262,7 +262,9 @@ impl Element for TermElement {
                 row_text.push(line.clone());
                 rows.push(RowDraw { text: line.into(), runs, bgs, cols, inks, uls });
             }
-            let failed = t.marks.iter().filter(|m| m.exit.is_some_and(|e| e != 0) && m.prompt >= top && m.prompt < top + t.rows as u64).map(|m| (m.prompt - top) as usize).collect();
+            // the rows of the view a failed command's prompt is on: its
+            // commands as its outline has them (the one conversion)
+            let failed = apex_core::outline::of_marks(&t.marks).iter().filter(|it| it.exit.is_some_and(|e| e != 0)).map(|it| it.at as u64).filter(|at| *at >= top && *at < top + t.rows as u64).map(|at| (at - top) as usize).collect();
             let wrapped = t.grid.iter().map(|row| row.last().is_some_and(|c| c.flags & FLAG_WRAP != 0)).collect();
             Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, chosen, here, ran: ran.is_some() })
         })

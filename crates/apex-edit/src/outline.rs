@@ -15,9 +15,10 @@ pub struct Section {
     /// How deep: 1 the top.
     pub level: u8,
     pub title: String,
-    /// Where it is, in runes: from its heading to the next entry at its
-    /// level or a shallower one, so that its subsections are in it; a
-    /// command's from its prompt through its output.
+    /// Where it is, in runes: to the end its provider said (a symbol's
+    /// range), or from its heading to the next entry at its level or a
+    /// shallower one, so that its subsections are in it; a command's
+    /// from its prompt through its output.
     pub start: usize,
     pub end: usize,
 }
@@ -39,18 +40,21 @@ impl Outline {
     }
 
     /// An outline from its entries as a provider lists them -- each an
-    /// id if it has one, its level, its title and where it starts --
-    /// in a text of `len` runes. An entry's extent runs to the next at
-    /// its level or a shallower one, or to the text's end; one with no
-    /// id has its place in the list, from 1.
-    pub fn from_starts(entries: impl IntoIterator<Item = (Option<String>, u8, String, usize)>, len: usize) -> Outline {
-        let entries: Vec<(Option<String>, u8, String, usize)> = entries.into_iter().collect();
+    /// id if it has one, its level, its title, where it starts, and
+    /// where it ends if the provider says -- in a text of `len` runes.
+    /// An end that is said is the entry's (a function's body's, which
+    /// stops short of the next symbol); with none, its extent runs to
+    /// the next entry at its level or a shallower one, or to the text's
+    /// end. One with no id has its place in the list, from 1.
+    pub fn from_starts(entries: impl IntoIterator<Item = (Option<String>, u8, String, usize, Option<usize>)>, len: usize) -> Outline {
+        let entries: Vec<(Option<String>, u8, String, usize, Option<usize>)> = entries.into_iter().collect();
         let sections = entries
             .iter()
             .enumerate()
-            .map(|(i, (id, level, title, start))| {
+            .map(|(i, (id, level, title, start, end))| {
                 let start = (*start).min(len);
-                let end = entries[i + 1..].iter().find(|e| e.1 <= *level).map_or(len, |e| e.3.min(len)).max(start);
+                let reckoned = || entries[i + 1..].iter().find(|e| e.1 <= *level).map_or(len, |e| e.3.min(len));
+                let end = end.map_or_else(reckoned, |e| e.min(len)).max(start);
                 Section { id: id.clone().unwrap_or_else(|| (i + 1).to_string()), level: *level, title: title.clone(), start, end }
             })
             .collect();

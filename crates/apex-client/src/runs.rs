@@ -207,7 +207,7 @@ impl Acme {
             let term = self.node.state.terms.get(&t)?;
             let (_, r) = l.cell_at(pos);
             let line = term.top + r as u64;
-            let (entry, m) = term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).enumerate().find(|(_, m)| m.prompt == line)?;
+            let (entry, m) = self.node.outline(*w)?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
             let right = (l.text_origin.x + l.cell_w * l.cols as f32).min(l.bounds.right());
             let center = gpui::point(right - px(DOT_IN), l.text_origin.y + l.line_height * (r as f32 + 0.5));
             return Some(RunDot { window: *w, entry, center, failed: m.exit.is_some_and(|x| x != 0), running: m.started.is_some() && m.ended.is_none() });
@@ -218,8 +218,7 @@ impl Acme {
                 continue;
             }
             // a win's commands, or a lens's lines standing for commands
-            let o = self.node.window_outline(w)?;
-            for (entry, it) in o.items.iter().enumerate() {
+            for (entry, it) in self.run_lines(w)?.iter().enumerate() {
                 let Some(at) = l.point_of(it.at) else { continue };
                 if pos.y >= at.y && pos.y < at.y + l.line_height {
                     let (failed, running) = self.run_state(w, entry)?;
@@ -334,16 +333,19 @@ impl Acme {
         if let Some((base, j)) = self.run_home(w, i) {
             return self.run_state(base, j);
         }
-        match self.node.state.window(w).ok()?.body {
-            Body::Term(t) => {
-                let m = self.node.state.terms.get(&t)?.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).nth(i)?;
-                Some((m.exit.is_some_and(|x| x != 0), m.started.is_some() && m.ended.is_none()))
-            }
-            _ => {
-                let it = self.node.window_outline(w)?.items.get(i).filter(|it| it.started.is_some())?;
-                Some((it.exit.is_some_and(|x| x != 0), it.ended.is_none()))
-            }
-        }
+        // (every entry of a terminal's outline is a command; a text's
+        // is one when it says when it began)
+        let term = matches!(self.node.state.window(w).ok()?.body, Body::Term(_));
+        let it = self.node.outline(w)?.into_iter().nth(i).filter(|it| term || it.started.is_some())?;
+        Some((it.exit.is_some_and(|x| x != 0), it.started.is_some() && it.ended.is_none()))
+    }
+
+    /// The lines of window `w` a command may be at: its outline's
+    /// entries (`Node::outline`), or, in a lens whose lines stand for
+    /// the entries of the window under it, those lines (which are no
+    /// outline of its own: `OutlineItem::of`).
+    fn run_lines(&self, w: WindowId) -> Option<Vec<apex_core::OutlineItem>> {
+        self.node.outline(w).or_else(|| self.node.window_outline(w).map(|o| o.items.clone()))
     }
 
     /// Command `i`'s dot as an element of a list (the outline's by the
@@ -385,15 +387,16 @@ impl Acme {
         match self.node.state.window(w).map(|x| x.body) {
             Ok(Body::Term(t)) => {
                 let Some(term) = self.node.state.terms.get(&t) else { return };
-                let Some(m) = term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).nth(i) else { return };
-                let last = match m.end {
-                    Some(e) => e.saturating_sub(1).max(m.prompt),
-                    None => term.total.saturating_sub(1).max(m.prompt),
+                let Some(it) = self.node.outline(w).and_then(|o| o.into_iter().nth(i)) else { return };
+                let prompt = it.at as u64;
+                let last = match it.output.and_then(|o| o.1) {
+                    Some(e) => (e as u64).saturating_sub(1).max(prompt),
+                    None => term.total.saturating_sub(1).max(prompt),
                 };
-                self.term_sel = Some((w, (0, m.prompt), (term.cols as usize, last)));
+                self.term_sel = Some((w, (0, prompt), (term.cols as usize, last)));
             }
             Ok(_) => {
-                let Some(it) = self.node.window_outline(w).and_then(|o| o.items.get(i)).cloned() else { return };
+                let Some(it) = self.run_lines(w).and_then(|o| o.into_iter().nth(i)) else { return };
                 let len = self.text_of(apex_core::ViewId::Body(w)).map_or(0, |t| t.len());
                 let end = match it.output {
                     Some((_, Some(z))) => z,
@@ -414,8 +417,8 @@ impl Acme {
     /// command and its output are the delimited thing there.
     pub fn run_at_prompt_text(&self, w: WindowId, off: usize) -> Option<usize> {
         let text = self.text_of(apex_core::ViewId::Body(w))?;
-        let o = self.node.window_outline(w)?;
-        o.items.iter().enumerate().filter(|(_, it)| it.started.is_some()).find_map(|(i, it)| {
+        let o = self.run_lines(w)?;
+        o.iter().enumerate().filter(|(_, it)| it.started.is_some()).find_map(|(i, it)| {
             let line_end = (it.at..text.len()).find(|&q| text.char_at(q) == '\n').unwrap_or(text.len());
             let line = text.slice(it.at, line_end);
             let end = it.at + prompt_end(&line, &it.title);
@@ -429,9 +432,9 @@ impl Acme {
         let Ok(Body::Term(t)) = self.node.state.window(w).map(|x| x.body) else { return None };
         let term = self.node.state.terms.get(&t)?;
         let line = term.top + row as u64;
-        let (i, m) = term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).enumerate().find(|(_, m)| m.prompt == line)?;
+        let (i, it) = self.node.outline(w)?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
         let text = self.term_layouts.get(&w).and_then(|l| l.rows.get(row)).cloned().unwrap_or_default();
-        let end = prompt_end(&text, m.cmd.as_deref().unwrap_or(""));
+        let end = prompt_end(&text, &it.title);
         (col <= end).then_some(i)
     }
 
@@ -441,16 +444,16 @@ impl Acme {
         match self.node.state.window(w).ok()?.body {
             Body::Term(t) => {
                 let term = self.node.state.terms.get(&t)?;
-                let marks: Vec<_> = term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).collect();
+                let cmds = self.node.outline(w)?;
                 let line = self.term_layouts.get(&w).filter(|l| l.bounds.contains(&pos)).map(|l| term.top + l.cell_at(pos).1 as u64);
-                let here = line.and_then(|line| marks.iter().rposition(|m| m.prompt <= line));
-                here.or(marks.len().checked_sub(1))
+                let here = line.and_then(|line| cmds.iter().rposition(|it| it.at as u64 <= line));
+                here.or(cmds.len().checked_sub(1))
             }
             _ => {
-                let o = self.node.window_outline(w)?;
-                let runs: Vec<usize> = o.items.iter().enumerate().filter(|(_, it)| it.started.is_some()).map(|(i, _)| i).collect();
+                let o = self.run_lines(w)?;
+                let runs: Vec<usize> = o.iter().enumerate().filter(|(_, it)| it.started.is_some()).map(|(i, _)| i).collect();
                 let off = self.layouts.get(&apex_core::ViewId::Body(w)).filter(|l| l.bounds.contains(&pos)).map(|l| l.offset_at(pos));
-                let here = off.and_then(|off| runs.iter().rev().find(|&&i| o.items[i].at <= off).copied());
+                let here = off.and_then(|off| runs.iter().rev().find(|&&i| o[i].at <= off).copied());
                 here.or(runs.last().copied())
             }
         }

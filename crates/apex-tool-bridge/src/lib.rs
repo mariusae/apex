@@ -255,7 +255,7 @@ impl Bridge {
                 let w = window(v)?;
                 let Some(entries) = self.tool.outline(w) else { return Ok(json!({ "entries": null })) };
                 let current = self.tool.outline_current(w, &entries);
-                let entries: Vec<Value> = entries.iter().map(|x| json!({ "level": x.level, "title": x.title, "detail": x.detail, "failed": x.failed, "at": at_json(x.at) })).collect();
+                let entries: Vec<Value> = entries.iter().map(|x| json!({ "level": x.level, "title": x.title, "detail": x.detail, "failed": x.failed, "at": at_json(x.at), "id": x.id })).collect();
                 Ok(json!({ "entries": entries, "current": current }))
             }
             "reveal" => {
@@ -279,12 +279,14 @@ impl Bridge {
                 Ok(json!({}))
             }
             "outline" => {
-                // [{level, title, at, id?}], or null for none; "id" is what
-                // the entry is addressed by as a section (`@ID`), its
-                // place in the list when it gives none
+                // [{level, title, at, id?, end?}], or null for none; "id"
+                // is what the entry is addressed by as a section (`@ID`),
+                // its place in the list when it gives none; "end" where
+                // its extent ends, when the tool knows (else it runs to
+                // the next entry at its level or a shallower one)
                 let items = match &v["items"] {
                     Value::Null => None,
-                    Value::Array(a) => Some(a.iter().map(|x| apex_tool::OutlineItem { level: x["level"].as_u64().unwrap_or(1) as u8, title: x["title"].as_str().unwrap_or("").to_string(), at: x["at"].as_u64().unwrap_or(0) as usize, id: x["id"].as_str().map(str::to_string).or_else(|| x["id"].as_u64().map(|n| n.to_string())), ..Default::default() }).collect()),
+                    Value::Array(a) => Some(a.iter().map(|x| apex_tool::OutlineItem { level: x["level"].as_u64().unwrap_or(1) as u8, title: x["title"].as_str().unwrap_or("").to_string(), at: x["at"].as_u64().unwrap_or(0) as usize, id: x["id"].as_str().map(str::to_string).or_else(|| x["id"].as_u64().map(|n| n.to_string())), end: x["end"].as_u64().map(|n| n as usize), ..Default::default() }).collect()),
                     _ => return Err("items: a list".into()),
                 };
                 self.tool.set_outline(window(v)?, items).map_err(e)?;

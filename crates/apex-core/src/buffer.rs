@@ -40,19 +40,26 @@ pub struct Group {
     pub recs: Vec<Rec>,
 }
 
-/// A text's outline (`Buffer::outline`): the tool's that gave it, and
-/// its items in the order they come.
+/// An outline as its provider said it (`Buffer::outline` for a text,
+/// `Window::outline` for a page): whose it is, and its items in the
+/// order they come. What a window's outline is, whatever its body, is
+/// `Node::outline`'s to say.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Outline {
     pub by: AttachmentId,
     pub items: Vec<OutlineItem>,
 }
 
-/// One of an outline's items: how deep it is (1 the top), what it is
-/// called, and where it is in the text; and, for a command (win's), how
-/// it ran, as a terminal's prompt mark says it (`PromptMark`): when it
-/// began and ended by the server's clock (ms since the epoch), and its
-/// status.
+/// One of an outline's items, the one form an outline's entry has
+/// whoever says it (DESIGN.md "Names", its sections): how deep it is (1
+/// the top), what it is called, and where it is; and, for a command
+/// (win's, a terminal's), how it ran: when it began and ended by the
+/// server's clock (ms since the epoch), and its status.
+///
+/// Its places -- `at`, `end`, `output` -- are in its body's own unit:
+/// runes in a text, where they move with the edits; history rows in a
+/// terminal, the oldest kept being 0; in a page, which has no text
+/// here, `at` is the entry's place among the page's, from 0.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct OutlineItem {
     pub level: u8,
@@ -71,6 +78,13 @@ pub struct OutlineItem {
     /// items are no outline of their own; what is done to one (a
     /// command's dot) is done to the entry.
     pub of: Option<usize>,
+    /// Where the entry's extent ends, when its provider says: a
+    /// function's body's end, which is not where the next symbol
+    /// starts. None, and it is reckoned: to the next entry at its level
+    /// or a shallower one (`apex_edit::Outline::from_starts`). Moved
+    /// with the edits as an output's end is.
+    #[serde(default)]
+    pub end: Option<usize>,
     /// What the entry is addressed by as a section (`@ID`; DESIGN.md
     /// "Names"), which its provider keeps the same while the text
     /// changes: a command's number since its shell began, a turn's
@@ -225,9 +239,11 @@ impl Buffer {
                 if ni > 0 && q0 <= it.at {
                     it.at += ni;
                 }
-                // its output's ends: neither moves for text put in at it
-                if let Some((a, b)) = it.output.as_mut() {
-                    for p in std::iter::once(a).chain(b.as_mut()) {
+                // its output's ends, and its own: none moves for text
+                // put in at it
+                let output = it.output.as_mut().map(|(a, b)| std::iter::once(a).chain(b.as_mut()));
+                {
+                    for p in output.into_iter().flatten().chain(it.end.as_mut()) {
                         if nd > 0 && q0 < *p {
                             *p -= nd.min(*p - q0);
                         }

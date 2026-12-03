@@ -720,10 +720,13 @@ impl Node {
     }
 
     /// Buffer page `w` scrolled to `scroll` (a preview following its
-    /// file's caret); an address's page scrolls on the client.
+    /// file's caret); an address's page scrolls on the client, but to
+    /// an entry of its outline (`Scroll::Outline`), which any page is
+    /// gone to by.
     pub fn scroll_page(&mut self, log: &mut Log, w: WindowId, scroll: Option<Scroll>) -> Result<()> {
         let win = self.state.window(w)?;
-        if !matches!(win.body, Body::Page(Source::Buffer(_))) {
+        let entry = matches!(scroll, Some(Scroll::Outline(_))) && win.is_page();
+        if !matches!(win.body, Body::Page(Source::Buffer(_))) && !entry {
             return Err(CoreError::Missing(format!("window {w}: not a buffer page")));
         }
         // a scroll asked for is gone to however often it is asked for (a
@@ -1522,11 +1525,42 @@ impl Node {
         Ok(())
     }
 
-    /// The outline of a window's text, while the tool that gave it is
-    /// here (the session's own always).
+    /// Page `w`'s outline, said by `by` (`Window::outline`) -- the
+    /// client showing it, which alone sees the page -- or taken away
+    /// (`None`). Each item's `at` is its place among them. Said only
+    /// when it is another than the one there, so a page that says its
+    /// outline again and again writes nothing.
+    pub fn set_page_outline(&mut self, log: &mut Log, w: WindowId, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>) -> Result<()> {
+        let win = self.state.window(w)?;
+        if !win.is_page() {
+            return Err(CoreError::Missing(format!("window {w}: not a page")));
+        }
+        let outline = items.map(|items| crate::buffer::Outline { by, items });
+        // (whose it is counts only while that one is here to say it)
+        let here = |o: &crate::buffer::Outline| o.by == SERVER || self.state.meta.attachments.contains_key(&o.by);
+        let same = match (&win.outline, &outline) {
+            (Some(a), Some(b)) => a.items == b.items && (a.by == b.by || here(a)),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.append(log, Shard::Window(w), Op::Window(WindowOp::Outline { outline }))?;
+        }
+        Ok(())
+    }
+
+    /// What a provider said window `w`'s outline is, as it said it,
+    /// while it is here to say it (the session's own always): a tool's
+    /// for a text, the client's for a page. The store under
+    /// `Node::outline`, which is what a reader of outlines wants; this
+    /// has a lens's lines too (`OutlineItem::of`), which are no outline.
     pub fn window_outline(&self, w: WindowId) -> Option<&crate::buffer::Outline> {
-        let b = self.state.window(w).ok()?.body_buffer()?;
-        let o = self.state.buffer(b).ok()?.outline.as_ref()?;
+        let win = self.state.window(w).ok()?;
+        let o = match win.body {
+            Body::Text(b) => self.state.buffer(b).ok()?.outline.as_ref()?,
+            Body::Page(_) => win.outline.as_ref()?,
+            Body::Term(_) => return None,
+        };
         (o.by == SERVER || self.state.meta.attachments.contains_key(&o.by)).then_some(o)
     }
 
@@ -2346,6 +2380,14 @@ impl Node {
         // a page: shown, and the pointer onto it -- its HTML is no text to
         // select in, nor for commands to act on (`seltext`)
         if is_page(self, w) {
+            // a section of it (`%N:@id`): scrolled to that heading, as
+            // its outline's go does; any other address has no text here
+            // to mean anything in, and the page is shown as it is
+            if let Pos::Addr(a) = &loc.pos {
+                if let Ok(i) = self.page_entry(w, a) {
+                    self.scroll_page(log, w, Some(Scroll::Outline(i)))?;
+                }
+            }
             self.reveal(log, w)?;
             self.warp = Some(Warp::Sel(ViewId::Body(top)));
             return Ok(Some(w));

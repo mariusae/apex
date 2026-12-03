@@ -823,7 +823,8 @@ pub fn closed_of(node: &Node, w: WindowId, title: Option<&str>) -> Option<Closed
     match win.body {
         Body::Term(t) => {
             let term = node.state.terms.get(&t);
-            let last = term.and_then(|t| t.marks.iter().rev().find_map(|m| m.cmd.clone())).map(|c| crate::card::one_line(&c, crate::card::LINE)).filter(|c| !c.is_empty());
+            // its last command that said what it was, from its outline
+            let last = node.outline(w).and_then(|o| o.into_iter().rev().find(|it| !it.title.is_empty())).map(|it| crate::card::one_line(&it.title, crate::card::LINE)).filter(|c| !c.is_empty());
             Some(Closed::Term { dir: path, label: win.label.clone().filter(|l| !l.is_empty()), last, resume: term.and_then(|t| t.resume.clone()) })
         }
         Body::Page(Source::Url) => Some(Closed::Web { url: path, title: title.map(str::to_string).or_else(|| win.label.clone()).filter(|t| !t.trim().is_empty()) }).filter(|_| apex_core::is_url(&win.path)),
@@ -1230,36 +1231,18 @@ impl Acme {
     }
 
     /// Window `w`'s outline, as the finder lists it -- (level, title,
-    /// detail, failed, where) an entry -- and which entry it is showing.
-    /// A page shown has its outline from the page itself (and so which
-    /// entry it is at); one not shown, parsed from its HTML, once a
-    /// version (`page_outlines`); anything else as `apex_server::outline`
-    /// says.
+    /// detail, failed, where) an entry -- and which entry it is showing:
+    /// as the session says it (`apex_server::outline`), whatever the
+    /// window is. Which entry a page is at is its client's to know, the
+    /// page being scrolled here.
     #[allow(clippy::type_complexity)]
     fn sections_of(&mut self, w: WindowId) -> Option<(Vec<(u8, String, Option<String>, bool, apex_server::outline::At)>, Option<usize>)> {
-        use apex_server::outline::At;
-        if let Some((toc, current)) = self.webs.toc(w) {
-            let heads = toc.heads.iter().enumerate().map(|(i, h)| (h.level, h.title.clone(), h.detail.clone(), h.failed, At::Page(i as u32))).collect();
-            return Some((heads, current));
-        }
-        let win = self.node.state.window(w).ok()?;
-        if let Body::Page(src) = win.body {
-            let Source::Buffer(b) = src else { return None };
-            let buf = self.node.state.buffer(b).ok()?;
-            let parsed = match self.page_outlines.get(&b) {
-                Some((v, o)) if *v == buf.version => o.clone(),
-                _ => {
-                    let o = Rc::new(apex_server::outline::page(&buf.text.to_string()));
-                    self.page_outlines.insert(b, (buf.version, o.clone()));
-                    o
-                }
-            };
-            let heads: Vec<_> = parsed.iter().enumerate().map(|(i, (l, t))| (*l, t.clone(), None, false, At::Page(i as u32))).collect();
-            return (!heads.is_empty()).then_some((heads, None));
-        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let entries = apex_server::outline::of(&self.node, w, now)?;
-        let current = apex_server::outline::current(&self.node, w, &entries);
+        let current = match self.node.state.window(w).ok()?.body {
+            Body::Page(_) => self.webs.said(w).filter(|t| t.heads.len() == entries.len()).and_then(|t| t.current(self.webs.page_scroll(w))),
+            _ => apex_server::outline::current(&self.node, w, &entries),
+        };
         Some((entries.into_iter().map(|e| (e.level, e.title, e.detail, e.failed, e.at)).collect(), current))
     }
 

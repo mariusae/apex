@@ -921,7 +921,6 @@ pub struct Acme {
     /// Pages' outlines as the finder parsed them from their HTML, by buffer, with
     /// the version they were parsed at: a page not shown has no outline
     /// from the page itself.
-    pub page_outlines: std::collections::HashMap<BufferId, (u64, std::rc::Rc<Vec<(u8, String)>>)>,
     /// The windows as of the last look, each as it would be remembered
     /// were it closed (`finder::closed_of`), to notice closings; and what
     /// told that state of the session from the next.
@@ -2319,7 +2318,6 @@ impl Acme {
             page_cursor_now: false,
             page_keys: Vec::new(),
             finder: None,
-            page_outlines: std::collections::HashMap::new(),
             last_windows: std::collections::BTreeMap::new(),
             last_stamp: 0,
             last_attachment: None,
@@ -5699,9 +5697,10 @@ impl Acme {
     /// ⌘⇧C: the output of the last command the shell marked as ended, to
     /// the snarf buffer and the clipboard.
     fn term_copy_last(&mut self, t: TermId, cx: &mut Context<Self>) {
-        let Some(term) = self.node.state.terms.get(&t) else { return };
-        let last = term.marks.iter().rev().find_map(|m| match (m.output, m.end) {
-            (Some(a), Some(b)) if b > a => Some((a, b)),
+        // (the terminal's window: its outline has its commands)
+        let Some(w) = self.node.state.windows.iter().find(|(_, x)| x.body == Body::Term(t)).map(|(w, _)| *w) else { return };
+        let last = self.node.outline(w).unwrap_or_default().into_iter().rev().find_map(|it| match it.output {
+            Some((a, Some(b))) if b > a => Some((a as u64, b as u64)),
             _ => None,
         });
         if let Some((a, b)) = last {
@@ -5800,6 +5799,11 @@ impl Acme {
                     return;
                 }
                 self.webs.place(w, &name, win.via == apex_core::Via::Client, bounds, window, visible);
+                // gone to an entry of its outline (`%N:@id`), as the log
+                // says: the one scroll of an address's page that is there
+                if let Some(s @ apex_core::Scroll::Outline(_)) = win.scroll {
+                    self.webs.follow(w, s, win.scrolls);
+                }
                 // its links asked of its owner, when a tool owns it
                 let owned = self.page_owned(w);
                 self.webs.set_owned(w, owned);
@@ -5980,8 +5984,20 @@ impl Acme {
                         self.tell_owner(w, PageEvent::Scrolled { line, end });
                     }
                 }
-                // its outline, for the scrollbar
-                WebEvent::Toc(text) => self.webs.set_toc(w, &text),
+                // its outline: where its headings are kept here, for the
+                // lane; what they are said to the session, as a tool
+                // says a text's, where every reader of outlines finds
+                // it. A page says this at every change to its layout:
+                // the session is told only of another outline
+                // (`Node::set_page_outline`)
+                WebEvent::Toc(text) => {
+                    if let Some(items) = self.webs.set_toc(w, &text) {
+                        let by = self.node.attachment;
+                        if self.node.state.window(w).is_ok_and(|x| x.is_page()) {
+                            perform(&mut self.node, &mut self.log, vec![Proposal::PageOutline { window: w, by, items }]);
+                        }
+                    }
+                }
                 // where its Look's word is, for the ticks there
                 WebEvent::Looks(text) => self.webs.set_looks(w, &text),
                 // the page's cursor: set now, if the pointer is on that page

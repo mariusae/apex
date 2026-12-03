@@ -253,7 +253,7 @@ fn own(node: &Node, w: WindowId, now_ms: u64) -> Summary {
     let text = win.body_buffer().and_then(|b| node.state.buffer(b).ok()).map(|b| &b.text);
     match (kind(node, w), text) {
         (Kind::Term, Some(text)) if matches!(win.body, Body::Text(_)) => transcript(node, w, text, now_ms, &mut s),
-        (Kind::Term, _) => terminal(node, win.body, now_ms, &mut s),
+        (Kind::Term, _) => terminal(node, w, win.body, now_ms, &mut s),
         (Kind::Agent, Some(text)) => {
             let (asked, answered) = last_exchange(&text.to_string());
             s.lines.extend(asked.into_iter().chain(answered).map(|l| one_line(&plain(&l), LINE)).filter(|l| !l.is_empty()));
@@ -362,14 +362,14 @@ fn ran(run: &Run, alive: bool, now_ms: u64, s: &mut Summary) {
     }
 }
 
-/// The last command of a shell's transcript in a text window (win's):
-/// its outline's last entry that ran -- an outline of commands is what
-/// says a text is one. None for any other window.
-fn last_run(node: &Node, w: WindowId) -> Option<&apex_core::OutlineItem> {
-    let win = node.state.window(w).ok()?;
-    let Body::Text(b) = win.body else { return None };
-    let outline = node.state.buffer(b).ok()?.outline.as_ref()?;
-    outline.items.iter().rev().find(|i| i.started.is_some() && i.of.is_none())
+/// The last command of window `w`: the last entry of its outline
+/// (`Node::outline`) that is one -- any of a terminal's, whose entries
+/// are its commands; in a text (a shell's transcript, win's), one that
+/// says when it began. An outline of commands is what says a text is a
+/// transcript.
+fn last_run(node: &Node, w: WindowId) -> Option<apex_core::OutlineItem> {
+    let term = matches!(node.state.window(w).ok()?.body, Body::Term(_));
+    node.outline(w)?.into_iter().rev().find(|i| term || i.started.is_some())
 }
 
 /// A shell's transcript (win's), as a terminal: its last command and
@@ -389,13 +389,12 @@ fn transcript(node: &Node, w: WindowId, text: &Text, now_ms: u64, s: &mut Summar
 /// ended -- still running and for how long, done, or failed and with
 /// what status. A shell that marks nothing: the last row with anything
 /// on it.
-fn terminal(node: &Node, body: Body, now_ms: u64, s: &mut Summary) {
+fn terminal(node: &Node, w: WindowId, body: Body, now_ms: u64, s: &mut Summary) {
     let Body::Term(t) = body else { return };
     let Some(term) = node.state.terms.get(&t) else { return };
     s.code = true;
-    // (the prompt waiting for the next is a mark too, with nothing run)
-    if let Some(m) = term.marks.iter().rev().find(|m| m.started.is_some() || m.cmd.is_some()) {
-        let run = Run { cmd: m.cmd.as_deref(), started: m.started, ended: m.ended, exit: m.exit, over: m.ended.is_some() || m.end.is_some() || m.exit.is_some() };
+    if let Some(m) = last_run(node, w) {
+        let run = Run { cmd: Some(m.title.as_str()).filter(|c| !c.is_empty()), started: m.started, ended: m.ended, exit: m.exit, over: m.ended.is_some() || m.output.is_some_and(|o| o.1.is_some()) || m.exit.is_some() };
         ran(&run, term.exit.is_none(), now_ms, s);
         if s.tone == Tone::Running {
             s.progress = term.progress.filter(|_| term.working);
@@ -539,7 +538,7 @@ mod tests {
         let (mut log, mut node, col) = session();
         let w = node.new_window(&mut log, col, "/tmp/proj/", "% make test\nboom\n% ").unwrap();
         let b = node.state.window(w).unwrap().body_buffer().unwrap();
-        let item = |title: &str, at, started, ended, exit| apex_core::OutlineItem { level: 1, title: title.to_string(), at, started: Some(started), ended, exit, output: None, of: None, id: None };
+        let item = |title: &str, at, started, ended, exit| apex_core::OutlineItem { level: 1, title: title.to_string(), at, started: Some(started), ended, exit, output: None, of: None, end: None, id: None };
         // (win's outline: each command at its prompt, and how it ran)
         let mut items = vec![item("ls", 0, NOW - 90_000, Some(NOW - 89_000), Some(0)), item("make test", 0, NOW - 60_000, Some(NOW - 55_000), Some(2))];
         node.set_outline(&mut log, b, SERVER, Some(items.clone())).unwrap();
@@ -547,7 +546,7 @@ mod tests {
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.lines.clone(), s.tone, s.note.as_deref(), s.code), (vec!["make test".to_string()], Tone::Failed, Some("failed after 5.0s (exit 2)"), true));
         // one still going
-        items.push(apex_core::OutlineItem { level: 1, title: "sleep 100".into(), at: 0, started: Some(NOW - 12_000), ended: None, exit: None, output: None, of: None, id: None });
+        items.push(apex_core::OutlineItem { level: 1, title: "sleep 100".into(), at: 0, started: Some(NOW - 12_000), ended: None, exit: None, output: None, of: None, end: None, id: None });
         node.set_outline(&mut log, b, SERVER, Some(items)).unwrap();
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.lines.clone(), s.tone, s.note.as_deref()), (vec!["sleep 100".to_string()], Tone::Running, Some("running 12s")));

@@ -133,6 +133,12 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     let (name, kind) = (node.window_path(base), node.window_kind(base));
     let origin = |r: &Remote, w: WindowId| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin));
     let showing = origin(&remote, base);
+    // the document's outline, its headings: ours to give while it is
+    // previewed, and to keep as the text changes (DESIGN.md "Names").
+    // Given before the lens is made: the outline is the buffer's, so
+    // there is no state with the document in it and its stops not
+    let mut outlined = None;
+    keep_outline(&mut remote, buf, me, &mut outlined);
     let body = LensBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
     let lens = remote.propose(Proposal::Lens { base, by: me, body, face: "preview".into() }, TIMEOUT)?.ok_or("no lens")?;
     if remote.node.state.window(lens).ok().and_then(|w| w.body_buffer()) != Some(buf) {
@@ -159,10 +165,6 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     if debug() {
         eprintln!("preview: document lens {lens} on {base}");
     }
-    // the document's outline, its headings: ours to give while it is
-    // previewed, and to keep as the text changes (DESIGN.md "Names")
-    let mut outlined = None;
-    keep_outline(&mut remote, buf, me, &mut outlined);
     // where the lens is showing, as last seen: a lens deleted (Del, its
     // ×) is not there to ask when it is found gone
     let mut last = origin(&remote, lens);
@@ -201,6 +203,67 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     }
 }
 
+/// A markdown text's headings, read here because the outline of a
+/// previewed document is Preview's to say (apex reads none out of a
+/// text for itself): each one's level, its words (the marks
+/// of emphasis and code in them left out), and where its line starts, in
+/// runes. `#` to `######` at a line's start (up to three spaces in), and
+/// a line underlined with `=` or `-`; not what is in a fenced block of
+/// code.
+pub fn headings(text: &str) -> Vec<(u8, String, usize)> {
+    let clean = |s: &str| -> String {
+        let s = s.trim().trim_end_matches('#').trim();
+        s.chars().filter(|c| !matches!(c, '*' | '`' | '\u{200B}')).collect::<String>().replace("__", "")
+    };
+    let mut out: Vec<(u8, String, usize)> = Vec::new();
+    let (mut at, mut fence) = (0usize, None::<(char, usize)>);
+    // the line before, if it could be a heading underlined: its words and
+    // where it starts
+    let mut before: Option<(String, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.chars().count();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let indent = body.len() - body.trim_start_matches(' ').len();
+        let rest = &body[indent..];
+        let marks = |c: char| rest.chars().take_while(|x| *x == c).count();
+        if let Some((c, n)) = fence {
+            if indent <= 3 && marks(c) >= n && rest.trim_start_matches(c).trim().is_empty() {
+                fence = None;
+            }
+            before = None;
+            continue;
+        }
+        if indent <= 3 {
+            if let Some(c) = ['`', '~'].into_iter().find(|c| marks(*c) >= 3) {
+                fence = Some((c, marks(c)));
+                before = None;
+                continue;
+            }
+            let n = marks('#');
+            if (1..=6).contains(&n) && rest[n..].chars().next().is_none_or(|c| c == ' ' || c == '\t') {
+                let title = clean(&rest[n..]);
+                if !title.is_empty() {
+                    out.push((n as u8, title, start));
+                }
+                before = None;
+                continue;
+            }
+            // underlined: the line before is the heading
+            let under = rest.trim_end();
+            if let (Some((title, from)), true) = (before.take(), !under.is_empty() && (under.chars().all(|c| c == '=') || under.chars().all(|c| c == '-'))) {
+                out.push((if under.starts_with('=') { 1 } else { 2 }, title, from));
+                continue;
+            }
+        }
+        // a line of plain words may be underlined by the next (not a
+        // list's, a quote's, a table's, or an indented one)
+        let plain = indent <= 3 && !rest.trim().is_empty() && !rest.starts_with(['-', '*', '+', '>', '|', ':']) && !rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+        before = plain.then(|| (clean(rest), start));
+    }
+    out
+}
+
 /// A markdown text's outline as its preview gives it: a heading an
 /// entry, at its line, as deep as its marks say, under the name a link
 /// to it would use -- the one it gives itself (`# Title {#name}`), else
@@ -208,7 +271,7 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
 /// own links are followed by). That name is what the heading's section
 /// is addressed by: `notes.md%preview:@getting-started`.
 pub fn outline_of(text: &str) -> Vec<apex_core::OutlineItem> {
-    let heads = apex_server::outline::headings(text);
+    let heads = headings(text);
     // a title's own name, `{#name}` at its end, apart from its words
     let named: Vec<(Option<String>, String)> = heads
         .iter()
@@ -222,7 +285,7 @@ pub fn outline_of(text: &str) -> Vec<apex_core::OutlineItem> {
         .iter()
         .zip(named)
         .zip(ids)
-        .map(|(((level, _, at), (_, title)), id)| apex_core::OutlineItem { level: *level, title, at: *at, id: Some(id).filter(|i| i.chars().next().is_some_and(char::is_alphanumeric)), ..Default::default() })
+        .map(|(((level, _, at), (_, title)), id)| apex_core::OutlineItem { level: *level, title, at: *at, id: Some(id).filter(|i| apex_core::names::is_section_id(i)), ..Default::default() })
         .collect()
 }
 
@@ -876,5 +939,29 @@ mod outline_tests {
         let at: Vec<usize> = outline_of("é\n# One\n## Two\n").into_iter().map(|i| i.at).collect();
         assert_eq!(at, vec![2, 8]);
         assert!(outline_of("plain words\n").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::headings;
+
+    #[test]
+    fn a_documents_headings_are_its_outline() {
+        let text = "# Interface audit\n\nSome words.\n\n## Fixed ##\n\n```\n# not one\n```\n\n### What was *shown* and `done`\n\nÜber\n====\n\nUnder\n---\n\n- an item\n---\n\n#hash tag\n####### seven\n";
+        let got = headings(text);
+        let at = |needle: &str| text[..text.find(needle).unwrap()].chars().count();
+        assert_eq!(
+            got,
+            vec![
+                (1, "Interface audit".to_string(), 0),
+                (2, "Fixed".to_string(), at("## Fixed")),
+                (3, "What was shown and done".to_string(), at("### What")),
+                (1, "Über".to_string(), at("Über")),
+                (2, "Under".to_string(), at("Under\n---")),
+            ],
+            "its headings, by # and by underline: not a comment in code, a rule under a list, a word with a hash, or seven of them"
+        );
+        assert!(headings("").is_empty() && headings("plain\n\nwords\n").is_empty());
     }
 }

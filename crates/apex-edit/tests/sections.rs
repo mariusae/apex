@@ -16,11 +16,11 @@ fn outline() -> Outline {
     let len = TEXT.chars().count();
     Outline::from_starts(
         [
-            (Some("guide".to_string()), 1, "Guide".to_string(), at("# Guide")),
-            (Some("design".to_string()), 2, "Design".to_string(), at("## Design")),
-            (Some("icons".to_string()), 3, "Icons".to_string(), at("### Icons")),
-            (Some("colours".to_string()), 3, "Colours".to_string(), at("### Colours")),
-            (Some("7".to_string()), 2, "Use".to_string(), at("## Use")),
+            (Some("guide".to_string()), 1, "Guide".to_string(), at("# Guide"), None),
+            (Some("design".to_string()), 2, "Design".to_string(), at("## Design"), None),
+            (Some("icons".to_string()), 3, "Icons".to_string(), at("### Icons"), None),
+            (Some("colours".to_string()), 3, "Colours".to_string(), at("### Colours"), None),
+            (Some("7".to_string()), 2, "Use".to_string(), at("## Use"), None),
         ],
         len,
     )
@@ -51,7 +51,7 @@ fn a_sections_extent_is_to_the_next_at_its_level_or_a_shallower_one() {
     assert_eq!(ext("colours"), (at("### Colours"), at("## Use")));
     assert_eq!(ext("7"), (at("## Use"), len));
     // an entry with no id has its place in the outline, from 1
-    let o = Outline::from_starts([(None, 1, "a".to_string(), 0), (None, 1, "b".to_string(), 4)], 9);
+    let o = Outline::from_starts([(None, 1, "a".to_string(), 0, None), (None, 1, "b".to_string(), 4, None)], 9);
     assert_eq!(o.sections, vec![Section { id: "1".into(), level: 1, title: "a".into(), start: 0, end: 4 }, Section { id: "2".into(), level: 1, title: "b".into(), start: 4, end: 9 }]);
 }
 
@@ -103,7 +103,7 @@ fn the_section_a_position_is_in_is_the_innermost() {
     assert_eq!(prints((at("## Use"), at("## Use")), "@ p"), "## Use\nu1\nu2\n");
     // and where there is none, that is said
     let t: Vec<char> = "pre\n# A\na\n".chars().collect();
-    let o = Outline::from_starts([(None, 1, "A".to_string(), 4)], t.len());
+    let o = Outline::from_starts([(None, 1, "A".to_string(), 4, None)], t.len());
     let e = Edit::new().run_over(&t, &o, (1, 1), None, "@ p", &mut NoHost).unwrap_err();
     assert_eq!(e.0, "no section here");
 }
@@ -180,7 +180,7 @@ fn with_no_outline_the_address_is_as_it_was() {
     assert_eq!(run(&Outline::none(), (at("i1"), at("i1")), "=@").unwrap(), "/a/guide.md:6\n");
     assert_eq!(run(&Outline::none().named("%12"), (at("i1"), at("i1")), "=@").unwrap(), "%12:6\n");
     // a caret in no section: its line
-    let o = Outline::from_starts([(None, 1, "Use".to_string(), at("## Use"))], t.len()).named("%12");
+    let o = Outline::from_starts([(None, 1, "Use".to_string(), at("## Use"), None)], t.len()).named("%12");
     assert_eq!(run(&o, (at("i1"), at("i1")), "=@").unwrap(), "%12:6\n");
     assert_eq!(run(&o, (at("u1"), at("u1")), "=@").unwrap(), "%12:@1\n");
     // and @ finds nothing
@@ -207,4 +207,51 @@ fn the_forms_parse_and_what_is_no_form_does_not() {
     for bad in ["@.", "@$", "\"x\"@"] {
         assert!(commands(bad).is_err(), "{bad}: {:?}", commands(bad));
     }
+}
+
+/// A provider that knows where its entries end says so (a language
+/// server: a function's range), and that is the section: it stops short
+/// of the next, what lies between two is in neither, and one inside
+/// another is the innermost where the position is in both.
+#[test]
+fn an_end_a_provider_says_is_the_sections_extent() {
+    let t: Vec<char> = "use x;
+impl A {
+  fn f() {
+  }
+
+  fn g() {
+  }
+}
+
+fn h() {}
+".chars().collect();
+    let at = |s: &str| { let n: Vec<char> = s.chars().collect(); t.windows(n.len()).position(|w| w == n.as_slice()).unwrap() };
+    let end = |s: &str| at(s) + s.chars().count();
+    let o = Outline::from_starts(
+        [
+            (Some("A".to_string()), 1, "impl A".to_string(), at("impl A"), Some(end("  fn g() {\n  }\n}\n"))),
+            (Some("A.f".to_string()), 2, "f".to_string(), at("  fn f"), Some(end("  fn f() {\n  }\n"))),
+            (Some("A.g".to_string()), 2, "g".to_string(), at("  fn g"), Some(end("  fn g() {\n  }\n"))),
+            // one with no end said is reckoned, as ever
+            (Some("h".to_string()), 1, "h".to_string(), at("fn h"), None),
+        ],
+        t.len(),
+    )
+    .named("/a/x.rs");
+    let run = |dot: (usize, usize), program: &str| Edit::new().run_over(&t, &o, dot, None, program, &mut NoHost).map(|o| o.output_string()).map_err(|e| e.0);
+    assert_eq!(run((0, 0), "@A.f p").unwrap(), "  fn f() {\n  }\n");
+    assert_eq!(run((0, 0), "@A p").unwrap(), "impl A {\n  fn f() {\n  }\n\n  fn g() {\n  }\n}\n");
+    assert_eq!(o.by_id("h").map(|s| s.end), Some(t.len()));
+    // the section containing a line: the innermost
+    assert_eq!(run((0, 0), "3@ =@").unwrap(), "/a/x.rs:@A.f\n");
+    assert_eq!(run((0, 0), "6@ =@").unwrap(), "/a/x.rs:@A.g\n");
+    // the blank line between f and g is A's and neither's
+    assert_eq!(run((0, 0), "5@ =@").unwrap(), "/a/x.rs:@A\n");
+    // before the first, and between A and h: in none
+    assert_eq!(run((0, 0), "1@ p").unwrap_err(), "no section here");
+    assert_eq!(run((0, 0), "9@ p").unwrap_err(), "no section here");
+    // an end past the text's is the text's; one before its start, the start
+    let o = Outline::from_starts([(None, 1, "a".to_string(), 4, Some(99)), (None, 1, "b".to_string(), 6, Some(2))], 9);
+    assert_eq!(o.sections.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>(), vec![(4, 9), (6, 6)]);
 }

@@ -1877,6 +1877,11 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
                 let _ = std::io::stdout().flush();
                 return Ok(());
             }
+            // a page's text is not in the session: a section of it is
+            // gone to, and not read
+            if let (Some(a), Ok(true)) = (&addr, c.node.state.window(w).map(|x| x.is_page())) {
+                return Err(format!("{}:{a}: a page's text is not read; a section of it is gone to (apex show {}:@ID)", c.node.name_of(w), c.node.name_of(w)));
+            }
             let text = body_text(&c, w)?;
             let out = match addr {
                 None => text,
@@ -2008,6 +2013,14 @@ fn show(ctx: &Ctx, p: &Parsed) -> R {
     };
     if is_term(&c, w) {
         return Err("show: a terminal is scrolled by its client; apex plumb its reference to go there".into());
+    }
+    // a page is shown at a section of its outline, which its client
+    // scrolls it to: it has no text here for another place
+    if c.node.state.window(w).is_ok_and(|x| x.is_page()) {
+        let a = addr.ok_or("show: a page is shown at a section of it: apex show %N:@ID")?;
+        let i = c.node.page_entry(w, &a)?;
+        c.propose(Proposal::PageScroll { window: w, scroll: Some(apex_core::Scroll::Outline(i)) }, TIMEOUT)?;
+        return Ok(());
     }
     let v = ViewId::Body(w);
     let at = match p.args.get(1) {

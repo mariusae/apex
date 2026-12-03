@@ -799,18 +799,24 @@ impl Server {
     }
 
     /// The text of terminal window `w` (`TermHost::body`) and its
-    /// sections: the commands its shell marked, each from its prompt's
-    /// line to the next command's, or the text's end, under the number
-    /// it was run as (`PromptMark::seq`). None when its terminal is not
-    /// hosted here.
+    /// sections: its outline -- its commands, as every reader of
+    /// outlines has them (`apex_core::outline::of_marks`, the one place
+    /// a mark becomes an entry) -- with each entry's history row taken
+    /// to its place in the text, which only the host can do: the text
+    /// joins rows that wrapped (`TermHost::body_offsets`). A command
+    /// runs from its prompt's line to the next command's, or the text's
+    /// end. None when its terminal is not hosted here.
     pub fn term_sections(&self, view: &Node, w: WindowId) -> Option<(Vec<char>, apex_edit::Outline)> {
         let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return None };
         let h = self.terms.get(&t)?;
         let text: Vec<char> = h.body().chars().collect();
-        let marks: Vec<&apex_core::PromptMark> = h.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).collect();
-        let starts = h.body_offsets(&text, &marks.iter().map(|m| m.prompt).collect::<Vec<_>>());
-        let entries = marks.iter().zip(starts).map(|(m, at)| ((m.seq > 0).then(|| m.seq.to_string()), 1u8, m.cmd.clone().unwrap_or_default(), at));
-        let sections = apex_edit::Outline::from_starts(entries, text.len()).named(view.name_of(w));
+        // (the host's own marks: the rows are its history's as it is now)
+        let mut items = apex_core::outline::of_marks(&h.marks);
+        let starts = h.body_offsets(&text, &items.iter().map(|it| it.at as u64).collect::<Vec<_>>());
+        for (it, at) in items.iter_mut().zip(starts) {
+            it.at = at;
+        }
+        let sections = apex_core::outline::sections(&items, text.len()).named(view.name_of(w));
         Some((text, sections))
     }
 
@@ -2224,6 +2230,10 @@ impl Server {
                     let hosted = matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(t)) if self.terms.contains_key(&t));
                     let shown = match &addr {
                         Some(a) if hosted && !dry => self.term_show(view, w, a),
+                        // a page is gone to by a section of its outline
+                        // (`%N:@id`), which its client scrolls it to;
+                        // it has no text here for another address
+                        Some(a) if !dry && view.state.window(w).is_ok_and(|x| x.is_page()) => view.page_entry(w, a).map(|_| ()),
                         _ => Ok(()),
                     };
                     self.plumbs.insert(id, Plumb { req, dir, name, kind, base, remaining: Vec::new(), file: None, trace, failed: false, swept });

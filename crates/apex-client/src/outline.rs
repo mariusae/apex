@@ -535,36 +535,45 @@ fn title(h: &TocHead) -> String {
 }
 
 impl Acme {
-    /// Window `w`'s outline: a page's headings (two or more), or the
-    /// outline a tool gave its text, each item at its line; with where
-    /// the view is (top, height, how much shows: a page's pixels, a
-    /// text's lines) and the item it is in.
+    /// Window `w`'s outline, as its lane and its lists show it: the
+    /// outline the session has for it (`apex_server::outline::of`, over
+    /// `Node::outline`: whoever said it, a tool, the daemon or a page),
+    /// each entry where it is down the window -- a text's at its line,
+    /// a terminal's command at its prompt's row, a page's heading where
+    /// the page says it is; with where the view is (top, height, how
+    /// much shows: a page's pixels, a text's lines) and the entry it is
+    /// in. A terminal's and a page's when there are two or more.
     pub fn outline_of(&self, w: WindowId) -> Option<(Toc, Option<(f64, f64, f64)>, Option<usize>)> {
-        if let Some((toc, current)) = self.webs.toc(w) {
-            return Some((toc.clone(), self.webs.page_scroll(w), current));
-        }
-        // a terminal's or a text's, as the session says it
-        // (`apex_server::outline`): a terminal's commands, each at its
-        // prompt's line, with when it ran and how it went; the outline a
-        // tool gave a text, each item at its line
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let entries = apex_server::outline::of(&self.node, w, now)?;
+        // a page: where its headings are is the page's own to say, and
+        // this client's to know (`Webs::said`); a page not shown here,
+        // or one that has said another outline than the session has
+        // yet, has no lane
+        if self.node.state.window(w).ok()?.is_page() {
+            let said = self.webs.said(w).filter(|t| t.heads.len() == entries.len() && entries.len() >= 2)?;
+            let heads = entries.into_iter().zip(&said.heads).map(|(e, h)| TocHead { level: e.level, title: e.title, top: h.top, path: h.path, detail: e.detail, failed: e.failed, send: h.send.clone(), id: e.id }).collect();
+            let toc = Toc { height: said.height, heads };
+            let scroll = self.webs.page_scroll(w);
+            let current = toc.current(scroll);
+            return Some((toc, scroll, current));
+        }
         let scroll = self.outline_scroll(w)?;
         let (heads, height): (Vec<TocHead>, f64) = match self.node.state.window(w).ok()?.body {
             apex_core::Body::Term(_) => {
                 if entries.len() < 2 {
                     return None;
                 }
-                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Term(l) => l as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None }).collect();
+                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Term(l) => l as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
                 (heads, scroll.1)
             }
             apex_core::Body::Text(b) => {
                 let buf = self.node.state.buffer(b).ok()?;
                 let n = buf.text.line_count().max(1);
-                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Text(a) => buf.text.line_of(a.min(buf.text.len())) as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None }).collect();
+                let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Text(a) => buf.text.line_of(a.min(buf.text.len())) as f64, _ => 0. }, path: false, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
                 (heads, n as f64)
             }
-            // a page's is the client's own, positions and all (above)
+            // (a page's, above)
             apex_core::Body::Page(_) => return None,
         };
         let toc = Toc { height, heads };
@@ -596,48 +605,31 @@ impl Acme {
     }
 
     /// What window `w`'s outline is made from, as one number that is
-    /// another when the outline would be: a page's headings and where
-    /// they are; a terminal's marks; a text's version and what its tool
-    /// gave it. None where there is none to make. Cheap, where the
-    /// outline is not (a document's is read out of its whole text): it
-    /// is asked at every frame, and the outline made when it changes.
+    /// another when the outline shown would be: its entries, as the
+    /// session has them (`Node::outline_stamp`), and what places them:
+    /// a text's version, where a page says its headings are. None where there is none to make.
+    /// It is asked at every frame, and the outline shown (its titles,
+    /// its words on how a command ran) made when it changes.
     fn outline_what(&self, w: WindowId) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        if let Some((toc, _)) = self.webs.toc(w) {
-            toc.height.to_bits().hash(&mut h);
-            for head in &toc.heads {
-                (head.level, head.top.to_bits(), head.failed).hash(&mut h);
-            }
-            return Some(h.finish());
-        }
         let win = self.node.state.window(w).ok()?;
+        let (stamp, n) = self.node.outline_stamp(w)?;
+        stamp.hash(&mut h);
         match win.body {
-            apex_core::Body::Term(t) => {
-                let term = self.node.state.terms.get(&t)?;
-                let mut n = 0;
-                for m in term.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()) {
-                    (m.prompt, m.exit).hash(&mut h);
-                    n += 1;
+            // (one command is no outline to go about in)
+            apex_core::Body::Term(_) if n < 2 => return None,
+            apex_core::Body::Term(_) => {}
+            apex_core::Body::Text(b) => self.node.state.buffer(b).ok()?.version.hash(&mut h),
+            apex_core::Body::Page(_) => {
+                let said = self.webs.said(w).filter(|t| t.heads.len() == n && n >= 2)?;
+                said.height.to_bits().hash(&mut h);
+                for head in &said.heads {
+                    head.top.to_bits().hash(&mut h);
                 }
-                (n >= 2).then(|| h.finish())
             }
-            apex_core::Body::Text(b) => {
-                let buf = self.node.state.buffer(b).ok()?;
-                buf.version.hash(&mut h);
-                match self.node.window_outline(w) {
-                    Some(o) => {
-                        for it in o.items.iter().filter(|it| it.of.is_none()) {
-                            (it.level, it.at, it.exit).hash(&mut h);
-                        }
-                    }
-                    None if win.doc => {}
-                    None => return None,
-                }
-                Some(h.finish())
-            }
-            apex_core::Body::Page(_) => None,
         }
+        Some(h.finish())
     }
 
     /// Window `w`'s outline as its lane, `height` high, draws it
@@ -684,10 +676,13 @@ impl Acme {
             apex_core::Body::Term(t) => {
                 let Some(term) = self.node.state.terms.get(&t) else { return false };
                 let (top, last) = (term.top, term.total.saturating_sub(term.rows as u64));
+                // its commands' prompts (past the last, the end, where
+                // the prompt that waits is)
+                let prompts: Vec<u64> = self.node.outline(w).unwrap_or_default().iter().map(|it| it.at as u64).collect();
                 let to = if up {
-                    term.marks.iter().rev().map(|m| m.prompt).find(|&p| p < top).unwrap_or(0)
+                    prompts.iter().rev().copied().find(|&p| p < top).unwrap_or(0)
                 } else {
-                    term.marks.iter().map(|m| m.prompt).find(|&p| p > top).unwrap_or(last).min(last.max(top))
+                    prompts.iter().copied().find(|&p| p > top).unwrap_or(last).min(last.max(top))
                 };
                 if to != top {
                     self.term_scroll(t, to as isize - top as isize);
@@ -695,16 +690,13 @@ impl Acme {
                 true
             }
             apex_core::Body::Text(_) => {
-                let Some(entries) = apex_server::outline::of(&self.node, w, 0) else { return false };
-                let commands = self.node.window_outline(w).is_some_and(|o| o.items.iter().any(|it| it.of.is_none() && (it.started.is_some() || it.output.is_some())));
+                let Some(entries) = self.node.outline(w) else { return false };
+                let commands = entries.iter().any(|it| it.started.is_some() || it.output.is_some());
                 let v = apex_core::ViewId::Body(w);
                 let Some(t) = self.text_of(v) else { return false };
                 let origin = self.node.view_buffer(v).ok().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.view(v).origin).unwrap_or(0).min(t.len());
                 let top = t.line_of(origin);
-                let ats: Vec<usize> = entries.iter().filter_map(|e| match e.at {
-                    apex_server::outline::At::Text(a) => Some(a.min(t.len())),
-                    _ => None,
-                }).collect();
+                let ats: Vec<usize> = entries.iter().map(|e| e.at.min(t.len())).collect();
                 let to = if up { ats.iter().rev().copied().find(|&a| t.line_of(a) < top) } else { ats.iter().copied().find(|&a| t.line_of(a) > top) };
                 match to {
                     Some(a) => {
@@ -735,7 +727,8 @@ impl Acme {
     /// Window `w` at its outline's item `i`: a page scrolled to the
     /// heading; a text with the item's line at its top, dot there.
     pub fn outline_go(&mut self, w: WindowId, i: usize) {
-        if self.webs.toc(w).is_some() {
+        // a page: scrolled to the entry by its place, here where it is shown
+        if self.node.state.window(w).is_ok_and(|x| x.is_page()) {
             self.webs.toc_go(w, i);
             return;
         }
@@ -762,10 +755,17 @@ impl Acme {
     /// a command (a terminal's, win's, a lens's line for one), or an
     /// agent's turn (what was asked).
     pub fn outline_sendable(&self, w: WindowId, i: usize) -> bool {
-        if let Some((toc, _)) = self.webs.toc(w) {
-            return toc.heads.get(i).is_some_and(|h| h.send.is_some());
+        if self.page_sends(w, i).is_some() {
+            return true;
         }
         self.outline_asked(w, i).is_some() || apex_server::outline::run_of(&self.node, w, i).is_some_and(|r| !r.cmd.trim().is_empty())
+    }
+
+    /// What B2 on entry `i` of page `w`'s outline sends, where the page
+    /// says its entries send something (`data-apex-send`): the page's
+    /// own to say, and not in the session's outline of it.
+    fn page_sends(&self, w: WindowId, i: usize) -> Option<String> {
+        self.webs.said(w)?.heads.get(i)?.send.clone()
     }
 
     /// What was asked at entry `i` of window `w`'s outline, when `w` is a
@@ -788,7 +788,7 @@ impl Acme {
     /// the strip's draft left). Then the window at its end, where it goes
     /// on, and the row blinking before the outline goes.
     pub fn outline_send(&mut self, w: WindowId, i: usize, cx: &mut Context<Self>) {
-        let send = self.webs.toc(w).and_then(|(toc, _)| toc.heads.get(i)).and_then(|h| h.send.clone()).or_else(|| self.outline_asked(w, i));
+        let send = self.page_sends(w, i).or_else(|| self.outline_asked(w, i));
         match send {
             // (the lens scrolls its page to the end itself)
             Some(text) => self.execute(apex_core::ExecCtx::Window(w), &format!("Send {text}"), cx),
@@ -1911,7 +1911,7 @@ mod tests {
 
     #[test]
     fn a_lanes_stops_are_placed_by_how_long_the_text_is_now() {
-        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, path: false, send: None };
+        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, path: false, send: None, id: None };
         let toc = Toc { height: 1000., heads: vec![head(0., 1, false), head(250., 2, true), head(1000., 1, false)] };
         let stops = lane_stops(&toc, Some((0., 1000., 100.)));
         assert_eq!(stops.iter().map(|s| (s.at, s.level, s.failed)).collect::<Vec<_>>(), vec![(0., 1, false), (0.25, 2, true), (1., 1, false)]);

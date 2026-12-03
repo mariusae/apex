@@ -481,11 +481,15 @@ func (w *Window) NoInput() error {
 // ID is what the item is addressed by as a section of the text (@ID in
 // the Edit language), which its tool keeps the same while the text
 // changes; left empty, the item has its place in the outline, from 1.
+// End is where the item's extent ends, when the tool knows (a
+// function's body's end); left 0, it runs to the next item at its level
+// or a shallower one.
 type OutlineItem struct {
 	Level int    `json:"level"`
 	Title string `json:"title"`
 	At    int    `json:"at"`
 	ID    string `json:"id,omitempty"`
+	End   int    `json:"end,omitempty"`
 }
 
 // SetOutline gives the window's text an outline, its items in order, each
@@ -523,13 +527,15 @@ type OutlineAt struct {
 
 // An OutlineEntry is one of a window's outline's entries, whatever its
 // body: a symbol a tool gave a text, a terminal's command (Detail its
-// when and how long, Failed if it did), a page's heading.
+// when and how long, Failed if it did), a page's heading. ID is what
+// it is addressed by as a section (NAME:@ID).
 type OutlineEntry struct {
 	Level  int       `json:"level"`
 	Title  string    `json:"title"`
 	Detail string    `json:"detail,omitempty"`
 	Failed bool      `json:"failed"`
 	At     OutlineAt `json:"at"`
+	ID     string    `json:"id,omitempty"`
 }
 
 // Outline is the window's outline, as its scrollbar shows it, and the

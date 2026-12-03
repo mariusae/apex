@@ -1115,6 +1115,32 @@ mod tests {
         assert_eq!((d.md.as_str(), d.turns.len()), ("Hello.\n", 0));
     }
 
+    /// A conversation's turns are its outline as any window's is read
+    /// (`Node::outline`): said by this tool for the document it makes,
+    /// each turn a section under its number in the session.
+    #[test]
+    fn a_conversations_turns_are_its_outline_as_any_reader_has_it() {
+        use apex_core::{AttachmentKind, Log, Node, SERVER};
+        let items: Vec<Item> = (0..42).flat_map(|i| [user(&format!("q{i}")), said(&format!("a{i}"))]).collect();
+        let d = told(&items);
+        let mut log = Log::new();
+        let (a, _) = log.attach(AttachmentKind::Ui, "ui");
+        let mut node = Node::new(a);
+        node.catch_up(&log).unwrap();
+        let col = node.init_session(&mut log).unwrap();
+        let w = node.new_window(&mut log, col, "", &d.md).unwrap();
+        let b = node.state.window(w).unwrap().body_buffer().unwrap();
+        // the document alone has no outline: its turns are no headings apex reads
+        assert_eq!(node.outline(w), None);
+        node.set_outline(&mut log, b, SERVER, Some(crate::win::outline(&d.turns, &d.numbers))).unwrap();
+        let o = node.outline(w).unwrap();
+        assert_eq!(o.len(), 40);
+        assert_eq!((o[0].id.as_deref(), o[0].title.as_str(), o[39].id.as_deref(), o[39].title.as_str()), (Some("3"), "q2", Some("42"), "q41"));
+        let last = node.sections(w).by_id("42").cloned().unwrap();
+        let text: String = d.md.chars().skip(last.start).take(last.end - last.start).collect();
+        assert_eq!(text, "q41\n:::\n\na41\n");
+    }
+
     #[test]
     fn turns_before_the_latest_forty_are_said_in_a_line() {
         let items: Vec<Item> = (0..42).flat_map(|i| [user(&format!("q{i}")), said(&format!("a{i}"))]).collect();

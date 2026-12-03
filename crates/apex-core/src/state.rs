@@ -119,6 +119,12 @@ pub struct Window {
     /// is: a draft is in every UI.
     #[serde(default)]
     pub input: Option<BufferId>,
+    /// The outline of a body that is no text (`WindowOp::Outline`): a
+    /// page's headings, which only a client showing the page can read,
+    /// and which that client says here as a tool says a text's
+    /// (`Buffer::outline`). Read through `Node::outline`.
+    #[serde(default)]
+    pub outline: Option<crate::buffer::Outline>,
 }
 
 /// A window's status (`WindowOp::ProgramStatus`), as the Program Status
@@ -716,6 +722,7 @@ impl State {
                 b.outline = outline.clone().map(|mut o| {
                     for it in &mut o.items {
                         it.at = it.at.min(len);
+                        it.end = it.end.map(|e| e.clamp(it.at, len));
                     }
                     o
                 });
@@ -732,10 +739,19 @@ impl State {
                 }
                 self.windows.insert(
                     id,
-                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, start: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None },
+                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, start: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None, outline: None },
                 );
             }
-            WindowOp::Path { path } => self.window_mut(id)?.path = path.clone(),
+            WindowOp::Path { path } => {
+                let win = self.window_mut(id)?;
+                win.path = path.clone();
+                // a page at an address gone elsewhere is another
+                // document: the entry of the last one it was scrolled
+                // to (`Scroll::Outline`) is not this one's
+                if matches!(win.body, Body::Page(Source::Url)) {
+                    win.scroll = None;
+                }
+            }
             WindowOp::Reload => self.window_mut(id)?.reload += 1,
             WindowOp::PageScroll { scroll } => {
                 let win = self.window_mut(id)?;
@@ -760,6 +776,7 @@ impl State {
             WindowOp::Draft { on } => self.window_mut(id)?.draft = *on,
             WindowOp::Doc { on } => self.window_mut(id)?.doc = *on,
             WindowOp::Input { buffer } => self.window_mut(id)?.input = *buffer,
+            WindowOp::Outline { outline } => self.window_mut(id)?.outline = outline.clone(),
             WindowOp::Exec(x) => {
                 self.window_mut(id)?.execs.insert(seq, ExecRecord::new(x));
             }

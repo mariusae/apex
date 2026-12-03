@@ -1889,7 +1889,7 @@ fn lens_tag(asking: bool) -> String {
 /// A conversation's outline: its turns, each where what was asked is,
 /// under its number in the agent's session (`numbers`), which is what
 /// it is addressed by as a section.
-fn outline(turns: &[(usize, String)], numbers: &[usize]) -> Vec<apex_tool::OutlineItem> {
+pub(crate) fn outline(turns: &[(usize, String)], numbers: &[usize]) -> Vec<apex_tool::OutlineItem> {
     turns.iter().enumerate().map(|(i, (at, title))| apex_tool::OutlineItem { level: 1, title: title.clone(), at: *at, id: numbers.get(i).map(|n| n.to_string()), ..Default::default() }).collect()
 }
 

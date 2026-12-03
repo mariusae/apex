@@ -336,11 +336,16 @@ const FILE_SCRIPT: &str = r#"(function () {
   }, true);
 })();"#;
 
-/// A page's outline, for the scrollbar beside it (`Toc`): its headings
-/// (h1 to h4, a diff's files among them), each line `level TAB top TAB
-/// p-for-a-path TAB title` after the page's height, said to the client
-/// whenever it changes; and `__apexTocGo(i)`, the page scrolled to
-/// heading `i`. ⌘↑ ⌘↓ go from entry to entry, as in any window with an
+/// A page's outline, as the page says it (`Toc`): its headings (h1 to
+/// h4, a diff's files among them), each line `level TAB top TAB
+/// p-for-a-path TAB what-B2-sends TAB id TAB title` after the page's
+/// height, said to the client whenever it changes; and
+/// `__apexTocGo(i)`, the page scrolled to heading `i`. The client
+/// passes what is the outline's on to the session (`Toc::items`,
+/// `Proposal::PageOutline`), where every reader of outlines finds it;
+/// where each heading is down the page stays here, for the lane. A
+/// heading's id is the element's own (`data-apex-id`, else `id`), for
+/// its section's name (`%N:@id`). ⌘↑ ⌘↓ go from entry to entry, as in any window with an
 /// outline (`Acme::outline_jump`): the one before or after where the
 /// view is, past the first the top and past the last the end, kept
 /// there as the page grows (an agent's conversation, answering); a page
@@ -371,7 +376,8 @@ const TOC_SCRIPT: &str = r#"(function () {
         // what B2 on it sends (an agent's turn: what was asked), encoded
         // so its tabs and newlines stay in its field
         const send = marked.length ? (h.getAttribute('data-apex-send') || '') : '';
-        lines.push(level + '\t' + Math.round(at(h)) + '\t' + (h.closest('section.file') ? 'p' : '') + '\t' + encodeURIComponent(send) + '\t' + label);
+        const id = h.getAttribute('data-apex-id') || h.id || '';
+        lines.push(level + '\t' + Math.round(at(h)) + '\t' + (h.closest('section.file') ? 'p' : '') + '\t' + encodeURIComponent(send) + '\t' + encodeURIComponent(id) + '\t' + label);
       }
       const now = lines.join('\n');
       if (now !== last) {
@@ -716,6 +722,9 @@ pub struct TocHead {
     /// What B2 on it sends, when it is something to send again: an
     /// agent's turn's prompt (the page's `data-apex-send`).
     pub send: Option<String>,
+    /// The name the page's element gives itself (its `id`), where it
+    /// has one: what its section is called, if it can be (`Toc::items`).
+    pub id: Option<String>,
 }
 
 /// `encodeURIComponent` undone: `%XX` bytes, UTF-8 whole again.
@@ -746,15 +755,35 @@ impl Toc {
         let height = lines.next()?.trim().parse().ok()?;
         let heads = lines
             .filter_map(|l| {
-                let mut f = l.splitn(5, '\t');
+                let mut f = l.splitn(6, '\t');
                 let level = f.next()?.parse().ok()?;
                 let top = f.next()?.parse().ok()?;
                 let path = f.next()? == "p";
                 let send = Some(percent_decode(f.next()?)).filter(|s| !s.is_empty());
-                Some(TocHead { level, top, path, title: f.next()?.to_string(), detail: None, failed: false, send })
+                let id = Some(percent_decode(f.next()?)).filter(|s| !s.is_empty());
+                Some(TocHead { level, top, path, title: f.next()?.to_string(), detail: None, failed: false, send, id })
             })
             .collect();
         Some(Toc { height, heads })
+    }
+
+    /// What of this is the page's outline, as the session keeps one
+    /// (`Proposal::PageOutline`): each heading's level and title, its
+    /// place among them, and its id -- the element's own where that
+    /// can be written after `@` (`names::is_section_id`), else its
+    /// title's slug, a repeat numbered (`names::slugs`, as a document's
+    /// headings are named). Nothing of where it is down the page, which
+    /// changes as the page is laid out and is this client's to know.
+    pub fn items(&self) -> Vec<apex_core::OutlineItem> {
+        let own = |h: &TocHead| h.id.as_deref().filter(|id| apex_core::names::is_section_id(id)).map(str::to_string);
+        let given: Vec<Option<String>> = self.heads.iter().map(own).collect();
+        let ids = apex_core::names::slugs(self.heads.iter().zip(&given).map(|(h, id)| (id.as_deref(), h.title.as_str())));
+        self.heads
+            .iter()
+            .zip(ids)
+            .enumerate()
+            .map(|(i, (h, id))| apex_core::OutlineItem { level: h.level.clamp(1, 4), title: h.title.clone(), at: i, id: Some(id).filter(|id| apex_core::names::is_section_id(id)), ..Default::default() })
+            .collect()
     }
 
     /// Where heading `i` is down the page, 0 to 1, the page as long as the
@@ -2207,11 +2236,13 @@ impl Webs {
         }
     }
 
-    /// The page's outline, as it said it (`TOC_SCRIPT`).
-    pub fn set_toc(&mut self, w: WindowId, text: &str) {
-        if let Some(h) = self.hosts.get_mut(&w) {
-            h.toc = Toc::parse(text);
-        }
+    /// The page's outline, as it said it (`TOC_SCRIPT`): kept, and
+    /// returned as the session is to have it (`Toc::items`; none for a
+    /// page with no headings). None for a page not shown here.
+    pub fn set_toc(&mut self, w: WindowId, text: &str) -> Option<Option<Vec<apex_core::OutlineItem>>> {
+        let h = self.hosts.get_mut(&w)?;
+        h.toc = Toc::parse(text);
+        Some(h.toc.as_ref().map(Toc::items).filter(|items| !items.is_empty()))
     }
 
     /// Where the page's Look's word is, as it said (`Looks`).
@@ -2232,12 +2263,13 @@ impl Webs {
         (h.look_ticks.of(key, || crate::lane::ticks(at.iter().copied(), height, scale)), h.looks.here)
     }
 
-    /// Its outline, when it has one worth the name (two headings or more),
-    /// and the heading the view is in.
-    pub fn toc(&self, w: WindowId) -> Option<(&Toc, Option<usize>)> {
-        let h = self.hosts.get(&w)?;
-        let toc = h.toc.as_ref().filter(|t| t.heads.len() >= 2)?;
-        Some((toc, toc.current(h.scroll)))
+    /// What the page last said of its headings (`TOC_SCRIPT`): where
+    /// each is down it, and what the session's outline of it does not
+    /// carry (what B2 on one sends, that it is a path). What its
+    /// outline *is* is the session's to say (`Node::outline`), this
+    /// client having passed it on.
+    pub fn said(&self, w: WindowId) -> Option<&Toc> {
+        self.hosts.get(&w)?.toc.as_ref()
     }
 
     /// The page scrolled to its heading `i`.
@@ -3206,7 +3238,7 @@ mod tests {
 
     #[test]
     fn a_pages_outline_is_read_and_placed_down_its_bar() {
-        let toc = Toc::parse("4000\n1\t0\t\t\tapex\n2\t1000\t\t\tWhat changed\n2\t3000\tp\t\tcrates/apex-client/src/a.rs\nbad line").unwrap();
+        let toc = Toc::parse("4000\n1\t0\t\t\t\tapex\n2\t1000\t\t\twhat\tWhat changed\n2\t3000\tp\t\t\tcrates/apex-client/src/a.rs\nbad line").unwrap();
         assert_eq!(toc.height, 4000.);
         assert_eq!(toc.heads.iter().map(|h| (h.level, h.top, h.path, h.title.as_str())).collect::<Vec<_>>(), vec![(1, 0., false, "apex"), (2, 1000., false, "What changed"), (2, 3000., true, "crates/apex-client/src/a.rs")]);
         // down the bar as the page is long now
@@ -3222,10 +3254,26 @@ mod tests {
         assert!(toc.heads.iter().all(|h| h.send.is_none()));
     }
 
+    /// What a page says of its headings, as the session's outline of
+    /// it: the one form every outline has, each entry at its place
+    /// among them, under the element's own id where it has one a
+    /// section can be called by, else its title's slug.
+    #[test]
+    fn a_pages_headings_are_an_outlines_items_under_their_own_ids_or_their_slugs() {
+        let toc = Toc::parse("4000\n1\t0\t\t\t\tThe Guide\n2\t1000\t\t\tWhat_Changed\tWhat changed\n2\t2000\t\t\tnot%20a%20name\tWhy\n2\t3000\t\t\t\tWhy").unwrap();
+        let items = toc.items();
+        assert_eq!(items.iter().map(|i| (i.level, i.title.as_str(), i.at, i.id.as_deref())).collect::<Vec<_>>(), vec![(1, "The Guide", 0, Some("the-guide")), (2, "What changed", 1, Some("what_changed")), (2, "Why", 2, Some("why")), (2, "Why", 3, Some("why-1"))]);
+        // nothing of where a heading is: the page laid out again is the
+        // same outline, and nothing is said to the session
+        let again = Toc::parse("9000\n1\t10\t\t\t\tThe Guide\n2\t4000\t\t\tWhat_Changed\tWhat changed\n2\t5000\t\t\tnot%20a%20name\tWhy\n2\t7000\t\t\t\tWhy").unwrap();
+        assert_ne!(toc, again);
+        assert_eq!(items, again.items());
+    }
+
     #[test]
     fn an_agents_turn_says_what_b2_sends_again() {
         // as TOC_SCRIPT encodes it: encodeURIComponent("fix it\n\tnow — ✓")
-        let toc = Toc::parse("900\n1\t0\t\tfix%20it%0A%09now%20%E2%80%94%20%E2%9C%93\tfix it now — ✓\n1\t400\t\t\ta notification").unwrap();
+        let toc = Toc::parse("900\n1\t0\t\tfix%20it%0A%09now%20%E2%80%94%20%E2%9C%93\t\tfix it now — ✓\n1\t400\t\t\t\ta notification").unwrap();
         assert_eq!(toc.heads[0].send.as_deref(), Some("fix it\n\tnow — ✓"));
         assert_eq!(toc.heads[0].title, "fix it now — ✓");
         assert_eq!(toc.heads[1].send, None);

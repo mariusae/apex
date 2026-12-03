@@ -110,8 +110,9 @@ pub enum Scroll {
     Line(u32),
     /// This fraction of the way down.
     Fraction(f32),
-    /// To the page's nth outline entry (`apex_server::outline`, the
-    /// client's `TOC_SCRIPT`): where an outline's entry is revealed.
+    /// To the page's nth outline entry (`OutlineItem::at` in a page's
+    /// outline, the client's `TOC_SCRIPT`): where an outline's entry is
+    /// revealed.
     Outline(u32),
 }
 
@@ -289,6 +290,10 @@ pub enum WindowOp {
     /// The window's body is drawn as the document its text describes
     /// (`Window::doc`, DESIGN.md "Documents"), or as the text it is.
     Doc { on: bool },
+    /// The outline of a window whose body is no text (`Window::outline`):
+    /// a page's, as the page says it and the client showing it passes
+    /// on; or none.
+    Outline { outline: Option<crate::buffer::Outline> },
 }
 
 // ---- layout ---------------------------------------------------------------
