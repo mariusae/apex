@@ -820,6 +820,9 @@ pub struct Acme {
     /// The window whose path B2 just ran: drawn swept a moment more, as
     /// `ran` draws text.
     pub head_ran: Option<(WindowId, std::time::Instant)>,
+    /// The terminals whose host has been asked for a reference (`addr`),
+    /// each until its answer comes.
+    pub addr_asked: Vec<WindowId>,
     /// The process pill the pointer is on, and where it is drawn: its
     /// card goes under it (`procs.rs`).
     pub proc_hover: Option<(apex_core::Seq, gpui::Bounds<Pixels>)>,
@@ -2253,6 +2256,7 @@ impl Acme {
             head_b1: None,
             head_b2: None,
             head_ran: None,
+            addr_asked: Vec::new(),
             proc_hover: None,
             title_marks: crate::titlefit::new_marks(),
             title_fan: None,
@@ -2437,6 +2441,17 @@ impl Acme {
         };
         for (t, at) in found {
             self.term_found(t, at);
+        }
+        // what a terminal's host said of an Addr asked there
+        let edited: Vec<(WindowId, Result<String, String>)> = match &mut self.backend {
+            Backend::Remote(link) => std::mem::take(&mut link.term_edited),
+            Backend::Local(_) => Vec::new(),
+        };
+        for (w, said) in edited {
+            if let Some(i) = self.addr_asked.iter().position(|a| *a == w) {
+                self.addr_asked.remove(i);
+                self.addr_answered(said);
+            }
         }
         for loc in self.node.take_gotos() {
             self.goto(loc);
@@ -4131,7 +4146,7 @@ impl Acme {
     }
 
     /// `text` into the session's snarf buffer, and the clipboard with it.
-    fn snarf_text(&mut self, text: String) {
+    pub(crate) fn snarf_text(&mut self, text: String) {
         let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
         self.clips.push(text);
         self.after();
@@ -6964,6 +6979,12 @@ impl Acme {
             self.outline_key("enter", None, &mods, cx);
             return;
         }
+        // ⌘⌥C with the whole outline up: a reference to its chosen row,
+        // the section it is (`NAME:@ID`); ⌘C there is the field's still
+        if run.word == "Addr" && self.outline.whole {
+            self.outline_addr();
+            return;
+        }
         if let Some(strip) = run.strip {
             if let Some(w) = self.strip_waiting(window, cx) {
                 self.execute(ExecCtx::Window(w), strip, cx);
@@ -7713,16 +7734,17 @@ impl Acme {
                 self.end_session(true, cx);
                 true
             }
-            // Addr: the address of where this is (`apex_server::address`), on
-            // the clipboard -- the window's file at the line of its selection,
-            // or the window by its number where it has no file. B3 on it, in
-            // any session on any host the app knows, comes back here.
-            // That it was taken is said as a path run by B2 says it ran: the
-            // window's path in its tag swept for a moment (`head_ran`).
+            // Addr: a reference to what is selected in this window, as
+            // `Edit =@` prints it (`addr`), in the snarf buffer and on the
+            // clipboard: the section where the selection is one, else its
+            // range, under the window's name. B3 on it, pasted anywhere
+            // in the session, comes back here, and `apex text read` reads
+            // it. That it was taken is said as a path run by B2 says it
+            // ran: the window's path in its tag swept for a moment
+            // (`head_ran`).
             ClientWord::Addr => {
-                match (self.address_of(ctx), win) {
-                    (Some(a), Some(w)) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(a));
+                match win {
+                    Some(w) if self.addr(w) => {
                         self.head_ran = Some((w, std::time::Instant::now()));
                         self.ran_frames(cx);
                     }
@@ -7838,27 +7860,49 @@ impl Acme {
         .detach();
     }
 
-    /// The address of `ctx`'s window: its session by id, and its file at
-    /// the line its selection starts on, or the window's name (`%12`, a
-    /// lens its base's and its face: `names`).
-    pub fn address_of(&self, ctx: ExecCtx) -> Option<String> {
-        let ExecCtx::Window(w) = ctx else { return None };
-        let session = &self.node.state.meta.id;
-        if session.is_empty() || self.node.state.window(w).is_err() {
-            return None;
+    /// `Addr` in window `w`: a reference to what is selected there, as
+    /// `Edit =@` prints it, into the snarf buffer and onto the clipboard.
+    /// A text's, and a page's name, are read here (`Node::reference_of`).
+    /// A terminal's is its host's to say, which has its text and its
+    /// commands: it is asked, with the selection there is here, and what
+    /// it answers is copied when it comes (`addr_answered`).
+    pub fn addr(&mut self, w: WindowId) -> bool {
+        if self.node.state.window(w).is_err() {
+            return false;
         }
-        let path = self.node.window_path(w);
-        let file = path.starts_with('/') && matches!(self.node.window_kind(w), WinKind::File | WinKind::Dir);
-        let body = ViewId::Body(w);
-        let line = self.text_of(body).zip(self.node.selection(body).ok()).map(|(t, (q0, _))| t.line_of(q0) + 1);
-        Some(match (file, line) {
-            (true, Some(n)) if self.node.window_kind(w) == WinKind::File => format!("{}{session}{path}:{n}", apex_server::ADDRESS),
-            (true, _) => format!("{}{session}{path}", apex_server::ADDRESS),
-            (false, _) => {
-                let name = self.node.name_of(w);
-                format!("{}{session}/{}", apex_server::ADDRESS, name.strip_prefix('/').unwrap_or(&name))
+        if self.term_of(w).is_none() {
+            return match self.node.reference_of(w) {
+                Some(r) => {
+                    self.snarf_text(r);
+                    true
+                }
+                None => false,
+            };
+        }
+        let dot = self.term_sel.filter(|(sw, _, _)| *sw == w).map(|(_, a, b)| ((a.0 as u16, a.1), (b.0 as u16, b.1)));
+        let program = "=@".to_string();
+        let said = match &mut self.backend {
+            Backend::Local(server) => Some(server.term_edit(&self.node, w, &program, dot)),
+            Backend::Remote(link) => {
+                link.send(&ClientMsg::TermEdit { window: w, program, dot });
+                self.addr_asked.push(w);
+                None
             }
-        })
+        };
+        if let Some(said) = said {
+            self.addr_answered(said);
+        }
+        true
+    }
+
+    /// What a terminal's host said its reference is (`addr`): copied,
+    /// or why not said.
+    fn addr_answered(&mut self, said: Result<String, String>) {
+        match said {
+            Ok(r) if !r.trim().is_empty() => self.snarf_text(r.trim_end().to_string()),
+            Ok(_) => {}
+            Err(why) => self.notice(&format!("Addr: {why}\n")),
+        }
     }
 
     pub fn look(&mut self, ctx: ExecCtx, text: &str) {

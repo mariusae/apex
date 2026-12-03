@@ -1369,6 +1369,23 @@ windows put away out of the tiling, which is the core's
 - **The B4 menu on any window.** Where no tool offers a window a verb
   it showed nothing; it shows the window's own words (those its tag
   draws as icons), what destroys last.
+- **Pointing at things** (DESIGN.md "Names"). Anything in a session
+  has a name to be pointed at by: `%12` is a window, by its id;
+  `%12%conversation` and `notes.md%preview` are faces of one, its
+  lenses; and after a colon any Edit address, of which a section is
+  one -- `%12:@34`, a terminal's command and its output;
+  `%12%conversation:@7`, a turn; `notes.md%preview:@intro`, a heading
+  and what is under it. B3 on one goes there, `apex text read` prints
+  it, and a terminal is read by one as a text is.
+- **`Addr` is ⌘⌥C** (the Finder's Copy as Pathname; Edit ▸ Copy
+  Reference): a reference to what is selected in the window the keys
+  act on, as `Edit =@` prints it, in the snarf buffer and on the
+  clipboard -- the section where the selection is one or a caret is
+  in one, else its range; in a terminal with nothing selected, its
+  last command. It is what "this" is, said to an agent: select, ⌘⌥C,
+  paste into its strip. In the whole outline, pinned, ⌘⌥C is the
+  chosen row's. It copied an `apex://` address before, which is still
+  read.
 - **A key runs a word** (`keys::KEYS`). The one list of keys says what
   each does: ⌘S is `Put`, ⌘W `Del`, ⌘C `Snarf`, ⌘F `Look`, ⌘M `Stash`,
   ⌘⇧T `Reopen`, ⌘E `View`, ⌘↩ `View` or, in an input strip, `Send`;

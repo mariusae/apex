@@ -184,7 +184,7 @@ pub const WORDS: &[Word] = &[
     word("Sort", "Sort the column's windows by name", &[], &[Leader], Anywhere),
     word("Back", "Go back to where the last jump left from", &["previous", "return"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Back in the page's own history")]),
     word("Fwd", "Go forward again after going back", &["forward", "next"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Forward in the page's own history")]),
-    word("Addr", "Copy the address of this place, for B3 anywhere", &["address", "link", "copy link"], &[Client], Window),
+    word("Addr", "Copy a reference to what is selected here, as Edit =@ prints it", &["address", "reference", "link", "copy link", "copy as pathname", "point at"], &[Client], Window),
     word("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"], &[Client], Anywhere),
     word("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"], &[Client], Kinds(&[Web])),
     word("Inspect", "Open the Web Inspector on this page", &["devtools", "developer tools", "web inspector", "console", "debug"], &[Client], Kinds(&[Web, Page])),

@@ -378,8 +378,10 @@ needed for it.
 *As built, since:* an address is a name and an Edit address,
 `NAME[:ADDRESS]`, and the name need not be a path: `%12` is a window,
 `%12%conversation` a lens of it, and a section of either is to be
-`:@ID`. A terminal is read by one as a buffer is. DESIGN.md's "Names"
-is the design and says how much of it is built.
+`:@ID`, of the outline a tool gave its text. A terminal is read by one
+as a buffer is, its commands its sections. `Edit =@`, on ⌘⌥C, writes
+the reference of what is selected. DESIGN.md's "Names" is the design
+and says how much of it is built.
 
 ### One model of attention
 

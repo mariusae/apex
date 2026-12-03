@@ -163,6 +163,7 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-shift-z"], Word("Redo")),
     key(&["cmd-x"], Word("Cut")),
     key(&["cmd-c"], Word("Snarf")),
+    key(&["cmd-alt-c"], Word("Addr")),
     key(&["cmd-v"], Word("Paste")),
     key(&["cmd-a"], Does::Act(Act::SelectAll)),
     key(&["cmd-f"], Word("Look")),
@@ -325,6 +326,7 @@ mod tests {
         // the keys the words are known by
         let of = |word: &'static str| KEYS.iter().find(|k| k.does == Word(word)).map(|k| keycap(k.keys[0])).unwrap_or_default();
         assert_eq!([of("Put"), of("Get"), of("Del"), of("Snarf"), of("Look"), of("Stash"), of("Reopen"), of("View"), of("Back")], ["⌘S", "⌘R", "⌘W", "⌘C", "⌘F", "⌘M", "⌘⇧T", "⌘E", "⌘["]);
+        assert_eq!(of("Addr"), "⌥⌘C");
     }
 
     #[test]
@@ -360,7 +362,9 @@ mod tests {
         assert!(t.contains("⌘S            Put: Save this window's file"), "{t}");
         assert!(t.contains("⌘↩            View: ") && t.contains("with something typed, Send"));
         // a word with no key is under them, and one with a key is not there twice
-        assert!(t.contains("\nEnd           End this session") && t.contains("\nAddr          "));
+        assert!(t.contains("\nEnd           End this session"));
+        // (Addr has one: ⌘⌥C, the Finder's Copy as Pathname)
+        assert!(t.contains("⌥⌘C") && t.contains("Addr: Copy a reference to what is selected here") && !t.contains("\nAddr          "), "{t}");
         assert!(!t.contains("\nPut           "));
     }
 

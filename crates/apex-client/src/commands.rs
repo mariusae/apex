@@ -409,7 +409,7 @@ impl Acme {
         // Addr chosen where there is no window to name: the palette's key
         // found nothing to do, and beeps (the word typed and run there
         // says so in +Errors)
-        if text.trim() == "Addr" && self.address_of(c.ctx).is_none() {
+        if text.trim() == "Addr" && !matches!(c.ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok()) {
             crate::attention::beep();
         } else if !text.is_empty() {
             self.execute(c.ctx, &text, cx);

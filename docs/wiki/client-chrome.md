@@ -520,7 +520,7 @@ Nothing reads the list from a file. A settings file for keys would replace `KEYS
 |---|---|
 | Apex | About Apex (`About`), Settings… ⌘,, Profile… ⌘<, Install Command Line Tool…, Restart Daemon ▸, Hide Apex ⌘H, Quit Apex ⌘Q |
 | File | New ⌘N (`New`), New Terminal ⌥⌘N (`Newterm`), New Win ⌘⇧N (`Win`), New Web Page (`Web`), Open… ⌘O, Put ⌘S, Putall, Get ⌘R, Reopen Closed Window ⌘⇧T (`Reopen`), Close Window ⌘W (`Del`) |
-| Edit | Undo ⌘Z, Redo ⌘⇧Z, Cut ⌘X, Copy ⌘C (`Snarf`), Paste ⌘V, Select All ⌘A, Copy Address (`Addr`), Find… ⌘F (`Look`), Find Next ⌘G, Find Previous ⌘⇧G, Run a Command… ⌘P |
+| Edit | Undo ⌘Z, Redo ⌘⇧Z, Cut ⌘X, Copy ⌘C (`Snarf`), Paste ⌘V, Select All ⌘A, Copy Reference ⌥⌘C (`Addr`), Find… ⌘F (`Look`), Find Next ⌘G, Find Previous ⌘⇧G, Run a Command… ⌘P |
 | View | View Another Way ⌘E (`View`), Send What Is Typed, or View ⌘↩, Outline (`Outline`), Show/Hide Sidebar ⌃⌘S, Show All Sessions ⌘⇧\, Bigger Text ⌘=, Smaller Text ⌘-, Actual Size ⌘0, a grey note that these zoom a web page under the pointer, Enter Full Screen ⌃⌘F |
 | Go | Windows… ⌘⇧A, All Sessions' Windows… ⌘⇧O, Outline… ⌘K (the window's outline by its scrollbar, pinned), Back ⌘[ (`Back`), Forward ⌘] (`Fwd`), Next Notification ⌘J, Mark All Seen (`Seen`) |
 | Session | New Session… ⌘T, Rename Session… (`session_edit_start`), Reconnect ⌘⇧R, Close Session (It Stays on Its Host) ⌘⇧W, End Session… (`ask_end_session`) |

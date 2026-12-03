@@ -219,7 +219,7 @@ pub fn menus() -> Vec<Menu> {
                 word("Copy", "Snarf"),
                 word("Paste", "Paste"),
                 act("Select All", Act::SelectAll),
-                word("Copy Address", "Addr"),
+                word("Copy Reference", "Addr"),
                 sep(),
                 word("Find…", "Look"),
                 act("Find Next", Act::FindNext),
@@ -352,7 +352,7 @@ mod menu_tests {
             }
         }
         // the Mac's names for apex's words, and apex's own
-        for want in [("Close Window", "Del"), ("Copy", "Snarf"), ("Find…", "Look"), ("Put", "Put"), ("Forward", "Fwd"), ("Stash Window", "Stash"), ("Exit", "Exit"), ("Mark All Seen", "Seen"), ("Copy Address", "Addr")] {
+        for want in [("Close Window", "Del"), ("Copy", "Snarf"), ("Find…", "Look"), ("Put", "Put"), ("Forward", "Fwd"), ("Stash Window", "Stash"), ("Exit", "Exit"), ("Mark All Seen", "Seen"), ("Copy Reference", "Addr")] {
             assert!(words.iter().any(|(item, word)| (item.as_str(), *word) == want), "{want:?}");
         }
         // End is asked first, from the menu: its item is no bare word

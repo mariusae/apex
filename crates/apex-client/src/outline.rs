@@ -992,6 +992,19 @@ impl Acme {
         o.rows.clear();
     }
 
+    /// ⌘⌥C while the whole outline is out: a reference to the chosen
+    /// row, as a section of its window (`NAME:@ID`), into the snarf
+    /// buffer and onto the clipboard. A row that is no section -- a
+    /// page's, a heading no tool has given the text -- has none, and
+    /// the key beeps.
+    pub fn outline_addr(&mut self) {
+        let chosen = self.outline.open.zip(self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)));
+        match chosen.and_then(|(w, i)| row_reference(&self.node, w, i)) {
+            Some(r) => self.snarf_text(r),
+            None => crate::attention::beep(),
+        }
+    }
+
     /// A key while the whole outline is out, pinned (`key`): escape
     /// puts it away; the arrows choose the matching row before or after,
     /// kept in view (`step`); return goes to the one chosen, as B3 on it
@@ -1468,6 +1481,13 @@ pub fn asked_at(text: &str, at: usize) -> Option<String> {
     }
     let out = out.trim().to_string();
     (!out.is_empty()).then_some(out)
+}
+
+/// The reference of the `i`th entry of window `w`'s outline, as the
+/// lists show them (`outline::of`): `NAME:@ID`, where it is a section.
+pub fn row_reference(node: &apex_core::Node, w: WindowId, i: usize) -> Option<String> {
+    let entries = apex_server::outline::of(node, w, 0)?;
+    node.reference_to(w, entries.get(i)?.id.as_deref())
 }
 
 #[cfg(test)]

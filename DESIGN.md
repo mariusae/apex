@@ -3036,7 +3036,7 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Names
 
-*Being built; what is, is listed at the foot (As built).* A thing in
+*Built (protocol 78), but for what its foot says is later.* A thing in
 apex can be **named**, so that it can be pointed at: above all so that
 an agent can be told "fix this" -- some text selected in a window, a
 shell command that failed -- and be given the name of what "this" is.
@@ -3140,6 +3140,24 @@ the **section**, written `@`.
 They compose as addresses do. `@` alone is to sections what `.` with a
 line is to lines: given a position, the section that holds it.
 
+- **An id** is letters and digits, and after its first rune `.`, `_`
+  and `-` too (a slug has hyphens, and may be in any script). Digits
+  are an id like any other: `@3` is the section called 3, not the
+  third. An id runs as far as its runes do, so what follows one is set
+  off by a blank: `@34 p`, `@intro -@`.
+- **`@/re/` matches titles**, not the text. It looks forwards among
+  the sections that start after the address so far starts -- at or
+  after it, when that is a caret -- and round to the first; `@?re?`
+  backwards among those that start before it. So a search begun from
+  a section looks inside it first, and `@/Design/@/Icons/` is the
+  Icons under Design.
+- **`+@n`** is the nth section starting after the address so far
+  does, **`-@n`** the nth before the section it is in: in the
+  outline's order, at any level. After a sign, `@` and a number is a
+  count; anywhere else it is an id.
+- A position in no section is an error, `no section here`; an id no
+  section has, `no section @34`.
+
 - **A section's extent** is from its heading to the next entry at the
   same level or a shallower one, so its subsections are in it. A
   command's is its prompt's line through the end of its output.
@@ -3163,8 +3181,12 @@ section where there is one, and what `=` prints otherwise.
 
 - a caret in a section, or a selection that is exactly a section:
   `NAME:@ID`;
-- any other selection: its range as `=` prints it, under the new NAME;
-- a buffer with no outline: as `=`.
+- any other selection: its range, exactly, under the new NAME -- as
+  `=` prints it, in lines, where it is whole lines (`3,5`), and in
+  runes where it is part of one (`#38,#43`: the one form that is
+  exact, and the one rc wants quoted);
+- a caret in no section, and a buffer with no outline: as `=`, its
+  line.
 
 NAME is the window's path when it is a saved file's, and `%N`
 otherwise, with its face where it is one. In a terminal with nothing
@@ -3173,7 +3195,8 @@ command.
 
 ⌘⌥C (the Finder's Copy as Pathname) puts what `Edit =@` prints on the
 clipboard and in the snarf buffer, for the window the keys act on; the
-word `Addr` is this. Pasted anywhere -- an agent's input strip, a
+word `Addr` is this. In the whole outline, pinned, ⌘⌥C is the chosen
+row's: `NAME:@ID`. Pasted anywhere -- an agent's input strip, a
 shell -- the reference can be read (`apex text read REF`), gone to
 (B3) and edited through.
 
@@ -3261,10 +3284,68 @@ before `name:12` and `name:#12` were all it read.
    - *Not yet:* going to an address in a terminal (B3 on `%T:3,5`)
      shows the terminal and selects nothing; the selection would
      have to be handed to the client, as a Look's finding is.
-3. *To be built:* sections -- `@` in `apex-edit`, an outline handed to
-   it; ids kept stable by each provider (a terminal's command numbers,
-   the agent's turns, Preview's slugs).
-4. *To be built:* `Edit =@`, ⌘⌥C, `Addr` as `=@`.
+3. **Sections** (protocol 78). `apex_edit::Outline` is what an
+   evaluation is handed (`Edit::run_over`): the sections, each an id,
+   a level, a title and its extent in runes, and the name `=@` writes.
+   `Outline::from_starts` makes the extents: to the next entry at the
+   level or a shallower one, or the text's end. `Node::sections(w)`
+   is a text window's, from the outline a tool gave its buffer;
+   `Server::term_sections` a terminal's. Every site hands one in:
+   `names::range`, `Node::run_edit`, `Server::run_edit`,
+   `Server::term_edit`, the CLI's `text read -addr` and `apex edit`.
+   - *Ids* (`OutlineItem::id`, `PromptMark::seq`; an entry with none
+     has its place in the outline, from 1):
+     - a terminal's command, its number since the terminal began
+       (`TermHost::commands`), given when it is run; it is its own
+       through trimming and `Clear`. Not through a restart: a
+       restored terminal is a new one, its window under a new id, and
+       what it showed before is text with no marks.
+     - win's command, the same, the tool's count.
+     - an agent's turn, its number in the agent's session, whichever
+       forty are shown (`page::Doc::numbers`). The conversation's
+       outline has turns only; a call under one is no entry.
+     - a markdown heading, from Preview, for the document lens it
+       makes (`apex_tool_preview::outline_of`, kept as the text
+       changes): the name a link to it would use -- its own
+       (`{#name}`), else its slug, a repeat numbered. One rule,
+       `names::slug` and `names::slugs`, for this, the client's
+       links and Preview's HTML. The outline is the buffer's, so the
+       file's own window has it too while it is previewed
+       (`notes.md:@intro`); a preview that is a page (a file with
+       HTML in it) has no text to address, and no sections.
+   - *What is still apex's own about headings:* `outline::of` reads a
+     document's headings from its text where no tool has outlined it
+     -- a document some other tool made, and the moment before
+     Preview's outline arrives -- so the lane always has its stops.
+     Those are not sections.
+   - *A terminal's sections.* Marks are in history rows and the text
+     joins wrapped rows, so each mark is taken through
+     `TermHost::body_offsets`. A command runs to the next command's
+     prompt or the text's end, so the last has the prompt that waits
+     after it, and `$@` is the last command.
+   - *Going to one.* `NAME:@ID` is an address like any other
+     (`Pos::Addr`). In a terminal the host shows it
+     (`Server::term_show`): scrolled so the line the address starts on
+     is at the top, unless it is on screen; nothing is selected, and
+     an address it has not is said and not gone to.
+4. **Minting** (protocol 78). `=@` in `apex-edit`. `Node::reference_of`
+   is what it prints for a window's selection, and `Addr` puts that
+   in the snarf buffer and on the clipboard (`Acme::addr`), the
+   window's path swept in its tag as it is taken. ⌘⌥C runs `Addr`
+   (`keys::KEYS`; Edit ▸ Copy Reference).
+   - *In a terminal* the selection is the client's, so `Addr` sends it
+     with the asking: `ClientMsg::TermEdit { program: "=@", dot }`, the
+     dot as `(column, history line)` places, which the host turns into
+     offsets in the text (`TermHost::body_places`). A click there is a
+     caret, so `Addr` after one is that command; with nothing selected
+     it is the last.
+   - *A page* has no text to address: `Addr` there is its name.
+   - *`apex edit WIN PROGRAM`* prints here when the program only
+     reads, so `apex edit FILE '=@'` prints the reference of what is
+     selected in FILE.
+   - `Addr` wrote `apex://SESSION/...` before; it writes the
+     reference alone now, for pasting within the session. `apex://`
+     is read everywhere still.
 5. *Later:* outlines from tools for files in general (a language
    server's symbols).
 6. *Later:* lenses as faces in the model, one window with more than
