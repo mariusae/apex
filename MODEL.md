@@ -232,8 +232,8 @@ says, by apex's own text drawing.
   and B3, sweeps, Look, Edit, the hints and an address all work on a
   document as on any text. It is drawn richly -- real headings, lists,
   code blocks, tables -- and copied plainly.
-- **Only where a tool asks, and read only there.** A flag on a window,
-  which a tool sets on a lens. A file's own window is never styled;
+- **Only where a tool asks, and read only there.** A flag on a body,
+  which a tool sets on a face it has put on a window (a lens). A file's own window is never styled;
   there is no way from here to syntax colouring.
 - **No styles from tools.** A tool writes markdown; the client draws
   it. Three containers stand for what a conversation has that markdown
@@ -377,7 +377,8 @@ needed for it.
 
 *As built, since:* an address is a name and an Edit address,
 `NAME[:ADDRESS]`, and the name need not be a path: `%12` is a window,
-`%12%conversation` a lens of it, and a section of either is to be
+`%12%conversation` a face of it (a lens: no window of its own, and
+with no id), and a section of either is to be
 `:@ID`, of the outline a tool gave its text. A terminal is read by one
 as a buffer is, its commands its sections. `Edit =@`, on ⌘⇧C, writes
 the reference of what is selected. DESIGN.md's "Names" is the design
@@ -415,7 +416,7 @@ notification, which has a place at the set's end but no look.
 |---|---|
 | Replicated state, sessions, who leads | Coherent, and held to its principles |
 | Tools as peers; plumbing; rules | Coherent. The protocol has several ways to do each thing (ARCHITECTURE.md) |
-| Lenses and input strips | Coherent and new: the best idea added since acme |
+| Lenses and input strips | Coherent and new: the best idea added since acme. A lens is a face of its window now, not a second window in its place, so "which window" has one answer |
 | The subject: focus | Coherent now: one answer (`subject::decide`), and the ring is drawn from it |
 | Verbs | Coherent now: one table of words (`words::WORDS`), read by everything that lists or performs one |
 | Pages | A foreign body inside the grammar |

@@ -221,7 +221,7 @@ A session that is not shown lists none of its windows, with one exception. `wait
 2. windows hidden behind one grown to its column or to the row (`away`);
 3. stashed windows, latest first (`away` and `stashed`).
 
-The `away` group is drawn in the dim ink under a hairline. Only the top of a lens chain is in the tiling, so a chain is one row named for its lens. `ringed` is `Acme::key_window()`; the row of that window's place is `chosen` and gets the single raised pill.
+The `away` group is drawn in the dim ink under a hairline. A window is one row whatever face shows on it (a lens is a face of its window, not a window: DESIGN.md "Lenses"), named for the face showing. `ringed` is `Acme::key_window()`; the row of that window's place is `chosen` and gets the single raised pill.
 
 | Part | Where it comes from |
 |---|---|
@@ -281,9 +281,9 @@ Cards are not rebuilt per frame. Each holds its `Sketch` behind an `Rc` with a s
 | Directory | its first three names | "12 entries" |
 | +Errors | its last three non-blank lines | from its status only |
 | Web page | none (the tile keeps its icon) | title: its label, the page's own title for the shown session (`Sketch::titled`), else the address's last step; place: its host |
-| A lens with no lines of its own | its base's lines, place and note, under the lens's title | |
+| A window showing a face with no lines of its own (a preview) | its own body's lines, place and note, under the face's title | |
 
-After the kind's part, `said` applies `Node::place_status` to any window: working is running, blocked is attention (with its kind, for the icon), error is failed, done is done; the status text becomes the note, with its age appended when it asks for the user and has stood a minute. Every string goes through `one_line`, which collapses whitespace and control characters and cuts to a bound (`TITLE`, `PLACE`, `LINE`, `NOTE`) with an ellipsis.
+After the kind's part, `said` applies `Node::window_status` to any window: working is running, blocked is attention (with its kind, for the icon), error is failed, done is done; the status text becomes the note, with its age appended when it asks for the user and has stood a minute. Every string goes through `one_line`, which collapses whitespace and control characters and cuts to a bound (`TITLE`, `PLACE`, `LINE`, `NOTE`) with an ellipsis.
 
 ### The overview (⌘⇧\)
 
@@ -328,7 +328,7 @@ Every place that says how a window's work stands asks one pure function, `activi
 
 ### The definition
 
-`look` reads the place's status (`Node::place_status`: the most pressing status in a lens chain, shown by the chain's top) and whether any window of the chain is notified.
+`look` reads the window's status (`Node::window_status`: the most pressing of what its bodies say, its own and its faces', the top's among those alike) and whether the window is notified. Both are the window's, once: there is no chain to fold.
 
 | Rule | `Look` | Notes |
 |---|---|---|
@@ -391,12 +391,12 @@ Everything that says "something wants you" across sessions reads this set:
 
 | Reader | What it takes |
 |---|---|
-| ⌘J (`Acme::next_notification`) | `attention::next_after(set, here)`: the place after the one with the keys (`key_window`, taken to its chain's top), wrapping; the first when the keys are in none of them; a beep when the set is empty |
+| ⌘J (`Acme::next_notification`) | `attention::next_after(set, here)`: the place after the one with the keys (`key_window`), wrapping; the first when the keys are in none of them; a beep when the set is empty |
 | the Dock's mark (`attention::tick` → `badge`) | the first entry's look |
 | the sidebar button's badge (`Acme::other_badge`) | the first entry of another session |
 | the Mac's notifications (`notify::tick`) | every entry with a look |
 
-⌘J is bound in `shell::bindings`. It switches tabs if needed (deferring through `pending_note` if the tab is still attaching), then `take_note` dismisses the notifications of the place's chain, shows the window and warps the pointer to it. Because a blocked place stays in the set after its notification is taken, pressing ⌘J again moves on to the next place and eventually comes round to it.
+⌘J is bound in `shell::bindings`. It switches tabs if needed (deferring through `pending_note` if the tab is still attaching), then `take_note` dismisses the window's notification, shows the window and warps the pointer to it. Because a blocked place stays in the set after its notification is taken, pressing ⌘J again moves on to the next place and eventually comes round to it.
 
 **Mark All Seen** (`Acme::mark_all_seen`; Go ▸ Mark All Seen, which runs the command word `Seen`; no key) reads every place `attention::unseen(node)` returns (done or failed, not seen) in the shown session as `attend` would, and sends `Unnotify` for the same places of each parked session (`Pool::mark_seen`). Blocked places and bare notifications are left.
 
@@ -567,7 +567,7 @@ Sources: [app.rs:1698-1755](crates/apex-client/src/app.rs#L1698-L1755), [app.rs:
 The chrome's unit tests are small and pure:
 
 - `pool.rs`: which URL pairs map to the same tab.
-- `attention.rs`: the set's order across two sessions, blocked staying after its notification is taken, bare notifications at the end, a notification under a lens, ⌘J's walk (`next_after`), what Mark All Seen marks; queue order, first-look suppression, and re-raised notifications.
+- `attention.rs`: the set's order across two sessions, blocked staying after its notification is taken, bare notifications at the end, a notification on a window showing a face, ⌘J's walk (`next_after`), what Mark All Seen marks; queue order, first-look suppression, and re-raised notifications.
 - `notify.rs`: `step` (in sight and not, frontmost and not, each tone, once per change, withdrawal, first sight, the switch), the wording, and that the framework answers every selector used while a bare binary stands down.
 - `watch.rs`: the link's watch, with the clock passed in (see above).
 - `standing.rs`: `hopeless`, that only leading says nothing, and when acting in a watching session takes the lead.

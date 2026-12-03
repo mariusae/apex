@@ -68,7 +68,7 @@ Each command maps one-to-one onto an `apex_tool::Tool` method. The table lists t
 
 | Command | Arguments | Reply | Calls |
 |---|---|---|---|
-| `windows` | — | `windows: [{id,path,label,status,kind,scratch,live}]` | `windows()` |
+| `windows` | — | `windows: [{id,path,label,status,kind,scratch,live,dirty,stashed,faces}]`; a window once, as its own body is, with `faces: [{face, name}]` in the order put on, the last the one showing | `windows()` |
 | `window` | `window` | `window: {…}`; error `no such window` | `window()` |
 | `new` | `path`, `scratch?`, `label?`, `diagnostic?` | `window: ID` | `new_diagnostic` / `new_scratch` / `new_window` |
 | `page` | `path`, `html`, `label?` | `window` | `new_page` |
@@ -88,7 +88,9 @@ Each command maps one-to-one onto an `apex_tool::Tool` method. The table lists t
 | `notified` | `window` | `on` | `notified` |
 | `live` / `own` | `window`, `on?` (default true) | — | `set_live` / `set_owner` |
 | `clean` | `window` | — | `set_clean` |
-| `delete` | `window` | — | `delete` (Del in the window) |
+| `delete` | `window`, `face?` | — | `delete` (Del in the window, which closes it whole; with `face`, that face taken away) |
+| `lens` | `base`, `face?`, `path`, `html`, `label?` | `window`, `face` | `lens_page` |
+| `lens_text` | `base`, `face?`, `path`, `text` | `window`, `face` | `lens_text` |
 | `exec` | `window?`, `text` | — | `exec_in` (top row when `window` is null) |
 | `errors` | `dir?`, `text` | — | `errors` |
 | `snarf` | `text` | — | `snarf` |
@@ -102,6 +104,8 @@ Each command maps one-to-one onto an `apex_tool::Tool` method. The table lists t
 | `post` | `window`, `message` (any JSON) | — | `post_to_page` |
 | `pages` | — | — | `handle_pages` |
 | `navigation` | `navigation`, `window?`, `answer`, `url?` | — | `answer_navigation` |
+
+**A face is said beside its window.** A lens is a face of the window it is on, not a window (DESIGN.md "Lenses"): `lens` and `lens_text` answer the window's id and the face's number there, `face?` in their arguments being what it is called (`conversation`; `lens` with none). Wherever a command takes `window`, `"face"` beside it means that face and not the window's own body: its number, or its name (the topmost of that name).
 
 A few of these do more than forward their arguments:
 
@@ -130,6 +134,7 @@ Events are objects with an `event` key and no `id`. `Bridge::event` turns each `
 | `renamed` | `window`, `path` | `Event::Renamed` |
 | `relabeled` | `window`, `label` | `Event::Relabeled` |
 | `deleted` | `window` | `Event::Deleted` |
+| `unfaced` | `window`, `face` | `Event::Unfaced`: a face of ours gone, taken away or its window closed |
 | `navigate` | `navigation`, `window`, `url` | `Event::Navigate` (only after `pages`) |
 | `request` | `stream`, `method`, `url`, `path`, `headers`, `body` or `body64` | `Event::Request`; also stored for `respond` |
 | `page` | `window`, `what` (`navigated`/`loading`/`title`/`message`) and its field | `Event::Page` (only after `pages`) |
@@ -204,10 +209,13 @@ Sources: [go/apex/apex.go:151-232](go/apex/apex.go#L151-L232), [go/apex/apex.go:
 | `w.SetLive`, `w.SetOwner`, `w.SetClean` | `live`, `own`, `clean` |
 | `w.Notify`, `w.Unnotify`, `w.Notified` | `notify`, `unnotify`, `notified` |
 | `w.Delete`, `w.Exec`, `t.Exec` | `delete`, `exec` (with / without `window`) |
+| `w.Lens(face, path, label, html)`, `w.LensText(face, path, text)` | `lens`, `lens_text`; each returns a `*Window` that names the face |
 | `t.Snarf`, `t.Errors`, `t.Switch` | `snarf`, `errors`, `switch` |
 | `t.Set`, `t.Setting` (returns value, set?, err) | `set`, `setting` |
 | `w.Post`, `t.HandlePages` | `post`, `pages` |
 | `w.Watch(fn)`, `w.Unwatch()` | `watch`, `unwatch` (and the `watchers` map) |
+
+A `Window` names a body: a window's own (`Face` 0), or, with `Face` set, a face of that window, a lens put on it. A face has no id of its own; it is its window's `ID` and its number there, and every method sends `face` beside `window` for one, so everything a `Window` does it does to the body it names. `w.Delete()` on a face takes the face away; on a window it closes the window, whatever it shows. `w.FaceOf(n)` is face `n` of a window, for a tool that learned the number some other way; `WindowInfo.Faces` is a `[]FaceInfo`, the faces on a window in the order put on, the last the one showing.
 
 `End` is `-1`, and the bridge turns it into `END`. `WindowInfo.Label` is a `*string`, so a window with no label decodes to `nil`; `WindowInfo.Status` is a `*Status`, `nil` when the window says nothing.
 
@@ -239,9 +247,10 @@ Sources: [go/apex/apex.go:755-880](go/apex/apex.go#L755-L880), [go/apex/apex.go:
 |---|---|
 | `bye` | returns `nil` |
 | `plumb` | looks up the handler by rule id, then by verb; calls it with a `Plumb`; **always** sends `ack` with whether it was taken (false when there is no handler) |
-| `edit` | calls the window's `Watch` function, if any |
+| `edit` | calls the `Watch` function of the body it was in (a window's own, or a face), if any |
 | `renamed`, `relabeled` | calls `OnRename` / `OnRelabel` |
 | `deleted` | drops the window's watcher, then calls `OnDelete` |
+| `unfaced` | drops the face's watcher, then calls `OnDelete` with a `Window` whose `Face` says which |
 | `navigate` | asks `HandlePages`'s nav function (`Default` without one) and sends `navigation` |
 | `request` | decodes `body` or `body64`, asks `HandleRequests`'s function (404 `not served` without one; status 0 becomes 200), and sends `respond` with the body in base64 |
 | `page` | calls `HandlePages`'s page function with a `PageEvent` |

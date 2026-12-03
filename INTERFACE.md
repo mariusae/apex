@@ -12,7 +12,7 @@ already has easier to find, to read or to name.
 4. The pill under ⌘ and ⌥ says what the click will do, not only what
    text it takes.
 5. A lens says what it is over, can be looked under, and is told when
-   a jump lands on its base.
+   a jump lands on what is under it.
 
 Each section says what happened before, what was proposed, where it
 lives in the code, how large it is, and -- under *As built* -- what of
@@ -478,17 +478,24 @@ label.
 
 ### Today
 
-A lens is a window standing in another's place: a rendered preview
-over its markdown, an agent's conversation over its terminal, the file
-`$EDITOR` edits over the shell that ran it. Lenses stack in a chain,
-made and removed only at the top. ⌘↩ runs `View`, which tools answer
-by making or removing their lens (DESIGN.md, *Lenses*).
+A lens is another way to see a window: a rendered preview over its
+markdown, an agent's conversation over its terminal, the file
+`$EDITOR` edits over the shell that ran it. When this was written it
+was a second window standing in the first one's place, its *base*,
+and lenses on lenses were a *chain*; it is now a **face** of the one
+window, a second body the window has, with no id of its own
+(`%12%conversation`), and what was the chain is the window's faces,
+stacked in the order put on, the top one showing (DESIGN.md,
+*Lenses*). Below, "the base" is the body under a face -- the window's
+own, or another face -- and "the chain" the window's bodies. ⌘↩ runs
+`View`, which tools answer by putting their face on or taking it
+away.
 
 Four gaps:
 
 - **What is underneath is not said.** The handle's icon hints at it
   (a Del that returns to a terminal is drawn differently). Nothing
-  names the base, and a chain of three reads as one window.
+  names what is under, and three bodies read as one.
 - **The base cannot be looked at** without removing the lens, which
   loses the lens's place and any state its tool does not keep.
 - **A jump to the base shows the lens as it was.** B3 on
@@ -556,17 +563,18 @@ is what B2 runs. On a lens it reads as what removing it returns to
 
 ### As built
 
-- **The chain is named** on the card of the sidebar's row (the pointer
-  resting on it), where the directory would be: "over terminal",
-  "over notes.md over terminal" (`sidebar::over`; the row itself is
-  the lens's name and nothing else). Not on the handle's hover:
-  handles have no hover text to put it in.
-- **Looking under** is ⌃⌥ held, `Acme::peeked`: the window directly
-  under the lens, drawn in its place with a dashed ring. Nothing is
+- **What a face is over is named** on the card of the sidebar's row
+  (the pointer resting on it), where the directory would be: "over
+  terminal", "over notes.md over terminal" (`sidebar::over`; the row
+  itself is the showing face's name and nothing else). Not on the
+  handle's hover: handles have no hover text to put it in.
+- **Looking under** is ⌃⌥ held, `Acme::peeked`: the body directly
+  under the showing face -- the window's own, or the face beneath --
+  drawn in its place with a dashed ring. Nothing is
   taken while it shows -- no key and no click at all, since on a
   laptop ⌥ and ⌃ held make every click another button's. So it is for
   reading, not for copying from. A terminal looked at keeps its size.
-  One level only: no ↓ to go further down a longer chain.
+  One level only: no ↓ to go further down a taller stack.
 - **`Revealed` is not built, and Preview does not need it.** Preview
   already follows its source's caret: a jump that lands on the file
   moves the caret there, and the page scrolls to that line
@@ -578,6 +586,12 @@ is what B2 runs. On a lens it reads as what removing it returns to
 - **`View` is in the tag** of every file Preview converts: its rule is
   a tag word now (`apex-server`, the default rules). An agent's
   terminal's is its tool's to say.
+- **A lens is a face** (protocol 80; DESIGN.md "Names", "Faces, in the
+  model"). The window is one: one id, one tag (the showing face's
+  label and words while it shows), one status (the most pressing of
+  what its bodies say), one notification, one row. `Del` in a face
+  takes it away, ⌘W closes the window whole. `Revealed`, when it is
+  built, names a face: `Revealed { face, at }`.
 
 ---
 
@@ -588,6 +602,6 @@ is what B2 runs. On a lens it reads as what removing it returns to
 - A tool saying what its verbs do, for the palette and the hints (§1).
 - The count of what waits, in the menu (§2).
 - Hints in terminals (§4).
-- Copying from under a lens, which wants a key that is no button's
-  modifier; and going further down a chain than one (§5).
+- Copying from under a face, which wants a key that is no button's
+  modifier; and going further down a stack of faces than one (§5).
 - `Revealed`, with the protocol's collapse (§5).

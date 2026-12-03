@@ -117,7 +117,7 @@ Other constructors follow the same pattern:
 
 Setters change a window's replicated description: `set_window_path` (renames the buffer of a text window, or sets `WindowOp::Path`), `set_window_label`, `set_window_status` (below), and `web_navigate`, which only moves a URL page's path ([node.rs:684-743](crates/apex-core/src/node.rs#L684-L743)).
 
-Some layout helpers are used by many callers: `refit_window` re-fits a window whose tag changed shape, as acme's `winsettag` does; `uncover` brings out a column that hides a window the user is being taken to; `reveal` raises a covered window, unstashes a stashed one, un-fulls what hides it and grows a window that shows no lines. `notice` is described under [notifications](#window-flags-status-and-notifications).
+Some layout helpers are used by many callers: `refit_window` re-fits a window whose tag changed shape, as acme's `winsettag` does; `uncover` brings out a column that hides a window the user is being taken to; `reveal` unstashes a stashed one, un-fulls what hides it and grows a window that shows no lines. `notice` is described under [notifications](#window-flags-status-and-notifications).
 
 `delete_window` ([node.rs:1312](crates/apex-core/src/node.rs#L1312)) sets `warp` to `Warp::Closed { window, next }` so the client can move the pointer as acme's `colclose` does. It also clears `seltext` and `warned` for the window.
 
@@ -268,8 +268,8 @@ Execs deferred to the server are picked up by `Server::poll_execs` ([lib.rs:1029
 | `New` | A new empty buffer in a window placed by `make_window`; makes a column if there are none; sets `seltext` to it |
 | `Newcol` | A new column with one empty window |
 | `Delcol` | `colclean` (warn once per dirty window), then deletes every window and the column |
-| `Del` / `Delete` | `Delete` forces. `Del` closes at once if another body view of the buffer remains (`window_last_view` is false), or `winclean` allows it |
-| `Stash`, `Swap` | `stash_window`, `swap_window` |
+| `Del` / `Delete` | In a face (`ExecCtx::Face`: a lens showing on the window) `Del` takes the face away, and those over it, and the window shows what was under; in the window itself (`ExecCtx::Window`, which is ⌘W) it closes the window, all of it. `Delete` forces. `Del` closes at once if another body view of the buffer remains (`window_last_view` is false), or `winclean` allows it |
+| `Stash` | `stash_window` (`Swap` went with the window stacks: a lens is a face of its window, put on and taken away) |
 | `Zerox` | `zerox`; on a directory, an error ("is a directory; Zerox illegal") |
 | `Tab n` / `Tab` | `WindowOp::Tab`; with no number, reports the tab stop in +Errors |
 | `Indent on/off` | `WindowOp::Indent`; anything else fails with "Indent on\|off" |

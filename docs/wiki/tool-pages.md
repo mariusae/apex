@@ -54,6 +54,8 @@ Sources: [crates/apex-server/src/lib.rs:104](crates/apex-server/src/lib.rs#L104)
 
 ## Preview
 
+`View` (⌘↩, ⌘E) in a file's window is its preview as a lens: Preview puts a face called `preview` on that window (`notes.md%preview`; DESIGN.md "Lenses"), a second body of the same window shown in its place, and `View` in the face, or `Del` there, takes it away, the file left at the line the face was showing. The face is no window: it has no id, the tag is the file's window's with the face's words while it shows, and ⌘W closes the window whole. A markdown file's face is no page but a second view of the file's own buffer, drawn as a document. What follows describes the preview that is a page of its own beside the file (the `Preview` verb, a link's preview).
+
 ### Entry points
 
 `apex tool preview` has two modes, chosen in `tool_cmd` ([crates/apex-cli/src/main.rs:1107-1114](crates/apex-cli/src/main.rs#L1107-L1114)):

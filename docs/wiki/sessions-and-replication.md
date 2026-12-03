@@ -49,10 +49,12 @@ Each shard kind has its own op type. `Op::fits` checks that an op belongs on the
 | Shard | One per | Holds | Leasable? | Usual leader |
 |---|---|---|---|---|
 | `buffer/bN` | buffer (a file, a tag, `+Errors`…) | text, version, undo history, dirty/stale state, **views** | leasable | the UI, else the daemon |
-| `window/wN` | window | tag and body ids, body kind (Text, Term, Page), font, execs and statuses, flags | leasable | the UI, else the daemon |
+| `window/wN` | window | tag and body ids, body kind (Text, Term, Page), font, execs and statuses, flags; and its **faces**, the bodies tools have put on it (lenses), each a tag, a body and a status of its own | leasable | the UI, else the daemon |
 | `layout` | session | columns, window placement in pixels, stash, navigation stacks, snarf | leasable | the UI, else the daemon |
 | `term/tN` | terminal | grid rows, cursor, modes, size, prompt marks, progress, and the status records programs report (see [Program Status Protocol](program-status.md)) | **pinned** | always the daemon |
 | `meta` | session | shards, attachments, leases, plumb rules, settings, notifications, processes, cwd | **pinned** | always the daemon |
+
+A lens is not a shard and not a window: it is a face of the window it is on (`state::Face`, in `Window::faces`; DESIGN.md "Names", "Faces, in the model"), put on and taken away by entries on that window's shard (`WindowOp::Face`, `Unface`, and `In { face, op }` for an op on a face's body), and it goes with the attachment that put it on. `Layout` has no lenses. A saved session's dump writes no face, as it never wrote a lens: the tool puts it back, and the dump's format is unchanged.
 
 DESIGN.md's table also lists a server-wide `registry` shard with `SessionNew/Del/Rename` entries. That shard is not built. The daemon keeps its sessions in an ordinary map, and a client learns about sessions from `ServerMsg::Sessions` listings, not from a replicated log.
 
@@ -64,7 +66,7 @@ Shards have no atomicity between them. A cross-shard operation is several entrie
 
 ### Why views live in the buffer shard
 
-A *view* is one text's selection and scroll origin: acme's `Text`. `ViewId` names a window's tag, a window's body, a column's tag, or the top row ([crates/apex-core/src/ids.rs:83-100](crates/apex-core/src/ids.rs#L83-L100)). It would be natural to keep a window's selection in that window's shard. apex keeps it in the buffer instead: `Buffer::views: BTreeMap<ViewId, View>`, changed by `BufferOp::ViewAdd`, `ViewDel`, `Select` and `Origin` ([crates/apex-core/src/entry.rs:136-141](crates/apex-core/src/entry.rs#L136-L141)).
+A *view* is one text's selection and scroll origin: acme's `Text`. `ViewId` names a window's tag, a window's body (its own, `Body(w)`, or a face's, `Face(w, f)`) and input strip, a column's tag, or the top row ([crates/apex-core/src/ids.rs:83-100](crates/apex-core/src/ids.rs#L83-L100)). It would be natural to keep a window's selection in that window's shard. apex keeps it in the buffer instead: `Buffer::views: BTreeMap<ViewId, View>`, changed by `BufferOp::ViewAdd`, `ViewDel`, `Select` and `Origin` ([crates/apex-core/src/entry.rs:136-141](crates/apex-core/src/entry.rs#L136-L141)).
 
 The reason is that an edit moves every selection on the buffer. `Buffer::splice` calls `adjust_views`, which applies acme's `textdelete`/`textinsert` rules to every view ([crates/apex-core/src/buffer.rs:148-179](crates/apex-core/src/buffer.rs#L148-L179)). If `Select` lived in a separate log from `Edit`, two replicas could interleave a selection and an edit differently and end with different selections. Putting both in one shard gives them one sequence. This matters most for Zerox, where two windows show one buffer with independent selections.
 

@@ -206,7 +206,7 @@ Sources: [crates/apex-client/src/main.rs:68-688](crates/apex-client/src/main.rs#
 
 ## Painting text from core state: `TextElement`
 
-`TextElement { acme: Entity<Acme>, view: ViewId }` is a hand-written gpui `Element` ([text_element.rs:1295](crates/apex-client/src/text_element.rs#L1295), [text_element.rs:1669](crates/apex-client/src/text_element.rs#L1669)). It does not use gpui's text widgets. It reads the buffer's rope, selection and origin straight out of `node.state` each frame, so there is no separate view model to keep in step. A `ViewId` is one of `Top`, `ColTag(c)`, `Tag(w)` or `Body(w)`, which `app::Kind` mirrors as `Top`, `ColTag`, `WinTag`, `Body` ([app.rs:34](crates/apex-client/src/app.rs#L34)).
+`TextElement { acme: Entity<Acme>, view: ViewId }` is a hand-written gpui `Element` ([text_element.rs:1295](crates/apex-client/src/text_element.rs#L1295), [text_element.rs:1669](crates/apex-client/src/text_element.rs#L1669)). It does not use gpui's text widgets. It reads the buffer's rope, selection and origin straight out of `node.state` each frame, so there is no separate view model to keep in step. A `ViewId` is one of `Top`, `ColTag(c)`, `Tag(w)` or `Body(w)` (and `Input(w)`, a body's input strip; `Face(w, f)` and `FaceInput(w, f)`, the body and strip of a face a tool put on the window, a lens), which `app::Kind` mirrors as `Top`, `ColTag`, `WinTag`, `Body` ([app.rs:34](crates/apex-client/src/app.rs#L34)).
 
 ```mermaid
 flowchart LR

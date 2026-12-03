@@ -3300,7 +3300,7 @@ before `name:12` and `name:#12` were all it read.
 
 ### Faces, in the model
 
-*The plan (protocol 80); "As built" says what came of it.* A lens was
+*Built (protocol 80); "As built", 6, says what came of the plan.* A lens was
 a second window: an id of its own, a tag, a body, a strip, and a
 record in the layout (`Lens { lens, base, by, face }`) that put it in
 its base's slot and the base nowhere. Everything that asks "which
@@ -3402,8 +3402,9 @@ took the lens's `WindowId` takes `impl Into<FaceRef>`, so a window's
 own body is still said with its id. `Event::Unfaced { face }` is a
 face gone; `Plumb::face` says which body a word was run in. The
 bridge's `lens` and `lens_text` answer `"window"` and `"face"`, and
-a request may say `"face"` beside `"window"`; the Go package's
-`Lens` and `LensText` take the face's name and return a `*Face`.
+a request may say `"face"` beside `"window"` (its number, or its
+name); the Go package's `Lens` and `LensText` take the face's name
+and return a `*Window` that names the face (`Window.Face`).
 
 **Saved sessions.** A dump never wrote a lens down (it was its
 tool's to make again, or gone with its process), and writes no face
@@ -3613,9 +3614,64 @@ client's own special cases; the docs.
      is read everywhere still.
 5. **One outline** (protocol 79): "One outline" above, and under 3.
    A language server's symbols are sections.
-6. *Later:* lenses as faces in the model, one window with more than
-   one body, the syntax unchanged; named marks that move with the text
-   (`'name`), for a selection's reference that survives edits.
+6. **Faces** (protocol 80): "Faces, in the model", as planned, in one
+   step from core to client, since none builds without the others.
+   - *Core.* `state::Pane`, `Face`, `Window { pane, faces }` (a
+     `Window` reads as its own `Pane`); `ids::FaceId`, `FaceRef`,
+     `ViewId::Face`/`FaceInput`, `ExecCtx::Face`; `WindowOp::Face`,
+     `Unface`, `FaceBy`, and `In { face, op }`, which carries a pane's
+     op to a face. `Node::put_face`, `face_text`, `face_page`,
+     `take_face`, `drop_faces_of`; `shown`, `under`, `pane`,
+     `body_view`, `input_view`, `ctx_of`. Each reader of how a window
+     looks has a twin for one body (`kind_of`, `path_of`, `label_of`,
+     `owner_of`, `status_of`, `unsaved_of`, ...); `outline`,
+     `sections`, `reference_of`, `name_of` and the pane's setters take
+     either. `window_status` is the window's; `window_unsaved` any
+     body's. `Layout` has no lenses and the tiling no `lens_on`.
+   - *The tag.* `ViewId::Tag(w)` is one view; `view_buffer` of it is
+     the showing pane's `tag`, so a face's words are its own buffer
+     and go with it.
+   - *Rules.* `PlumbRule::win` is a `FaceRef`: a rule for a window's
+     own body does not apply in a face, nor a face's under it (`apex
+     plumb rule add -win=N -face=F`). An exec records its face
+     (`ExecOp::face`), and the server performs it in that body.
+   - *Server.* `Proposal::Face`, `Unface`, `FacesGone`; the proposals
+     that act on a body take a `FaceRef`; `ClientMsg::EditFace`;
+     `WindowEvent`, `PostToPage` and `Request::Navigate` say the body.
+     `outline::of`, `run_of`, `current` take a body; an Outline line's
+     entry is the body's under it (`Node::under`). `$winid` in a face
+     is its window's. A dry run says `would go to %14%conversation:3,5`.
+   - *SDK, bridge, Go.* As planned; `Tool::exec_at`, `shown`, `under`;
+     `WindowInfo::faces`. The bridge takes `"face"` by number or name
+     and says `unfaced`; Go's `Window` has `Face`, and `FaceOf`.
+   - *The tools.* The agent's conversation, Preview's document and
+     page, the Outline lens and `apex editor`'s file are faces, held
+     as `FaceRef`s. A tool takes its own face away with `Unface`, not
+     by running `Delete` in it. `View` in a file's own body while its
+     preview is up leaves the preview be.
+   - *The CLI.* Every WIN is a body (`find_body`). `apex win list`
+     lists a window once, as its own body is, `*` if any body of it is
+     unsaved; `-names` adds its name and its faces'; `-json` has
+     `faces: [{face, name, kind, path, label, showing}]`. `apex exec
+     %12 Del` closes the window, `apex exec %12%preview Del` takes the
+     face away.
+   - *The client.* One element a window, drawing the body that shows;
+     what is a body's is kept by `FaceRef` or by its view (a web view,
+     a document's folds, an outline's list, Look's marks, scroll), what
+     is the window's by its id. A word run in a window is run in
+     `ctx_of(w)`, and ⌘W is `Del` in `ExecCtx::Window(w)`. ⌃⌥ draws
+     the body under, under the same tag.
+   - *Gone:* every case listed above, and with them
+     `Node::window_at`'s "not a lens", the CLI's second match, the
+     finder's rows per chain.
+   - *Saved sessions:* unchanged in form; `a_session_saved_before_
+     faces_with_a_lens_up_loads_as_one_window` reads one the build
+     before wrote.
+7. *Later:* named marks that move with the text (`'name`), for a
+   selection's reference that survives edits. A mark is a body's, as
+   a dot is: kept on the buffer beside its views, moved by `apply` as
+   an outline's places are, and named after the body (`%12%preview:'a`),
+   so it needs `FaceRef` and nothing a second window had.
 
 ## Documents
 

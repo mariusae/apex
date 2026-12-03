@@ -76,7 +76,7 @@ file's.
 - **⌘O's Return waits for the query's answer.**
 - **Modifiers are taken as they are when apex is back in front**: a
   control let go elsewhere no longer leaves the ctrl-tab walk up, or
-  ⌥ alone looking under lenses.
+  ⌥ alone looking under a window's face.
 
 ### What was not said
 
@@ -222,7 +222,7 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   drawn; nothing drives the app to see the ring where the test says.
 - **Keys and clicks swallowed without a sign**: any key during the ctrl-tab walk
   that is not its own (Esc; the arrows and return once its cards are
-  up); every key and click while looking under a lens;
+  up); every key and click while looking under a face (a lens);
   the click that dismisses a palette; keys on a held window. A beep,
   at least. Small each.
 - ~~**The palettes do not behave alike.** ⌘⇧O, the windows' menu (⌘⇧A,

@@ -216,7 +216,8 @@ windows put away out of the tiling, which is the core's
   little more room (8) where a column ends and no heading; then,
   fainter under a hairline, those out of it -- hidden behind a window
   grown to its column or the row, and stashed, the latest put away
-  first. A window under a lens is its lens's row. The glyph is the
+  first. A window is one row, whatever face it shows, named for what
+  shows. The glyph is the
   window's kind (the sketches' icons), unless the window has something
   to say: how its work stands, by the one rule (below, *How work
   stands*) -- three dots, a light going along them, while it works
@@ -298,8 +299,9 @@ windows put away out of the tiling, which is the core's
   showed, a directory, a page with its address and name, a terminal
   with its directory, its label, its last command and how its program
   said it is brought back (below), win's transcript with its
-  directory. Not a scratch window, +Errors or a lens (a lens closing
-  is no window closed; a chain closed is its base's closing). Opened
+  directory. Not a scratch window or +Errors; and a face taken away is
+  no window closed (a window closed is remembered as its own body,
+  whatever face it showed). Opened
   again (a row of the menu, or ⌘⇧T, File ▸ Reopen Closed Window, the
   command `Reopen`, for the last): the file at that line, the
   directory, the page; a terminal whose program said how it resumes
@@ -649,8 +651,9 @@ windows put away out of the tiling, which is the core's
   its outline of commands; an agent's conversation what was last asked and the last line
   of the answer; a file its lines where it is scrolled to, and
   "modified"; a directory its first names and how many; an errors
-  window its last lines; a page its site; a lens with nothing of its
-  own (a preview) what is under it, under its own name. Any window
+  window its last lines; a page its site; a window showing a face with
+  nothing of its own to say (a preview) what its own body has, under
+  the face's name. Any window
   whose program or tool says how its work stands (its status) has that
   as its note, with how long it has waited when it asks for the user --
   so a tool that reports a status has a card for nothing. A tile shows
@@ -1024,30 +1027,35 @@ windows put away out of the tiling, which is the core's
   tick in the scrollbar (above); once the
   selection is elsewhere, the marks are gone. A tag's later `Look`s are
   words like any other.
-- **A lens on a window** (`state::Lens`, DESIGN.md "Lenses"): a
-  window standing in for another, its base, in the base's place, made
-  and removed and nothing else. `apex editor` run in a window -- a
-  terminal, win's, a command from a tag: `$winid` -- ($EDITOR for git,
-  say) opens the file as a lens on that window, rather than somewhere
-  else: a window of its own, on the file's text if it is open elsewhere
-  too (as Zerox makes one). The terminal is under it, out of the tiling
-  and still running, and comes back in the place when the lens goes --
-  wherever it has been moved or stashed meanwhile -- or when editor
-  does: a lens goes with the attachment that made it, and with its
-  base. Its Del is drawn as what is under it -- a terminal's prompt, a
-  page -- with a return arrow (it takes the
-  lens away only). Going to a window under a lens -- Look, the
-  plumber, the finder, a notification taken -- shows the place as it
-  is, the lens on top, and the place's handle says the most pressing
-  status and any notification in it. A lens on a window with one goes
-  on the top; closing one closes the lenses over it.
+- **A lens on a window** (`state::Face`, DESIGN.md "Lenses"): another
+  way to see a window, a face a tool puts on it -- a second body the
+  window has, shown in its place, put on and taken away and nothing
+  else. It is no window: it has no id, and is named after its window
+  (`%12%editor`, `notes.md%preview`). `apex editor` run in a window --
+  a terminal, win's, a command from a tag: `$winid` -- ($EDITOR for
+  git, say) puts the file on that window as a face, rather than opening
+  it somewhere else: a view of its own on the file's text if it is open
+  elsewhere too (as Zerox makes one). The terminal is the same window,
+  still running, and shows again when the face goes -- wherever the
+  window has been moved or stashed meanwhile -- or when editor does: a
+  face goes with the attachment that put it on, and with its window.
+  Del in a face is drawn as what is under it -- a terminal's prompt, a
+  page -- with a return arrow (it takes the face away only); ⌘W closes
+  the window, all of it. Going to a window, or to a face of it -- Look,
+  the plumber, the finder, a notification taken -- shows the window as
+  it is, whatever face is on top, and its handle says the most pressing
+  status of its bodies and the window's notification. The tag is the
+  window's: while a face shows it has that face's label and words, and
+  the window's own again when the face goes; its font, tab stop and
+  indent are one for all its bodies. A face put on a window that has
+  one goes over it; one taken from under others takes them with it.
 - **⌘↩ is View**: the word `View`, run in the window under the
   pointer as B2 there would, its meaning its tools' -- apex has none of
   its own, and where no tool claims it nothing happens. Preview claims
   it on the files it converts (the session's default rule starts it):
-  the file's preview a lens on its window, scrolled to where the window
+  the file's preview a face on its window, scrolled to where the window
   was showing, kept live as the text changes; ⌘↩ on the page takes the
-  lens away, the window put at the line the page had at its top (the
+  face away, the window put at the line the page had at its top (the
   client tells a page's owner that line as it scrolls,
   `WindowEvent::Scrolled`; `Proposal::Origin` puts a window there).
 - **A document's links and its code's copy handle** (DESIGN.md
@@ -1145,7 +1153,7 @@ windows put away out of the tiling, which is the core's
   itself**: a markdown file nobody has outlined -- not previewed, no
   language server on it -- has no stops, no sections and nothing in
   the Outline lens. Preview gives a document its outline before it
-  makes the lens, so the stops are there with the first frame.
+  puts the face on, so the stops are there with the first frame.
 - **A symbol is a section.** A language server's symbols outline a
   file with each entry the symbol's whole range (`OutlineItem::end`:
   a function is its body, not "to the next symbol") under its
@@ -1179,7 +1187,7 @@ windows put away out of the tiling, which is the core's
   row of the outline by the scrollbar is Send, as B2 is everywhere --
   the command run again (typed to a terminal's shell; win's sent as its
   Send does), or on an agent's turn, what was asked sent to it again
-  (`Send TEXT` in its lens, the page marking each prompt
+  (`Send TEXT` in its conversation, the page marking each prompt
   `data-apex-send`, the strip's draft left). It takes on B2's colours
   while down, goes on letting go on the same row (off it, or B3 with
   it, it does not), blinks as B2's run text does, and the outline goes,
@@ -1190,7 +1198,7 @@ windows put away out of the tiling, which is the core's
   is on that row, and always at the end of its row in the outline's
   list by the scrollbar, in the finder's sections and at the end of its line in
   the Outline lens while the pointer is on it (where B1 on it goes there
-  too, as choosing does, the lens or the finder going) -- quiet, blue while it runs, orange when it
+  too, as choosing does, the face or the finder going) -- quiet, blue while it runs, orange when it
   failed: B1 there selects the command and its output, B2 after it (B1
   still held) copies them, B2 runs it again (typed to its shell), B3
   opens its output in a window of its own (`dir/+make`, the command its
@@ -1209,7 +1217,8 @@ windows put away out of the tiling, which is the core's
 - **Outline, a lens to filter and go to** (`apex tool outline`): in
   every window's tools menu; the window's outline (a file's symbols, a
   terminal's commands, a page's headings or an agent's turns) as text
-  in its place, an entry a line. B1 or B3 on a line goes there; typing
+  in its place, a face called `outline` (`%12%outline`, over whatever
+  face the window showed), an entry a line. B1 or B3 on a line goes there; typing
   in its strip filters, ↩ going to the first match; Outline or ⌘↩ gives
   the window back. A tool like any other: `Tool::outline` reads any
   window's, `Tool::reveal` goes to an entry.

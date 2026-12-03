@@ -236,7 +236,7 @@ to <code>cmd</code>, its output to <code>+Errors</code>.</p>
 <tr><td>Zerox</td><td>another window on the same text</td></tr>
 <tr><td>View</td><td>show the window another way, where a tool offers one; on a lens, take it away</td></tr>
 <tr><td>Stash</td><td>put the window in the stash, out of the tiling (see <a href="#layout">Arranging windows</a>)</td></tr>
-<tr><td>Del</td><td>close the window; warns once if unsaved. Delete does not warn. On a lens, Del takes the lens away and leaves the window under it</td></tr>
+<tr><td>Del</td><td>close the window; warns once if unsaved. Delete does not warn. In a lens, Del takes the lens away and the window shows what was under it; ⌘W closes the window, lens and all</td></tr>
 <tr><td>Delcol</td><td>close a column and its windows; warns once for each that is unsaved</td></tr>
 <tr><td>Sort</td><td>sort a column's windows by name</td></tr>
 <tr><td>Back Fwd</td><td>back to where the last jump left from, and forward again; in a web page, its own history</td></tr>
@@ -286,12 +286,23 @@ Return runs one there, as B2 would.</p>
 <h3 id="lenses">Lenses and input strips</h3>
 
 <p>A tool can show a window another way: a file as its preview, an
-agent's terminal as its conversation. That is a <em>lens</em>, a
-window standing in the place of the one it shows. <code>View</code>
-(⌘↩, or ⌘E) asks for it, and <code>View</code> again, or
-<code>Del</code> in the lens's tag, takes it away; the window under it
-is as it was. Holding ⌃⌥ with the pointer on a lens shows what is under
-it for as long as the keys are held.</p>
+agent's terminal as its conversation. That is a <em>lens</em>. It is
+no second window but a <em>face</em> of the one it is on: the window
+keeps its place, its number and its tag, and shows the face where its
+own text was. <code>View</code> (⌘↩, or ⌘E) asks for it, and
+<code>View</code> again, or <code>Del</code> in the tag while the lens
+shows (its ×), takes it away; what was under it is as it was. ⌘W closes
+the window, all of it. Holding ⌃⌥ with the pointer on a lens shows what
+is under it for as long as the keys are held.</p>
+
+<p>While a lens shows, the tag has its name and its words (a
+conversation's <code>Look Changes Stop</code>), and the window's own
+again when it goes. A window can have more than one, the latest on
+top: an outline over a conversation over a terminal. It is still one
+window: one row in the sidebar and in <code>apex win list</code>, one
+notification, and a status that is the most pressing of what any of it
+says. <code>ID</code> in a lens prints the window's id, and the font
+and tab stop are the window's, whichever shows.</p>
 
 <p>A lens you read but do not edit, such as a conversation, may have an
 <em>input strip</em> at its foot: a line or more of ordinary text, and
@@ -437,7 +448,7 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘O</td><td>open a file or folder in the session's directory</td></tr>
 <tr><td>⌘S ⌘R</td><td><code>Put</code>, <code>Get</code></td></tr>
 <tr><td>⌘⇧T</td><td><code>Reopen</code>: open the last closed window again (a terminal: a new shell there, an agent resumed)</td></tr>
-<tr><td>⌘W</td><td><code>Del</code>: close the window the pointer is in; on a lens, the window and its lens</td></tr>
+<tr><td>⌘W</td><td><code>Del</code> in the window itself: close the window the pointer is in, with any lens on it</td></tr>
 <tr><td>⌘Z ⌘⇧Z</td><td><code>Undo</code>, <code>Redo</code></td></tr>
 <tr><td>⌘X ⌘C ⌘V</td><td><code>Cut</code>, <code>Snarf</code> (copy), <code>Paste</code></td></tr>
 <tr><td>⌘⇧C</td><td><code>Addr</code>: copy a reference to what is selected (<a href="#pointing">Pointing at things</a>); in the whole outline, to the chosen row</td></tr>
@@ -446,7 +457,7 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘P</td><td>run a command</td></tr>
 <tr><td>⌘E</td><td><code>View</code>: the window shown its other way, where a tool offers one (see <a href="#lenses">Lenses</a>)</td></tr>
 <tr><td>⌘↩</td><td><code>View</code> too; in an input strip with something typed, <code>Send</code></td></tr>
-<tr><td>⌃⌥ held</td><td>look under a lens, at the window it stands in for</td></tr>
+<tr><td>⌃⌥ held</td><td>look under a lens, at what the window showed before it</td></tr>
 <tr><td>⌃⌘S</td><td>show or hide the sidebar</td></tr>
 <tr><td>⌘⇧\ ⌘'</td><td>show all sessions</td></tr>
 <tr><td>⌘= ⌘- ⌘0</td><td>bigger text (⌘+ too), smaller, actual size; with the pointer over a web page, that page's zoom</td></tr>
@@ -753,7 +764,7 @@ named by id, path, or label.</p>
 <table>
 <tr><td>apex open file…</td><td>open files</td></tr>
 <tr><td>apex new [path]</td><td>a new window, with stdin in it</td></tr>
-<tr><td>apex win list</td><td>list the windows</td></tr>
+<tr><td>apex win list</td><td>list the windows, each once; <code>-names</code> adds its name and its lenses' (<code>%12%conversation</code>)</td></tr>
 <tr><td>apex text read win</td><td>print a window's text</td></tr>
 <tr><td>apex edit win cmd</td><td>run an Edit command</td></tr>
 <tr><td>apex exec win cmd</td><td>run a command, as B2 would</td></tr>

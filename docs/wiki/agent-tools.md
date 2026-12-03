@@ -321,9 +321,9 @@ Sources: [crates/apex-tool-agent/src/transcript.rs:1-745](crates/apex-tool-agent
 
 ## The conversation
 
-`View` (⌘↩) in an agent's terminal puts the agent's conversation in the terminal's place. It is a lens on the terminal (`Tool::lens_text`): a text window owned by the tool whose buffer holds markdown, flagged as a document (`set_doc`) so that the client draws it natively, with an input strip under it (`set_input`) for the next prompt. The window's status, drawn at the document's foot, is the terminal's, so how the agent stands is never written into the text. `View` again gives the terminal back. The draft left in the strip and the place the document was scrolled to are kept per session (`drafts`, `spots`) and restored the next time.
+`View` (⌘↩) in an agent's terminal puts the agent's conversation in the terminal's place. It is a lens on the terminal (`Tool::lens_text`): a face of the terminal's window called `conversation` (`%12%conversation`), not a window of its own. The tool holds it as a `FaceRef`; it is a text of the tool's whose buffer holds markdown, flagged as a document (`set_doc`) so that the client draws it natively, with an input strip under it (`set_input`) for the next prompt. The status drawn at the document's foot is the window's, the most pressing of what the terminal and the conversation say, so how the agent stands is never written into the text. `View` again, or `Del` in the face, takes the face away and the terminal shows; ⌘W closes the window, terminal and conversation both. The draft left in the strip and the place the document was scrolled to are kept per session (`drafts`, `spots`) and restored the next time.
 
-The lens's tag reads `Look Changes Stop`. Its words are `View`, `Send`, `Changes`, `Stop` and `Transcript` (`LENS_VERBS`), and while the agent asks a permission that apex can answer, `Allow`, `Deny` and `Ask` are added to both the rules and the tag (`lens_asking`, `lens_tag`).
+The tag is the window's, and while the conversation shows it reads `Look Changes Stop`, the terminal's own words again when the face goes. The lens's words are `View`, `Send`, `Changes`, `Stop` and `Transcript` (`LENS_VERBS`), and while the agent asks a permission that apex can answer, `Allow`, `Deny` and `Ask` are added to both the rules and the tag (`lens_asking`, `lens_tag`).
 
 ### From transcript to markdown
 

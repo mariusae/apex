@@ -169,9 +169,9 @@ With a query, `Finder::rank` appends `Finder::typed(q)` to what was found: a `Pi
 | A terminal whose program said how to resume it (OSC 7577) | `Term { dir, label, last, resume: Some(..) }` | `Reopen::Resume { dir, cmd }` |
 | Any other terminal | `Term { dir, label, last, resume: None }` | `Reopen::Shell { dir }`; the last command is never run again |
 | A `win` transcript | `Win { dir }` | `Reopen::Win { dir }` |
-| A scratch window, +Errors, a tool's page, any lens | nothing | |
+| A scratch window, +Errors, a tool's page | nothing | |
 
-A lens closing is not a window closing. When ⌘W closes a whole chain, the base at its foot is what gets recorded.
+A face taken away is not a window closing: a lens is a face of its window, with no id, and `track_closed` sees windows. When ⌘W closes a window that shows a face, the window is what gets recorded, as its own body is (the terminal, not its conversation).
 
 A window that has gone is passed to `note_closed`, which keeps the 50 most recent per session, newest first, in `~/Library/Application Support/apex/recent-files`. Entries are de-duplicated by `Closed::key()`, which is what would be reopened (a file's line is ignored). Each line is `url<TAB>kind<TAB>fields…` with tabs and newlines escaped; a line whose second field is a path is read as a file from the older format. The list is per machine, not per replica. When a file, directory, page or resumed program appears that matches an entry, `forget_closed` drops the entry.
 
@@ -181,7 +181,7 @@ A window that has gone is passed to `note_closed`, which keeps the 50 most recen
 
 `open_windows_menu` builds a `Finder` with `menu: Some(Menu)`, and closes it when it is already up.
 
-- **This session's windows.** `session_entries` for this session only, with windows under a lens left out. `Acme::win_recent` records the window with the keys each frame, and `by_recency` sorts the open entries by it.
+- **This session's windows.** `session_entries` for this session only, a window once, whatever face it shows. `Acme::win_recent` records the window with the keys each frame, and `by_recency` sorts the open entries by it.
 - **The other sessions.** `menu_sessions` calls the pure `session_rows` with the sidebar's own rows (`sidebar_entries`), `Pool::by_recency` and the looks the sidebar has cached (`other_sessions`). The result is one `SessionRow` per session: the app's other tabs, most recently settled first, then the sessions known on their hosts and not open. A row holds the name, the host when it is not this Mac, the session's look, and a `Switch` (`Tab(TabId)` or `Open(SessionUrl)`). No host is asked and no replica is walked. A session's windows are not gathered, listed or matched; ⌘⇧O does that.
 - **Sections.** The outline of the window with the keys only (`window_sections`).
 

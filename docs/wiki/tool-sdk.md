@@ -80,7 +80,7 @@ Each message goes through `before` (for `Entries` only), then `Remote::handle`, 
   - window events, which become `Event::Page`;
   - tool plumbs (`ToolPlumb`), which become `Event::Plumb`.
 
-  It then compares every window in `ours` against the replica and emits `Renamed`, `Relabeled` or `Deleted`.
+  It then compares every window in `ours` against the replica and emits `Renamed`, `Relabeled` or `Deleted`, and for a face of the tool's that is gone, `Unfaced`.
 
 | `Event` | When it comes |
 |---|---|
@@ -89,6 +89,7 @@ Each message goes through `before` (for `Entries` only), then `Remote::handle`, 
 | `Renamed { window, path }` | a window in `ours` has a new path (a Put under a new name, a shell's `cd`), not by the tool's own `rename` |
 | `Relabeled { window, label }` | its label changed (a terminal's title), not by the tool's own `set_label` |
 | `Deleted { window }` | it is gone; it also leaves `ours` and `watched` |
+| `Unfaced { face }` | a face the tool put on a window (a lens, below) is gone: taken away (`Del` in it, the tool's own `delete`), or its window closed. A closed window gives `Deleted { window }` as well, if the tool had the window too |
 | `Navigate(Navigation)` | a link was followed in a page the tool owns (after `handle_pages`) |
 | `Page { window, event }` | a page event: navigated, loaded, title, a script message (after `handle_pages`) |
 | `Request(Served)` | a complete request for `tool://NAME/...`; answer with `respond` |
@@ -150,7 +151,7 @@ A page the tool made at an address can be driven afterwards: `navigate(w, url)` 
 
 The query side reads the replica:
 
-- `windows()` and `window(w)` return a `WindowInfo` with the path, label, `status`, kind, `scratch` and `live` ([crates/apex-tool/src/lib.rs:156-173](crates/apex-tool/src/lib.rs#L156-L173)).
+- `windows()` and `window(w)` return a `WindowInfo` with the path, label, `status`, kind, `scratch` and `live`, which are the window's own body's whatever face shows on it, and `faces: Vec<(FaceRef, String)>`, the faces on it with their names in the order put on, the last the one showing. `window(face)` describes that face, and is `None` once it is gone. `shown(w)` is the body a window shows, `under(face)` the one beneath a face ([crates/apex-tool/src/lib.rs:156-173](crates/apex-tool/src/lib.rs#L156-L173)).
 - `window_body` returns the `Body`.
 - `window_owner` returns the owning attachment.
 - `term_status(w)` returns the records the programs in a terminal window report by OSC 7501, by id, or none for a window that is not a terminal ([crates/apex-tool/src/lib.rs:717-728](crates/apex-tool/src/lib.rs#L717-L728); see [Program Status Protocol (OSC 7501)](program-status.md)). A terminal that has records is marked by apex itself from them, so a tool need not set its own status.
@@ -188,9 +189,22 @@ An `OutlineItem` has `level` (1 is the top), `title`, `at` (a rune offset, moved
 | `id` | What the entry is addressed by as a section (`NAME:@ID`). Keep it stable while the text changes. Letters, digits and `_`, then also `.` and `-`. Without one the entry has its place in the outline, from 1. |
 | `end` | Where the entry's extent ends, when the tool knows. Without one it runs to the next entry at its level or a shallower one. |
 | `started`, `ended`, `exit`, `output` | For a command: when it ran, how it went, and where its output is. |
-| `of` | A lens's line standing for entry `of` of the window under it (the Outline lens). Such lines are no outline of their own. |
+| `of` | A lens's line standing for entry `of` of the body under it, in the same window (the Outline lens). Such lines are no outline of their own. |
 
 `Tool::outline(w)` reads any window's outline, whoever said it (`Node::outline`): a text's, a terminal's commands, a page's headings. Each `OutlineEntry` has its `id` and an `at` to give `Tool::reveal`.
+
+## Lenses: a face on a window
+
+A lens is another way to see a window, which a tool puts on it as a **face** (DESIGN.md "Lenses"; "Names", "Faces, in the model"): a second body of the same window, shown in its place. It is no window. It has no `WindowId`; a tool holds it as a `FaceRef { window, face }`, and it is named after its window, `%12%conversation`.
+
+- `lens_text(base, face, path, text)` puts a face called `face` on window `base`, on text in a scratch buffer at `path`; `lens_page(base, face, path, label, html)` one that is a page. Each returns the `FaceRef`. A face put on a window that has one goes over it, and shows.
+- Every call that takes a window takes `impl Into<FaceRef>`: a `WindowId` is the window's own body, a `FaceRef` that face. So `read`, `replace`, `select`, `set_input`, `set_doc`, `set_outline`, `set_label`, `set_status`, `set_tag`, `watch`, `post_to_page` and the rest work on a face as they do on a window, whether or not it is the one showing.
+- `delete(face)` takes the face away (`Proposal::Unface`), and those put on over it; what was under shows. `delete(window)` is still `Del` in the window, which closes it, all of it.
+- `Rule::window(face)` is a rule for that face: it applies while the face shows, and not in the body under it. A rule for a window's own body does not apply in a face of it.
+- `Plumb::face` says which face a word was run in (none: the window's own body), and `Plumb::body()` is the `FaceRef`. `Edit`, `Page` and `Navigation` events say theirs the same way.
+- What is the window's stays the window's: its tag is one (while a face shows it has the face's label and words), its status is the most pressing of what its bodies say, a notification is the window's, and its font, tab stop and indent are one for all its bodies.
+
+A face goes with the tool's attachment, and with its window. It can only be put on and taken away, so what is in it that should come back (a draft, where it was scrolled) is the tool's to keep.
 
 ## Offering verbs through rules
 
@@ -336,10 +350,10 @@ The remaining calls are small:
 
 - `errors(dir, text)` appends to `+Errors` for `dir` or the session.
 - `snarf(text)` sets the snarf buffer and the clipboard of every UI ([crates/apex-tool/tests/tool.rs:436-454](crates/apex-tool/tests/tool.rs#L436-L454)).
-- `exec_in(w, text)` and `exec(text)` run `text` as B2 would, as `Proposal::Exec`.
-- `delete(w)` is just `exec_in(Some(w), "Del")`.
+- `exec_in(w, text)` and `exec(text)` run `text` as B2 would, as `Proposal::Exec`: in a window's own body, or the top row. `exec_at(Some(face), text)` runs it in a face, where a word acts on that face's text.
+- `delete(w)` of a window is just `exec_in(Some(w), "Del")`. Of a face it is `Proposal::Unface`: the face is the tool's own, and nothing is asked.
 
-Because `delete` is an exec, rules can intercept it, and an unsaved window gets a warning instead. The review criticises this.
+Because a window's `delete` is an exec, rules can intercept it, and an unsaved window gets a warning instead. The review criticises this.
 
 Sources: [crates/apex-tool/src/lib.rs:995-1030](crates/apex-tool/src/lib.rs#L995-L1030), [crates/apex-tool/src/lib.rs:1069-1105](crates/apex-tool/src/lib.rs#L1069-L1105), [crates/apex-core/src/state.rs:853-857](crates/apex-core/src/state.rs#L853-L857), [crates/apex-core/src/state.rs:883-887](crates/apex-core/src/state.rs#L883-L887), [crates/apex-tool/tests/tool.rs:378-454](crates/apex-tool/tests/tool.rs#L378-L454)
 

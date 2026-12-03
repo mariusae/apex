@@ -209,13 +209,14 @@ Open { body: Text{name, kind, scratch, text} | Term(id) | Page{content, via, bas
        label, reuse: bool, pos: Pos }
 ```
 
-- `EditLens` becomes `place: Lens(w)`, instead of the daemon rewriting
-  the proposal (`daemon.rs:683-694`).
+- `EditLens` (now `EditFace`: a lens is a face of its window,
+  DESIGN.md "Lenses") becomes `place: Lens(w)`, instead of the daemon
+  rewriting the proposal (`daemon.rs:683-694`).
 - `NewWindow.diagnostic` becomes `place: Stash`.
 
 **"Go to a location": four paths.**
-- The requests that start it: `ClientMsg::OpenFile`, `ClientMsg::EditLens`,
-  `Plumb{edit_only}`, `Proposal::Goto` and `Proposal::Switch`.
+- The requests that start it: `ClientMsg::OpenFile`,
+  `ClientMsg::EditLens` (now `EditFace`), `Plumb{edit_only}`, `Proposal::Goto` and `Proposal::Switch`.
 - An open can take three round trips:
   1. `Plumb` → the server proposes `Goto`.
   2. The leader can't land it and queues it on `node.gotos`.

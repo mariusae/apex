@@ -216,7 +216,7 @@ The pane test `an_agent_saying_what_it_is_doing_is_left_to_apex` starts a termin
 
 The client only reads `Node::window_status` and the session's notifications; it is a follower and never interprets records. What it draws of a status's *state* comes from one pure function, `activity::look(node, w)` in `apex-client/src/activity.rs`, which every surface asks. The rule is Manifold's: **motion is at work, a filled dot wants you — its colour why — and nothing once seen.**
 
-| Place status (`Node::place_status`) | Notification on the place | `Look` | Shown as |
+| Window status (`Node::window_status`: the most pressing of its bodies') | Notification on the window | `Look` | Shown as |
 |---|---|---|---|
 | `Working` | either | `Working(progress)` | three dots with a light going along them (lit in proportion when progress is known); a hollow ring where nothing moves |
 | `Blocked` | either | `NeedsYou(kind)` | a gold dot, until the program goes on |

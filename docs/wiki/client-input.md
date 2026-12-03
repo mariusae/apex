@@ -172,7 +172,7 @@ The `Subject` it returns has the window (`window`), whether that window is ringe
 
 | Key | What it asks of the subject |
 |---|---|
-| ⌘W, ⌘S, ⌘R (`run_word` → `menu_command` with `Del`, `Put`, `Get`) | A ringed window (`wants_mark`), else a beep. ⌘W then closes `first_base` of it |
+| ⌘W, ⌘S, ⌘R (`run_word` → `menu_command` with `Del`, `Put`, `Get`) | A ringed window (`wants_mark`), else a beep. The word runs in the body the window shows (`Node::ctx_of`), but ⌘W is `Del` in the window itself (`ExecCtx::Window`), which closes it, all of it, whatever face shows; `Del` in a face (its tag's ×) only takes the face away |
 | ⌘M (`stash_key`) | A ringed window and no field with the keyboard, else a beep |
 | Cut, Paste, Undo, Redo (`menu_edit`) | The terminal, or `text(true)`: the text with the caret. Else a beep |
 | Copy, Select All (`menu_edit`) | The terminal, or `text(false)`: the body under the pointer. With no caret, the last selected text |

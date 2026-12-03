@@ -23,14 +23,14 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 78) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 80) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals
 - apex-core's entries, ops, state and ids, which travel inside `Entries`, `Append` and the `Welcome` snapshot
 - `TermKey` and `Running`
 
-The module doc puts the rule plainly: any change to any of these is a new protocol, so bump `PROTOCOL` with the change. The git history follows that rule (for example "A window's status, as OSC 7501 says a program's, in place of its working mark (protocol 57)").
+The module doc puts the rule plainly: any change to any of these is a new protocol, so bump `PROTOCOL` with the change. The git history follows that rule (for example "A window's status, as OSC 7501 says a program's, in place of its working mark (protocol 57)"). Protocol 80 is the one in which a lens stopped being a second window and became a **face** of its window (DESIGN.md "Names", "Faces, in the model"): `ids::FaceRef { window, face: Option<FaceId> }` names a body, a window's own with `face` none, and it is on the wire wherever a `WindowId` used to mean "the lens". What changed in the messages: `ClientMsg::EditLens { base, name }` is `EditFace { window, name }`; `WindowEvent` and `PostToPage` (both directions) and `Request::Navigate` carry a `FaceRef` as their `window`. In the proposals: `Proposal::Lens { base, by, body: LensBody, face }` is `Proposal::Face { window, by, body: FaceBody, name }`, `LensesGone` is `FacesGone { by }`, `Unface { face }` is new, and every proposal that acts on a body (`PageOutline`, `Input`, `Navigate`, `Reload`, `PageScroll`, `SetPath`, `SetLabel`, `SetStatus`, `EditDone`, `Edit`, `Own`, `Live`, `Draft`, `Doc`) names it by `FaceRef` (`Note` and `Notice` stay a window's). In the core: `Window` has `faces`, `Layout` has no lenses, `ViewId` has `Face` and `FaceInput`, `ExecCtx` has `Face`, and `WindowOp` has `Face`, `Unface`, `FaceBy` and `In`.
 
 A second identifier says *which binary* is running. `build.rs` hashes every `.rs` file under `crates/` together with `Cargo.lock`, in sorted path order, using SHA-256. It exports the first 12 hex digits as `APEX_BUILD_ID`, and `lib.rs` exposes that as `apex_server::BUILD_ID`. The same sources give the same id on every target, so a client can compare itself with the linux binary it carries for remote hosts.
 
@@ -136,7 +136,7 @@ Sources: [daemon.rs:128-141](crates/apex-server/src/daemon.rs#L128-L141), [daemo
 | `Ask { id, request }` | both | S→C: a `Request::Plumb` (a rule of yours claimed this; do you take it?) or a `Request::Navigate` (where does this link in your page go?). C→S: a leading client's `Navigate` question for a window's owner. |
 | `Answer { id, answer }` / `Answered { id, answer }` | C→S / S→C | `Answer::Plumb { ok }` or `Answer::Navigate(NavAnswer)`. `Answered` carries `None` when nobody answered in time. |
 | `RuleAdd { rule, priority, mine }` / `RuleAdded`, `RuleRm { id, session }` | C↔S | Install a rule (owned by this attachment if `mine`, else by the session); remove one. Only a rule's owner may remove it: an attachment its own, and `session: true` for the session's (a rule's `start` among them), as `apex plumb rule rm` asks on the user's behalf. Another's is refused with an `Error`. `session` is `#[serde(default)]`. |
-| `WindowEvent`, `PostToPage` | both | Page events for a window's owner; messages from the owner to the page's script, delivered by the client that leads. |
+| `WindowEvent`, `PostToPage` | both | Page events for a body's owner; messages from the owner to the page's script, delivered by the client that leads. `window` is a `FaceRef`: the window's own page, or a face of it (a lens that is a page). |
 
 ### Terminals
 
@@ -150,7 +150,7 @@ In the other direction, `Clipboard { text }` passes OSC 52 (and a tool's `Snarf`
 
 | Message | Meaning |
 |---|---|
-| `OpenFile`, `EditOver` | Open a file relative to a window's directory, in a column or covering a window. |
+| `OpenFile`, `EditFace { window, name }` | Open a file relative to a window's directory: in a column, or as a face on that window called `editor`, the sender's (what `apex editor` sends; DESIGN.md "`$EDITOR` is a lens"). |
 | `TermAgain`, `WinAgain` | Make a closed terminal again in its directory (a shell, with its program resumed when `resume` is given, as a restored terminal's is), or run `Win` in a directory. Sent by the client's recently closed list. |
 | `Env`, `EnvImport` → `Env { vars }` | Set or import session environment variables; the answer is the whole environment. |
 | `Set { key, value, attachment }` | A session setting, or an attachment's setting. |
