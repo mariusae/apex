@@ -324,10 +324,9 @@ impl Acme {
         let here = self.layouts.get(&ViewId::Tag(w)).and_then(|l| l.atom_at(pos));
         if here == Some(atom) {
             match atom {
-                // a Del the pointer was put on a moment ago, the mouse not
-                // moved since: the rest of a double click on the window that
-                // was closed, which closes no other
-                Atom::Verb(i) if crate::text_element::verb_command(i) == "Del" && self.del_warped.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) => {}
+                // (a Del the pointer was just put on, after a close, runs
+                // as any does: click, click, click closes a row of windows,
+                // which is what the pointer is put there for)
                 Atom::Verb(i) => {
                     self.execute(self.node.ctx_of(w), crate::text_element::verb_command(i), cx);
                     self.after();

@@ -656,11 +656,6 @@ pub struct Acme {
     /// When it went down: held longer than a tap (to read what a click
     /// would do, `hint_says`), its coming up starts no compose sequence.
     alt_down: Option<std::time::Instant>,
-    /// When the pointer was last put on a window's Del (acme's movetodel,
-    /// after a close): a click that comes at once is the second of a
-    /// double click on the window just closed, not a wish to close this
-    /// one too (`release_atom`). None once the mouse has really moved.
-    pub(crate) del_warped: Option<std::time::Instant>,
     /// A compose sequence pending (`crate::compose`): the keys typed
     /// since Alt was tapped.
     pub compose: Option<Vec<Keystroke>>,
@@ -2205,7 +2200,6 @@ impl Acme {
             alt_tap: false,
             shift_anchor: None,
             alt_down: None,
-            del_warped: None,
             compose: None,
             caret_glide: None,
             caret_since: std::time::Instant::now(),
@@ -3231,9 +3225,6 @@ impl Acme {
             // no event says the pointer moved: the ⌘/⌥ pill goes with it,
             // off what was clicked and onto what it now is over
             self.update_hint(at);
-            if matches!(p, Pending::Warp(Warp::Closed { next: Some(_), .. })) {
-                self.del_warped = Some(std::time::Instant::now());
-            }
         }
         // no event says the pointer is on another window now: the subject
         // is what it landed on -- that window is ringed and the active
@@ -4885,7 +4876,6 @@ impl Acme {
         if self.pointer.is_some_and(|p| (p.x - pos.x).abs() > px(1.) || (p.y - pos.y).abs() > px(1.)) {
             self.pointer = None;
             // the mouse really moved: the keys follow it again
-            self.del_warped = None;
         }
         self.last_mouse = pos;
         // the subject follows the pointer: the ring, the caret, the

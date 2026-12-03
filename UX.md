@@ -46,9 +46,10 @@ file's.
 - **⌘P and Return no longer close the window.** Del was the first row
   and chosen; its verbs come after the tag's words and tools, and no
   row is chosen until something is typed or the cursor moved.
-- **A double click on Del closes one window, not two.** The pointer is
-  put on the next window's Del after a close; a click there within
-  half a second, the mouse unmoved, is ignored.
+- *(Taken back.)* A click on Del within half a second of the pointer
+  being put there after a close was ignored, so that a double click
+  closed one window. But the pointer is put there so that click after
+  click closes window after window, and that is what it does again.
 - **A paste cannot end its own bracket** and run what follows.
 - **A terminal's shell is hung up before it is killed.**
 
