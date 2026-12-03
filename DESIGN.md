@@ -3036,7 +3036,7 @@ As built, one commit each (the input strip and the agent's lens two):
 
 ## Names
 
-*Built (protocol 78), but for what its foot says is later.* A thing in
+*Built (protocol 79), but for what its foot says is later.* A thing in
 apex can be **named**, so that it can be pointed at: above all so that
 an agent can be told "fix this" -- some text selected in a window, a
 shell command that failed -- and be given the name of what "this" is.
@@ -3140,10 +3140,11 @@ the **section**, written `@`.
 They compose as addresses do. `@` alone is to sections what `.` with a
 line is to lines: given a position, the section that holds it.
 
-- **An id** is letters and digits, and after its first rune `.`, `_`
-  and `-` too (a slug has hyphens, and may be in any script). Digits
-  are an id like any other: `@3` is the section called 3, not the
-  third. An id runs as far as its runes do, so what follows one is set
+- **An id** is letters, digits and `_`, and after its first rune `.`
+  and `-` too (a slug has hyphens, and may be in any script; a
+  symbol's name may begin with `_`, and its container's comes before
+  it with a `.`). Digits are an id like any other: `@3` is the section
+  called 3, not the third. An id runs as far as its runes do, so what follows one is set
   off by a blank: `@34 p`, `@intro -@`.
 - **`@/re/` matches titles**, not the text. It looks forwards among
   the sections that start after the address so far starts -- at or
@@ -3158,21 +3159,82 @@ line is to lines: given a position, the section that holds it.
 - A position in no section is an error, `no section here`; an id no
   section has, `no section @34`.
 
-- **A section's extent** is from its heading to the next entry at the
-  same level or a shallower one, so its subsections are in it. A
-  command's is its prompt's line through the end of its output.
-- **Sections are the buffer's outline**, and an outline is not apex's
-  own but a tool's ("Outlines"): win's commands, an agent's turns, a
-  terminal's commands (its prompt marks, which the daemon keeps), and
-  a markdown document's headings, from the Preview tool while it is
-  previewed -- the outline is the preview face's, to begin with. A
-  language server's symbols for code come later.
+- **A section's extent** is what its provider says it is, where it
+  says (a symbol's range: a function is its body, and stops short of
+  the next); where it says nothing, from its heading to the next entry
+  at the same level or a shallower one, so its subsections are in it.
+  A command's is its prompt's line through the end of its output.
 - **An entry has an id its provider keeps stable**, because a
   reference that is made should be exact and should last: a command's
   number since its terminal began (not its place in what scrollback is
   left), a turn's number, a heading's slug (GitHub's rule, a repeat
-  numbered). An entry whose provider gives none has its ordinal.
-  `@ID` is what apex writes; `@/title/` is for typing.
+  numbered), a symbol's qualified name. An entry whose provider gives
+  none has its ordinal. `@ID` is what apex writes; `@/title/` is for
+  typing.
+
+#### One outline
+
+Sections are the window's outline, and there is **one** of those: one
+form, one way to define it, one reader.
+
+- **One form.** An outline is a list of entries (`OutlineItem`): each
+  a level, a title, a place, an id, an end where its provider knows
+  it, and for a command when it ran and how it went. Its places are in
+  its body's own unit: runes in a text, where they move with the
+  edits; history rows in a terminal; in a page, which has no text in
+  the session, the entry's place among the page's.
+- **One way to define it: a provider says it.** Apex reads no outline
+  out of a text for itself. A markdown file is not outlined by being
+  markdown, nor a document by being drawn as one: a window nobody has
+  outlined has no stops in its lane, no sections, and nothing for the
+  Outline lens.
+- **One reader.** `Node::outline(w)` is the outline of window `w`,
+  whatever its body and whoever said it; everything that shows an
+  outline, searches one, or addresses by one asks it and does not
+  know the sources.
+
+| what | who says its outline | an entry's id | its extent |
+|---|---|---|---|
+| a markdown file, while previewed | Preview (`Proposal::Outline`), before the lens it makes is there | the heading's own name (`{#name}`), else its slug, a repeat `-1`, `-2` | reckoned: to the next heading at its level or a shallower one |
+| an agent's conversation | the agent tool | the turn's number in the session | reckoned: to the next turn |
+| win's transcript | win | the command's number | reckoned: to the next command |
+| a file a language server serves | lsp, from `textDocument/documentSymbol`, again once edits settle | the symbol's qualified name: its containers' and its own, joined with `.` | the symbol's range, in whole lines |
+| a terminal | the daemon, which hosts it: the commands its shell marks | the command's number since the terminal began | reckoned: to the next command's prompt |
+| a page | the client showing it, from what the page says of itself (`Proposal::PageOutline`) | the heading's own `id`, else its title's slug | none: a page has no text here |
+| a tool's window, through the SDK or the bridge | that tool (`set_outline`) | what it gives, else the entry's ordinal | what it gives (`end`), else reckoned |
+
+- *A text's* outline is kept on its buffer (`Buffer::outline`), so
+  every window on that text has it: the file's own window while its
+  preview is up (`notes.md:@intro`). One tool's at a time: Preview
+  leaves another tool's outline of the text be while that tool is
+  here.
+- *A terminal's* is not said twice. The daemon keeps the shell's
+  marks (`Term::marks`, replicated as they were), and a mark becomes
+  an entry in one place, `apex_core::outline::of_marks`, which
+  `Node::outline` and the terminal's host both use. The marks stay
+  what is replicated because they are the shell's own record -- a
+  prompt with nothing yet run at it is a mark and no entry -- and
+  nothing else reads them.
+- *A page's* is the page's own to say (its headings, or the elements
+  it marks `data-apex-outline`), and only a client showing it can
+  hear it. That client says it to the session as a tool says a
+  text's, kept on the window (`Window::outline`), and says it again
+  only when it is another outline: where a heading is down the page
+  changes with every layout and is not part of it. A page no client
+  shows has no outline.
+- *A symbol's id* is cleaned to what an id holds
+  (`apex_tool_lsp::id_part`): letters, digits, `_`, `-` and `.` are
+  kept, every run of anything else between them is one `_`, and none
+  is left at the ends. `impl Trait for Foo` is `impl_Trait_for_Foo`
+  and its method `impl_Trait_for_Foo.method`; Go's `(*T).Close` is
+  `T.Close`. So `src/lane.rs:@paint_lane` is that function,
+  `src/lane.rs:120@` the function line 120 is in, and `Edit =@` with
+  a caret in it mints `src/lane.rs:@paint_lane`.
+- *A page's sections are gone to, not read.* `%N:@id` on a page
+  scrolls it to that heading (`Scroll::Outline`), from B3, `apex
+  plumb` and `apex show`. Its text is not in the session, so `apex
+  text read '%N:@id'` says so, and no other address means anything in
+  a page.
 
 ### Making one
 
@@ -3284,15 +3346,28 @@ before `name:12` and `name:#12` were all it read.
    - *Not yet:* going to an address in a terminal (B3 on `%T:3,5`)
      shows the terminal and selects nothing; the selection would
      have to be handed to the client, as a Look's finding is.
-3. **Sections** (protocol 78). `apex_edit::Outline` is what an
-   evaluation is handed (`Edit::run_over`): the sections, each an id,
-   a level, a title and its extent in runes, and the name `=@` writes.
-   `Outline::from_starts` makes the extents: to the next entry at the
-   level or a shallower one, or the text's end. `Node::sections(w)`
-   is a text window's, from the outline a tool gave its buffer;
-   `Server::term_sections` a terminal's. Every site hands one in:
-   `names::range`, `Node::run_edit`, `Server::run_edit`,
+3. **Sections** (protocol 78; one outline, protocol 79).
+   `apex_edit::Outline` is what an evaluation is handed
+   (`Edit::run_over`): the sections, each an id, a level, a title and
+   its extent in runes, and the name `=@` writes.
+   `Outline::from_starts` makes the extents: the end an entry says
+   (`OutlineItem::end`), else to the next entry at the level or a
+   shallower one, or the text's end. `Node::outline(w)`
+   (`apex_core::outline`) is the window's outline, whoever said it;
+   `Node::sections(w)` is a text window's sections, made from it, and
+   `Server::term_sections` a terminal's, from the same conversion of
+   its marks with each row taken to its place in the text. Every site
+   hands one in: `names::range`, `Node::run_edit`, `Server::run_edit`,
    `Server::term_edit`, the CLI's `text read -addr` and `apex edit`.
+   - *Who reads `Node::outline`:* the lane's stops, the scrub list and
+     the whole outline (`Acme::outline_of`, through
+     `apex_server::outline::of`, which adds the words a list shows: a
+     command's when and how long); ⌘↑ ⌘↓; the finder's sections; a
+     card's last command; a command's dot and what is done to it
+     (`runs.rs`, `outline::run_of`); the failed rows in a terminal's
+     gutter; the Outline lens and any tool (`Tool::outline`); the Edit
+     language's sections. `Node::outline_stamp` says in one number
+     whether it has changed, for what asks every frame.
    - *Ids* (`OutlineItem::id`, `PromptMark::seq`; an entry with none
      has its place in the outline, from 1):
      - a terminal's command, its number since the terminal began
@@ -3313,11 +3388,34 @@ before `name:12` and `name:#12` were all it read.
        file's own window has it too while it is previewed
        (`notes.md:@intro`); a preview that is a page (a file with
        HTML in it) has no text to address, and no sections.
-   - *What is still apex's own about headings:* `outline::of` reads a
-     document's headings from its text where no tool has outlined it
-     -- a document some other tool made, and the moment before
-     Preview's outline arrives -- so the lane always has its stops.
-     Those are not sections.
+   - *Nothing is apex's own about headings* (protocol 79).
+     `outline::of` read a document's headings from its text where no
+     tool had outlined it; it reads none now, and the reader of
+     markdown headings is Preview's (`apex_tool_preview::headings`).
+     The moment that reading covered -- the lens up and Preview's
+     outline not yet come -- is closed the other way round: Preview
+     gives the buffer its outline first and makes the lens after, so
+     no state has the document without its stops. The HTML reader
+     that found a buffer page's headings for the finder and for tools
+     is gone too: a page's outline is what its client passed on.
+   - *A language server's symbols* (`apex_tool_lsp::outline_of`):
+     nested (`DocumentSymbol`) or flat (`SymbolInformation`, its
+     container by name), each entry the symbol's whole range --
+     taken out to its lines' ends where it has its lines to itself --
+     under its qualified name, a repeat numbered
+     (`names::distinct`). Asked for as a file opens and again once
+     its edits settle, the entries moving with the text between.
+   - *A page's outline* (`Window::outline`, `WindowOp::Outline`,
+     `Proposal::PageOutline`; `Toc::items` in the client).
+     `Node::set_page_outline` writes only an outline that differs.
+     Going to `%N:@id` is `Node::page_entry` and
+     `Scroll::Outline(i)`, which any page now takes (an address's
+     page took no scroll from the log before); a page that navigates
+     drops it. What the session's outline of a page does not carry
+     stays with the client that shows it (`Webs::said`): where each
+     heading is down the page, for the lane; that an entry is a path;
+     and what B2 on an entry sends, where the page says
+     (`data-apex-send`).
    - *A terminal's sections.* Marks are in history rows and the text
      joins wrapped rows, so each mark is taken through
      `TermHost::body_offsets`. A command runs to the next command's
@@ -3346,8 +3444,8 @@ before `name:12` and `name:#12` were all it read.
    - `Addr` wrote `apex://SESSION/...` before; it writes the
      reference alone now, for pasting within the session. `apex://`
      is read everywhere still.
-5. *Later:* outlines from tools for files in general (a language
-   server's symbols).
+5. **One outline** (protocol 79): "One outline" above, and under 3.
+   A language server's symbols are sections.
 6. *Later:* lenses as faces in the model, one window with more than
    one body, the syntax unchanged; named marks that move with the text
    (`'name`), for a selection's reference that survives edits.

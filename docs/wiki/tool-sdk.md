@@ -177,6 +177,21 @@ Two further writes:
 
 Sources: [crates/apex-tool/src/lib.rs:834-969](crates/apex-tool/src/lib.rs#L834-L969), [crates/apex-server/src/proposal.rs:268-327](crates/apex-server/src/proposal.rs#L268-L327), [crates/apex-tool/tests/tool.rs:29-55](crates/apex-tool/tests/tool.rs#L29-L55), [crates/apex-tool/tests/tool.rs:210-234](crates/apex-tool/tests/tool.rs#L210-L234)
 
+## Giving a window an outline
+
+`Tool::set_outline(w, Some(items))` gives the window's text an outline; `None` takes it away. It is the only way a text gets one: apex reads no headings or symbols out of a text for itself, so a document a tool makes with `set_doc` has lane stops, sections and Outline lens entries only if the tool says them. The outline lasts while the tool is attached.
+
+An `OutlineItem` has `level` (1 is the top), `title`, `at` (a rune offset, moved with the edits), and optionally:
+
+| Field | Meaning |
+|---|---|
+| `id` | What the entry is addressed by as a section (`NAME:@ID`). Keep it stable while the text changes. Letters, digits and `_`, then also `.` and `-`. Without one the entry has its place in the outline, from 1. |
+| `end` | Where the entry's extent ends, when the tool knows. Without one it runs to the next entry at its level or a shallower one. |
+| `started`, `ended`, `exit`, `output` | For a command: when it ran, how it went, and where its output is. |
+| `of` | A lens's line standing for entry `of` of the window under it (the Outline lens). Such lines are no outline of their own. |
+
+`Tool::outline(w)` reads any window's outline, whoever said it (`Node::outline`): a text's, a terminal's commands, a page's headings. Each `OutlineEntry` has its `id` and an `at` to give `Tool::reveal`.
+
 ## Offering verbs through rules
 
 A tool offers a verb by installing a plumbing rule whose action is itself. `Rule` is a builder:

@@ -691,10 +691,13 @@ windows put away out of the tiling, which is the core's
 - **A window's outline in its scrollbar** (`lane.rs`, `outline.rs`): a
   page's scrollbar is a text's, in its lane down the page's left, B1 B2
   B3 acme's, and every window with an outline carries it down that
-  lane -- a page rendered from a buffer its headings (the page says
-  them, `web.rs`'s `TOC_SCRIPT`; two or more), a document its headings,
-  a text what a tool gave it, a terminal its commands, a conversation
-  its turns -- always, not only under the pointer. At rest it is the
+  lane -- a page its headings (the page says them, `web.rs`'s
+  `TOC_SCRIPT`, and the client showing it passes them on to the
+  session; two or more), a previewed document its headings, a text
+  what a tool gave it, a file its language server's symbols, a
+  terminal its commands, a conversation its turns -- always, not only
+  under the pointer. Whoever said it, it is read in one place
+  (`Node::outline`; the next entry but one below). At rest it is the
   outline's structure, not its items (`lane::marks`). A stop of the top
   level -- the shallowest the outline has: a prompt, a first heading, a
   command -- is a circle on the track where it stands in the text,
@@ -1127,6 +1130,36 @@ windows put away out of the tiling, which is the core's
   there, B3 on one putting its line at the top. The lsp tool gives each file it
   serves its symbols (`textDocument/documentSymbol`, asked again as
   edits settle); an agent's conversation has its turns as headings.
+- **There is one outline** (`apex_core::outline`, protocol 79;
+  DESIGN.md "Names"). One form: a list of `OutlineItem`s, whose
+  places are runes in a text, history rows in a terminal, and an
+  entry's place in a page. One way to define it: a provider says it
+  -- a tool a text's, the daemon a terminal's commands
+  (`outline::of_marks`, the one place a prompt mark becomes an
+  entry), the client showing a page what the page says its headings
+  are (`Proposal::PageOutline`, kept on the window, said only when it
+  is another). One reader, `Node::outline(w)`, which the lane, the
+  scrub list, the whole outline, ⌘↑ ⌘↓, the finder's sections, the
+  cards, a command's dot, the Outline lens and the Edit language's
+  sections all ask. **Apex reads no headings out of a text for
+  itself**: a markdown file nobody has outlined -- not previewed, no
+  language server on it -- has no stops, no sections and nothing in
+  the Outline lens. Preview gives a document its outline before it
+  makes the lens, so the stops are there with the first frame.
+- **A symbol is a section.** A language server's symbols outline a
+  file with each entry the symbol's whole range (`OutlineItem::end`:
+  a function is its body, not "to the next symbol") under its
+  qualified name, what an id cannot hold made `_`:
+  `src/lane.rs:@paint_lane` is that function,
+  `src/lane.rs:@impl_Lane.paint` a method by its container (as
+  rust-analyzer names one, `impl Lane`),
+  `src/lane.rs:120@` the function line 120 is in, and ⌘⇧C with a
+  caret in a function copies `src/lane.rs:@paint_lane`. An id may
+  begin with `_` (`@__init__`).
+- **A page's section is gone to.** A page's headings are sections by
+  their own `id`s, else their slugs: B3 on `%14:@install`, `apex
+  plumb` and `apex show` scroll the page there. Its text is not in
+  the session, and `apex text read '%14:@install'` says so.
 - **Win's commands are its outline** (`apex tool win`): rc's `rcmain`
   (mariusae/rustrc), in apex, marks each prompt and command as zsh's
   and bash's integrations do (OSC 133, through its `fn prompt` and

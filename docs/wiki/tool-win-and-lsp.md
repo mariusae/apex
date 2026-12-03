@@ -198,6 +198,18 @@ On each pass of the main loop, `sync_docs` looks at the replica's buffers with a
 
 Edits are sent incrementally from `before`, before the replica changes ([crates/apex-tool-lsp/src/lib.rs:534-562](crates/apex-tool-lsp/src/lib.rs#L534-L562)). One `Entries` message can hold several edits, and each must be measured against the text left by the one before. So `before` clones the buffer's text into a *shadow*. For each `Edit { q0, nd, text, .. }` it computes start and end positions in the shadow, applies the edit to the shadow, bumps the uri's version, and sends a `didChange` with a single ranged `contentChanges` element.
 
+### Symbols: the file's outline and its sections
+
+A served file's outline is its symbols. `ask_symbols` sends `textDocument/documentSymbol` when a document opens and again once its edits have settled (`outline_due`, `SETTLE`), and `on_symbols` drops a reply for a version that has since changed. `outline_of(text, result)` turns the reply into `OutlineItem`s and the tool proposes them with `Proposal::Outline`; between replies the items move with the edits.
+
+| Field | From |
+|---|---|
+| `at`, `end` | The symbol's whole `range` (`location.range` for flat `SymbolInformation`), each end taken out to its line's when the symbol has its lines to itself, so a section is whole lines and "the section containing line N" is the symbol that line is in. |
+| `level` | Nesting depth through `children`, to 4. Flat symbols are all 1. |
+| `id` | The qualified name: the containers' names and its own, each cleaned by `id_part`, joined with `.`; a flat symbol's `containerName` is its container. Repeats get `-1`, `-2` in outline order (`names::distinct`). |
+
+`id_part` keeps letters, digits, `_`, `-` and `.`; every run of anything else between them becomes one `_` (none before a `.` or `-`, none at the ends), and a leading `.` or `-` is dropped. `impl Trait for Foo` is `impl_Trait_for_Foo`, `(*T).Close` is `T.Close`. A name with nothing an id can hold has no id and takes its place in the outline. With this, `src/lane.rs:@paint_lane` reads that function, `src/lane.rs:120@` the function line 120 is in, and `Edit =@` with a caret in a function prints `src/lane.rs:@paint_lane`.
+
 ### UTF-16 positions (`pos.rs`)
 
 apex addresses text by char (rune) offset (see [Buffers, Views and Undo](buffers-and-text.md)). LSP addresses it by line and UTF-16 code unit. `pos.rs` converts between the two ([crates/apex-tool-lsp/src/pos.rs:7-47](crates/apex-tool-lsp/src/pos.rs#L7-L47)):

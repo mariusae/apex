@@ -116,6 +116,8 @@ The bridge has its own small standard base64 encoder and decoder, so it does not
 
 Sources: [crates/apex-tool-bridge/src/lib.rs:206-445](crates/apex-tool-bridge/src/lib.rs#L206-L445), [crates/apex-tool-bridge/src/lib.rs:460-507](crates/apex-tool-bridge/src/lib.rs#L460-L507), [crates/apex-core/src/entry.rs:446-482](crates/apex-core/src/entry.rs#L446-L482), [crates/apex-core/src/status.rs:17-68](crates/apex-core/src/status.rs#L17-L68), [crates/apex-tool/src/lib.rs:83-111](crates/apex-tool/src/lib.rs#L83-L111), [crates/apex-tool/src/lib.rs:619-622](crates/apex-tool/src/lib.rs#L619-L622), [crates/apex-tool/src/lib.rs:971-993](crates/apex-tool/src/lib.rs#L971-L993)
 
+The `outline` command takes `items: [{level, title, at, id?, end?}]` (or null): `id` is the entry's section id and `end` where its extent ends, both optional, as `OutlineItem` has them (Go: `OutlineItem.ID`, `.End`). `outline_of` returns each entry's `id` with it (Go: `OutlineEntry.ID`).
+
 ## Events
 
 Events are objects with an `event` key and no `id`. `Bridge::event` turns each `apex_tool::Event` into JSON:

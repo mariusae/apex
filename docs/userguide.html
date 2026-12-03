@@ -311,7 +311,19 @@ pattern, or a <em>section</em>, <code>@</code> and its name: a
 terminal's command with its output (<code>%12:@34</code>), a turn of
 a conversation (<code>%12%conversation:@7</code>), a heading of a
 previewed document and what is under it
-(<code>notes.md%preview:@intro</code>).</p>
+(<code>notes.md%preview:@intro</code>), a function of a file a
+language server is on (<code>src/lane.rs:@paint_lane</code>, a method
+<code>src/lane.rs:@impl_Lane.paint</code>, by its container as the server names it; <code>src/lane.rs:120@</code> is
+the function line 120 is in), a heading of a page
+(<code>%14:@install</code>).</p>
+
+<p>A section is an entry of the window's outline, the one its
+scrollbar shows, and an outline is something a window is given: a
+terminal's by its shell's commands, a file's by its language server, a
+markdown file's by its preview, a conversation's by its agent, a
+page's by the page. A window nothing has outlined has no stops down
+its scrollbar and no sections: a markdown file that is not previewed
+is addressed by its lines.</p>
 
 <p><code>Addr</code> (⌘⌥C, Edit ▸ Copy Reference) copies the reference
 of what is selected in the window the pointer is in; the window's path
@@ -328,8 +340,10 @@ the last command.</li>
 </ul>
 
 <p>B3 on a reference goes there, the window or its face shown and the
-place selected (a terminal is scrolled to it). In a shell,
-<code>apex text read '%12:@34'</code> prints what one names.
+place selected (a terminal is scrolled to it, and a page to the
+heading). In a shell,
+<code>apex text read '%12:@34'</code> prints what one names (but for a
+page's, whose text apex does not have).
 <code>apex://</code> and a session's id in front names a place in
 another session, and B3 on that switches to it.</p>
 

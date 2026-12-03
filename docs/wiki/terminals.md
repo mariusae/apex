@@ -184,6 +184,8 @@ Sources: [crates/apex-server/src/term_loop.rs:20-128](crates/apex-server/src/ter
 
 ## Prompt marks by default (`shellmarks.rs`)
 
+A terminal's commands are its outline, and the daemon is the provider. The marks stay what is replicated (`Term::marks`); `apex_core::outline::of_marks` is the one place a mark becomes an `OutlineItem` (a mark with nothing run at it is no entry; `at` and `output` are history rows; the id is `PromptMark::seq`), and `Node::outline(w)` returns that for a terminal's window. Every reader goes through it: the lane, the lists, ⌘↑/⌘↓, the card's last command, a command's dot, the failed rows in the gutter, the finder, and `Server::term_sections`, which uses the same conversion on the host's marks and then takes each row to its offset in the text (`TermHost::body_offsets`).
+
 The outline of a terminal's commands (its marks down the scrollbar, where a failed command is a diamond, and the lists the pointer brings out there), ⌘↑/⌘↓, copying a command's output, the "last command" on a window's card, running a command again and the mark beside one that failed all come from OSC 133 marks, which a shell does not emit on its own (fish from 4.0 does, and apex's rc). `TermHost::spawn` therefore calls `shellmarks::arrange` for the shell it is about to start, unless the session's `Newterm.marks` setting is `off`. Nothing of the user's is written; apex's files live in `~/.apex/marks`, rewritten only when their text differs.
 
 | Shell | How it is reached | What stays the user's |

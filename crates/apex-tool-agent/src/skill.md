@@ -75,10 +75,19 @@ they mean: read it first.
     %12:@34                       # a section: here a terminal's 34th command, with its output
     %12%conversation:@7           # the 7th turn of a conversation
     notes.md%preview:@intro       # a heading of a previewed document, and what is under it
+    src/lane.rs:@paint_lane       # a function by its name, where a language server serves the file
+    src/lane.rs:@impl_Lane.paint  # a method, by its container as the server names it (Rust: `impl Lane`)
+    src/lane.rs:120@              # the function line 120 is in;  apex edit FILE '120@ =@' says its name
 
     apex text read 'REF'          # print what one names
     apex plumb 'REF'              # take the user there, the place selected
     apex edit WIN '=@'            # the reference of what is selected in WIN
+
+A section is an entry of the window's outline, which something has to
+have given it: a file has its functions when a language server is on
+it, a markdown file its headings while it is previewed, and with
+neither `@` finds `no section`; use lines then. A page's section is
+gone to (`apex plumb '%14:@install'`), and its text is not read.
 
 A terminal is read like any window (`apex text read '%12:$@'` is its last
 command and what it printed) but not written: `apex edit` on one only
