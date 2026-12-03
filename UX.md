@@ -270,7 +270,7 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - ~~**Bound and in no menu**: ctrl-tab, ^F, the B4 menu, ⌃⌥.~~ Done as
   far as it can be: every key that is a binding is beside a menu's
   item (a test holds it), and those that are not bindings -- ctrl-tab,
-  ^F, ⌃⌥, a terminal's ⌘↑ ⌘↓ ⌘⇧C -- are in Help ▸ Keys, which is made
+  ^F, ⌃⌥, a terminal's ⌘↑ ⌘↓ ⌘⌥C -- are in Help ▸ Keys, which is made
   from the one list of keys (`keys::KEYS`). The B4 menu is a button's
   and is in no list of keys; the guide has it.
 - **Feet with their keys** on ~~⌘⇧O, the windows' menu, ⌘T and~~ the

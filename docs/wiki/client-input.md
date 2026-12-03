@@ -182,7 +182,7 @@ The `Subject` it returns has the window (`window`), whether that window is ringe
 
 A click, the wheel and a drop act where they happen. They use `locate` on the event's own position, which is the same hit test `place_at` is built on.
 
-A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⇧C (copy the last command's output), ⌘V (paste), and every un-⌘'d key encoded through `term_key`. A text target makes its column active for any key except the arrows and paging keys. Escape in a tag with a live look ends it through `look_done`. Escape in a body whose selection is one of the look's marks (`look_found`) ends it the same way, where `text_key` would have cut the selection. Anything else goes to `text_key`, and afterwards `live_look` for a tag. A key in a body ends any live look in that window.
+A terminal target gets ⌘↑/⌘↓ (jump between prompt marks), ⌘⌥C (copy the last command's output; ⌘⇧C is `Addr` there as everywhere, a binding, and is not taken), ⌘V (paste), and every un-⌘'d key encoded through `term_key`. A text target makes its column active for any key except the arrows and paging keys. Escape in a tag with a live look ends it through `look_done`. Escape in a body whose selection is one of the look's marks (`look_found`) ends it the same way, where `text_key` would have cut the selection. Anything else goes to `text_key`, and afterwards `live_look` for a tag. A key in a body ends any live look in that window.
 
 ### `text_key`
 

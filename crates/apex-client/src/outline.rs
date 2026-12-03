@@ -992,11 +992,11 @@ impl Acme {
         o.rows.clear();
     }
 
-    /// ⌘⌥C while the whole outline is out: a reference to the chosen
+    /// ⌘⇧C while the whole outline is out: a reference to the chosen
     /// row, as a section of its window (`NAME:@ID`), into the snarf
-    /// buffer and onto the clipboard. A row that is no section -- a
-    /// page's, a heading no tool has given the text -- has none, and
-    /// the key beeps.
+    /// buffer and onto the clipboard. Every row is a section now that
+    /// every outline is one a provider said; with no row chosen the
+    /// key beeps.
     pub fn outline_addr(&mut self) {
         let chosen = self.outline.open.zip(self.outline.near.filter(|n| self.outline.rows.iter().any(|r| r.0 == *n)));
         match chosen.and_then(|(w, i)| row_reference(&self.node, w, i)) {

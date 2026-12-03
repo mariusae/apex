@@ -3255,9 +3255,9 @@ otherwise, with its face where it is one. In a terminal with nothing
 selected the position is its end, so what is named is its last
 command.
 
-⌘⌥C (the Finder's Copy as Pathname) puts what `Edit =@` prints on the
+⌘⇧C (copy, with a shift) puts what `Edit =@` prints on the
 clipboard and in the snarf buffer, for the window the keys act on; the
-word `Addr` is this. In the whole outline, pinned, ⌘⌥C is the chosen
+word `Addr` is this. In the whole outline, pinned, ⌘⇧C is the chosen
 row's: `NAME:@ID`. Pasted anywhere -- an agent's input strip, a
 shell -- the reference can be read (`apex text read REF`), gone to
 (B3) and edited through.
@@ -3429,7 +3429,7 @@ before `name:12` and `name:#12` were all it read.
 4. **Minting** (protocol 78). `=@` in `apex-edit`. `Node::reference_of`
    is what it prints for a window's selection, and `Addr` puts that
    in the snarf buffer and on the clipboard (`Acme::addr`), the
-   window's path swept in its tag as it is taken. ⌘⌥C runs `Addr`
+   window's path swept in its tag as it is taken. ⌘⇧C runs `Addr`
    (`keys::KEYS`; Edit ▸ Copy Reference).
    - *In a terminal* the selection is the client's, so `Addr` sends it
      with the asking: `ClientMsg::TermEdit { program: "=@", dot }`, the

@@ -240,7 +240,7 @@ to <code>cmd</code>, its output to <code>+Errors</code>.</p>
 <tr><td>Delcol</td><td>close a column and its windows; warns once for each that is unsaved</td></tr>
 <tr><td>Sort</td><td>sort a column's windows by name</td></tr>
 <tr><td>Back Fwd</td><td>back to where the last jump left from, and forward again; in a web page, its own history</td></tr>
-<tr><td>Addr</td><td>copy a reference to what is selected here (⌘⌥C): its section, or its lines, under the window's name</td></tr>
+<tr><td>Addr</td><td>copy a reference to what is selected here (⌘⇧C): its section, or its lines, under the window's name</td></tr>
 <tr><td>Reopen</td><td>open again the window closed last</td></tr>
 <tr><td>Open</td><td>in a web page: open the page in the Mac's browser</td></tr>
 <tr><td>Inspect</td><td>in a page: open the Web Inspector on it</td></tr>
@@ -325,16 +325,16 @@ page's by the page. A window nothing has outlined has no stops down
 its scrollbar and no sections: a markdown file that is not previewed
 is addressed by its lines.</p>
 
-<p><code>Addr</code> (⌘⌥C, Edit ▸ Copy Reference) copies the reference
+<p><code>Addr</code> (⌘⇧C, Edit ▸ Copy Reference) copies the reference
 of what is selected in the window the pointer is in; the window's path
 in its tag flashes as it is taken. Two cases cover most of it:</p>
 
 <ul>
-<li><b>Some text.</b> Select it and press ⌘⌥C: you have its lines
+<li><b>Some text.</b> Select it and press ⌘⇧C: you have its lines
 (<code>src/lane.rs:120,148</code>), or its section where it is one.
 Paste it into an agent's strip after "fix".</li>
 <li><b>A command that failed.</b> Click in it in the terminal, or its
-row in the outline, and press ⌘⌥C: you have <code>%12:@34</code>, the
+row in the outline, and press ⌘⇧C: you have <code>%12:@34</code>, the
 command and all it printed. With nothing selected in a terminal it is
 the last command.</li>
 </ul>
@@ -440,7 +440,7 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘W</td><td><code>Del</code>: close the window the pointer is in; on a lens, the window and its lens</td></tr>
 <tr><td>⌘Z ⌘⇧Z</td><td><code>Undo</code>, <code>Redo</code></td></tr>
 <tr><td>⌘X ⌘C ⌘V</td><td><code>Cut</code>, <code>Snarf</code> (copy), <code>Paste</code></td></tr>
-<tr><td>⌥⌘C</td><td><code>Addr</code>: copy a reference to what is selected (<a href="#pointing">Pointing at things</a>); in the whole outline, to the chosen row</td></tr>
+<tr><td>⌘⇧C</td><td><code>Addr</code>: copy a reference to what is selected (<a href="#pointing">Pointing at things</a>); in the whole outline, to the chosen row</td></tr>
 <tr><td>⌘A</td><td>select all</td></tr>
 <tr><td>⌘F ⌘G ⌘⇧G</td><td><code>Look</code> as you type; look again forwards, backwards</td></tr>
 <tr><td>⌘P</td><td>run a command</td></tr>
@@ -561,7 +561,7 @@ opens the file.</p>
 <tr><td>Snarfout</td><td>snarf the last command's output</td></tr>
 <tr><td>Clear</td><td>clear the scrollback</td></tr>
 <tr><td>⌘↑ ⌘↓</td><td>previous, next prompt</td></tr>
-<tr><td>⌘⇧C</td><td>copy the last command's output</td></tr>
+<tr><td>⌥⌘C</td><td>copy the last command's output</td></tr>
 </table>
 <p>The prompt commands need shell integration. Add this to your
 <code>.zshrc</code> (or <code>bash</code> to your <code>.bashrc</code>):</p>

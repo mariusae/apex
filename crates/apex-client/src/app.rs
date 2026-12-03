@@ -5694,7 +5694,7 @@ impl Acme {
         self.settle_snarf(cx);
     }
 
-    /// ⌘⇧C: the output of the last command the shell marked as ended, to
+    /// ⌘⌥C in a terminal: the output of the last command the shell marked as ended, to
     /// the snarf buffer and the clipboard.
     fn term_copy_last(&mut self, t: TermId, cx: &mut Context<Self>) {
         // (the terminal's window: its outline has its commands)
@@ -6924,10 +6924,11 @@ impl Acme {
         match target {
             Target::Term(w, t) => {
                 // the shell's prompt marks (OSC 133): ⌘↑ ⌘↓ from prompt to
-                // prompt (the outline's), ⌘⇧C the last command's output
+                // prompt (the outline's), ⌘⌥C the last command's output
+                // (⌘⇧C is `Addr`, here as everywhere, and is not taken)
                 if m.platform && !m.shift && (ks.key == "up" || ks.key == "down") {
                     self.outline_jump(w, ks.key == "up");
-                } else if m.platform && m.shift && ks.key == "c" {
+                } else if m.platform && m.alt && !m.shift && ks.key == "c" {
                     self.term_copy_last(t, cx);
                 } else if m.platform && ks.key == "v" {
                     if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
@@ -6995,7 +6996,7 @@ impl Acme {
             self.outline_key("enter", None, &mods, cx);
             return;
         }
-        // ⌘⌥C with the whole outline up: a reference to its chosen row,
+        // ⌘⇧C with the whole outline up: a reference to its chosen row,
         // the section it is (`NAME:@ID`); ⌘C there is the field's still
         if run.word == "Addr" && self.outline.whole {
             self.outline_addr();
