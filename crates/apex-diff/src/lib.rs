@@ -20,6 +20,8 @@
 use std::fmt::Write;
 use std::path::Path;
 
+pub mod view;
+
 /// One file's part of a diff.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct File {
@@ -325,7 +327,7 @@ fn clean(name: &str, prefixed: bool) -> Option<String> {
 
 /// The text without a terminal's colours (`git diff --color`): each
 /// escape `ESC [ ... m`, and any other CSI, taken out.
-fn uncoloured(text: &str) -> std::borrow::Cow<'_, str> {
+pub fn uncoloured(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('\x1b') {
         return std::borrow::Cow::Borrowed(text);
     }
@@ -806,7 +808,7 @@ mod tests {
         assert_eq!(html.matches("<h2 data-apex-crop=\"start\">").count(), 2);
     }
 
-    const GIT: &str = "\
+    pub(crate) const GIT: &str = "\
 commit 1234
 Author: someone
 

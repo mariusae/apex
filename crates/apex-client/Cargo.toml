@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 apex-core = { path = "../apex-core" }
+apex-diff = { path = "../apex-diff" }
 apex-server = { path = "../apex-server" }
 apex-edit = { path = "../apex-edit" }
 apex-mermaid = { path = "../apex-mermaid", features = ["gpui"] }

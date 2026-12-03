@@ -1705,6 +1705,12 @@ impl Node {
         self.append_pane(log, w.into(), WindowOp::Doc { on })
     }
 
+    /// Body `w` drawn as the diff its text is (`Pane::diff`), or as its
+    /// text.
+    pub fn set_diff(&mut self, log: &mut Log, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        self.append_pane(log, w.into(), WindowOp::Diff { on })
+    }
+
     /// Body `w` its tool's (`by`, here called `name`), or nobody's
     /// (`WindowOp::Own`); a process of `by`'s behind it, or none
     /// (`WindowOp::Live`); a draft, or not (`WindowOp::Draft`).
@@ -1750,10 +1756,11 @@ impl Node {
     /// filter): what is typed goes there, and the body is its tool's, to
     /// read, select in and copy from. Its tool still writes it (a
     /// proposal's edits, not a view's).
-    /// And a body drawn as a document (`Window::doc`): what is on screen
-    /// is not the runes that would be typed among.
+    /// And a body drawn as a document (`Window::doc`) or as a diff
+    /// (`Pane::diff`): what is on screen is not the runes that would be
+    /// typed among.
     pub fn read_only(&self, view: ViewId) -> bool {
-        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc)
+        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc || x.diff)
     }
 
     /// Is what window `w` shows drawn as a document (`Pane::doc`)?

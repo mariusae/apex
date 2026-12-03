@@ -1063,33 +1063,30 @@ impl Tool {
         Ok(())
     }
 
-    /// A diff (what `diff -u` or `git diff` writes) as a page: side by
-    /// side, in acme's colours, every file name, line number and line a
-    /// link that opens the file there -- the paths in the diff taken
+    /// A diff (what `diff -u` or `git diff` writes) shown as one
+    /// (DESIGN.md "Diffs"): its text in a window, drawn by the client
+    /// as the diff it is -- each file under its name, its lines numbered
+    /// and tinted, the old beside the new where the window is wide
+    /// enough, the lines between hunks brought by a press on what
+    /// stands for them. The text is the diff's own (its colour taken
+    /// out), so what is selected, looked for and copied is the diff; a
+    /// line's number opens its file there, the paths in the diff taken
     /// under `dir` (the tool's own directory when empty). It is `dir`'s
-    /// page labelled Diff, made in the last column the first time and
+    /// window labelled Diff, made in the last column the first time and
     /// written over after that, and shown either way; a scratch window,
-    /// so there is nothing for `Del` to ask about. Its tag has Prev and
-    /// Next, which step between the chunks of changes.
+    /// so there is nothing for `Del` to ask about.
     pub fn diff(&mut self, text: &str, dir: &str) -> Result<WindowId> {
         let dir = if dir.is_empty() { std::env::current_dir().map_err(|e| e.to_string())? } else { std::path::absolute(dir).map_err(|e| format!("{dir}: {e}"))? };
-        let html = apex_diff::render(text, &dir);
+        let text = apex_diff::uncoloured(text);
         let path = format!("{}/", dir.display().to_string().trim_end_matches('/'));
-        let w = match self.windows().into_iter().find(|w| w.kind == WinKind::Page && w.path == path && w.label.as_deref() == Some("Diff")) {
-            Some(w) => {
-                self.replace(w.id, 0, END, &html)?;
-                self.propose(Proposal::Show { view: ViewId::Body(w.id), at: 0 })?;
-                w.id
-            }
-            None => self.new_page(&path, Some("Diff"), &html)?,
+        let was = self.windows().into_iter().find(|w| w.kind != WinKind::Page && w.scratch && w.path == path && w.label.as_deref() == Some("Diff"));
+        let w = match was {
+            Some(w) => w.id,
+            None => self.new_scratch(&path, Some("Diff"))?,
         };
-        // the page's own words, where B2 finds them: Prev and Next go
-        // between chunks (the page answers them). Put in front of what the
-        // tag has, once, so a tag the user has written to keeps what they wrote
-        let tag = self.tag(w)?;
-        if !tag.split_whitespace().any(|x| x == "Next") {
-            self.set_tag(w, &format!("Prev Next {}", tag.trim()))?;
-        }
+        self.replace(w, 0, END, &text)?;
+        self.propose(Proposal::Diff { window: w.into(), on: true })?;
+        self.propose(Proposal::Show { view: ViewId::Body(w), at: 0 })?;
         Ok(w)
     }
 

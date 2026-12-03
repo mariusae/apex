@@ -379,11 +379,12 @@ func (t *Tool) NewPage(path, label, html string) (*Window, error) {
 	return &Window{ID: r.Window, t: t}, nil
 }
 
-// Diff shows text, a unified diff (what diff -u or git diff writes), as a
-// page: side by side, in acme's colours, every file name, line number and
-// line a link that opens the file at that line. The paths in the diff are
-// taken under dir (the bridge's own directory when dir is empty); the
-// page is a scratch window at DIR labelled Diff, made the first time and
+// Diff shows text, a unified diff (what diff -u or git diff writes), as
+// one: its text in a window that apex draws as the diff it is, each file
+// under its name, the old beside the new where there is the room, each
+// line's number a way into its file at that line. The paths in the diff
+// are taken under dir (the bridge's own directory when dir is empty); the
+// window is a scratch one at DIR labelled Diff, made the first time and
 // written over after that.
 func (t *Tool) Diff(text, dir string) (*Window, error) {
 	args := map[string]any{"text": text}

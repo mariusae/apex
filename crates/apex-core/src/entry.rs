@@ -331,6 +331,9 @@ pub enum WindowOp {
     /// `ProgramStatus`, `Own`, `Live`, `Draft`, `Doc`, `Input`,
     /// `Outline`); any other is refused.
     In { face: FaceId, op: Box<WindowOp> },
+    /// The window's body is drawn as the diff its text is (`Pane::diff`,
+    /// DESIGN.md "Diffs"), or as the text it is.
+    Diff { on: bool },
 }
 
 // ---- layout ---------------------------------------------------------------

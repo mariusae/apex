@@ -3930,6 +3930,114 @@ client's own special cases; the docs.
      rows now where command 1 was. A mark is held to its lines' text
      for that reason, and a section is not yet.
 
+## Diffs
+
+*Built (protocol 83).* A diff is shown as a document is: its text in a
+window, and the window drawn as what the text says. `apex diff` (and
+`Tool::diff`, the bridge's `diff`, Go's `Diff`) puts the unified diff
+in a scratch window at the directory its paths are under, labelled
+Diff, and asks that it be drawn as a diff (`WindowOp::Diff`,
+`Pane::diff`). It was a page of HTML made from the diff; the page
+could not be selected in as text is, addressed, or looked through with
+the session's own Look, and it was a second thing to keep looking like
+the first.
+
+The same principles as a document's, since it is the same kind of
+thing:
+
+- **The text is still the text.** What is selected, looked for,
+  addressed and copied is the diff's own runes; `apex text read` reads
+  a diff. A line's marker is not drawn, and is there to copy.
+- **A flag on the body**, replicated; the client draws from the text
+  alone (`apex_diff::view`, read once a version). Read only where it
+  is drawn so.
+- **No syntax colouring**, here either. A diff reads by its tints, its
+  gutter and the parts of lines that changed.
+
+### What is drawn
+
+The layout and its measures are after Pierre's diffs (diffs.com),
+which is where to look when in doubt about how something should sit.
+
+- **A file's header**: a dot in the ink of what became of it (added,
+  removed, or neither), its name -- the text's own, where its `diff`
+  line says it, so it is opened and looked for as any name is -- what
+  it was called before a rename, what the diff notes of it, and at the
+  right how much was removed and added. The lines a diff says of a
+  file before its hunks (`index`, `---`, `+++`, modes) are not drawn.
+- **A hunk's lines**, in the fixed face, each with its number in a
+  gutter: two columns of room, the number at the right, one more. A
+  line that changed has a bar at the gutter's left -- solid for an
+  addition, in stripes for a removal, so the two are told apart
+  without their colour -- its number in its ink, and a tint across the
+  row, a little paler in the gutter. Added is blue and removed orange
+  (Pierre's pair for an eye that does not tell red from green), on the
+  theme's `diff_add` and `diff_del`. A long line wraps in its column.
+- **The part of a line that changed** against the line it replaced,
+  on a deeper tint with rounded corners: by words
+  (`apex_diff::view::emphasis`, Pierre's `word-alt`: two changed runs
+  with one rune between them are one), not for lines over a thousand
+  runes, and not where the two lines share nothing.
+- **Stacked or side by side, by the room.** Where each side would
+  have sixty columns, the old file is on the left and the new on the
+  right, each with its own gutter, a removed line beside the added
+  line that replaced it (a run of removals against the additions
+  after it, row by row) and a line that did not change on both. A
+  side with no line in it is hatched. Narrower, one column, numbered
+  by the new file but for a removed line. A file that is new, or
+  gone, is one column always.
+- **A pill between hunks**: how many of the file's lines are not
+  shown there, and what the hunk is in (the `@@` line's own words).
+  A hunk at the file's first line has none.
+
+### More context
+
+A press on a pill brings the lines it stands for; where there are
+more than twenty, an arrow at its left brings twenty from either end
+and a press elsewhere all of them. They are read from the file as it
+is now on the host, and *written into the text as the context they
+are* (`apex_diff::view::expand`): the hunk's `@@` line is rewritten,
+and two hunks with nothing left between them become one. So the view
+is never more than its text, and what was brought is there to select,
+address and copy as the rest is. Every line the hunk already has of
+the new file is checked against the file first; a file that has
+changed since the diff was made has nothing to bring, and the press
+beeps. (The lines after a file's last hunk have no pill: a pill is a
+hunk's `@@` line.)
+
+### Going to the file
+
+B3 on a line's number opens the file at that line (a removed line's,
+at the line of the new file where it was). B3 on text is Look, as
+anywhere. The paths are under the window's directory.
+
+Its outline is its files, said by the client drawing it as a page's
+is, and listed as paths are ("Names", how a list is shown): ⌘↑ and ⌘↓
+go from file to file.
+
+### Where it is
+
+| what | where |
+|---|---|
+| the diff read for drawing: what each source line is, in runes; pairs; changed parts; `expand` | `crates/apex-diff/src/view.rs` |
+| the flag | `Pane::diff`, `WindowOp::Diff`, `Proposal::Diff`, `Node::set_diff` |
+| rows, gutters, tints, pills; the line beside a line | `crates/apex-client/src/text_element/diffs.rs` |
+| the frame both a document and a diff are laid out by | `text_element::Frame`, `lay_doc` |
+| pills pressed, numbers pressed, the outline said | `crates/apex-client/src/diffs.rs` |
+
+Side by side, a row is two of the text's lines, and the second is
+elsewhere in the text. The row is the removed line's `LineInfo` with
+the added line's whole `LineInfo` in it (`DiffDeco::beside`); the
+added line's own place in the frame is a line of no height, as a
+fence's is in a document. What paints a line paints the one beside it,
+and `offset_in` and `point_of` look beside. A row is one scroll row
+however its sides wrap.
+
+Not done: `View` on a `.diff` file (Preview does not know diffs yet);
+stepping between changes (the page's Prev and Next); the lines after a
+file's last hunk; a merge's combined diff is drawn against its first
+parent and its context is not brought.
+
 ## Documents
 
 *Built (protocol 73), and in use.* A window's body can be **drawn as

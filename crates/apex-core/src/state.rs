@@ -78,6 +78,13 @@ pub struct Pane {
     /// copied is the source. Read only here (`Node::read_only`); another
     /// view of the same buffer edits it.
     pub doc: bool,
+    /// Drawn as a diff (`WindowOp::Diff`, DESIGN.md "Diffs"): the
+    /// body's text is a unified diff, and a UI shows what it says --
+    /// each file under its name, its lines numbered and tinted, the old
+    /// beside the new where there is the room -- in the text's place.
+    /// As a document is, the text is still the text and is read only
+    /// here.
+    pub diff: bool,
     /// Where a body with no text of its own is: a terminal's
     /// directory, a page's address. (A text's is its buffer's name.)
     pub path: String,
@@ -114,7 +121,7 @@ pub struct Pane {
 
 impl Pane {
     fn new(tag: BufferId, body: Body, path: String, label: Option<String>, via: Via, base: String) -> Pane {
-        Pane { tag, body, owner: None, owner_name: None, live: None, draft: false, doc: false, path, label, status: None, via, base, reload: 0, scroll: None, scrolls: 0, input: None, outline: None }
+        Pane { tag, body, owner: None, owner_name: None, live: None, draft: false, doc: false, diff: false, path, label, status: None, via, base, reload: 0, scroll: None, scrolls: 0, input: None, outline: None }
     }
 
     pub fn body_buffer(&self) -> Option<BufferId> {
@@ -156,6 +163,7 @@ impl Pane {
             WindowOp::Live { by } => self.live = *by,
             WindowOp::Draft { on } => self.draft = *on,
             WindowOp::Doc { on } => self.doc = *on,
+            WindowOp::Diff { on } => self.diff = *on,
             WindowOp::Input { buffer } => self.input = *buffer,
             WindowOp::Outline { outline } => self.outline = outline.clone(),
             _ => return false,
@@ -843,7 +851,7 @@ impl State {
                     return Err(ApplyError::WrongShard { shard: Shard::Window(id), op: format!("{op:?} in a face") });
                 }
             }
-            WindowOp::Path { .. } | WindowOp::Reload | WindowOp::PageScroll { .. } | WindowOp::Label { .. } | WindowOp::ProgramStatus { .. } | WindowOp::Own { .. } | WindowOp::Live { .. } | WindowOp::Draft { .. } | WindowOp::Doc { .. } | WindowOp::Input { .. } | WindowOp::Outline { .. } => {
+            WindowOp::Path { .. } | WindowOp::Reload | WindowOp::PageScroll { .. } | WindowOp::Label { .. } | WindowOp::ProgramStatus { .. } | WindowOp::Own { .. } | WindowOp::Live { .. } | WindowOp::Draft { .. } | WindowOp::Doc { .. } | WindowOp::Diff { .. } | WindowOp::Input { .. } | WindowOp::Outline { .. } => {
                 self.window_mut(id)?.pane.apply(op);
             }
             WindowOp::Font { mono } => self.window_mut(id)?.mono = *mono,

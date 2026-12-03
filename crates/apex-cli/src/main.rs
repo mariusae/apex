@@ -591,31 +591,33 @@ buffer changes, unsaved edits included. The converter runs on the
 host as apex tool preview FILE, a command named preview (apex ps,
 Kill preview); it ends with either window. Relative links in the page
 resolve in the file's directory (apexfile://)." },
-    Cmd { name: "diff", usage: "apex diff [-C DIR] [FILE]", short: "show a diff as a page, side by side, every line a link into its file", flags: &[flag("C", "the directory the diff's paths are under (default the current one)")], run: diff_cmd, long: "\
+    Cmd { name: "diff", usage: "apex diff [-C DIR] [FILE]", short: "show a diff: its files, the old beside the new, each line's number a way into its file", flags: &[flag("C", "the directory the diff's paths are under (default the current one)")], run: diff_cmd, long: "\
 Diff shows a unified diff -- what diff -u or git diff writes, read from
 FILE or from stdin (git diff | apex diff); git's however it is set to
-write it, in colour, with other prefixes or none, and a merge's
-conflicts, shown against ours -- as a page in the window
-DIR/+Diff: side by side, the old file on the left and the new on the
-right, when the window is wide enough for that, and one above the other
-when it is not (it switches as the window is resized), each file under a
-header naming it with how much it changed, a
-band between hunks naming where each starts. A changed line is pale
-and the part of it that changed strong, as Gerrit and review show them;
-a line only added or only removed is strong throughout. The colours are
-acme's; added is Gerrit's green, a shade deeper so that it shows on
-acme's yellow, and removed is orange rather than red, which stays apart
-from the green for a reader who cannot tell red from green. Prev and
-Next in the window's tag step between chunks, the runs of changed lines.
+write it, in colour, with other prefixes or none -- in the window DIR/
+labelled Diff. The window's text is the diff itself, and apex draws it
+as one: each file under a header naming it with how much it changed;
+the old file on the left and the new on the right when the window is
+wide enough for that, and one column when it is not (it switches as the
+window is resized; a file that is new, or gone, is always one); every
+line numbered, with a bar in its gutter and a tint when it was added
+(blue) or removed (orange, in stripes), and the part of a changed line
+that differs from the line it replaced on a deeper tint.
 
-Every file name, line number and line is a link: a click on any of it
-opens the file in a text window at that line of the file as it is now
-(a removed line, at the line of the new file where it was). The paths in
-the diff are taken under DIR, -C's, or the current directory; a git
-diff's a/ and b/ come off. The window is made the first time and written
-over after that, and it is scratch: nothing for Del to ask about. Tools
-have the same through the SDKs (Tool::diff in Rust, Diff in Go, diff in
-the bridge)." },
+Between hunks a pill says how many of the file's lines are not shown. A
+click on it brings them, read from the file as it is now; where there
+are many, its arrows bring twenty from either end. They are written
+into the diff as context, so the window is still a diff and no more. A
+file that is no longer as the diff left it has nothing to bring.
+
+B3 on a line's number opens the file at that line of it (a removed
+line, at the line of the new file where it was); a file's name in its
+header is opened as any name is. The paths in the diff are taken under
+DIR, -C's, or the current directory; a git diff's a/ and b/ come off.
+What is selected, looked for and copied is the diff's own text. The
+window is made the first time and written over after that, and it is
+scratch: nothing for Del to ask about. Tools have the same through the
+SDKs (Tool::diff in Rust, Diff in Go, diff in the bridge)." },
     Cmd { name: "md", usage: "apex md <MARKDOWN", short: "Markdown on stdin to HTML on stdout", flags: &[], run: md, long: "\
 Md converts Markdown on stdin to an HTML page on stdout: CommonMark
 with tables, footnotes, strikethrough and task lists, styled as GitHub

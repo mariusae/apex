@@ -701,6 +701,10 @@ pub struct Acme {
     /// down on a fold's summary, with the selection there was, to toggle
     /// it if it comes up there with nothing swept.
     pub doc_cache: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
+    /// The files read for a diff's pills (`diffs::Reads`).
+    pub diff_reads: crate::diffs::Reads,
+    /// A body drawn as a diff, as read (`diff_of`).
+    pub diff_cache: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<apex_diff::view::View>)>,
     pub doc_open: HashSet<(FaceRef, usize)>,
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
@@ -2216,6 +2220,8 @@ impl Acme {
             look_ticks: Default::default(),
             term_hit: None,
             doc_cache: Default::default(),
+            diff_cache: Default::default(),
+            diff_reads: Default::default(),
             doc_open: Default::default(),
             pictures: Default::default(),
             fold_press: None,
@@ -3682,6 +3688,7 @@ impl Acme {
             column.is_some_and(|c| tiling::is_strip(c.r))
         };
         let want_visible = !stripped && !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view);
+        let diff = view.face().filter(|_| view.is_body() && !stripped).and_then(|at| self.diff_of(at)).map(|view| crate::text_element::DiffSrc { view });
         let doc = match view.face().filter(|_| view.is_body() && !stripped) {
             Some(at) => self.doc_of(at).map(|doc| {
                 // a selection to be shown in a closed fold (Look found it
@@ -3804,6 +3811,7 @@ impl Acme {
                 want_visible: false,
                 show_at: None,
                 doc: None,
+                diff: None,
             });
         }
         Some(Source {
@@ -3864,6 +3872,7 @@ impl Acme {
             want_visible,
             show_at: if view.window().is_some_and(|w| self.glide.gliding(w)) { None } else { self.show_at.remove(&view) },
             doc,
+            diff,
         })
     }
 
@@ -3905,6 +3914,21 @@ impl Acme {
         }
         // a path in the session's directory from there on (only drawn so)
         Head::build_in(&n.window_path(w), label.as_deref(), chip, &verbs, !n.is_url_page(w), kind == WinKind::File && !n.window_scratch(w), &n.state.meta.cwd).with_words(&words)
+    }
+
+    /// Body `at` as a diff, when it is drawn as one (`Pane::diff`): read
+    /// from its text once a version of its buffer.
+    pub fn diff_of(&mut self, at: FaceRef) -> Option<std::rc::Rc<apex_diff::view::View>> {
+        let b = self.node.pane(at).filter(|p| p.diff)?.body_buffer()?;
+        let buf = self.node.state.buffer(b).ok()?;
+        match self.diff_cache.get(&at) {
+            Some((cb, v, d)) if *cb == b && *v == buf.version => Some(d.clone()),
+            _ => {
+                let d = std::rc::Rc::new(apex_diff::view::view(&buf.text.to_string()));
+                self.diff_cache.insert(at, (b, buf.version, d.clone()));
+                Some(d)
+            }
+        }
     }
 
     /// Body `at` as a document, when it is drawn as one (`Pane::doc`):
@@ -4478,6 +4502,11 @@ impl Acme {
         // B1 on a code block's copy handle, in a document: its code
         // copied, and nothing selected by the click
         if self.logical_button_peek(e) == MouseButton::Left && !self.held_any() {
+            // on the pill between a diff's hunks: what it hides, shown
+            if self.diff_press(e.position) {
+                cx.notify();
+                return;
+            }
             if let Some((w, code, true)) = self.code_at(e.position) {
                 self.code_hover = Some((w, code, true));
                 self.copy_code(w, code);
@@ -4616,6 +4645,8 @@ impl Acme {
                 _ => {}
             },
             (Target::View(v), MouseButton::Right) => match region {
+                // a line's number in a diff: the file, at that line
+                Region::Text(_) if self.diff_goto(e.position) => {}
                 Region::Text(off) => {
                     self.mouse.b3 = Some(Drag { view: v, anchor: off });
                     self.mouse.b3_reverse = e.modifiers.shift;
@@ -6317,6 +6348,11 @@ impl Acme {
             let docs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.doc).map(|(at, _)| at).collect();
             self.doc_cache.retain(|w, _| docs.contains(w));
             self.doc_open.retain(|(w, _)| docs.contains(w));
+        }
+        self.diff_land();
+        if !self.diff_cache.is_empty() {
+            let diffs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.diff).map(|(at, _)| at).collect();
+            self.diff_cache.retain(|w, _| diffs.contains(w));
         }
         self.ends_up = up;
     }

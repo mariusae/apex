@@ -332,7 +332,12 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut asked = 0;
         for file in std::fs::read_dir(dir).unwrap() {
-            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            // (a module's own directory is not a source)
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap();
             for call in ["icons::glyph(\"", "icons::element(\"", "icon_index(\"", "icons::index(\"", "icons::icon(\""] {
                 for (at, _) in text.match_indices(call) {
                     let name = text[at + call.len()..].split('"').next().unwrap();

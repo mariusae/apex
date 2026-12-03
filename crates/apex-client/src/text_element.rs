@@ -16,6 +16,9 @@ use apex_core::{Text, ViewId};
 
 use crate::app::{Acme, HlKind, Kind};
 
+mod diffs;
+pub use diffs::{target as diff_target, DiffSrc, Expand as DiffExpand};
+
 pub const SCROLLWID: f32 = 12.;
 pub const MARGIN: f32 = 16.; // Scrollwid + Scrollgap
 /// How far in from a card's left its handle's dot is, and down its body
@@ -917,6 +920,8 @@ impl TextLayout {
         for line in &self.lines {
             // (a line not drawn has no height, and is never under a point)
             if y < line.y + line.height() {
+                // (a diff's row: the side the point is on)
+                let line = line.side_at(x);
                 let mut rel = point((x - line.indent).max(px(0.)), y - line.y);
                 if line.deco.is_some() {
                     // the room over and under a document's line is its
@@ -952,6 +957,15 @@ impl TextLayout {
     /// last. (The first line's rows above the top one are laid out too,
     /// and are not on screen.)
     pub fn point_of(&self, off: usize) -> Option<Point<Pixels>> {
+        // a diff's added line set beside the one it replaced: there,
+        // not where its own place in the text is (a line of no height)
+        if let Some(b) = self.lines.iter().filter(|l| !(l.start <= off && off <= l.end)).filter_map(|l| l.beside()).find(|b| b.start <= off && off <= b.end) {
+            let p = b.layout.position_for_index(b.to_disp(off), b.lh)?;
+            if b.y + p.y + b.lh <= px(0.) {
+                return None;
+            }
+            return Some(point(self.text_origin.x + b.indent + p.x, self.text_origin.y + b.y + p.y));
+        }
         let i = self.lines.iter().position(|l| l.start <= off && off <= l.end)?;
         // on a line not drawn: where the next that is starts
         let (line, off) = match &self.lines[i] {
@@ -1002,6 +1016,23 @@ impl TextLayout {
             last = lines.next().unwrap_or(last);
         }
         self.text_origin.y + last.y + last.height() + room <= self.bounds.bottom() + px(0.5)
+    }
+
+    /// The pill between a diff's hunks `pos` is on, and what a press
+    /// there asks for (`diffs::pill_under`).
+    pub fn pill_at(&self, pos: Point<Pixels>) -> Option<DiffExpand> {
+        if !self.doc || !self.bounds.contains(&pos) {
+            return None;
+        }
+        diffs::pill_under(&self.lines, self.text_origin, pos)
+    }
+
+    /// The diff's line whose number `pos` is on: where it starts.
+    pub fn number_at(&self, pos: Point<Pixels>) -> Option<usize> {
+        if !self.doc || !self.bounds.contains(&pos) {
+            return None;
+        }
+        diffs::number_under(&self.lines, self.text_origin, pos)
     }
 
     /// The code block of a document `pos` is on, by its wash: which of
@@ -1564,6 +1595,8 @@ pub struct Source {
     pub show_at: Option<(usize, usize)>,
     /// A body drawn as the document its text describes (`Window::doc`).
     pub doc: Option<DocSrc>,
+    /// A body drawn as the diff its text is (`Pane::diff`).
+    pub diff: Option<DiffSrc>,
 }
 
 pub struct TextElement {
@@ -2124,6 +2157,16 @@ pub struct Deco {
     /// A line of a diff that is added or removed: its tint, on the wash
     /// under its rows.
     tint: Option<Hsla>,
+    /// A line of a body drawn as a diff (`diffs`): its gutter, its
+    /// tints, and the line beside it.
+    diff: Option<Box<diffs::DiffDeco>>,
+}
+
+impl Deco {
+    /// A line with nothing but its glyphs, their ink `lift`ed and `tall`.
+    fn plain(lift: Pixels, tall: Pixels) -> Deco {
+        Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: None, lang: None, tint: None, diff: None }
+    }
 }
 
 /// A document's figure as its line draws it. A diagram: laid out (kept
@@ -2468,7 +2511,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None, diff: None };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2725,13 +2768,70 @@ impl<'a> DocSet<'a> {
         }
     }
 
-    /// `top_for`, of a document: the row to have at the top so that the
-    /// row `q` is on starts `room` down the view, the rows above it each
-    /// as high as they are, the lines not drawn no height at all.
-    fn top_for(&self, window: &Window, q: usize, room: Pixels, height: Pixels) -> usize {
+}
+
+/// What `lay_doc` lays a frame out from: a body drawn as something its
+/// text describes -- a document (`DocSet`), a diff (`DiffSet`) -- which
+/// says what each of the text's lines is drawn as, a `LineInfo` of a
+/// height of its own, and which of them are not drawn, or are drawn in
+/// another's.
+trait Frame {
+    fn text(&self) -> &Text;
+    /// The body's own face, for what is reckoned in its lines.
+    fn plain(&self) -> &FontSpec;
+    /// The line whose `LineInfo` source line `n` is drawn in: itself,
+    /// or the one it is flowed into, or beside.
+    fn owner(&self, n: usize) -> usize;
+    /// Is `n` flowed into the line before it: laid out with it, so the
+    /// frame does not end between them.
+    fn flowed(&self, n: usize) -> bool;
+    /// Has `n` no rows of its own.
+    fn skip(&self, n: usize) -> bool;
+    /// `top`, or, when it is on a line not drawn, the start of one that is.
+    fn drawn(&self, top: usize) -> usize;
+    fn line(&self, window: &Window, n: usize, y: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32) -> Option<LineInfo>;
+}
+
+impl Frame for DocSet<'_> {
+    fn text(&self) -> &Text {
+        self.text
+    }
+    fn plain(&self) -> &FontSpec {
+        self.plain
+    }
+    fn owner(&self, n: usize) -> usize {
+        self.cached.doc.owner(n)
+    }
+    fn flowed(&self, n: usize) -> bool {
+        self.cached.doc.flowed(n)
+    }
+    fn skip(&self, n: usize) -> bool {
+        DocSet::skip(self, n)
+    }
+    fn drawn(&self, top: usize) -> usize {
         let d = &self.cached.doc;
-        let cl = d.owner(self.text.line_of(q.min(self.text_len)));
-        let Some(li) = self.line(window, cl, px(0.), None, 1.) else { return 0 };
+        let total = self.text.line_count();
+        let n = self.text.line_of(top).min(total.saturating_sub(1));
+        if d.lines.get(n).is_none_or(|l| !self.gone(l)) {
+            return top;
+        }
+        let next = d.lines[n + 1..].iter().find(|l| !self.gone(l)).or_else(|| d.lines[..n].iter().rev().find(|l| !self.gone(l)));
+        next.map_or(top, |l| l.start.min(self.text_len))
+    }
+    fn line(&self, window: &Window, n: usize, y: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32) -> Option<LineInfo> {
+        DocSet::line(self, window, n, y, hl, fade)
+    }
+}
+
+/// `top_for`, of a frame: the row to have at the top so that the row
+/// `q` is on starts `room` down the view, the rows above it each as
+/// high as they are, the lines not drawn no height at all.
+fn frame_top_for<F: Frame>(set: &F, window: &Window, q: usize, room: Pixels, height: Pixels) -> usize {
+    {
+        let this = set;
+        let text_len = this.text().len();
+        let cl = this.owner(this.text().line_of(q.min(text_len)));
+        let Some(li) = this.line(window, cl, px(0.), None, 1.) else { return 0 };
         let r = li.row_of(q);
         let rest = li.lh * (li.subs.len() - r) as f32 + li.below;
         let mut left = if rest <= height { room.min(height - rest) } else { room }.max(px(0.));
@@ -2748,10 +2848,10 @@ impl<'a> DocSet<'a> {
         let mut n = cl;
         while n > 0 {
             n -= 1;
-            if self.skip(n) {
+            if this.skip(n) {
                 continue;
             }
-            let Some(li) = self.line(window, n, px(0.), None, 1.) else { break };
+            let Some(li) = this.line(window, n, px(0.), None, 1.) else { break };
             left -= li.below;
             let starts = li.row_starts();
             for i in (0..starts.len()).rev() {
@@ -2765,18 +2865,18 @@ impl<'a> DocSet<'a> {
         }
         best
     }
+}
 
-    /// A line's rows as a scroll steps across them: where each starts
-    /// and how high it is, the room over the line its first row's and
-    /// the room under it its last's. A line not drawn has none.
-    fn rows_of(li: &LineInfo) -> Vec<(usize, f32)> {
-        if li.gone {
-            return Vec::new();
-        }
-        let starts = li.row_starts();
-        let last = starts.len().saturating_sub(1);
-        starts.iter().enumerate().map(|(i, &s)| (s, f32::from(li.lh + if i == 0 { li.above } else { px(0.) } + if i == last { li.below } else { px(0.) }))).collect()
+/// A line's rows as a scroll steps across them: where each starts
+/// and how high it is, the room over the line its first row's and
+/// the room under it its last's. A line not drawn has none.
+fn rows_of(li: &LineInfo) -> Vec<(usize, f32)> {
+    if li.gone {
+        return Vec::new();
     }
+    let starts = li.row_starts();
+    let last = starts.len().saturating_sub(1);
+    starts.iter().enumerate().map(|(i, &s)| (s, f32::from(li.lh + if i == 0 { li.above } else { px(0.) } + if i == last { li.below } else { px(0.) }))).collect()
 }
 
 /// A document's frame as `lay_doc` lays it out: what a text's is, and
@@ -2802,18 +2902,12 @@ struct DocLaid {
 /// strip, and nothing is brought there; `foot` is the room kept after
 /// the last line.
 #[allow(clippy::too_many_arguments)]
-fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, usize, HlKind)>, fade: f32, height: Pixels, under: Pixels, foot: Pixels) -> DocLaid {
-    let (text, text_len) = (set.text, set.text_len);
+fn lay_doc<F: Frame>(window: &Window, set: &F, src: &Source, swept: Option<(usize, usize, HlKind)>, fade: f32, height: Pixels, under: Pixels, foot: Pixels) -> DocLaid {
+    let text = set.text();
+    let text_len = text.len();
     let total = text.line_count();
-    let d = &set.cached.doc;
-    let drawn = |top: usize| -> usize {
-        let n = text.line_of(top).min(total.saturating_sub(1));
-        if d.lines.get(n).is_none_or(|l| !set.gone(l)) {
-            return top;
-        }
-        let next = d.lines[n + 1..].iter().find(|l| !set.gone(l)).or_else(|| d.lines[..n].iter().rev().find(|l| !set.gone(l)));
-        next.map_or(top, |l| l.start.min(text_len))
-    };
+    let d = set;
+    let drawn = |top: usize| set.drawn(top);
     let vis = (height - under).max(height / 2.);
     let mut top = drawn(src.origin.min(text_len));
     let mut shift = if src.show_at.is_some() { px(0.) } else { px(src.shift) };
@@ -2836,6 +2930,10 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
                 let r = li.row_of(top);
                 if r > 0 {
                     li.y = -shift - li.lh * r as f32;
+                    let at = li.y;
+                    if let Some(b) = li.beside_mut() {
+                        b.y = at;
+                    }
                 }
             }
             y = li.y + li.height();
@@ -2849,7 +2947,7 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
             // four quarters: the place at the foot of what shows -- a
             // conversation's end, with what is said under it (the status)
             // still over the strip
-            (Some((q, quarters)), _) if quarters >= 4 => Some((q, Some((vis - (foot - under) - set.plain.line_height * 1.5).max(px(0.))))),
+            (Some((q, quarters)), _) if quarters >= 4 => Some((q, Some((vis - (foot - under) - set.plain().line_height * 1.5).max(px(0.))))),
             (Some((q, quarters)), _) => Some((q, Some(vis * (quarters as f32 / 4.)))),
             (None, true) => Some((src.sel.0, None)),
             _ => None,
@@ -2869,13 +2967,13 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
         }
         let above_top = cl < first || row.is_some_and(|(ry, _)| ry < px(0.));
         let room = room.unwrap_or(if above_top { px(0.) } else { vis / 2. });
-        top = drawn(set.top_for(window, q, room, vis));
+        top = drawn(frame_top_for(set, window, q, room, vis));
         shift = px(0.);
     }
     let (mut rows, mut row_px, mut top_row) = (Vec::new(), Vec::new(), 0);
     let (mut rows_end, mut shown, mut span) = (true, (0, text_len), None);
     if let Some(l) = lines.first() {
-        let own = DocSet::rows_of(l);
+        let own = rows_of(l);
         let r0 = l.row_of(top).min(own.len());
         // a screen of rows above the top one, for scrolling back across
         let mut up: Vec<(usize, f32)> = own[..r0].iter().rev().copied().collect();
@@ -2887,7 +2985,7 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
                 continue;
             }
             let Some(li) = set.line(window, n, px(0.), None, 1.) else { break };
-            for r in DocSet::rows_of(&li).into_iter().rev() {
+            for r in rows_of(&li).into_iter().rev() {
                 over += r.1;
                 up.push(r);
             }
@@ -2896,7 +2994,7 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
         top_row = up.len();
         up.extend(own[r0..].iter().copied());
         for li in &lines[1..] {
-            up.extend(DocSet::rows_of(li));
+            up.extend(rows_of(li));
         }
         rows_end = first + lines.len() >= total;
         // the room after the last line is its last row's: scrolled by the
@@ -2922,7 +3020,7 @@ fn lay_doc(window: &Window, set: &DocSet, src: &Source, swept: Option<(usize, us
         // what is not
         let last = lines.last().unwrap_or(l);
         let high = last.y + last.height() - (l.y - l.above) + foot;
-        let lh = f32::from(set.plain.line_height).max(1.);
+        let lh = f32::from(set.plain().line_height).max(1.);
         span = Some((f32::from(high) / lh).ceil().max(1.) as usize + total.saturating_sub(first + lines.len()));
     }
     DocLaid { lines, rows, row_px, top_row, rows_end, shown, first, top, shift, span }
@@ -2984,6 +3082,9 @@ fn paint_deco(window: &mut Window, d: &Deco, line: &LineInfo, origin: Point<Pixe
     let top = origin.y + line.y;
     let high = line.lh * line.subs.len() as f32;
     let wash = doc_wash();
+    if let Some(diff) = &d.diff {
+        diffs::paint_diff(window, diff, d.lift, line, origin, cx);
+    }
     if let Some(w) = &d.wash {
         let r = |on: bool| if on { px(w.radius) } else { px(0.) };
         let b = Bounds::from_corners(point(origin.x + w.x0, top - w.up), point(origin.x + w.x1, top + high + w.down));
@@ -3325,6 +3426,24 @@ impl Element for TextElement {
                 if acme.tag_need.insert(view, need) != Some(need) {
                     window.request_animation_frame();
                 }
+            } else if let Some(d) = src.diff.as_ref() {
+                // a diff: the frame a document has, its lines the diff's
+                let set = diffs::DiffSet::new(window, text, d, &fontspec, room);
+                let laid = lay_doc(window, &set, &src, swept, fade, height, px(0.), px(0.));
+                if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
+                    acme.set_origin(view, laid.top);
+                }
+                if laid.shift == px(0.) && src.shift != 0. {
+                    acme.forget_smooth(view);
+                }
+                first = laid.first;
+                lines = laid.lines;
+                rows = laid.rows;
+                rows_end = laid.rows_end;
+                shown = laid.shown;
+                row_px = laid.row_px;
+                top_row = laid.top_row;
+                span = laid.span;
             } else if let Some(d) = src.doc.as_ref() {
                 // a document: the same frame, its lines each of a height
                 // of their own (`lay_doc`)
@@ -3509,7 +3628,7 @@ impl Element for TextElement {
                 hiding: src.hiding,
                 key_caret: src.key_caret,
                 bare: src.bare,
-                doc: src.doc.is_some(),
+                doc: src.doc.is_some() || src.diff.is_some(),
                 row_px,
                 top_row,
                 foot_room,
@@ -3637,7 +3756,8 @@ impl Element for TextElement {
             let origin = point(origin.x - pp.hscroll, origin.y);
             let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                for line in &pp.lines {
+                // (a diff's row is its line and the one set beside it)
+                for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.beside())) {
                     if line.gone {
                         continue;
                     }
@@ -4071,11 +4191,11 @@ mod doc_tests {
     fn a_lines_rows_are_as_high_as_it_is_and_one_not_drawn_has_none() {
         let l = line(100, 3, 20., 6., 4.);
         assert_eq!(l.height(), px(64.), "its rows and the room under them");
-        assert_eq!(DocSet::rows_of(&l), vec![(100, 26.), (110, 20.), (120, 24.)]);
-        assert_eq!(DocSet::rows_of(&line(0, 1, 9., 0., 0.)), vec![(0, 9.)]);
+        assert_eq!(rows_of(&l), vec![(100, 26.), (110, 20.), (120, 24.)]);
+        assert_eq!(rows_of(&line(0, 1, 9., 0., 0.)), vec![(0, 9.)]);
         let gone = LineInfo::gone(7, 20, true, px(5.));
         assert_eq!(gone.height(), px(0.));
-        assert!(DocSet::rows_of(&gone).is_empty());
+        assert!(rows_of(&gone).is_empty());
         assert_eq!((gone.row_of(12), gone.to_disp(15), gone.to_src(0)), (0, 0, 7));
     }
 
@@ -4086,7 +4206,7 @@ mod doc_tests {
         let mut l = line(start, 1, 18., up, 0.);
         l.y = px(y + up);
         let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
-        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None }));
+        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None, diff: None }));
         l
     }
 
@@ -4209,7 +4329,7 @@ mod doc_tests {
         let first = d.owner(text.line_of(top));
         assert_eq!((first, para.row_of(top)), (0, 2));
         assert_eq!(para.row_starts(), vec![0, 10, 20]);
-        assert_eq!(DocSet::rows_of(&para).len() + DocSet::rows_of(&cont).len(), 3);
+        assert_eq!(rows_of(&para).len() + rows_of(&cont).len(), 3);
         let l = TextLayout { bounds: Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))), text_origin: point(px(0.), px(0.)), line_height: px(20.), lines: vec![para, cont, next], rows: vec![0, 10, 20, 32], rows_end: true, text_len: 33, total_lines: 4, first_line: 0, scrollbar: None, layout_box: None, padded: false, doc: true, row_px: vec![20.; 4], top_row: 0, foot: px(0.), span: None };
         // the line an offset is on is the first it is in: the owner, not
         // the continuation after it (which is nowhere)
@@ -4276,7 +4396,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None, diff: None })
     }
 
     #[test]
@@ -4286,13 +4406,13 @@ mod doc_tests {
         assert!(l.is_figure() && !l.gone);
         assert_eq!((l.lh, l.subs.len(), l.height()), (px(100.), 3, px(300. + CODE_PAD_V)));
         assert_eq!(l.row_starts(), vec![100, 101, 102]);
-        assert_eq!(DocSet::rows_of(&l), vec![(100, 100. + CODE_PAD_V), (101, 100.), (102, 100. + CODE_PAD_V)]);
+        assert_eq!(rows_of(&l), vec![(100, 100. + CODE_PAD_V), (101, 100.), (102, 100. + CODE_PAD_V)]);
         // every rune of its line is on a row: the rest of them the last
         assert_eq!((l.row_of(100), l.row_of(101), l.row_of(102), l.row_of(103), l.row_of(110)), (0, 1, 2, 2, 2));
         assert_eq!(l.to_src(l.disp.len()), 102);
         // a small one is one row; one taller than its line has runes for
         // has rows as many as that, each taller
-        assert_eq!(DocSet::rows_of(&figure(0, 10, 80.)), vec![(0, 80. + CODE_PAD_V * 2.)]);
+        assert_eq!(rows_of(&figure(0, 10, 80.)), vec![(0, 80. + CODE_PAD_V * 2.)]);
         let tall = figure(0, 10, 6000.);
         assert_eq!((tall.subs.len(), tall.lh), (10, px(600.)));
         // and one nothing was laid out for: a line of no height but its air

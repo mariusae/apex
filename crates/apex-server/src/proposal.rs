@@ -228,6 +228,9 @@ pub enum Proposal {
     /// what a client had typed and its link dropped before the daemon
     /// had it, sent by that client once it is attached again.
     Recovered { text: String },
+    /// The window's body drawn as the diff its text is
+    /// (`WindowOp::Diff`), or as its text again.
+    Diff { window: FaceRef, on: bool },
 }
 
 impl Proposal {
@@ -528,6 +531,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Doc { window, on } => {
             node.set_doc(log, window, on)?;
+            Ok(None)
+        }
+        Proposal::Diff { window, on } => {
+            node.set_diff(log, window, on)?;
             Ok(None)
         }
         Proposal::Look { ctx, text, reverse } => {

@@ -252,6 +252,7 @@ name = "apex-client"
 version = "0.1.0"
 dependencies = [
  "apex-core",
+ "apex-diff",
  "apex-edit",
  "apex-html",
  "apex-mermaid",
