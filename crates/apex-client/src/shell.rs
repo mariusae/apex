@@ -1297,16 +1297,7 @@ fn sessions_file() -> PathBuf {
 /// session: provider, host, id, label), plus what the recent sessions
 /// say: what the picker shows before a host answers.
 pub fn known_sessions() -> HashMap<Host, Vec<SessionInfo>> {
-    let mut out: HashMap<Host, Vec<SessionInfo>> = HashMap::new();
-    if let Ok(text) = std::fs::read_to_string(sessions_file()) {
-        for line in text.lines() {
-            let f: Vec<&str> = line.split('\t').collect();
-            if let [p, h, id, label] = f.as_slice() {
-                let host = Host { provider: p.to_string(), arg: h.to_string() };
-                out.entry(host).or_default().push(SessionInfo { id: id.to_string(), label: label.to_string() });
-            }
-        }
-    }
+    let mut out = answered_sessions();
     for u in recent() {
         let h = Host::of(&u);
         let e = out.entry(h.clone()).or_default();
@@ -1317,9 +1308,27 @@ pub fn known_sessions() -> HashMap<Host, Vec<SessionInfo>> {
     out
 }
 
-/// A host answered: its sessions are what the picker shows for it next time.
+/// The file alone: what each host said it had when it last answered.
+fn answered_sessions() -> HashMap<Host, Vec<SessionInfo>> {
+    let mut out: HashMap<Host, Vec<SessionInfo>> = HashMap::new();
+    if let Ok(text) = std::fs::read_to_string(sessions_file()) {
+        for line in text.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if let [p, h, id, label] = f.as_slice() {
+                let host = Host { provider: p.to_string(), arg: h.to_string() };
+                out.entry(host).or_default().push(SessionInfo { id: id.to_string(), label: label.to_string() });
+            }
+        }
+    }
+    out
+}
+
+/// A host answered: its sessions are what the picker shows for it next
+/// time. (What the hosts said, and no more: a recent session written
+/// here would be a session its host is taken to have, long after the
+/// host ended it.)
 pub fn note_sessions(h: &Host, sessions: &[SessionInfo]) {
-    let mut all = known_sessions();
+    let mut all = answered_sessions();
     all.insert(h.clone(), sessions.to_vec());
     let p = sessions_file();
     if let Some(d) = p.parent() {
@@ -1404,7 +1413,14 @@ impl Selector {
                 elsewhere.push(h.url_of(n));
             }
         }
-        elsewhere.extend(self.closed.iter().cloned());
+        // (one closed lately that its host, having answered, no longer
+        // has is not there to open: it was ended. Until the host
+        // answers, or when it cannot, it is shown as remembered)
+        let ended = |u: &SessionUrl| {
+            let h = Host::of(u);
+            matches!(self.sessions.get(&h), Some(Loading::Ready(l)) if !l.iter().any(|s| s.label == u.session || u.id.as_ref().is_some_and(|id| !id.is_empty() && *id == s.id)))
+        };
+        elsewhere.extend(self.closed.iter().filter(|u| !ended(u)).cloned());
         for u in elsewhere {
             if seen.contains(&u) {
                 continue;
@@ -1950,8 +1966,13 @@ impl Acme {
                     }
                     match r {
                         Ok(()) => {
+                            // not a recent session any more: it would
+                            // come back from there as one to open
+                            let same = |a: &SessionUrl| a.provider == url.provider && a.arg == url.arg && a.session == url.session;
+                            write_recent(&recent().into_iter().filter(|u| !same(u)).collect::<Vec<_>>());
                             // gone from what the host had; the host is asked again
                             sel.keeping(|sel| {
+                                sel.closed.retain(|u| !same(u));
                                 if let Some(l) = sel.sessions.get_mut(&host) {
                                     let names: Vec<SessionInfo> = l.sessions().iter().filter(|s| host.url_of(s) != url).cloned().collect();
                                     *l = Loading::Seeded(names);
@@ -2272,8 +2293,16 @@ mod picker_tests {
         // one closed lately is there to open, and is not offered twice
         let mut sel = picker();
         sel.closed = vec![SessionUrl::local("default"), SessionUrl::local("gone")];
-        assert!(shape(&sel).contains(&"gone Open session".to_string()));
         assert_eq!(shape(&sel).iter().filter(|r| r.starts_with("default ")).count(), 1);
+        // one its host no longer has, the host having answered, was
+        // ended: not there to open (only to make, with its name typed)
+        assert!(!shape(&sel).contains(&"gone Open session".to_string()));
+        // until the host answers, or when it cannot, it is as remembered
+        let was = sel.sessions.get(&Host::local()).unwrap().sessions().to_vec();
+        sel.sessions.insert(Host::local(), Loading::Seeded(was.clone()));
+        assert!(shape(&sel).contains(&"gone Open session".to_string()));
+        sel.sessions.insert(Host::local(), Loading::Failed(was, "no".into()));
+        assert!(shape(&sel).contains(&"gone Open session".to_string()));
         // a name that is no label: said, and nothing is offered to make
         let mut sel = picker();
         sel.filter = "Not A Label".into();
