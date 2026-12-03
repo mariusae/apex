@@ -667,7 +667,7 @@ fn replace_place(l: &mut Layout, from: WindowId, to: WindowId, info: &dyn Info) 
 pub fn lens_on(l: &mut Layout, base: WindowId, lens: WindowId, by: AttachmentId, info: &dyn Info) {
     let top = l.top_of(base);
     replace_place(l, top, lens, info);
-    l.lenses.push(Lens { lens, base: top, by });
+    l.lenses.push(Lens { lens, base: top, by, face: String::new() });
 }
 
 /// The lens `lens`, the top of its chain, taken away: its base back in

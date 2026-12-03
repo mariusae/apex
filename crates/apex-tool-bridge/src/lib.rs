@@ -237,17 +237,18 @@ impl Bridge {
                 Ok(json!({ "window": self.tool.new_page(path, v["label"].as_str(), html).map_err(e)?.0 }))
             }
             "lens" => {
-                // a page that is a lens on window `base`
+                // a page that is a lens on window `base`, called "face"
+                // after it (`%12%face`); `lens` when it says none
                 let base = v["base"].as_u64().map(WindowId).ok_or("base: a window id")?;
                 let path = v["path"].as_str().ok_or("path")?;
                 let html = v["html"].as_str().unwrap_or("");
-                Ok(json!({ "window": self.tool.lens_page(base, path, v["label"].as_str(), html).map_err(e)?.0 }))
+                Ok(json!({ "window": self.tool.lens_page(base, v["face"].as_str().unwrap_or(""), path, v["label"].as_str(), html).map_err(e)?.0 }))
             }
             "lens_text" => {
                 // a scratch text, at "path", that is a lens on window `base`
                 let base = v["base"].as_u64().map(WindowId).ok_or("base: a window id")?;
                 let path = v["path"].as_str().ok_or("path")?;
-                Ok(json!({ "window": self.tool.lens_text(base, path, v["text"].as_str().unwrap_or("")).map_err(e)?.0 }))
+                Ok(json!({ "window": self.tool.lens_text(base, v["face"].as_str().unwrap_or(""), path, v["text"].as_str().unwrap_or("")).map_err(e)?.0 }))
             }
             "outline_of" => {
                 // the window's outline, whatever its body: {entries, current}

@@ -41,13 +41,13 @@ pub enum What {
 /// What `url` is; `is_dir` says whether a path on this Mac is a folder.
 /// A URL comes percent-encoded, as the Finder and a browser write one.
 pub fn what(url: &str, is_dir: impl Fn(&str) -> bool) -> What {
-    let plain = crate::web::percent_decode(url);
-    if plain.starts_with(apex_server::ADDRESS) {
-        return match apex_server::address(&plain) {
+    if url.starts_with(apex_server::ADDRESS) {
+        return match apex_server::address(&address_decoded(url)) {
             Some(loc) => What::Address(loc),
             None => What::Not(format!("{url}: not an address of a place in a session")),
         };
     }
+    let plain = crate::web::percent_decode(url);
     let Some(rest) = plain.strip_prefix("file://") else { return What::Not(format!("{url}: not a file, a folder or an apex address")) };
     // file:///path and file://localhost/path: this Mac's; another host's
     // is not a path here
@@ -62,6 +62,41 @@ pub fn what(url: &str, is_dir: impl Fn(&str) -> bool) -> What {
     } else {
         What::File(bare.to_string())
     }
+}
+
+/// An address of apex's with its escapes taken off. `%` is its sigil
+/// too -- `%12` is a window and `%editor` a face -- so not every `%`
+/// and two hex digits is an escape here: a window's number where the
+/// place starts is not one, and an escape is written in capitals
+/// (`%20`, `%C3%A9`), as the Finder, a browser and every encoder write
+/// them, which a face (`[a-z]...`) never is.
+fn address_decoded(url: &str) -> String {
+    let b = url.as_bytes();
+    let place = url.strip_prefix(apex_server::ADDRESS).and_then(|r| r.find('/')).map_or(b.len(), |i| apex_server::ADDRESS.len() + i + 1);
+    // the window the place starts with, `%N`, as far as its number goes
+    let mut kept = place;
+    if b.get(place) == Some(&b'%') {
+        let digits = b[place + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && matches!(b.get(place + 1 + digits), None | Some(b'%') | Some(b':')) {
+            kept = place + 1 + digits;
+        }
+    }
+    let hex = |c: u8| (c.is_ascii_digit() || (b'A'..=b'F').contains(&c)).then(|| (c as char).to_digit(16).unwrap_or(0) as u8);
+    let mut out = b[..kept].to_vec();
+    let mut i = kept;
+    while i < b.len() {
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h << 4 | l);
+                i += 3;
+            }
+            (c, _, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Where a thing to open goes.
@@ -206,7 +241,13 @@ mod tests {
     fn an_apex_address_is_the_place_it_names() {
         let s = |id: &str| Some(id.to_string());
         assert_eq!(what("apex://3f2a9c1e/src/main.rs:42", file), What::Address(Loc { session: s("3f2a9c1e"), name: "/src/main.rs".into(), pos: Pos::Line(42) }));
-        assert_eq!(what("apex://3f2a9c1e/#7", file), What::Address(Loc { session: s("3f2a9c1e"), name: "7".into(), pos: Pos::Keep }));
+        assert_eq!(what("apex://3f2a9c1e/%7", file), What::Address(Loc { session: s("3f2a9c1e"), name: "%7".into(), pos: Pos::Keep }));
+        // (a face's sigil is not an escape, and comes through as written)
+        assert_eq!(what("apex://3f2a9c1e/%7%conversation:3,5", file), What::Address(Loc { session: s("3f2a9c1e"), name: "%7%conversation".into(), pos: Pos::Addr("3,5".into()) }));
+        assert_eq!(what("apex://3f2a9c1e/%20%editor", file), What::Address(Loc { session: s("3f2a9c1e"), name: "%20%editor".into(), pos: Pos::Keep }));
+        assert_eq!(what("apex://3f2a9c1e/a/my%20notes.md%preview:/caf%C3%A9%20au/", file), What::Address(Loc { session: s("3f2a9c1e"), name: "/a/my notes.md%preview".into(), pos: Pos::Addr("/café au/".into()) }));
+        // the first form of a window's address
+        assert_eq!(what("apex://3f2a9c1e/#7", file), What::Address(Loc { session: s("3f2a9c1e"), name: "%7".into(), pos: Pos::Keep }));
         // as a browser or a chat app hands it on, its spaces encoded
         assert_eq!(what("apex://3f2a9c1e/Users/me/my%20notes/a%20b.md:3", file), What::Address(Loc { session: s("3f2a9c1e"), name: "/Users/me/my notes/a b.md".into(), pos: Pos::Line(3) }));
         // one that names no place is said, not guessed at

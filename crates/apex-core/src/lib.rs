@@ -6,6 +6,7 @@
 //! - [`state`]: the session state and `apply`, deterministic and pure.
 //! - [`log`]: the in-memory log store with leases and fencing.
 //! - [`node`]: a replica that leads shards: typing, commands, Edit lowering.
+//! - [`names`]: how a window, a face of it and a place in it are written down.
 //! - [`words`]: apex's own words, in one table.
 
 pub mod buffer;
@@ -15,6 +16,7 @@ pub mod expand;
 pub mod fuzzy;
 pub mod ids;
 pub mod log;
+pub mod names;
 pub mod node;
 pub mod plumb;
 pub mod state;

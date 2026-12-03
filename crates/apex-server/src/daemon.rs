@@ -1120,7 +1120,7 @@ impl Daemon {
                 let col = s.view.state.layout.column_of(top).or_else(|| s.view.state.layout.cols.last().map(|c| c.id));
                 let (Some(col), Some(by)) = (col, self.conns.get(&id).and_then(|c| c.attachment)) else { return };
                 props.push(match s.server.open_file(col, Some(base), &dir, &file, None) {
-                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, .. }) => Proposal::Lens { base, by, body: LensBody::File { name, kind, text, hash, select_line } },
+                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, .. }) => Proposal::Lens { base, by, body: LensBody::File { name, kind, text, hash, select_line }, face: "editor".into() },
                     Ok(p) => p,
                     Err(e) => Proposal::Errors { dir: Some(dir.to_string_lossy().to_string()), text: format!("{e}\n") },
                 });

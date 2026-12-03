@@ -33,17 +33,18 @@ fn a_name_from_home_opens_the_file_there() {
         other => panic!("{other:?}"),
     };
 
-    // a click on the ~, in the name, on the range: the file, at its first line
+    // a click on the ~, in the name, on the range: the file, at the lines
+    // the range says (`1-130`, as it is written outside Edit: `1,130`)
     for q in [5, 20, 43] {
         let at = Span { buffer: b, q0: q, q1: q };
         let req = PlumbReq { ctx: ExecCtx::Window(w), text: String::new(), dir: None, verb: "plumb".into(), edit_only: false, dry: false, exec: None, at: Some(at), sel: None, alt: None, reverse: false, word: None };
         let (_, step) = server.plumb_start(&node, req);
-        assert_eq!(opened(step), Some((file.clone(), Pos::Line(1))), "at {q}");
+        assert_eq!(opened(step), Some((file.clone(), Pos::Addr("1,130".into()))), "at {q}");
     }
     // the same text without a place (a terminal's B3, apex plumb)
     let req = PlumbReq { ctx: ExecCtx::Window(w), text: "~/src/tries/x/crates/a/src/main.rs:1-130".into(), dir: None, verb: "plumb".into(), edit_only: false, dry: false, exec: None, at: None, sel: None, alt: None, reverse: false, word: None };
     let (_, step) = server.plumb_start(&node, req);
-    assert_eq!(opened(step), Some((file.clone(), Pos::Line(1))));
+    assert_eq!(opened(step), Some((file.clone(), Pos::Addr("1,130".into()))));
     // a name from ~ that is no file is a word, as ever
     let req = PlumbReq { ctx: ExecCtx::Window(w), text: "~/src/nothing.rs:3".into(), dir: None, verb: "plumb".into(), edit_only: false, dry: false, exec: None, at: None, sel: None, alt: None, reverse: false, word: None };
     let (_, step) = server.plumb_start(&node, req);

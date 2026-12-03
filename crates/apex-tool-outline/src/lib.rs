@@ -128,7 +128,7 @@ fn open(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, base: WindowId) -> 
     let was = t.origin(base);
     let mut l = Lens { base, entries, shown: Vec::new(), selected: None, query: String::new(), text: String::new(), dot: (0, 0), rules: Vec::new(), was };
     l.filter(current);
-    let w = t.lens_text(base, &format!("{path}+Outline"), &l.text).map_err(|e| e.to_string())?;
+    let w = t.lens_text(base, "outline", &format!("{path}+Outline"), &l.text).map_err(|e| e.to_string())?;
     // drawn as the list it is, not as its text
     let _ = t.set_doc(w, true);
     for rule in [Rule::verb("View").window(w).unlisted(), Rule::verb("Send").window(w).unlisted(), Rule::plumb().window(w)] {

@@ -742,6 +742,8 @@ fn editor_from_any_window_edits_over_it() {
     }
     let e = c.node.state.layout.lens_of(t).expect("a window over the text window");
     assert_eq!(c.node.window_path(e), path);
+    // the window's editor face
+    assert_eq!(c.node.name_of(e), format!("%{}%editor", t.0));
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(e), text: "Del".into() }, Duration::from_secs(5)).unwrap();
     let out = child.join().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1197,6 +1199,9 @@ fn view_makes_a_preview_the_files_lens_and_view_again_gives_the_file_back() {
     }
     let page = lensed(&c).expect("the preview a lens on the file's window");
     assert!(c.node.state.layout.place_of(w).is_none(), "the file under its preview");
+    // and it is the file's preview face, by name
+    assert_eq!(c.node.name_of(page), format!("{path}%preview"));
+    assert!(ok(&sock, &["win", "list", "-names"]).lines().any(|l| l.starts_with(&format!("{}\t", page.0)) && l.ends_with(&format!("\t{path}%preview"))));
     assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Line(21)));
     // the page scrolled, as a client says (to its owner, the preview)
     c.link.window_event(page, apex_server::proto::WindowEvent::Scrolled { line: 41, end: false });
@@ -1246,6 +1251,8 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     };
     let l = lens(&mut c);
     assert_eq!(text(&c, l), ":::list\nOne\n    Two\n    Three\n:::\n");
+    // the page's outline face, by name
+    assert_eq!(c.node.name_of(l), format!("%{}%outline", page.0));
     // a click on the third line
     let at = text(&c, l).find("Three").unwrap();
     c.propose(apex_server::Proposal::Select { view: ViewId::Body(l), q0: at + 1, q1: at + 1 }, Duration::from_secs(5)).unwrap();
@@ -1985,4 +1992,93 @@ fn commands_get_the_newest_forwarded_agent_by_a_link() {
     let _ = server.kill();
     let _ = server.wait();
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A window is taken by its name wherever WIN is: `%N`, a face of it,
+/// a path's face; and a whole reference, its address after a colon, by
+/// what reads, selects and shows.
+#[test]
+fn windows_are_taken_by_name_and_references_whole() {
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let path = dir.join("notes.txt").display().to_string();
+    std::fs::write(&path, "pear\napple\nfig\nplum\n").unwrap();
+    ok(&sock, &["open", &path]);
+    let mut c = Remote::connect_as(&sock, "main", "lenser", AttachmentKind::Tool).unwrap();
+    let w = c.node.window_of(&path, WinKind::File).expect("the file open");
+    // a lens on it, called its conversation, and that lens's outline
+    let me = c.attachment();
+    let lens = |c: &mut Remote, base: WindowId, face: &str, text: &str| {
+        let body = apex_server::LensBody::Scratch { name: format!("{}/+{face}", dir.display()), text: text.into() };
+        c.propose(apex_server::Proposal::Lens { base, by: me, body, face: face.into() }, Duration::from_secs(5)).unwrap().expect("a lens")
+    };
+    let conv = lens(&mut c, w, "conversation", "one\ntwo\nthree\n");
+    let outline = lens(&mut c, conv, "outline", "o\n");
+    let (n, cn) = (format!("%{}", w.0), format!("%{}%conversation", w.0));
+
+    // the window by its name, and its faces by theirs
+    assert_eq!(ok(&sock, &["text", "read", &n]), "pear\napple\nfig\nplum\n");
+    assert_eq!(ok(&sock, &["text", "read", &cn]), "one\ntwo\nthree\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{cn}%outline")]), "o\n");
+    // a face of a path, the path said as any window is
+    assert_eq!(ok(&sock, &["text", "read", &format!("{path}%conversation")]), "one\ntwo\nthree\n");
+    assert_eq!(ok(&sock, &["text", "read", "notes.txt%conversation"]), "one\ntwo\nthree\n");
+    assert_eq!(ok(&sock, &["text", "read", "-addr=2", &cn]), "two\n");
+    // a whole reference: its address is -addr's
+    assert_eq!(ok(&sock, &["text", "read", &format!("{n}:2,3")]), "apple\nfig\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{cn}:/thr/")]), "thr");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{path}:$-1")]), "plum\n");
+    assert_eq!(ok(&sock, &["text", "read", "notes.txt:1"]), "pear\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("apex://{}/{n}:2", c.node.state.meta.id)]), "apple\n");
+    // sel sets the selection to what a reference's address means, and
+    // reads it by the name alone; show takes one too
+    ok(&sock, &["sel", &format!("{cn}:2")]);
+    assert_eq!(ok(&sock, &["sel", &cn]).trim(), "4 8");
+    ok(&sock, &["sel", &format!("{n}:/fig/")]);
+    assert_eq!(ok(&sock, &["sel", &n]).trim(), "11 14");
+    ok(&sock, &["show", &format!("{n}:3")]);
+    // win list: the window, then each lens on it; with -names each with
+    // its name last, and without it the six fields there always were
+    assert!(ok(&sock, &["win", "list"]).lines().all(|l| l.split('\t').count() == 6));
+    let wins = ok(&sock, &["win", "list", "-names"]);
+    let names: Vec<(&str, &str)> = wins.lines().map(|l| (l.split('\t').next().unwrap(), l.rsplit('\t').next().unwrap())).collect();
+    let at = names.iter().position(|(id, _)| *id == w.0.to_string()).expect("the window under its lenses is listed");
+    assert_eq!(names[at..at + 3], [(&*w.0.to_string(), &*path), (&*conv.0.to_string(), &*format!("{path}%conversation")), (&*outline.0.to_string(), &*format!("{path}%conversation%outline"))], "{wins}");
+    assert!(wins.lines().all(|l| l.split('\t').count() == 7), "{wins}");
+    let json: Vec<serde_json::Value> = ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let row = |id: WindowId| json.iter().find(|v| v["id"] == id.0).unwrap().clone();
+    assert_eq!((row(conv)["face"].as_str(), row(conv)["base"].as_u64(), row(conv)["name"].as_str()), (Some("conversation"), Some(w.0), Some(&*format!("{path}%conversation"))));
+    assert!(row(w)["face"].is_null() && row(w)["base"].is_null());
+    assert_eq!(row(w)["name"], path);
+
+    // what is not there says which part is not
+    for (args, why) in [
+        (vec!["text".to_string(), "read".into(), "%9999".into()], "no window %9999".to_string()),
+        (vec!["text".into(), "read".into(), format!("{n}%preview")], format!("{n} has no preview face")),
+        (vec!["sel".into(), format!("{cn}%preview:2")], format!("{cn} has no preview face")),
+        (vec!["text".into(), "read".into(), format!("{n}:/nowhere/")], "no match".to_string()),
+        (vec!["text".into(), "read".into(), "-addr=1".into(), format!("{n}:2")], "an address, and -addr too".to_string()),
+    ] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (success, _, err) = apex(&sock, &args);
+        assert!(!success && err.contains(&why), "{args:?}: {err}");
+    }
+
+    // plumbed (B3's way from a shell): gone to, the address selected
+    let would = ok(&sock, &["plumb", "-dry-run", &format!("{cn}:3")]);
+    assert!(would.lines().last().is_some_and(|l| l.starts_with(&format!("apex: would go to %{}:3 (the conversation of ", conv.0))), "{would}");
+    ok(&sock, &["plumb", &format!("{cn}:3")]);
+    assert_eq!(ok(&sock, &["sel", &cn]).trim(), "8 14");
+    let (success, _, err) = apex(&sock, &["plumb", "%9999:3"]);
+    assert!(!success && err.contains("no window %9999"), "{err}");
+    // and a word run in a face by its name: Del takes the lens away
+    ok(&sock, &["exec", &format!("{cn}%outline"), "Del"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.node.state.window(outline).is_ok() && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(c.node.state.window(outline).is_err() && c.node.state.window(conv).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }

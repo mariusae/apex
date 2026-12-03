@@ -756,11 +756,13 @@ impl Tool {
 
     /// A page of `html` as a lens on window `base` (DESIGN.md "Lenses"):
     /// in its place, `base` under it, until the lens is deleted, `base`
-    /// goes, or this tool does. Ours, as `new_page`'s is.
-    pub fn lens_page(&mut self, base: WindowId, path: &str, label: Option<&str>, html: &str) -> Result<WindowId> {
+    /// goes, or this tool does. Ours, as `new_page`'s is. `face` is what
+    /// this way of seeing `base` is called (`[a-z][a-z0-9-]*`): the lens
+    /// is named by it after its base, `%12%face` (DESIGN.md "Names").
+    pub fn lens_page(&mut self, base: WindowId, face: &str, path: &str, label: Option<&str>, html: &str) -> Result<WindowId> {
         let me = self.remote.attachment();
         let page = apex_core::NewPage { content: apex_core::NewContent::Html { name: path.to_string(), text: html.to_string() }, via: apex_core::Via::Host, base: String::new(), label: label.map(str::to_string) };
-        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Page(page) })?.ok_or("no lens made")?;
+        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Page(page), face: face.to_string() })?.ok_or("no lens made")?;
         self.remember(w);
         Ok(w)
     }
@@ -779,10 +781,11 @@ impl Tool {
     /// A text lens of the tool's on window `base` (DESIGN.md "Lenses"):
     /// `text` in a scratch buffer called `path`, in `base`'s place until
     /// the lens is deleted, `base` goes, or this tool does. Ours, as
-    /// `new_window`'s is; `replace` rewrites it.
-    pub fn lens_text(&mut self, base: WindowId, path: &str, text: &str) -> Result<WindowId> {
+    /// `new_window`'s is; `replace` rewrites it. `face` names it after
+    /// its base, as `lens_page`'s does.
+    pub fn lens_text(&mut self, base: WindowId, face: &str, path: &str, text: &str) -> Result<WindowId> {
         let me = self.remote.attachment();
-        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Scratch { name: path.to_string(), text: text.to_string() } })?.ok_or("no lens made")?;
+        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Scratch { name: path.to_string(), text: text.to_string() }, face: face.to_string() })?.ok_or("no lens made")?;
         self.remember(w);
         Ok(w)
     }

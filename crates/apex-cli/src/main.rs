@@ -274,16 +274,21 @@ to read:
 Open opens each FILE (relative to the current directory) in the first
 column, as B2 on `New FILE` would, and prints the id and name of each
 window. A file already open gets no second window." },
-    Cmd { name: "win", usage: "apex win list [-json] | del WIN | rename WIN PATH | label WIN [TEXT] | status WIN STATE [kind=K] [progress=N] [MSG] | tag WIN [TEXT]", short: "list windows; delete, rename, label, status or tag one", flags: &[], run: win, long: "\
+    Cmd { name: "win", usage: "apex win list [-json] [-names] | del WIN | rename WIN PATH | label WIN [TEXT] | status WIN STATE [kind=K] [progress=N] [MSG] | tag WIN [TEXT]", short: "list windows; delete, rename, label, status or tag one", flags: &[], run: win, long: "\
 Win list prints every window, column by column, a line each, the
 fields separated by tabs: its id, its kind (file, dir, term, errors,
 web, preview), its marks (* for unsaved text; > for a live window, a
 process behind it, a terminal's or a win's, which is neither clean nor
 dirty; + for a scratch window, which is never saved; - for none), its
 path, its label, and its status (its state, and its message). With
--json, each line is instead a JSON object with the fields id, kind,
-path, label, status (state, kind, progress and msg, or null), scratch,
-live and dirty.
+-names a seventh follows, its name as a reference writes it: its path
+when it is a saved file's, %ID otherwise. A lens is listed after the
+window it is on, and its name is that window's and then its face
+(%12%conversation, /a/notes.md%preview). With -json, each line is
+instead a JSON object
+with the fields id, kind, path, label, status (state, kind, progress
+and msg, or null), scratch, live, dirty, name, and for a lens face and
+base (the id of the window it is on), null for any other.
 
 Win del WIN deletes a window as Del would: a dirty window is warned
 once, and deleted the second time. Win rename WIN PATH moves the
@@ -295,24 +300,38 @@ terminal's (which see), and win status WIN clear takes it away. Win tag WIN prin
 user's text in the tag, the words after the path, label and verbs; with
 TEXT, it replaces them.
 
-WIN is a window id, its path, its label, its kind when it is the only
-window of that kind (errors), or a unique substring of a path or label
-(see apex help windows)." },
-    Cmd { name: "text", usage: "apex text read [-addr=ADDR] WIN", short: "read a window's text", flags: &[flag("addr", "print only this address (sam syntax: 3,5 or /re/)")], run: text, long: "\
+WIN is a window's name -- %ID, its path, either with a face after it
+(%12%conversation) -- or its bare id, its label, its kind when it is
+the only window of that kind (errors), or a unique substring of a path
+or label (see apex help windows)." },
+    Cmd { name: "text", usage: "apex text read [-addr=ADDR] WIN | apex text read REF", short: "read a window's text, or what a reference names", flags: &[flag("addr", "print only this address (sam syntax: 3,5 or /re/)")], run: text, long: "\
 Text read prints the body of window WIN. With -addr, only the text the
 address selects, in the Edit language's address syntax: a line range
-(2,5), a regexp (/func main/), or anything Edit takes." },
+(2,5), a regexp (/func main/), or anything Edit takes.
+
+A whole reference, WIN:ADDR, is the same in one word, as it is written
+where it is pointed at (apex help windows):
+
+	apex text read '%12:3,5'
+	apex text read src/lane.rs:120,148
+	apex text read '%12%conversation:/Design/'
+
+are apex text read -addr=3,5 %12 and so on. Quote a reference with #
+in it for rc, and one with a regexp for any shell." },
     Cmd { name: "edit", usage: "apex edit WIN PROGRAM", short: "run an Edit program on a window", flags: &[], run: edit, long: "\
 Edit runs PROGRAM, in acme's Edit language (sam's commands), on the body
 of window WIN, as `Edit PROGRAM` in its tag would:
 
 	apex edit main.go ',x/foo/ c/bar/'" },
-    Cmd { name: "sel", usage: "apex sel WIN [Q0 Q1]", short: "read or set a window's selection", flags: &[], run: sel, long: "\
+    Cmd { name: "sel", usage: "apex sel WIN [Q0 Q1] | apex sel REF", short: "read or set a window's selection", flags: &[], run: sel, long: "\
 Sel prints the selection of window WIN as two character offsets, or with
-Q0 and Q1 sets it. The window is not scrolled to it: see show." },
-    Cmd { name: "show", usage: "apex show WIN [Q | :LINE]", short: "bring a place in a window on screen", flags: &[], run: show, long: "\
+Q0 and Q1 sets it. A whole reference, WIN:ADDR (apex sel '%12:3,5'),
+sets it to what the address means there. The window is not scrolled to
+it: see show." },
+    Cmd { name: "show", usage: "apex show WIN [Q | :LINE] | apex show REF", short: "bring a place in a window on screen", flags: &[], run: show, long: "\
 Show brings the text at character offset Q, or the start of line LINE,
-of window WIN into view, scrolling only if it is off screen; with no
+of window WIN into view, scrolling only if it is off screen; with a
+whole reference, WIN:ADDR, where its address starts; with no
 place, the selection. Nothing else moves: not the selection, not the
 mouse, not the back stack (compare plumbing a file:line, which does all
 three). acme's show after addr=." },
@@ -851,9 +870,43 @@ labelled with the host or the command; a directory's errors window
 of kind errors and preview. A web window's path is its URL. A scratch
 window (errors, a tool's pane) is never saved and never dirty.
 
-Commands take a window as WIN: its id (apex win list), its path, its
-label, its kind when only one window has it (errors), or a unique
-substring of a path or label.
+A window has a name, by which it is pointed at. %N is the window
+whose id is N (apex win list prints the ids, and with -names each
+window's name): it does not change while the window lives, and is
+no other window's. A window that has a path is named by its path too,
+and the two are the same window.
+
+A lens -- an agent's conversation over its terminal, a file's preview
+-- is a face of the window it is on, and is named by that window's
+name and then %word: %12%conversation, notes.md%preview. Faces chain
+(%12%conversation%outline). The faces are conversation (the agent
+tool's), preview (Preview's), outline (the Outline lens), editor (the
+file apex editor edits over a terminal), and lens for one whose tool
+gave it no name. A name with no face is the window's own body.
+
+A reference is a name and then, after a colon, an address in the Edit
+language, NAME[:ADDRESS]:
+
+	%12                     window 12
+	%12:3,5                 its lines 3 to 5
+	%12%conversation        the conversation over it
+	notes.md%preview:/Use/  the next Use in the preview of notes.md
+	src/lane.rs:120,148     lines 120 to 148 of a file
+
+B3 on one goes there, the window (or its face) shown and the address
+selected; apex plumb does the same from a shell, and apex text read,
+apex sel and apex show take one whole. apex://SESSION/ in front of one
+names it from another session (apex://3f2a9c1e/%12:3,5); the older
+apex://SESSION/#N is still read. %12 and %12%conversation:3 are one
+word in rc, zsh, bash and fish; quote a reference with # in it for rc
+(a comment starts there), and one with a regexp for any shell. A file
+whose own name ends in %word is still that file: the name as written
+is tried first.
+
+Commands take a window as WIN: such a name (%12, a path, either with
+a face), or, as before, its bare id, its label, its kind when only one
+window has it (errors), or a unique substring of a path or label. The
+window a face is of may be said in any of those ways (errors%outline).
 
 The tag shows the path, the label and the window's verbs (Del, Put,
 Undo...) ahead of the user's own text, which is all the tag's text
@@ -1430,10 +1483,17 @@ fn bridge(socket: &Path) -> R {
 
 // ---- windows and text ---------------------------------------------------------------
 
+/// The window WIN names (apex help windows): as a reference names one
+/// -- `%12`, a face of a window, `%12%conversation`, `notes.md%preview`
+/// -- or in one of the ways there were before: an id, `session.N`, a
+/// path, a label, a kind with one window, a unique substring.
 fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
     if let Ok(n) = spec.parse::<u64>() {
         let w = WindowId(n);
         return c.node.state.window(w).map(|_| w).map_err(|e| e.to_string());
+    }
+    if let Some(found) = named_window(c, spec) {
+        return found;
     }
     // `session.N`: a window named anywhere; here, it must be this session's
     if let Some((session, n)) = spec.rsplit_once('.') {
@@ -1476,6 +1536,66 @@ fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
         1 => Ok(hits[0]),
         0 => Err(format!("no window matches {spec:?}")),
         n => Err(format!("{n} windows match {spec:?}")),
+    }
+}
+
+/// WIN as a reference's name, when it is one that only a reference
+/// can be: `%N`, and anything with a face. A window called by the whole
+/// of it, `%word`s and all, is found the old way (None), as a path with
+/// no face is. The window a face is of is found in any of the ways a
+/// window is (`find_window`), so `notes.md%preview` needs no more of
+/// the path than `notes.md` does.
+fn named_window(c: &Remote, spec: &str) -> Option<Result<WindowId, String>> {
+    use apex_core::names::{parse, Base, Named, Reference};
+    let r = parse(spec).ok().filter(|r| r.address.is_none() && r.is_window())?;
+    if let Some(s) = r.session {
+        let id = &c.node.state.meta.id;
+        if !id.starts_with(s) {
+            return Some(Err(format!("{spec}: a window of another session; use -session={s}")));
+        }
+    }
+    let base = match &r.base {
+        Base::Window(w) => *w,
+        Base::Path(p) => {
+            let whole = r.literal().unwrap_or_default();
+            if c.node.state.windows.keys().any(|w| c.node.window_path(*w) == whole || absolute(&whole).is_ok_and(|a| c.node.window_path(*w) == a)) {
+                return None;
+            }
+            match find_window(c, p) {
+                Ok(w) => w,
+                Err(e) => return Some(Err(e)),
+            }
+        }
+    };
+    let of = Reference { session: None, base: Base::Window(base), faces: r.faces.clone(), address: None };
+    Some(match c.node.resolve_name(&of) {
+        Ok(Named::Window(w)) => Ok(w),
+        Ok(Named::File(p)) => Err(format!("no window {p}")),
+        Err(why) => Err(why),
+    })
+}
+
+/// A whole reference as one argument, `NAME[:ADDRESS]`: the window, and
+/// the address if it has one. A window called by all of it is that
+/// window (a label with a colon in it); else what follows the colon an
+/// address can follow is the address, if it reads as one.
+fn find_reference(c: &Remote, spec: &str) -> Result<(WindowId, Option<String>), String> {
+    let whole = match find_window(c, spec) {
+        Ok(w) => return Ok((w, None)),
+        Err(e) => e,
+    };
+    // (under the scheme the session's part has colons of its own)
+    let (name, addr) = match spec.strip_prefix(apex_core::names::SCHEME) {
+        Some(rest) => {
+            let (n, a) = apex_core::names::split(rest);
+            (&spec[..apex_core::names::SCHEME.len() + n.len()], a)
+        }
+        None => apex_core::names::split(spec),
+    };
+    match addr {
+        Some(a) if apex_core::names::is_address(a) => Ok((find_window(c, name)?, Some(a.to_string()))),
+        Some(a) if a.starts_with('@') => Err(format!("{spec}: sections (@) are not read yet")),
+        _ => Err(whole),
     }
 }
 
@@ -1618,25 +1738,34 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     match p.args.first().map(|s| s.as_str()) {
         Some("list") | None => {
-            let f = parse(&[switch("json", "one JSON object a line")], &p.args[p.args.len().min(1)..]).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
-            let json = f.is("json");
+            let f = parse(&[switch("json", "one JSON object a line"), switch("names", "each window's name after its other fields")], &p.args[p.args.len().min(1)..]).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
+            let (json, names) = (f.is("json"), f.is("names"));
             let l = &c.node.state.layout;
             // the stashed ones too: where they stood in their columns, and
             // those whose column is gone at the end
             let order = (0..l.cols.len()).flat_map(|ci| apex_core::tiling::stash_order(l, ci)).map(|(w, _)| w);
             let orphans = l.stash.iter().filter(|s| l.column(s.col).is_none()).map(|s| s.slot.window);
-            for w in order.chain(orphans) {
+            // a window under a lens is in no column: it is listed where
+            // its chain is, the window first and each lens on it after,
+            // which is the order its names are made in (%12, then
+            // %12%conversation)
+            let all: Vec<WindowId> = order.chain(orphans).flat_map(|top| l.chain(top).into_iter().rev()).collect();
+            for w in all {
                 let n = &c.node;
                 let dirty = n.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| n.state.buffer(b).ok()).is_some_and(|b| b.dirty());
                 let (kind, path, label, scratch, live) = (n.window_kind(w), n.window_path(w), n.window_label(w), n.window_scratch(w), n.window_live(w));
                 let status = n.window_status(w);
                 let dirty = dirty && !scratch && !live;
+                let (name, face, base) = (n.name_of(w), n.face_of(w), n.state.layout.base_of(w));
                 if json {
-                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty});
+                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty, "name": name, "face": face, "base": base.map(|b| b.0)});
                     println!("{v}");
                 } else {
                     let marks: String = [(dirty, '*'), (live, '>'), (scratch, '+')].iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect();
-                    println!("{}\t{}\t{}\t{}\t{}\t{}", w.0, kind.name(), if marks.is_empty() { "-" } else { &marks }, path, label.unwrap_or_default(), status.map(|s| format!("{} {}", s.state.name(), s.msg.unwrap_or_default()).trim_end().to_string()).unwrap_or_default());
+                    // (the name only where it is asked for: a script may
+                    // take a line's last field for its status)
+                    let name = if names { format!("\t{name}") } else { String::new() };
+                    println!("{}\t{}\t{}\t{}\t{}\t{}{name}", w.0, kind.name(), if marks.is_empty() { "-" } else { &marks }, path, label.unwrap_or_default(), status.map(|s| format!("{} {}", s.state.name(), s.msg.unwrap_or_default()).trim_end().to_string()).unwrap_or_default());
                 }
             }
             Ok(())
@@ -1704,9 +1833,15 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
     let c = tool(ctx)?;
     match f.args.as_slice() {
         [spec] => {
-            let w = find_window(&c, spec)?;
+            // a window, or a whole reference: its address is -addr's
+            let (w, addr) = find_reference(&c, spec)?;
+            let addr = match (f.get("addr"), addr) {
+                (Some(_), Some(_)) => return Err(format!("{spec}: an address, and -addr too")),
+                (Some(a), None) => Some(a.to_string()),
+                (None, a) => a,
+            };
             let text = body_text(&c, w)?;
-            let out = match f.get("addr") {
+            let out = match addr {
                 None => text,
                 Some(a) => {
                     let t = Text::new(&text);
@@ -1732,21 +1867,39 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
     Ok(())
 }
 
+/// The range `addr` means in the body of window `w`, from its dot.
+fn address_range(c: &Remote, w: WindowId, addr: &str) -> Result<(usize, usize), String> {
+    let v = ViewId::Body(w);
+    let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;
+    let text = &c.node.state.buffer(b).map_err(|e| e.to_string())?.text;
+    apex_core::names::range(text, c.node.selection(v).unwrap_or((0, 0)), addr)
+}
+
 fn sel(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     let spec = p.args.first().ok_or("usage")?;
-    let w = find_window(&c, spec)?;
-    let v = ViewId::Body(w);
     match (p.args.get(1), p.args.get(2)) {
         (Some(q0), Some(q1)) => {
+            let v = ViewId::Body(find_window(&c, spec)?);
             let q0 = q0.parse().map_err(|_| "Q0 must be a number")?;
             let q1 = q1.parse().map_err(|_| "Q1 must be a number")?;
             c.propose(Proposal::Select { view: v, q0, q1 }, TIMEOUT)?;
             Ok(())
         }
         (None, None) => {
-            let (q0, q1) = c.node.selection(v).map_err(|e| e.to_string())?;
-            println!("{q0} {q1}");
+            // a whole reference selects what its address means
+            let (w, addr) = find_reference(&c, spec)?;
+            let v = ViewId::Body(w);
+            match addr {
+                Some(a) => {
+                    let (q0, q1) = address_range(&c, w, &a)?;
+                    c.propose(Proposal::Select { view: v, q0, q1 }, TIMEOUT)?;
+                }
+                None => {
+                    let (q0, q1) = c.node.selection(v).map_err(|e| e.to_string())?;
+                    println!("{q0} {q1}");
+                }
+            }
             Ok(())
         }
         _ => Err("usage".into()),
@@ -1756,10 +1909,17 @@ fn sel(ctx: &Ctx, p: &Parsed) -> R {
 fn show(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     let spec = p.args.first().ok_or("usage")?;
-    let w = find_window(&c, spec)?;
+    // a whole reference shows where its address starts
+    let (w, addr) = match p.args.get(1) {
+        None => find_reference(&c, spec)?,
+        Some(_) => (find_window(&c, spec)?, None),
+    };
     let v = ViewId::Body(w);
     let at = match p.args.get(1) {
-        None => c.node.selection(v).map_err(|e| e.to_string())?.0,
+        None => match addr {
+            Some(a) => address_range(&c, w, &a)?.0,
+            None => c.node.selection(v).map_err(|e| e.to_string())?.0,
+        },
         Some(a) if a.starts_with(':') => {
             let n: usize = a[1..].parse().map_err(|_| "LINE must be a number")?;
             let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;

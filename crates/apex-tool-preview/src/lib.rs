@@ -134,7 +134,7 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     let origin = |r: &Remote, w: WindowId| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin));
     let showing = origin(&remote, base);
     let body = LensBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
-    let lens = remote.propose(Proposal::Lens { base, by: me, body }, TIMEOUT)?.ok_or("no lens")?;
+    let lens = remote.propose(Proposal::Lens { base, by: me, body, face: "preview".into() }, TIMEOUT)?.ok_or("no lens")?;
     if remote.node.state.window(lens).ok().and_then(|w| w.body_buffer()) != Some(buf) {
         // another buffer of the name (it should not be): not the file's
         // text, so no document of it
@@ -337,7 +337,7 @@ impl Tool {
             None if self.lens.is_some() => {
                 let base = self.lens.unwrap();
                 let page = NewPage { content: NewContent::Html { name: self.file.clone(), text: String::new() }, via: Via::Client, base: String::new(), label: None };
-                self.propose(Proposal::Lens { base, by: me, body: LensBody::Page(page) }, TIMEOUT)?.ok_or("no preview window")?
+                self.propose(Proposal::Lens { base, by: me, body: LensBody::Page(page), face: "preview".into() }, TIMEOUT)?.ok_or("no preview window")?
             }
             // the client's: what the page fetches on the web, the client
             // fetches; the file's directory, and file:// links, the host's

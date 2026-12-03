@@ -162,16 +162,18 @@ Sources: [crates/apex-cli/src/main.rs:922-1002](crates/apex-cli/src/main.rs#L922
 
 ### Windows and text
 
+**Naming a window.** WIN is a name as a reference writes one (DESIGN.md "Names"; `apex help windows`): `%N`, the window whose id is N; its path; either with faces after it, `%12%conversation`, `notes.md%preview`, a face being a lens on the window. `named_window` reads these with the core's one parser and resolver (`apex_core::names::parse`, `Node::resolve_name`), which say which part was not found (`no window %12`, `%12 has no conversation face`). The window a face is of may be said in any of the older ways too, which `find_window` still takes: a bare id, `session.N`, a path, a label, a kind with one window, a unique substring. A window called by the whole of a name, `%word` and all, is that window.
+
 | Command | Behaviour | Mechanism |
 |---|---|---|
 | `new [-diagnostic] [-label=L] [PATH]` | makes a window and prints its id; if stdin is not a terminal, its contents go in | `Exec Top "New"`, waits for the new window, `ReplaceRange` at 0, `SetPath` to PATH made absolute. With `-diagnostic`: `NewWindow { scratch: true, diagnostic: true }` in the last column, named PATH (absolute) or the current directory, with stdin's text written into it too; `-label` is only allowed with `-diagnostic` |
 | `open FILE...` | opens files in the first column; prints `id<TAB>path` | `ClientMsg::OpenFile` per file, then waits for the window count to rise. A file that is already open adds no window |
-| `win list [-json]` | `id kind marks path label status`, column by column, including stashed windows | reads the layout with `tiling::stash_order`. Marks are `*` dirty, `>` live, `+` scratch, `-` none. Dirty is suppressed for scratch and live windows. The status column is the window's state and its message. `-json` adds `status` (`state`, `kind`, `progress`, `msg`, or null) and `scratch`, `live` and `dirty` as booleans |
+| `win list [-json] [-names]` | `id kind marks path label status`, column by column, including stashed windows and, after each window, the lenses on it | reads the layout with `tiling::stash_order`, and each place's chain from its first base up (`Layout::chain`). Marks are `*` dirty, `>` live, `+` scratch, `-` none. Dirty is suppressed for scratch and live windows. The status column is the window's state and its message. `-names` adds a seventh column, the window's name as a reference writes it (`Node::name_of`): its path for a saved file, `%ID` otherwise, a lens its base's name and its face (`%12%conversation`). Without it the six columns are as they were, since a script may take a line's last field for its status. `-json` adds `status` (`state`, `kind`, `progress`, `msg`, or null), `scratch`, `live` and `dirty` as booleans, `name`, and for a lens `face` and `base` (null otherwise) |
 | `win del\|rename\|label\|status\|tag` | Del as acme does it (warns once if dirty), move to another path, set label, set or clear the window's status, read or replace the tag's user text | `Exec Window "Del"`, `SetPath`, `SetLabel`, `SetStatus`, `ReplaceRange` on the tag buffer |
-| `text read [-addr=ADDR] WIN` | prints the body, or only what an address selects | reads the replica. `-addr` runs `apex_edit::Edit` locally with the program `ADDRp` from the window's selection |
+| `text read [-addr=ADDR] WIN`, `text read REF` | prints the body, or only what an address selects | reads the replica. `-addr` runs `apex_edit::Edit` locally with the program `ADDRp` from the window's selection. A whole reference, `WIN:ADDR` (`'%12:3,5'`), is `-addr=ADDR WIN` (`find_reference`) |
 | `edit WIN PROGRAM` | runs an [Edit](edit-language.md) program | `Proposal::Edit` |
-| `sel WIN [Q0 Q1]` | reads or sets the body selection | replica, or `Proposal::Select` |
-| `show WIN [Q \| :LINE]` | scrolls a place into view without moving dot | `Proposal::Show` |
+| `sel WIN [Q0 Q1]`, `sel REF` | reads or sets the body selection; a whole reference sets it to what its address means | replica, or `Proposal::Select` (the address evaluated locally by `names::range`) |
+| `show WIN [Q \| :LINE]`, `show REF` | scrolls a place into view without moving dot; a whole reference, to where its address starts | `Proposal::Show` |
 | `exec [WIN] COMMAND` | runs text as B2 would, in a window's context or the top row's | `Proposal::Exec` |
 | `events [-shard=S]` | streams every appended entry as JSON (`shard`, `seq`, `attachment`, `epoch`, `op`) | reads `link.rx` directly and prints `Entries` before handling them |
 

@@ -1386,7 +1386,7 @@ impl Pane {
         // again says what the last one did)
         let sent: Vec<page::Sent> = self.sent.get(key).map(|q| q.iter().map(|p| p.sent.clone()).collect()).unwrap_or_default();
         let doc = page::conversation(&a, &page::Standing { sent: &sent, ..page::Standing::of(&a, event::now_ms()) });
-        let w = self.t.lens_text(base, &path, &doc.md)?;
+        let w = self.t.lens_text(base, "conversation", &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
         let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
         let _ = self.t.set_owner(w, true);

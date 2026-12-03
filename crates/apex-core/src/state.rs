@@ -206,12 +206,18 @@ pub struct Slot {
 /// out of the tiling while it is, and back in its place when the lens
 /// goes. Lenses chain: a lens on a window that has one goes on the top,
 /// its base the lens under it. A lens is only made and removed; it goes
-/// with its base, and with `by`, the attachment that made it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+/// with its base, and with `by`, the attachment that made it. Its
+/// `face` is what its maker calls this way of seeing the base
+/// (`conversation`, `preview`): the lens is named by it, after its
+/// base's name (`%12%conversation`; DESIGN.md "Names"). Empty when the
+/// maker said nothing, which reads as `lens`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Lens {
     pub lens: WindowId,
     pub base: WindowId,
     pub by: AttachmentId,
+    #[serde(default)]
+    pub face: String,
 }
 
 /// A window put away in the session's stash (⌘M, `Stash`): out of the
@@ -400,7 +406,7 @@ impl Layout {
         // a window gone from a chain: the lens over it is on the window
         // under it (the leader takes the lenses over a window away first;
         // a replica keeps the chain whole)
-        let (over, under) = (self.lenses.iter().find(|c| c.base == w).copied(), self.base_of(w));
+        let (over, under) = (self.lenses.iter().find(|c| c.base == w).cloned(), self.base_of(w));
         self.lenses.retain(|c| c.lens != w && c.base != w);
         if let (Some(o), Some(u)) = (over, under) {
             self.lenses.push(Lens { base: u, ..o });

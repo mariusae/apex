@@ -245,6 +245,9 @@ enum Would<'a> {
     GoWindow(&'a str, &'a str),
     /// A place in another session: its path, its line, the session.
     GoTo(&'a str, Option<&'a str>, &'a str),
+    /// A window of this session, or a face of one, by its name: the
+    /// address in it, if one was written, and what the window is called.
+    Named(&'a str, Option<&'a str>, &'a str),
     /// A file or a directory opened in this session, and the line.
     Open(&'a str, Option<&'a str>),
     Run(&'a str),
@@ -265,6 +268,15 @@ impl<'a> Would<'a> {
         };
         let (_, what) = last.split_once(": would ")?;
         if let Some(place) = what.strip_prefix("go to ") {
+            // a window here, by its name: `%12:3,5 (what it is called)`
+            if place.starts_with('%') && !place.contains(" in session ") {
+                let (to, said) = match place.strip_suffix(')').and_then(|p| p.rsplit_once(" (")) {
+                    Some((to, said)) => (to, said),
+                    None => (place, ""),
+                };
+                let (name, addr) = apex_core::names::split(to);
+                return Some(Would::Named(name, addr, said));
+            }
             let (place, session) = place.rsplit_once(" in session ").unwrap_or((place, ""));
             return Some(match place.strip_prefix("window ") {
                 Some(n) => Would::GoWindow(n, session),
@@ -307,7 +319,17 @@ pub fn hint_words(last: &str) -> Option<String> {
     // (a session by the start of its name, which is long)
     let brief = |session: &str| session.chars().take(8).collect::<String>();
     Some(match Would::read(last)? {
+        Would::GoWindow(n, session) if n.starts_with('%') => format!("Go to {n} in session {}", brief(session)),
         Would::GoWindow(n, session) => format!("Go to window {n} in session {}", brief(session)),
+        // a window here: by what it is called, where it is called
+        // anything, and its name as written where it is not
+        Would::Named(name, addr, said) => {
+            let to = if said.is_empty() { name } else { said };
+            match addr {
+                Some(a) => format!("Go to {} at {}", short(to, 40), short(a, 20)),
+                None => format!("Go to {}", short(to, 40)),
+            }
+        }
         Would::GoTo(path, Some(l), session) => format!("Go to {} at line {l} in session {}", short(last_name(path), 40), brief(session)),
         Would::GoTo(path, None, session) => format!("Go to {} in session {}", short(last_name(path), 40), brief(session)),
         // a file, by its last name, and the line if it says one
@@ -335,6 +357,8 @@ pub enum Badge {
     Folder,
     /// A window or a place in another session.
     Elsewhere,
+    /// A window of this session, or a face of one, by its name (`%12`).
+    Window,
     /// A page, in the browser.
     Browser,
     /// Whatever this Mac opens it with.
@@ -353,6 +377,7 @@ impl Badge {
             Badge::Pdf => "doc.richtext",
             Badge::Folder => "folder",
             Badge::Elsewhere => "square.on.square",
+            Badge::Window => "macwindow",
             Badge::Browser => "globe",
             Badge::Mac => "arrow.up.forward.app",
             Badge::Run => "terminal",
@@ -361,9 +386,10 @@ impl Badge {
 
     /// Whether the badge says all the hint's words would: that it opens,
     /// or goes somewhere, and what kind of thing. A command run is not
-    /// said by a badge -- which command is the news.
+    /// said by a badge -- which command is the news -- nor is a window
+    /// gone to by its name, `%12` saying nothing of which window it is.
     pub fn says_it(self) -> bool {
-        self != Badge::Run
+        !matches!(self, Badge::Run | Badge::Window)
     }
 
     /// A file's badge, by its name: the kinds that open as something
@@ -390,6 +416,7 @@ impl Badge {
 pub fn hint_badge(last: &str) -> Option<Badge> {
     Some(match Would::read(last)? {
         Would::GoWindow(..) | Would::GoTo(..) => Badge::Elsewhere,
+        Would::Named(..) => Badge::Window,
         Would::Open(path, _) => Badge::of_file(path),
         Would::Run(_) => Badge::Run,
         Would::Client("open", args) if args.starts_with("http://") || args.starts_with("https://") => Badge::Browser,
@@ -1459,7 +1486,7 @@ impl Acme {
         if !loc.name.is_empty() {
             // a file not open there yet is opened there, once the session
             // is up (`sync`); a window by its number is only waited for
-            self.pending_open = !loc.name.chars().all(|c| c.is_ascii_digit());
+            self.pending_open = !loc.name.chars().all(|c| c.is_ascii_digit()) && !apex_core::names::parse(&loc.name).is_ok_and(|r| r.is_window());
             self.pending_goto = Some(Loc { session: None, ..loc });
         }
         cx.notify();
@@ -3938,7 +3965,16 @@ impl Acme {
             ViewId::Body(w) => self.doc_of(w),
             _ => None,
         };
-        let Some(doc) = doc else { return look_range(t, i) };
+        // a window's name, `%12%conversation:3`, whole, as the host
+        // takes it (`Node::reference_at`)
+        let named = view.window().and_then(|w| {
+            let n = t.line_of(i.min(t.len()));
+            let (s, e) = t.line_range(n)?;
+            let line: Vec<char> = t.slice(s, e).chars().collect();
+            let dir = apex_core::node::base_of(&self.node.window_path(w));
+            self.node.reference_at(&line, i.saturating_sub(s), &|p| if p.starts_with('/') { p.to_string() } else { format!("{dir}{p}") }).map(|(a, z)| (s + a, s + z))
+        });
+        let Some(doc) = doc else { return named.unwrap_or_else(|| look_range(t, i)) };
         // an image that is all of its line: where it is from, wherever
         // on it; a diagram's line has no text, and nothing to take
         if doc.doc.figure_at(i).is_some() {
@@ -3946,6 +3982,9 @@ impl Acme {
         }
         if let Some(dest) = doc.doc.link_at(i) {
             return dest;
+        }
+        if let Some(named) = named {
+            return named;
         }
         Self::drawn_part(&doc.doc, i, look_range(t, i))
     }
@@ -4997,8 +5036,9 @@ impl Acme {
                     (None, MouseButton::Middle) => self.term_word(w, cell.0, cell.1, is_exec_char),
                     // B3 on an OSC 8 link plumbs the link, not its text;
                     // on a URL, the whole URL (a file word stops at `?`)
-                    // and on a manual page's name, `cat(1)` whole
-                    (None, _) => self.term_link(w, cell.0, cell.1).or_else(|| self.term_url(w, cell.0, cell.1)).or_else(|| self.term_man(w, cell.0, cell.1)).or_else(|| self.term_word(w, cell.0, cell.1, is_file_char)),
+                    // on a window's name, `%12:3,5`, all of it; and on
+                    // a manual page's name, `cat(1)` whole
+                    (None, _) => self.term_link(w, cell.0, cell.1).or_else(|| self.term_url(w, cell.0, cell.1)).or_else(|| self.term_named(w, cell.0, cell.1)).or_else(|| self.term_man(w, cell.0, cell.1)).or_else(|| self.term_word(w, cell.0, cell.1, is_file_char)),
                 };
                 if let Some(text) = text {
                     match button {
@@ -5465,6 +5505,15 @@ impl Acme {
     fn term_man(&self, w: WindowId, c: usize, r: usize) -> Option<String> {
         let line = self.term_line(w, c, r)?;
         apex_core::expand::man_ref_at(&line.chars, line.at).map(|(a, b)| line.chars[a..b].iter().collect())
+    }
+
+    /// A window's name at cell `c` of row `r`, with its faces and its
+    /// address (`%12%conversation:3`), whole (`Node::reference_at`).
+    fn term_named(&self, w: WindowId, c: usize, r: usize) -> Option<String> {
+        let line = self.term_line(w, c, r)?;
+        let dir = apex_core::node::base_of(&self.node.window_path(w));
+        let root = |p: &str| if p.starts_with('/') { p.to_string() } else { format!("{dir}{p}") };
+        self.node.reference_at(&line.chars, line.at, &root).map(|(a, b)| line.chars[a..b].iter().collect())
     }
 
     /// `term_word`, and the cells, (column, row), it spans: from its
@@ -7790,7 +7839,8 @@ impl Acme {
     }
 
     /// The address of `ctx`'s window: its session by id, and its file at
-    /// the line its selection starts on, or the window's number.
+    /// the line its selection starts on, or the window's name (`%12`, a
+    /// lens its base's and its face: `names`).
     pub fn address_of(&self, ctx: ExecCtx) -> Option<String> {
         let ExecCtx::Window(w) = ctx else { return None };
         let session = &self.node.state.meta.id;
@@ -7804,7 +7854,10 @@ impl Acme {
         Some(match (file, line) {
             (true, Some(n)) if self.node.window_kind(w) == WinKind::File => format!("{}{session}{path}:{n}", apex_server::ADDRESS),
             (true, _) => format!("{}{session}{path}", apex_server::ADDRESS),
-            (false, _) => format!("{}{session}/#{}", apex_server::ADDRESS, w.0),
+            (false, _) => {
+                let name = self.node.name_of(w);
+                format!("{}{session}/{}", apex_server::ADDRESS, name.strip_prefix('/').unwrap_or(&name))
+            }
         })
     }
 
@@ -8713,6 +8766,13 @@ mod hint_tests {
             ("apex: would go to /src/main.rs:42 in session 3f2a9c1e-77", Some("Go to main.rs at line 42 in session 3f2a9c1e"), Some(Badge::Elsewhere)),
             ("apex: would go to /src/docs/ in session 3f2a", Some("Go to docs in session 3f2a"), Some(Badge::Elsewhere)),
             ("apex: would go to window 7 in session 3f2a", Some("Go to window 7 in session 3f2a"), Some(Badge::Elsewhere)),
+            ("apex: would go to %7%conversation in session 3f2a", Some("Go to %7%conversation in session 3f2a"), Some(Badge::Elsewhere)),
+            // a window here by its name: what it is called, and where in it
+            ("apex: would go to %12 (zsh)", Some("Go to zsh"), Some(Badge::Window)),
+            ("apex: would go to %14:3,5 (the conversation of zsh)", Some("Go to the conversation of zsh at 3,5"), Some(Badge::Window)),
+            ("apex: would go to %12:/a (b)/", Some("Go to %12 at /a (b)/"), Some(Badge::Window)),
+            ("apex: would go to %12", Some("Go to %12"), Some(Badge::Window)),
+            ("apex: no window %99", None, None),
             // the plain thing says nothing: a Look, a rule that passed
             ("no rule: Look", None, None),
             ("3 (session, p0): text does not match", None, None),
@@ -8748,19 +8808,22 @@ mod hint_tests {
             assert_eq!(drawn(line, false), hint_words(line), "{line}");
         }
         // a command run keeps its words under its badge: which command is
-        // the news; and a tool asked, or anything else of the client's,
+        // the news, as which window is of one gone to by its name; and a
+        // tool asked, or anything else of the client's,
         // has only words
         assert_eq!(drawn("7 (session, p0): would run man 3 printf", true).as_deref(), Some("Run man 3 printf"));
+        assert_eq!(drawn("apex: would go to %12:3,5 (zsh)", true).as_deref(), Some("Go to zsh at 3,5"));
         assert_eq!(drawn("9 (lsp, p5): would ask lsp", true).as_deref(), Some("Ask lsp"));
         assert_eq!(drawn("9 (lsp, p5): would ask lsp", false).as_deref(), Some("Ask lsp"));
         assert_eq!(drawn("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", false).as_deref(), Some("reveal /tmp/a.pdf"));
         // nothing to say: nothing drawn
         assert_eq!(drawn("no rule: Look", true), None);
-        // every badge has its symbol, and only the command's leaves the words
-        let all = [Badge::Text, Badge::Markdown, Badge::Picture, Badge::Pdf, Badge::Folder, Badge::Elsewhere, Badge::Browser, Badge::Mac, Badge::Run];
+        // every badge has its symbol, and only the command's and the
+        // named window's leave the words
+        let all = [Badge::Text, Badge::Markdown, Badge::Picture, Badge::Pdf, Badge::Folder, Badge::Elsewhere, Badge::Window, Badge::Browser, Badge::Mac, Badge::Run];
         let symbols: std::collections::HashSet<_> = all.iter().map(|b| b.symbol()).collect();
         assert_eq!(symbols.len(), all.len());
-        assert_eq!(all.iter().filter(|b| !b.says_it()).collect::<Vec<_>>(), vec![&Badge::Run]);
+        assert_eq!(all.iter().filter(|b| !b.says_it()).collect::<Vec<_>>(), vec![&Badge::Window, &Badge::Run]);
     }
 }
 

@@ -1723,7 +1723,7 @@ fn a_lens_line_is_the_command_it_shows() {
     // the lens, a line for the command
     let (lby, _) = log.attach(AttachmentKind::Tool, "outline");
     node.catch_up(&log).unwrap();
-    let lens = apex_server::perform(&mut node, &mut log, vec![Proposal::Lens { base: w, by: lby, body: apex_server::LensBody::Scratch { name: "/tmp/-win+Outline".into(), text: "✗ make\n".into() } }]).unwrap();
+    let lens = apex_server::perform(&mut node, &mut log, vec![Proposal::Lens { base: w, by: lby, body: apex_server::LensBody::Scratch { name: "/tmp/-win+Outline".into(), text: "✗ make\n".into() }, face: "outline".into() }]).unwrap();
     let lb = node.state.window(lens).unwrap().body_buffer().unwrap();
     node.set_outline(&mut log, lb, lby, Some(vec![OutlineItem { level: 1, title: "make".into(), at: 0, of: Some(0), ..Default::default() }])).unwrap();
     assert_eq!(node.state.layout.base_of(lens), Some(w));

@@ -23,7 +23,7 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 76) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 77) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals

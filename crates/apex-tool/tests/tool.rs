@@ -686,7 +686,7 @@ fn a_tools_lens_has_an_input_strip_and_goes_with_the_tool() {
     let sock = daemon();
     let mut t = Tool::attach_to(&sock, "main", "lenser").unwrap();
     let base = t.new_scratch("/tmp/lensed", None).unwrap();
-    let lens = t.lens_page(base, "/tmp/lensed", Some("conversation"), "<p>hi</p>").unwrap();
+    let lens = t.lens_page(base, "conversation", "/tmp/lensed", Some("conversation"), "<p>hi</p>").unwrap();
     let mut ui = Remote::connect_as(&sock, "main", "ui", AttachmentKind::Tool).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while ui.node.state.layout.lens_of(base) != Some(lens) && Instant::now() < deadline {

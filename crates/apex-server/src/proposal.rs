@@ -22,8 +22,15 @@ pub enum Proposal {
     },
     /// A lens on `base`, made by `by` (`state::Lens`): a window standing
     /// in for it, in its place, until the lens is deleted, `base` goes, or
-    /// `by` does.
-    Lens { base: WindowId, by: AttachmentId, body: LensBody },
+    /// `by` does. `face` is what the lens is called after its base's name
+    /// (`%12%conversation`; `state::Lens::face`), empty for `lens`.
+    Lens {
+        base: WindowId,
+        by: AttachmentId,
+        body: LensBody,
+        #[serde(default)]
+        face: String,
+    },
     /// The lenses `by` made gone with it (it detached).
     LensesGone { by: AttachmentId },
     /// Buffer `buffer`'s outline, `by`'s (`Buffer::outline`): its items, or
@@ -250,9 +257,9 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.seltext = Some(ViewId::Body(w));
             Ok(Some(w))
         }
-        Proposal::Lens { base, by, body } => {
+        Proposal::Lens { base, by, body, face } => {
             node.catch_up(log)?;
-            match body {
+            let w = match body {
                 // a window of its own in its place, on the buffer open
                 // already (as Zerox makes one) or a new one
                 LensBody::File { name, kind, text, hash, select_line } => {
@@ -263,14 +270,16 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                     let w = node.lens_text(log, base, b, by)?;
                     select(node, log, w, select_line)?;
                     node.seltext = Some(ViewId::Body(w));
-                    Ok(Some(w))
+                    w
                 }
-                LensBody::Page(page) => Ok(Some(node.lens_page(log, base, page, by)?)),
+                LensBody::Page(page) => node.lens_page(log, base, page, by)?,
                 LensBody::Scratch { name, text } => {
                     let b = node.create_buffer_as(log, &name, &text, None, WinKind::File, true)?;
-                    Ok(Some(node.lens_text(log, base, b, by)?))
+                    node.lens_text(log, base, b, by)?
                 }
-            }
+            };
+            node.name_face(log, w, &face)?;
+            Ok(Some(w))
         }
         Proposal::Outline { buffer, by, items } => {
             node.catch_up(log)?;

@@ -573,6 +573,22 @@ impl Node {
         Ok(id)
     }
 
+    /// Lens `lens` called `face` (`state::Lens::face`): what it is named
+    /// by after its base. A name that is no face's (`names::is_face`)
+    /// leaves it unnamed, which reads as `lens`.
+    pub fn name_face(&mut self, log: &mut Log, lens: WindowId, face: &str) -> Result<()> {
+        let mut l = self.state.layout.clone();
+        let Some(c) = l.lenses.iter_mut().find(|c| c.lens == lens) else {
+            return Err(CoreError::Missing(format!("window {lens} is no lens")));
+        };
+        let face = if crate::names::is_face(face) { face } else { "" };
+        if c.face == face {
+            return Ok(());
+        }
+        c.face = face.to_string();
+        self.arrange(log, &l)
+    }
+
     /// A lens on `base` that is a window on text `body`.
     pub fn lens_text(&mut self, log: &mut Log, base: WindowId, body: BufferId, by: AttachmentId) -> Result<WindowId> {
         self.lens_window(log, base, Body::Text(body), String::new(), None, Via::Host, String::new(), by)
@@ -596,7 +612,7 @@ impl Node {
     /// else and not put stays, the session's now (`SERVER`'s), for the
     /// user to Put or Del.
     pub fn drop_lenses_of(&mut self, log: &mut Log, by: AttachmentId) -> Result<()> {
-        while let Some(c) = self.state.layout.lenses.iter().find(|c| c.by == by).copied() {
+        while let Some(c) = self.state.layout.lenses.iter().find(|c| c.by == by).cloned() {
             let l = &self.state.layout;
             let chain = l.chain(c.lens);
             let upto = chain.iter().position(|&w| w == c.lens).unwrap_or(0);
@@ -2200,10 +2216,12 @@ impl Node {
         }
     }
 
-    /// The window a place names: by path, or by id as digits. A path
-    /// several windows are at is the file's (or directory's) own window,
-    /// not its errors window or preview; a path only a preview is at
-    /// names no window (the file is to be opened).
+    /// The window a place names: by its id as digits, or as a
+    /// reference names one (`names`): `%N`, a path, either with faces.
+    /// A path several windows are at is the file's (or directory's) own
+    /// window, not its errors window or preview; a path only a preview
+    /// is at names no window (the file is to be opened). A path whose
+    /// faces no window has is read as the path it is written as.
     pub fn window_named(&self, name: &str) -> Option<WindowId> {
         if let Ok(n) = name.parse::<u64>() {
             let w = WindowId(n);
@@ -2211,12 +2229,13 @@ impl Node {
                 return Some(w);
             }
         }
-        let at: Vec<WindowId> = self.state.windows.keys().copied().filter(|w| self.window_path(*w) == name).collect();
-        // a path is its file's: a page with that name (the file's preview)
-        // is no window on it, and a page is found by its address, or its
-        // window (`page_loc`)
-        let path = name.starts_with('/');
-        at.iter().copied().find(|w| !matches!(self.window_kind(*w), WinKind::Errors | WinKind::Page)).or(at.iter().copied().find(|w| !path || self.window_kind(*w) != WinKind::Page))
+        match crate::names::parse(name) {
+            Ok(r) if r.session.is_none() && r.address.is_none() && r.is_window() => match self.resolve_name(&r) {
+                Ok(crate::names::Named::Window(w)) => Some(w),
+                _ => None,
+            },
+            _ => self.window_at(name),
+        }
     }
 
     pub fn take_gotos(&mut self) -> Vec<Loc> {
@@ -2300,12 +2319,24 @@ impl Node {
                 }
                 (s + chars, s + chars)
             }
+            // an address, from the window's dot; one that finds nothing
+            // leaves the selection alone
+            Pos::Addr(a) => {
+                let dot = self.selection(ViewId::Body(w)).ok()?;
+                return crate::names::range(t, dot, a).ok();
+            }
         })
     }
 
     /// Land at a location whose window is open: select, show, warp.
     pub fn land(&mut self, log: &mut Log, loc: &Loc) -> Result<Option<WindowId>> {
-        let Some(w) = self.window_named(&loc.name) else { return Ok(None) };
+        let Some(w) = self.window_named(&loc.name) else {
+            // `%N` is a window or nothing: there is no file to open for it
+            return match crate::names::parse(&loc.name) {
+                Ok(r) if matches!(r.base, crate::names::Base::Window(_)) => Err(CoreError::Missing(self.resolve_name(&r).err().unwrap_or_else(|| format!("no window {}", loc.name)))),
+                _ => Ok(None),
+            };
+        };
         // what shows: a window under a lens is shown as its lens, in their
         // place, and the pointer goes there -- the window under is not in
         // the tiling, so a warp to it would land nowhere

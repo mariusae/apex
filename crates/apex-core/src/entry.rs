@@ -485,8 +485,9 @@ pub struct Loc {
     /// place in another session, which a UI switches to.
     #[serde(default)]
     pub session: Option<String>,
-    /// A window's name; or its id, as digits, for a window named
-    /// anywhere (`<session>.<win>`).
+    /// A window's name, as a reference writes one (`names`): its path,
+    /// `%N`, either with faces after it; or its id as bare digits, the
+    /// older way (`<session>.<win>`).
     pub name: String,
     pub pos: Pos,
 }
@@ -502,6 +503,10 @@ pub enum Pos {
     /// A line and column as language servers count: 0-based, the column
     /// in UTF-16 units.
     LineCol(usize, usize),
+    /// An Edit address, as written after a name's colon (`12,40`,
+    /// `/re/`): evaluated where the place is landed on, against the
+    /// body there and its dot (`names::range`).
+    Addr(String),
 }
 
 /// What a window is -- said when it is made, never read off its name --

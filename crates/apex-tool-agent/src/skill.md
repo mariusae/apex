@@ -61,6 +61,22 @@ open any such text with the mouse's right button.
 A `*` among a window's marks is unsaved text: what `apex text read` prints
 is what the user sees, which may be newer than the file.
 
+## References
+
+A place in the session is written `NAME[:ADDRESS]`, and the user may hand
+you one ("fix `%12:40,52`"):
+
+    %12                           # window 12, by its id (apex win list)
+    %12%conversation              # a face of it: the conversation over an agent's terminal
+    notes.md%preview              # a file's preview;  %outline, %editor are faces too
+    src/lane.rs:12,40             # a file's lines 12 to 40;  :/re/ and any Edit address work
+
+    apex text read 'REF'          # print what one names
+    apex plumb 'REF'              # take the user there, the address selected
+
+`apex win list -names` prints each window's name last on its line. Quote a
+reference that has `#` or a regexp in it. Any WIN below can be a name.
+
 ## Doing things in the session
 
     apex exec WIN Put             # run a word in a window as the user would: Put, Get, Del, Undo ...

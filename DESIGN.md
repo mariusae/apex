@@ -3196,12 +3196,51 @@ before `name:12` and `name:#12` were all it read.
 
 ### As built
 
-1. *To be built:* names. `%N`, a path, faces and chains, under
-   `apex://` and bare; `Lens::face`, declared by the bundled tools;
-   the CLI's WIN arguments and whole references (`apex text read
-   '%12:3,5'`); B3 and `apex plumb` on a reference, with its hint;
-   `apex win list` showing a lens as its base's face; `Addr` writing
-   `%N`.
+1. **Names** (protocol 77). `apex_core::names`: `parse`,
+   `Node::resolve_name`, `Node::name_of`, `names::range`.
+   - *Faces.* `Lens::face`, set through `Proposal::Lens { face }`
+     (`Node::name_face`) and the SDK's `lens_text(base, face, ..)` and
+     `lens_page(base, face, ..)`; the bridge's `lens` and `lens_text`
+     take `"face"`. Declared: `conversation` (the agent tool),
+     `preview` (Preview, its page and its document alike), `outline`
+     (the Outline lens), `editor` (`apex editor`'s file over the window
+     it ran in). The Go package's `Lens` and `LensText` say none yet,
+     and theirs are `lens`.
+   - *The CLI.* Every WIN is a name, beside the ways a window was
+     found before (`apex help windows`); `apex text read`, `apex sel`
+     and `apex show` take a whole reference (`apex sel REF` sets the
+     selection to what the address means). `apex win list` lists a
+     lens after the window it is on, which was not listed at all while
+     it was under one; its six columns are as they were (a script
+     may take the last for the status), and `-names` adds the window's
+     name as a seventh. `-json` has `name`, and for a lens `face` and
+     `base`.
+   - *B3.* A reference with `%` in it is taken whole
+     (`Node::reference_at`) and gone to by apex itself, no rule asked,
+     as an `apex://` address is (`reference` in apex-server): a `Goto`
+     to the window by its id, with the address. A dry run says `apex:
+     would go to %14:3,5 (the conversation of zsh)`, and the hint "Go
+     to the conversation of zsh at 3,5" -- what the window is called,
+     its name where it is called nothing -- under a badge of its own
+     (`Badge::Window`), which keeps its words. What is not found is
+     said (`no window %12`) and nothing is looked for.
+   - *The address* after any name: `12` is a line and `#12` a
+     character, as they were (`Pos::Line`, `Pos::Chars`); every other
+     Edit address is carried as written (`Pos::Addr`) and selected
+     where it lands. `12-40`, as a range is written outside Edit, is
+     read as `12,40`. An address that finds nothing leaves the
+     selection alone. In a terminal the window is shown and nothing
+     is selected: its selection is each client's, not the session's.
+   - *`apex://`.* `address` is the same parser; `Addr` writes
+     `apex://SESSION/%N` and a lens by its face, and `#N` is read.
+     Where a URL comes percent-encoded (the Mac opening one), `%` is
+     both sigil and escape: a window's number where the place starts
+     is not an escape, and an escape is in capitals (`%20`), which a
+     face never is (`opens::address_decoded`).
+   - *A file called `x%word`*: among windows, and on disk where
+     plumbing and the CLI can look, the name as written is tried
+     first. A bare `Goto` to such a path while `x` is open with that
+     face goes to the face.
 2. *To be built:* terminals read as buffers. `apex text read %T`,
    `-addr`, and Edit's reading commands in a terminal, run by the
    daemon; writes refused.
