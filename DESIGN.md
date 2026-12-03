@@ -842,6 +842,8 @@ UI, the one party that knows several — as a URL scheme the app
 registers (`apex://<session>/<win>`), so a tool on any host emits a
 URL the plumber already carries and the app resolves the session id
 against its known hosts and switches, by the same path as `Switch`.
+*Since:* what follows the session in that URL is a name and an address
+as anywhere else (`apex://SESSION/%12%conversation:@3`): "Names".
 
 *As built, profile and attach:* two scripts, named by what they
 configure. The host's `~/.apex/profile` is the session's setup on the
@@ -1013,8 +1015,10 @@ what B3 took, with the address text up to white space (`123:1` gives
 line 123, the rest ignored as acme's `address` stops there; `#12` a
 character); a `http://` or `https://` run is taken whole; otherwise the
 word (acme's `isalnum`). A sweep or selection is taken as it is, still
-read for a name and address. The rules see that text; when none takes
-it, a file opens at its address (acme's `look3` after plumbing) and
+read for a name and address. (*Since:* a name is also `%N` and a face,
+`%12%conversation:3`, taken whole and gone to by apex itself; and the
+address after any name is any Edit address: "Names".) The rules see
+that text; when none takes it, a file opens at its address (acme's `look3` after plumbing) and
 anything else is looked for in the body of the window B3 was in, its
 tag's included, as acme's look3 searches (`ct = &t->w->body`) -- not in
 the text last selected with B1 (`seltext`), which a window never
@@ -1187,6 +1191,9 @@ resulting change log (`Vec<Change{start, end, text}>` in original
 coordinates, already validated non-overlapping and ordered), the new dot,
 any output (`p`, `=`), and any intents. Core lowers the change log into
 concrete `Edit` entries (§5).
+
+*Since:* the language is to have a third unit, the section (`@`), and
+a terminal's text is read with it as a buffer's is; "Names" has both.
 
 **Acceptance tests** are the definition of "carefully ported":
 
@@ -2852,7 +2859,8 @@ terminal that ran it. It replaces the window stacks (`Layout::covers`,
 `cover_window`, `swap_window`, `raise_window`, the `Swap` builtin,
 `ClientMsg::EditOver`, `OpenWindow{cover}`). A stack could be
 reordered; a lens can only be made and taken away, and everything a
-lens does beyond that is its tool's.
+lens does beyond that is its tool's. A lens has a name, its base's and
+then its face (`%12%conversation`, `notes.md%preview`): "Names".
 
 - **Made and removed, nothing else.** `Proposal::Lens { base, body }`
   makes a window on `body` (a buffer, or a page) as `base`'s lens.
@@ -3026,6 +3034,187 @@ As built, one commit each (the input strip and the agent's lens two):
 5. The outline lens: one outline per window, `reveal`, `lens_text`,
    `apex tool outline`.
 
+## Names
+
+*Being built; what is, is listed at the foot (As built).* A thing in
+apex can be **named**, so that it can be pointed at: above all so that
+an agent can be told "fix this" -- some text selected in a window, a
+shell command that failed -- and be given the name of what "this" is.
+
+The answer is no new kind of object. There is an editing language
+already, and it addresses into buffers. A window gets a name that is
+not its path, the language gets outlines as a third unit beside lines
+and characters, and then the way there has always been of writing down
+a place, `some_path/foo.c:123`, points anywhere. A reference can be
+made by a tool that is not apex, and it is B3-able as `foo.c:123` is.
+
+### A reference
+
+A reference is `NAME[:ADDRESS]`.
+
+| written | names |
+|---|---|
+| `%12` | window 12, its own body |
+| `%12:@34` | section 34 of window 12: a terminal's command, say |
+| `%12%conversation` | the conversation face of window 12 |
+| `%12%conversation:@3` | its third turn |
+| `notes.md%preview:@intro` | the section `intro` of the preview of `notes.md` |
+| `src/lane.rs:120,148` | lines 120 to 148 of a file, as ever |
+| `%12%conversation%outline` | the outline of that conversation |
+| `apex://SESSION/%12%conversation:@3` | the same turn, from another session or host |
+
+- **`%N` is a window.** N is the window's id (`WindowId`; `apex win
+  list` prints it). It does not change while the window lives and is
+  never another's. It is not a path and is not written as one.
+- **A path is a window too**, when a window has it: a window that has
+  a path is named by the path or by its `%N`, and they are the same
+  window. A path resolves to the window showing it, as B3 on a path
+  does; a file not yet open is opened.
+- **`%word` after either is a face**: `%12%conversation`,
+  `notes.md%preview`. Faces chain (`%12%conversation%outline`). The
+  sigil is the same for both because both name a semantic thing, not a
+  place in a file tree: `%` and digits is a window, `%` and a word
+  (`[a-z][a-z0-9-]*`) a face. A name with no face is the window's own
+  body.
+- **A face is a lens**: another way to see the same window, not
+  another kind of window. In the model today a lens is a second window
+  stacked on its base ("Lenses"); making it a face of one window in
+  the model itself is a later step, and the syntax is the same either
+  way. Until then `X%face` is the nearest lens of that face over X in
+  its chain. A lens's face is said by the tool that makes it
+  (`state::Lens::face`): the agent's conversation is `conversation`, a
+  preview `preview`, the outline lens `outline`, the file `apex
+  editor` edits `editor`; a lens whose maker says nothing is `lens`.
+- **Across sessions and hosts** the URL there already is goes in
+  front: `apex://SESSION/` and then the same name and address. A path
+  there is the host's, from its root (`apex://SESSION/src/a.rs` is
+  `/src/a.rs`). The older `apex://SESSION/#N[:LINE]` is still read,
+  and no longer written.
+
+**Reading one.** NAME is split from ADDRESS at the first colon that an
+address can follow (acme's rule for `path:addr`: the next rune is one
+an address starts with, or the colon ends the text). In NAME the
+trailing `%word` parts are faces, and what is left is `%digits` or a
+path. A file whose own name ends in `%word` is not lost: the path as
+written is tried first, and only when no window and no file is called
+that are the faces taken off it.
+
+**In a shell.** `%12`, `%12%conversation:@3` and `a.md%preview:@3` are
+single words in rc, zsh, bash and fish, unquoted. (`^` was the other
+candidate; it is rc's concatenation.) In rc `#` begins a comment even
+inside a word, so `x:#3,#9` is quoted there, and a reference apex
+makes prefers a form without `#` where there is one.
+
+### A terminal is a buffer that refuses writes
+
+A terminal's text -- its scrollback and then its screen -- is read as
+a buffer's is. Every Edit address works in it, and every command that
+only reads (`p`, `=`, the loops and guards round them); anything that
+would change it is refused with one error, and nothing is changed. The
+scrollback is the daemon's, which leads terminals, so an address in a
+terminal is evaluated there, as a terminal's Look is.
+
+The text is one line a line of the terminal, a line that wrapped
+joined as the terminal's own copy joins it, blanks at a line's end and
+blank lines after the last dropped, each line ended by a newline. Its
+lines are numbered from the top of the scrollback that is kept, so a
+line's number drifts as the scrollback is trimmed: which is why the
+sections below have ids that do not.
+
+### Sections
+
+The Edit language's third unit, beside lines and `#` characters, is
+the **section**, written `@`.
+
+| address | means |
+|---|---|
+| `@ID` | the section with that id |
+| `@/re/` | the next section whose title matches; `@?re?` the one before |
+| `@` | the innermost section the current position is in |
+| `+@n`, `-@n` | n sections on, or back |
+| `120@` | the section line 120 is in |
+| `$@` | the section the end is in: a terminal's last command |
+| `@3,@5` | from section 3 through section 5 |
+| `@/Design/@/Icons/` | the section Icons after the section Design |
+
+They compose as addresses do. `@` alone is to sections what `.` with a
+line is to lines: given a position, the section that holds it.
+
+- **A section's extent** is from its heading to the next entry at the
+  same level or a shallower one, so its subsections are in it. A
+  command's is its prompt's line through the end of its output.
+- **Sections are the buffer's outline**, and an outline is not apex's
+  own but a tool's ("Outlines"): win's commands, an agent's turns, a
+  terminal's commands (its prompt marks, which the daemon keeps), and
+  a markdown document's headings, from the Preview tool while it is
+  previewed -- the outline is the preview face's, to begin with. A
+  language server's symbols for code come later.
+- **An entry has an id its provider keeps stable**, because a
+  reference that is made should be exact and should last: a command's
+  number since its terminal began (not its place in what scrollback is
+  left), a turn's number, a heading's slug (GitHub's rule, a repeat
+  numbered). An entry whose provider gives none has its ordinal.
+  `@ID` is what apex writes; `@/title/` is for typing.
+
+### Making one
+
+`Edit =@` prints the address of the selection in these words: the
+section where there is one, and what `=` prints otherwise.
+
+- a caret in a section, or a selection that is exactly a section:
+  `NAME:@ID`;
+- any other selection: its range as `=` prints it, under the new NAME;
+- a buffer with no outline: as `=`.
+
+NAME is the window's path when it is a saved file's, and `%N`
+otherwise, with its face where it is one. In a terminal with nothing
+selected the position is its end, so what is named is its last
+command.
+
+⌘⌥C (the Finder's Copy as Pathname) puts what `Edit =@` prints on the
+clipboard and in the snarf buffer, for the window the keys act on; the
+word `Addr` is this. Pasted anywhere -- an agent's input strip, a
+shell -- the reference can be read (`apex text read REF`), gone to
+(B3) and edited through.
+
+### One parser, one resolver
+
+`apex_core::names` is the only reader of a name. `parse` is pure: text
+to an optional session, a base (`Window(id)` or `Path`), the faces,
+and the address's text. `Node::resolve_name` finds the window meant --
+the body's or the face's -- or says which part was not found (`no
+window %12`, `%12 has no conversation face`). Everything that takes a
+window by name goes through them: the CLI's WIN arguments, B3, `Goto`
+(`Node::window_named`), an `apex://` address. `Node::name_of` writes a
+window's name the other way.
+
+A place to go carries its address as text (`Pos::Addr`), evaluated
+where it lands against the body there and its dot (`names::range`: an
+address and nothing else -- a program that would do anything is
+refused). So B3 on `NAME:ADDRESS` honours every Edit address, where
+before `name:12` and `name:#12` were all it read.
+
+### As built
+
+1. *To be built:* names. `%N`, a path, faces and chains, under
+   `apex://` and bare; `Lens::face`, declared by the bundled tools;
+   the CLI's WIN arguments and whole references (`apex text read
+   '%12:3,5'`); B3 and `apex plumb` on a reference, with its hint;
+   `apex win list` showing a lens as its base's face; `Addr` writing
+   `%N`.
+2. *To be built:* terminals read as buffers. `apex text read %T`,
+   `-addr`, and Edit's reading commands in a terminal, run by the
+   daemon; writes refused.
+3. *To be built:* sections -- `@` in `apex-edit`, an outline handed to
+   it; ids kept stable by each provider (a terminal's command numbers,
+   the agent's turns, Preview's slugs).
+4. *To be built:* `Edit =@`, ⌘⌥C, `Addr` as `=@`.
+5. *Later:* outlines from tools for files in general (a language
+   server's symbols).
+6. *Later:* lenses as faces in the model, one window with more than
+   one body, the syntax unchanged; named marks that move with the text
+   (`'name`), for a selection's reference that survives edits.
+
 ## Documents
 
 *Built (protocol 73), and in use.* A window's body can be **drawn as
@@ -3036,7 +3225,8 @@ file's preview are documents. MODEL.md says why.
 
 - **The text is still the text.** The buffer holds the markdown
   source and nothing else holds anything. What is selected, looked
-  for (B3, Look), run (B2), addressed (`apex://…:LINE`) and copied is
+  for (B3, Look), run (B2), addressed (`apex://…:LINE`, and any
+  reference: "Names") and copied is
   the source: every rune drawn is a rune of it, and knows which. A
   document is a way of drawing, as a font is.
 - **A flag on the window** (`Window::doc`, `WindowOp::Doc`,

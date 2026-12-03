@@ -375,6 +375,12 @@ Not built, and left on purpose:
 "Send this to that agent" is then plumbing an address. Nothing new is
 needed for it.
 
+*As built, since:* an address is a name and an Edit address,
+`NAME[:ADDRESS]`, and the name need not be a path: `%12` is a window,
+`%12%conversation` a lens of it, and a section of either is to be
+`:@ID`. A terminal is read by one as a buffer is. DESIGN.md's "Names"
+is the design and says how much of it is built.
+
 ### One model of attention
 
 Toasts, `+Errors`, a tag's status pill, notifications, the Dock's
