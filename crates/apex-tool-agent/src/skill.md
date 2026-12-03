@@ -64,21 +64,27 @@ is what the user sees, which may be newer than the file.
 
 ## References
 
-A place in the session is written `NAME[:ADDRESS]`, and the user may hand
-you one ("fix `%12:40,52`"):
+A place in the session is written `NAME[:ADDRESS]`. When the user says
+"this" ("fix this", "why did this fail") and pastes one, that is what
+they mean: read it first.
 
     %12                           # window 12, by its id (apex win list)
     %12%conversation              # a face of it: the conversation over an agent's terminal
     notes.md%preview              # a file's preview;  %outline, %editor are faces too
     src/lane.rs:12,40             # a file's lines 12 to 40;  :/re/ and any Edit address work
+    %12:@34                       # a section: here a terminal's 34th command, with its output
+    %12%conversation:@7           # the 7th turn of a conversation
+    notes.md%preview:@intro       # a heading of a previewed document, and what is under it
 
     apex text read 'REF'          # print what one names
-    apex plumb 'REF'              # take the user there, the address selected
+    apex plumb 'REF'              # take the user there, the place selected
+    apex edit WIN '=@'            # the reference of what is selected in WIN
 
-A terminal is read like any window (`apex text read '%12:$-40,$'` is its
-last 40 lines) but not written: `apex edit` on one only prints.
-`apex win list -names` prints each window's name last on its line. Quote a
-reference that has `#` or a regexp in it. Any WIN below can be a name.
+A terminal is read like any window (`apex text read '%12:$@'` is its last
+command and what it printed) but not written: `apex edit` on one only
+prints. `apex win list -names` prints each window's name last on its
+line. Quote a reference that has `#`, `$` or a regexp in it. Any WIN
+below can be a name.
 
 ## Doing things in the session
 

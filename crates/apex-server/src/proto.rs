@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 77;
+pub const PROTOCOL: u32 = 78;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -117,8 +117,15 @@ pub enum ClientMsg {
     /// An Edit program run over the text of window `window`, a
     /// terminal's (`Server::term_edit`): one that only reads -- an
     /// address, `p`, `=`, the loops round them -- since a terminal is
-    /// read, not written. Answered by `TermEdited`.
-    TermEdit { window: WindowId, program: String },
+    /// read, not written. Its dot is `dot`, the sender's selection in
+    /// the terminal as `(column, history line)` places, or the text's
+    /// end when it has none. Answered by `TermEdited`.
+    TermEdit {
+        window: WindowId,
+        program: String,
+        #[serde(default)]
+        dot: Option<((u16, u64), (u16, u64))>,
+    },
     /// Look in a terminal: `text` found in its screen and history from
     /// `from` (`(column, history line)`), forwards or back, wrapping
     /// round; the view moved onto it. Answered by `TermFound`.

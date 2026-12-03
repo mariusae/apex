@@ -478,10 +478,14 @@ func (w *Window) NoInput() error {
 
 // An OutlineItem is one of a text's outline's items: how deep (1 the
 // top), its title, and where it is in the text (a character offset).
+// ID is what the item is addressed by as a section of the text (@ID in
+// the Edit language), which its tool keeps the same while the text
+// changes; left empty, the item has its place in the outline, from 1.
 type OutlineItem struct {
 	Level int    `json:"level"`
 	Title string `json:"title"`
 	At    int    `json:"at"`
+	ID    string `json:"id,omitempty"`
 }
 
 // SetOutline gives the window's text an outline, its items in order, each

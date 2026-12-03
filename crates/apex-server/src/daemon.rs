@@ -1074,8 +1074,8 @@ impl Daemon {
                 let at = s.server.term_find(&mut s.log, term, &text, from, reverse);
                 self.send(id, ServerMsg::TermFound { term, at });
             }
-            ClientMsg::TermEdit { window, program } => {
-                let out = s.server.term_edit(&s.view, window, &program);
+            ClientMsg::TermEdit { window, program, dot } => {
+                let out = s.server.term_edit(&s.view, window, &program, dot);
                 self.send(id, ServerMsg::TermEdited { window, out });
                 return;
             }

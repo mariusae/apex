@@ -2017,7 +2017,8 @@ impl Node {
             (buf.name.clone(), (v.q0, v.q1), buf.text.clone())
         };
         let name = if buf_name.is_empty() { None } else { Some(buf_name.as_str()) };
-        let out = self.edit.run(&text, dot, name, program)?;
+        let sections = self.sections(window);
+        let out = self.edit.run_over(&text, &sections, dot, name, program, &mut apex_edit::NoHost)?;
         let changes: Vec<(usize, usize, String)> = out.changes.iter().map(|c| (c.q0, c.nd, c.text.iter().collect())).collect();
         self.lower_edit(log, view, &changes, out.dot)?;
         let output = out.output_string();
@@ -2323,7 +2324,7 @@ impl Node {
             // leaves the selection alone
             Pos::Addr(a) => {
                 let dot = self.selection(ViewId::Body(w)).ok()?;
-                return crate::names::range(t, dot, a).ok();
+                return crate::names::range(t, &self.sections(w), dot, a).ok();
             }
         })
     }

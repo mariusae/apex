@@ -2110,3 +2110,52 @@ fn a_terminal_is_read_by_name_and_address_and_refuses_an_edit() {
     }
     assert_eq!(ok(&sock, &["text", "read", &name]), "alpha\nbeta\ngamma beta\n");
 }
+
+/// A markdown file previewed has its headings for sections, from the
+/// Preview tool: read by their slugs through the preview's name, gone
+/// to, and named by `=@`.
+#[test]
+fn a_previewed_documents_headings_are_sections_to_read_and_name() {
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-sections-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let path = dir.join("guide.md").display().to_string();
+    let text = "# Guide\n\nintro\n\n## Getting Started\n\nfirst\n\n### Icons\n\ni1\n\n## Use\n\nu1\n";
+    std::fs::write(&path, text).unwrap();
+    ok(&sock, &["open", &path]);
+    let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let w = c.node.window_of(&path, WinKind::File).expect("the file open");
+    // not previewed: no sections, and that is said
+    let (success, _, err) = apex(&sock, &["text", "read", &format!("{path}:@use")]);
+    assert!(!success && err.contains("no section @use"), "{err}");
+    assert_eq!(ok(&sock, &["edit", &path, "/first/=@"]), format!("{path}:#{},#{}\n", text.find("first").unwrap(), text.find("first").unwrap() + 5));
+    // View: Preview makes its document lens, and gives the text its outline
+    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, Duration::from_secs(5)).unwrap();
+    let outlined = |r: &Remote| r.node.state.layout.lens_of(w).is_some() && r.node.window_outline(w).is_some_and(|o| o.items.len() == 4);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && !outlined(&c) {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert!(outlined(&c), "the preview's outline: {:?}", c.node.window_outline(w));
+    let preview = format!("{path}%preview");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@use")]), "## Use\n\nu1\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@getting-started")]), "## Getting Started\n\nfirst\n\n### Icons\n\ni1\n\n");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@/Getting/@/Icons/")]), "### Icons\n\ni1\n\n");
+    assert_eq!(ok(&sock, &["text", "read", "-addr=$@", &preview]), "## Use\n\nu1\n");
+    assert_eq!(ok(&sock, &["text", "read", "guide.md%preview:@icons"]), "### Icons\n\ni1\n\n");
+    let (success, _, err) = apex(&sock, &["text", "read", &format!("{preview}:@nowhere")]);
+    assert!(!success && err.contains("no section @nowhere"), "{err}");
+    // gone to: the section selected in the preview
+    ok(&sock, &["plumb", &format!("{preview}:@icons")]);
+    let at = text.find("### Icons").unwrap();
+    assert_eq!(ok(&sock, &["sel", &preview]).trim(), format!("{at} {}", text.find("## Use").unwrap()));
+    // and named: the section the selection is, or is in; else its range
+    assert_eq!(ok(&sock, &["edit", &preview, "=@"]), format!("{preview}:@icons\n"));
+    ok(&sock, &["sel", &format!("{preview}:/first/")]);
+    assert_eq!(ok(&sock, &["edit", &preview, "=@"]), format!("{preview}:#{},#{}\n", text.find("first").unwrap(), text.find("first").unwrap() + 5));
+    // the file's own window, by its path: a caret in a section
+    ok(&sock, &["sel", &path, "3", "3"]);
+    assert_eq!(ok(&sock, &["edit", &path, "=@"]), format!("{path}:@guide\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

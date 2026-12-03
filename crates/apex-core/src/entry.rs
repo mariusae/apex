@@ -402,6 +402,12 @@ pub struct PromptMark {
     pub started: Option<u64>,
     #[serde(default)]
     pub ended: Option<u64>,
+    /// Which command of its terminal's it is, counted from 1 as each is
+    /// run: its id as a section (`%12:@34`), which stays its own while
+    /// scrollback is trimmed and the marks before it go. 0 until it is
+    /// run.
+    #[serde(default)]
+    pub seq: u64,
 }
 
 // ---- meta -----------------------------------------------------------------

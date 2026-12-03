@@ -282,6 +282,10 @@ pub struct TermHost {
     pub progress: Option<u8>,
     /// The commands the shell has marked (OSC 133), the latest last.
     pub marks: Vec<apex_core::PromptMark>,
+    /// How many commands have been run in it since it began: the next
+    /// one's number is one more (`PromptMark::seq`), whatever scrollback
+    /// and marks have gone since.
+    pub commands: u64,
     /// Where the shell said its prompt ended (OSC 133;B), until the
     /// command typed there is run: what the command is read from.
     pub input_at: Option<(u16, u64)>,
@@ -406,7 +410,7 @@ impl TermHost {
         let event_loop = EventLoop::new(term.clone(), pty, report).map_err(|e| e.to_string())?;
         let notifier = event_loop.channel();
         let _ = event_loop.spawn();
-        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
+        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), commands: 0, input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
     }
 
     pub fn write(&self, data: &[u8]) {
@@ -479,6 +483,59 @@ impl TermHost {
             out.clear();
         }
         out
+    }
+
+    /// Where history lines `rows` are in `body`, the text `body()` gave:
+    /// the offset, in runes, each one's line starts at. A row that is
+    /// the rest of a wrapped line is in the line its first row began;
+    /// one past the text's last line is the text's end.
+    pub fn body_offsets(&self, body: &[char], rows: &[u64]) -> Vec<usize> {
+        self.body_places(body, &rows.iter().map(|r| (0u16, *r)).collect::<Vec<_>>())
+    }
+
+    /// `body_offsets`, of places in a row: `(column, history line)`, as
+    /// a client's selection in the terminal is said. A column past the
+    /// line's last rune is the line's end.
+    pub fn body_places(&self, body: &[char], places: &[(u16, u64)]) -> Vec<usize> {
+        let (line_of, first) = self.lines_of_rows(places.iter().map(|p| p.1).max().unwrap_or(0));
+        // where each line of the text starts
+        let mut starts = vec![0usize];
+        starts.extend(body.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i + 1));
+        places
+            .iter()
+            .map(|&(col, row)| {
+                let Some(&line) = line_of.get(row as usize) else { return body.len() };
+                let Some(&start) = starts.get(line).filter(|s| **s < body.len() || line == 0) else { return body.len() };
+                let end = starts.get(line + 1).map_or(body.len(), |n| n - 1);
+                let within = (row as usize - first[line]) * self.cols as usize + col as usize;
+                (start + within).min(end.max(start))
+            })
+            .collect()
+    }
+
+    /// The history line the text's line `line` (from 0) begins on.
+    pub fn row_of_line(&self, line: usize) -> u64 {
+        let total = self.term.lock().map(|mut t| t.size().1).unwrap_or(0);
+        let (_, first) = self.lines_of_rows(total.saturating_sub(1));
+        first.get(line).map_or(total.saturating_sub(1), |r| *r as u64)
+    }
+
+    /// For history rows 0 to `upto`: the line of the text each is in
+    /// (rows that wrapped being one line), and each line's first row.
+    fn lines_of_rows(&self, upto: u64) -> (Vec<usize>, Vec<usize>) {
+        let Ok(mut t) = self.term.lock() else { return (Vec::new(), Vec::new()) };
+        let total = t.size().1;
+        let n = (upto.saturating_add(1)).min(total).min(u32::MAX as u64) as usize;
+        let (mut line_of, mut first) = (Vec::with_capacity(n), vec![0usize]);
+        let mut line = 0usize;
+        for r in 0..n {
+            line_of.push(line);
+            if !t.wrapped(r as u32) {
+                line += 1;
+                first.push(r + 1);
+            }
+        }
+        (line_of, first)
     }
 
     /// The text between two positions, `(column, history line)` as the

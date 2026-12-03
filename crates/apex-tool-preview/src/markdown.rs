@@ -119,15 +119,7 @@ fn heading_ids(events: &mut [pulldown_cmark::Event]) {
 
 /// A heading's text as GitHub makes it an anchor.
 fn slug(text: &str) -> String {
-    text.trim()
-        .to_lowercase()
-        .chars()
-        .filter_map(|c| match c {
-            ' ' => Some('-'),
-            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
-            _ => None,
-        })
-        .collect()
+    apex_core::names::slug(text)
 }
 
 /// The editor's own look for Markdown: acme's papers and inks as

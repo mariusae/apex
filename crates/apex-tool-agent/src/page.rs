@@ -116,6 +116,11 @@ pub struct Doc {
     /// Its outline, a turn each: where the first line of what was asked
     /// is in `md` (in runes), and its title.
     pub turns: Vec<(usize, String)>,
+    /// Which turn of the agent's session each of `turns` is, from 1:
+    /// what it is addressed by as a section (`%12%conversation:@7`),
+    /// the same while the conversation grows and its earliest turns
+    /// stop being shown.
+    pub numbers: Vec<usize>,
 }
 
 /// An agent's conversation from its transcript (`transcript::Item`s),
@@ -220,7 +225,9 @@ fn block(md: &mut String, name: &str, body: &str) {
 fn doc(turns: &[Turn], sent: &[Sent]) -> Doc {
     let mut md = String::new();
     let mut marks = Vec::new();
+    let mut numbers = Vec::new();
     let shown = &turns[turns.len().saturating_sub(MOST)..];
+    let earlier = turns.len() - shown.len();
     match turns.len() - shown.len() {
         0 => {}
         1 => block(&mut md, "aside", "1 earlier turn"),
@@ -229,8 +236,9 @@ fn doc(turns: &[Turn], sent: &[Sent]) -> Doc {
     if shown.is_empty() && sent.is_empty() {
         block(&mut md, "aside", "Nothing asked yet: what you write below is its first prompt.");
     }
-    for t in shown {
+    for (n, t) in shown.iter().enumerate() {
         if let Some(asked) = t.asked {
+            numbers.push(earlier + n + 1);
             // each turn an entry of the outline, titled by what was asked,
             // at the first line of it (its fence is no line of the document)
             let name = if notification(asked).is_some() { "aside" } else { "prompt" };
@@ -273,7 +281,7 @@ fn doc(turns: &[Turn], sent: &[Sent]) -> Doc {
     while md.ends_with("\n\n") {
         md.pop();
     }
-    Doc { md, turns: marks }
+    Doc { md, turns: marks, numbers }
 }
 
 /// What a turn did on the way: what it said as it went, an aside, and
@@ -1115,6 +1123,14 @@ mod tests {
         assert!(d.md.ends_with(":::prompt\nq41\n:::\n\na41\n"), "{}", d.md);
         let want: Vec<(String, String)> = (2..42).map(|i| (format!("q{i}"), format!("q{i}"))).collect();
         assert_eq!(lines_at(&d), want);
+        // each turn under its number in the session, whichever are shown:
+        // what it is addressed by as a section stays its own as the
+        // conversation grows
+        assert_eq!(d.numbers, (3..=42).collect::<Vec<_>>());
+        assert_eq!(told(&items[..10]).numbers, vec![1, 2, 3, 4, 5]);
+        // a turn nothing was asked in has its number, and no entry
+        let d = told(&[said("Hello."), user("q"), said("a")]);
+        assert_eq!((d.turns.len(), d.numbers.clone()), (1, vec![2]));
         assert!(told(&items[..82]).md.starts_with(":::aside\n1 earlier turn\n:::\n\n:::prompt\nq1\n"));
         assert!(told(&items[..80]).md.starts_with(":::prompt\nq0\n"));
     }

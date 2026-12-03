@@ -150,3 +150,92 @@ fn a_place_lands_by_any_name_and_selects_its_address() {
     let file = Loc { session: None, name: "/a/unopened.c".into(), pos: Pos::Line(3) };
     assert_eq!(m.node.land(&mut m.log, &file).unwrap(), None);
 }
+
+/// The file's window and its preview, the text outlined by its
+/// headings as Preview gives them: a title, two sections.
+fn outlined() -> Made {
+    let mut m = made();
+    let b = m.node.state.window(m.file).unwrap().body_buffer().unwrap();
+    let item = |level, title: &str, at, id: Option<&str>| OutlineItem { level, title: title.into(), at, id: id.map(String::from), ..Default::default() };
+    // "# One\nalpha\nbeta\n# Two\ngamma\n"
+    m.node.set_outline(&mut m.log, b, SERVER, Some(vec![item(1, "One", 0, Some("one")), item(1, "Two", 17, None)])).unwrap();
+    m
+}
+
+#[test]
+fn a_windows_outline_is_its_sections_under_its_name() {
+    let m = outlined();
+    let s = m.node.sections(m.preview);
+    assert_eq!(s.name.as_deref(), Some("/a/notes.md%preview"));
+    // an id its provider gave, and one that is its place in the outline
+    assert_eq!(s.sections.iter().map(|x| (x.id.as_str(), x.start, x.end)).collect::<Vec<_>>(), vec![("one", 0, 17), ("2", 17, 29)]);
+    // the file's own window has them too, the text being the same
+    assert_eq!(m.node.sections(m.file).name.as_deref(), Some("/a/notes.md"));
+    assert_eq!(m.node.sections(m.file).sections.len(), 2);
+    // a window nobody has outlined has none, and still its name
+    let t = m.node.sections(m.term);
+    assert!(t.is_empty() && t.name == Some(format!("%{}", m.term.0)));
+}
+
+#[test]
+fn a_place_lands_on_a_section_and_edit_works_on_one() {
+    let mut m = outlined();
+    let loc = Loc { session: None, name: "/a/notes.md%preview".into(), pos: Pos::Addr("@2".into()) };
+    assert_eq!(m.node.land(&mut m.log, &loc).unwrap(), Some(m.preview));
+    assert_eq!(m.node.selection(ViewId::Body(m.preview)).unwrap(), (17, 29));
+    // Edit, as a word run in the window: print one, change within one
+    let run = m.node.run_edit(&mut m.log, m.file, "@one p").unwrap();
+    assert_eq!(run.output, "# One\nalpha\nbeta\n");
+    m.node.run_edit(&mut m.log, m.file, "@one s/alpha/ALPHA/").unwrap();
+    let b = m.node.state.window(m.file).unwrap().body_buffer().unwrap();
+    assert_eq!(m.node.state.buffer(b).unwrap().text.to_string(), "# One\nALPHA\nbeta\n# Two\ngamma\n");
+    assert_eq!(m.node.run_edit(&mut m.log, m.file, "$@=@").unwrap().output, "/a/notes.md:@2\n");
+    assert!(m.node.run_edit(&mut m.log, m.term, "@1 p").is_err());
+}
+
+#[test]
+fn the_reference_of_a_selection_is_its_section_or_its_range() {
+    let mut m = outlined();
+    let (file, preview, conversation, other, term) = (m.file, m.preview, m.conversation, m.other, m.term);
+    let at = |m: &mut Made, w: WindowId, q0, q1| {
+        m.node.select(&mut m.log, ViewId::Body(w), q0, q1).unwrap();
+        m.node.reference_of(w).unwrap()
+    };
+    // a caret in a section; a section selected exactly: the section
+    assert_eq!(at(&mut m, file, 8, 8), "/a/notes.md:@one");
+    assert_eq!(at(&mut m, file, 20, 20), "/a/notes.md:@2");
+    assert_eq!(at(&mut m, file, 17, 29), "/a/notes.md:@2");
+    // any other selection: whole lines as lines, part of one as runes
+    assert_eq!(at(&mut m, file, 6, 17), "/a/notes.md:2,3");
+    assert_eq!(at(&mut m, file, 6, 12), "/a/notes.md:2");
+    assert_eq!(at(&mut m, file, 7, 10), "/a/notes.md:#7,#10");
+    assert_eq!(at(&mut m, file, 12, 23), "/a/notes.md:3,4", "lines across two sections");
+    assert_eq!(at(&mut m, file, 13, 20), "/a/notes.md:#13,#20");
+    // in a face, under the face's name
+    assert_eq!(at(&mut m, preview, 8, 8), "/a/notes.md%preview:@one");
+    assert_eq!(at(&mut m, preview, 7, 10), "/a/notes.md%preview:#7,#10");
+    // no outline: as = prints it, under the window's name
+    assert_eq!(at(&mut m, conversation, 5, 5), format!("%{}%conversation:2", term.0));
+    assert_eq!(at(&mut m, conversation, 4, 14), format!("%{}%conversation:2,3", term.0));
+    assert_eq!(at(&mut m, other, 0, 1), "/a/other.txt:#0,#1");
+    // every one of them reads back as the selection it was made from
+    for (w, q0, q1) in [(file, 17, 29), (file, 6, 17), (file, 7, 10), (preview, 7, 10), (conversation, 4, 14)] {
+        let r = at(&mut m, w, q0, q1);
+        let parsed = apex_core::names::parse(&r).unwrap();
+        assert_eq!(m.node.resolve_name(&parsed), Ok(Named::Window(w)), "{r}");
+        let b = m.node.state.window(w).unwrap().body_buffer().unwrap();
+        let text = m.node.state.buffer(b).unwrap().text.clone();
+        assert_eq!(apex_core::names::range(&text, &m.node.sections(w), (0, 0), parsed.address.unwrap()), Ok((q0, q1)), "{r}");
+    }
+    // an outline's row, as a section of its window
+    assert_eq!(m.node.reference_to(preview, Some("one")).as_deref(), Some("/a/notes.md%preview:@one"));
+    assert_eq!(m.node.reference_to(preview, None), None);
+}
+
+#[test]
+fn headings_are_named_by_one_rule() {
+    use apex_core::names::{slug, slugs};
+    assert_eq!(slug("Getting Started"), "getting-started");
+    assert_eq!(slug("  B3: the `plumb` & Look  "), "b3-the-plumb--look");
+    assert_eq!(slugs([(None, "Use"), (None, "Use"), (Some("Intro"), "Introduction"), (None, "use-1"), (None, "Use")]), vec!["use", "use-1", "intro", "use-1-1", "use-2"]);
+}

@@ -69,6 +69,50 @@ fn is_session(s: &str) -> bool {
     s.len() >= 4 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// A heading's words as a link's fragment names them, by GitHub's rule:
+/// in lower case, each space a hyphen, and nothing kept but letters,
+/// digits, hyphens and underscores. What a heading is called as a
+/// section too (`notes.md%preview:@getting-started`).
+pub fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.trim().chars() {
+        match c {
+            ' ' => out.push('-'),
+            c if c.is_alphanumeric() || matches!(c, '-' | '_') => out.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name each of a document's headings goes by, in their order:
+/// each is the name it gives itself (`# Title {#name}`), in lower case,
+/// or else its title; a title's is its slug (`slug`), the second of a
+/// name with `-1` after it, the third `-2`, as GitHub has them.
+pub fn slugs<'a>(headings: impl IntoIterator<Item = (Option<&'a str>, &'a str)>) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for (given, title) in headings {
+        if let Some(name) = given {
+            let name = name.to_lowercase();
+            seen.entry(name.clone()).or_insert(0);
+            out.push(name);
+            continue;
+        }
+        let base = slug(title);
+        let mut name = base.clone();
+        // (a name already had, by a heading or by another's suffix)
+        while seen.contains_key(&name) {
+            let k = seen.entry(base.clone()).or_insert(0);
+            *k += 1;
+            name = format!("{base}-{k}");
+        }
+        seen.entry(name.clone()).or_insert(0);
+        out.push(name);
+    }
+    out
+}
+
 /// NAME and ADDRESS apart: at the first colon an address can follow
 /// (the rune after it starts one, or it ends the text), as acme reads
 /// `path:addr`. A colon that ends the text gives no address.
@@ -198,16 +242,17 @@ impl Reference<'_> {
     }
 }
 
-/// The range an Edit address means in `text` with the dot at `dot`:
-/// an address and nothing else. A program that would do anything --
-/// print, change, run -- is no address, and is refused before it runs.
-pub fn range(text: &dyn apex_edit::Text, dot: (usize, usize), address: &str) -> Result<(usize, usize), String> {
+/// The range an Edit address means in `text`, whose sections are
+/// `outline`'s, with the dot at `dot`: an address and nothing else. A
+/// program that would do anything -- print, change, run -- is no
+/// address, and is refused before it runs.
+pub fn range(text: &dyn apex_edit::Text, outline: &apex_edit::Outline, dot: (usize, usize), address: &str) -> Result<(usize, usize), String> {
     let refused = || format!("{address}: not an address");
     let cmds = apex_edit::commands(address).map_err(|e| format!("{address}: {}", e.0))?;
     if cmds != ['\n'] {
         return Err(refused());
     }
-    let out = apex_edit::Edit::new().run(text, dot, None, address).map_err(|e| format!("{address}: {}", e.0))?;
+    let out = apex_edit::Edit::new().run_over(text, outline, dot, None, address, &mut apex_edit::NoHost).map_err(|e| format!("{address}: {}", e.0))?;
     if !out.changes.is_empty() || !out.output.is_empty() || !out.intents.is_empty() {
         return Err(refused());
     }
@@ -248,6 +293,50 @@ impl Node {
         let own = |w: &WindowId| !matches!(self.window_kind(*w), WinKind::Errors | WinKind::Page);
         let rooted = path.starts_with('/');
         at.iter().copied().find(|w| own(w) && l.base_of(*w).is_none()).or(at.iter().copied().find(own)).or(at.iter().copied().find(|w| !rooted || self.window_kind(*w) != WinKind::Page))
+    }
+
+    /// Window `w`'s sections, for an Edit program run over its body
+    /// (`@`, `=@`): the outline a tool gave its text, each entry under
+    /// the id its provider gave it or its place in the outline, with
+    /// the window's name as a reference writes it. A body nobody has
+    /// outlined has none.
+    pub fn sections(&self, w: WindowId) -> apex_edit::Outline {
+        let name = self.name_of(w);
+        let len = self.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).map(|b| b.text.len());
+        match (self.window_outline(w), len) {
+            // (a lens's lines standing for its window's entries are no
+            // outline of their own)
+            (Some(o), Some(len)) => apex_edit::Outline::from_starts(o.items.iter().filter(|it| it.of.is_none()).map(|it| (it.id.clone(), it.level.max(1), it.title.clone(), it.at)), len).named(name),
+            _ => apex_edit::Outline::none().named(name),
+        }
+    }
+
+    /// The reference of what is selected in window `w`: what `Edit =@`
+    /// prints there (DESIGN.md "Names"), with no newline -- the section
+    /// a caret is in or that is exactly what is selected, `NAME:@ID`;
+    /// else the range, as lines or as runes. A page has no text to
+    /// address and is its name alone. None for a terminal, whose text
+    /// and sections are its host's to say (`Server::term_edit`), and
+    /// for a window that is not there.
+    pub fn reference_of(&self, w: WindowId) -> Option<String> {
+        let win = self.state.window(w).ok()?;
+        match win.body {
+            crate::entry::Body::Term(_) => None,
+            crate::entry::Body::Page(_) => Some(self.name_of(w)),
+            crate::entry::Body::Text(b) => {
+                let text = &self.state.buffer(b).ok()?.text;
+                let dot = self.selection(crate::ids::ViewId::Body(w)).unwrap_or((0, 0));
+                let out = apex_edit::Edit::new().run_over(text, &self.sections(w), dot, None, "=@", &mut apex_edit::NoHost).ok()?;
+                Some(out.output_string().trim_end().to_string())
+            }
+        }
+    }
+
+    /// The reference of the `i`th entry of window `w`'s outline, as
+    /// its sections count them: `NAME:@ID`. None where the entry is no
+    /// section (`ids` gives each entry's id, as `outline::of` has them).
+    pub fn reference_to(&self, w: WindowId, id: Option<&str>) -> Option<String> {
+        Some(format!("{}:@{}", self.name_of(w), id?))
     }
 
     /// The face of lens `w`: what its maker called it, or `lens`. None
@@ -439,18 +528,28 @@ mod tests {
     #[test]
     fn an_address_is_evaluated_and_a_command_is_not() {
         let t: Vec<char> = "one\ntwo\nthree\nfour\n".chars().collect();
-        assert_eq!(range(&t, (0, 0), "2"), Ok((4, 8)));
-        assert_eq!(range(&t, (0, 0), "2,3"), Ok((4, 14)));
-        assert_eq!(range(&t, (0, 0), "/thr/"), Ok((8, 11)));
-        assert_eq!(range(&t, (0, 0), "#1,#5"), Ok((1, 5)));
-        assert_eq!(range(&t, (0, 0), "$"), Ok((19, 19)));
-        assert_eq!(range(&t, (9, 9), "/o/"), Ok((15, 16)));
-        for not in ["2d", ",p", "2a/x/", "=", ",x/o/ d", "|cat"] {
-            assert!(range(&t, (0, 0), not).is_err(), "{not}");
+        let none = apex_edit::Outline::none();
+        let range = |dot, a: &str| range(&t, &none, dot, a);
+        assert_eq!(range((0, 0), "2"), Ok((4, 8)));
+        assert_eq!(range((0, 0), "2,3"), Ok((4, 14)));
+        assert_eq!(range((0, 0), "/thr/"), Ok((8, 11)));
+        assert_eq!(range((0, 0), "#1,#5"), Ok((1, 5)));
+        assert_eq!(range((0, 0), "$"), Ok((19, 19)));
+        assert_eq!(range((9, 9), "/o/"), Ok((15, 16)));
+        for not in ["2d", ",p", "2a/x/", "=", ",x/o/ d", "|cat", "@2 p", "=@"] {
+            assert!(range((0, 0), not).is_err(), "{not}");
             assert!(!is_address(not), "{not}");
         }
-        assert!(range(&t, (0, 0), "/nowhere/").is_err());
+        assert!(range((0, 0), "/nowhere/").is_err());
         assert!(is_address("/nowhere/") && is_address("12,40") && !is_address(""));
+        // a section, of the outline handed in
+        let o = apex_edit::Outline::from_starts([(None, 1, "a".to_string(), 0), (Some("two".to_string()), 1, "b".to_string(), 8)], t.len());
+        assert_eq!(super::range(&t, &o, (0, 0), "@two"), Ok((8, 19)));
+        assert_eq!(super::range(&t, &o, (0, 0), "$@"), Ok((8, 19)));
+        assert_eq!(super::range(&t, &o, (0, 0), "@1,@two"), Ok((0, 19)));
+        assert_eq!(super::range(&t, &o, (0, 0), "@9").unwrap_err(), "@9: no section @9");
+        assert_eq!(range((0, 0), "@two").unwrap_err(), "@two: no section @two");
+        assert!(is_address("@two") && is_address("$@") && is_address("@/x/") && is_address("+@2"));
     }
 
     #[test]

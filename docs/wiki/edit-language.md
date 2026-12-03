@@ -171,11 +171,39 @@ Some small rules come from acme:
 
 ### Addresses
 
-An `Addr` is a linked list. `typ` is one of `# l / ? . $ + - , ; " '`, plus the internal `*` for "whole file". `next` chains simple addresses, and `left`/`next` hold the two sides of `,` and `;` ([crates/apex-edit/src/parse.rs:94-111](crates/apex-edit/src/parse.rs#L94-L111)).
+An `Addr` is a linked list. `typ` is one of `# l / ? . $ + - , ; " '`, plus the internal `*` for "whole file", and `@` and `S` for sections (below). `next` chains simple addresses, and `left`/`next` hold the two sides of `,` and `;` ([crates/apex-edit/src/parse.rs:94-111](crates/apex-edit/src/parse.rs#L94-L111)).
 
 `simpleaddr` parses one element and recurses. When two elements are juxtaposed, it inserts the `+` that sam implies, so `./x/` becomes `. + /x/` and `$-1` stays as written. It rejects juxtaposed forms that make no sense ("bad address syntax"). `compoundaddr` builds the right-recursive `,` and `;` nodes ([crates/apex-edit/src/parse.rs:466-533](crates/apex-edit/src/parse.rs#L466-L533)).
 
 Sources: [crates/apex-edit/src/parse.rs:1-533](crates/apex-edit/src/parse.rs#L1-L533), [crates/apex-edit/src/parse.rs:536-622](crates/apex-edit/src/parse.rs#L536-L622)
+
+### Sections: `@`
+
+Sections are apex's addition to the address language, a third unit beside lines and `#` runes (DESIGN.md "Names"). They are not acme's and sam has none, so the differential tests never see one. A section is an entry of the text's outline with the text that belongs to it: a document's heading and what is under it, a shell's command with its output, a conversation's turn.
+
+The crate does not know where an outline comes from. Whoever runs a program hands one in: `Edit::run_over(text, &Outline, dot, name, program, host)`, of which `run` and `run_with` are the cases with no outline. An `Outline` is a list of `Section { id, level, title, start, end }` in runes, plus the name `=@` writes. `Outline::from_starts` builds the extents from entries that only say where they start: each runs to the next entry at its level or a shallower one, or to the text's end, so a section contains its subsections. An entry with no id gets its place in the list, from 1.
+
+| Address | Meaning |
+|---|---|
+| `@ID` | The section with that id. An id is letters and digits and, after its first rune, `.`, `_` and `-`. Digits are an id like any other: `@3` is the section called 3 |
+| `@/re/`, `@?re?` | The next section whose **title** matches, or the one before, wrapping round |
+| `@` | The innermost section the address so far is in (`Outline::containing`) |
+| `+@n`, `-@n` | `n` sections on or back in the outline's order, at any level; `n` defaults to 1 |
+
+In the parser `@` is `Addr { typ: '@' }` with `id`, or `re` (and `num` 1 or −1), or neither; after a sign, `@` and a count is `typ: 'S'` (`simpleaddr_after` is told what came before). A section juxtaposed after another address is evaluated from it with no `+` inserted, so `120@` is the section line 120 is in, `$@` the one the end is in, and `@/Design/@/Icons/` a search begun from Design. An id runs as far as its runes go, so a command or a `-` after one needs a blank: `@34 p`, `@intro -@`. The CLI writes `ADDR p` for that reason.
+
+The rules `sectionaddr` and `sectionstep` implement:
+
+- `@/re/` looks among the sections that start after the current range starts (at or after it, when the range is a caret), then round to the first. Beginning from a section therefore looks inside it first. `@?re?`, and `-@/re/`, look among those that start before it, last first.
+- A caret at a section's end is in the next section, which starts there; at the text's end it is in the last one.
+- `+@n` is the `n`th section starting after the current range starts. `-@n` counts back from the section the range is in.
+- Errors: `no section @34`, `no section here`, `no section matches`, and `address out of range` for a step past either end.
+
+Because a section evaluates to an ordinary range, every command works on one: `@icons d`, `@7 s/u/U/g`, `@2,@3 x/error/ p`.
+
+`=@` prints a reference to the command's range (`eq_cmd`): `NAME:@ID` when the range is a caret in a section or is exactly a section's extent; otherwise the range itself, in lines when it is whole lines or a caret (what `=` prints) and in runes when it is part of a line (`#q0,#q1`, what `=#` prints). NAME is the outline's `name` when it has one, else the name `=` uses.
+
+`crates/apex-edit/tests/sections.rs` covers each form against a small nested outline, and that the addresses there always were are untouched.
 
 ## Command semantics (`exec.rs`)
 

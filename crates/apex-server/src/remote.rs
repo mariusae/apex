@@ -1256,7 +1256,7 @@ impl Remote {
     /// (`ClientMsg::TermEdit`): what it printed, or why it was refused.
     pub fn term_edit(&mut self, window: WindowId, program: &str, timeout: std::time::Duration) -> Result<String, String> {
         self.link.term_edited.retain(|(w, _)| *w != window);
-        self.send(&ClientMsg::TermEdit { window, program: program.to_string() });
+        self.send(&ClientMsg::TermEdit { window, program: program.to_string(), dot: None });
         self.wait_for(timeout, |l| l.term_edited.iter().position(|(w, _)| *w == window).map(|i| l.term_edited.remove(i).1))?
     }
 

@@ -194,6 +194,10 @@ struct Win {
     /// the buffer has (their places moved with its edits since).
     prompt_at: Option<usize>,
     cmds: Vec<OutlineItem>,
+    /// How many commands have been run here since the window began: the
+    /// next one's number, its id as a section (`@34`), which stays its
+    /// own as the earliest are dropped from the outline.
+    ran: u64,
     shown: usize,
 }
 
@@ -268,7 +272,7 @@ pub fn run(socket: &Path, session: &str, dir: &Path, cmd: &[String]) -> Result<(
         remote.rule_add(rule, 0, true, TIMEOUT)?;
     }
     let me = remote.attachment();
-    let mut w = Win { remote, window, buffer, shell, p: 0, typing: String::new(), breaks: 0, echo: VecDeque::new(), ours: VecDeque::new(), carry: Vec::new(), rx, cook: false, to_remove: Vec::new(), cwd: None, title: None, initial_dir: dir.to_path_buf(), label, prompt_at: None, cmds: Vec::new(), shown: 0 };
+    let mut w = Win { remote, window, buffer, shell, p: 0, typing: String::new(), breaks: 0, echo: VecDeque::new(), ours: VecDeque::new(), carry: Vec::new(), rx, cook: false, to_remove: Vec::new(), cwd: None, title: None, initial_dir: dir.to_path_buf(), label, prompt_at: None, cmds: Vec::new(), ran: 0, shown: 0 };
     // live while the shell is: the handle says so, Del does not ask
     let _ = w.propose(Proposal::Live { window, by: Some(me) }, TIMEOUT);
     let r = w.main_loop();
@@ -592,7 +596,8 @@ impl Win {
                 let at = self.prompt_at.take().unwrap_or(self.p);
                 let title = cmd.map(|c| c.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|c| !c.is_empty()).unwrap_or_else(|| "a command".into());
                 // its output from here, the output point, as it comes
-                self.cmds.push(OutlineItem { level: 1, title, at, started: Some(now_ms()), ended: None, exit: None, output: Some((self.p, None)), of: None });
+                self.ran += 1;
+                self.cmds.push(OutlineItem { level: 1, title, at, started: Some(now_ms()), ended: None, exit: None, output: Some((self.p, None)), of: None, id: Some(self.ran.to_string()) });
                 if self.cmds.len() > MOST_CMDS {
                     self.cmds.drain(..self.cmds.len() - MOST_CMDS);
                 }

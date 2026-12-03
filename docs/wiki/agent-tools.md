@@ -340,7 +340,7 @@ The lens's tag reads `Look Changes Stop`. Its words are `View`, `Send`, `Changes
 | A permission asked or answered | `:::aside`, after the call it is about |
 | The answer (everything after the last call) | The agent's markdown as written, passed through `guard` |
 
-Only the latest 40 turns are written (`MOST`); earlier ones are counted in one line at the top. `Doc::turns` gives the rune offset and title of each prompt, which becomes the window's outline.
+Only the latest 40 turns are written (`MOST`); earlier ones are counted in one line at the top. `Doc::turns` gives the rune offset and title of each prompt, which becomes the window's outline, and `Doc::numbers` each one's number among all the session's turns, which is the entry's id: a turn is addressed as a section by it (`%12%conversation:@7`), and keeps it as the conversation grows and the forty shown slide on.
 
 `page::change` compares the new markdown with what the buffer holds and returns the single rune range that differs, so a conversation that grew at its end is written at its end and the view does not move.
 

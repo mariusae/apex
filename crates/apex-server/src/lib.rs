@@ -771,20 +771,69 @@ impl Server {
     /// whole, before anything runs. Its dot is its end -- a terminal's
     /// selection is each client's, and with nothing selected the place
     /// one is at is the end -- and `=` names it `%N`.
-    pub fn term_edit(&mut self, view: &Node, w: WindowId, program: &str) -> Result<String, String> {
+    ///
+    /// Its sections are its commands (`term_sections`), so `@34` is the
+    /// thirty-fourth command run in it and `$@` the last. `dot` is a
+    /// client's selection in it, as `(column, history line)` places.
+    pub fn term_edit(&mut self, view: &Node, w: WindowId, program: &str, dot: Option<((u16, u64), (u16, u64))>) -> Result<String, String> {
         let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return Err(format!("%{}: not a terminal", w.0)) };
         let cmds = apex_edit::commands(program).map_err(|e| e.0)?;
         if cmds.iter().any(|c| !TERM_READS.contains(c)) {
             return Err(TERM_READ_ONLY.into());
         }
-        let text: Vec<char> = self.terms.get(&t).ok_or_else(|| format!("%{}: its terminal is not running here", w.0))?.body().chars().collect();
+        let (text, sections) = self.term_sections(view, w).ok_or_else(|| format!("%{}: its terminal is not running here", w.0))?;
         let end = text.len();
+        let dot = match (dot, self.terms.get(&t)) {
+            (Some((p0, p1)), Some(h)) => {
+                let at = h.body_places(&text, &[p0, p1]);
+                (at[0].min(at[1]), at[0].max(at[1]))
+            }
+            _ => (end, end),
+        };
         let name = view.name_of(w);
-        let out = self.edit.run(&text, (end, end), Some(&name), program).map_err(|e| e.0)?;
+        let out = self.edit.run_over(&text, &sections, dot, Some(&name), program, &mut apex_edit::NoHost).map_err(|e| e.0)?;
         if !out.changes.is_empty() || !out.intents.is_empty() {
             return Err(TERM_READ_ONLY.into());
         }
         Ok(out.output_string())
+    }
+
+    /// The text of terminal window `w` (`TermHost::body`) and its
+    /// sections: the commands its shell marked, each from its prompt's
+    /// line to the next command's, or the text's end, under the number
+    /// it was run as (`PromptMark::seq`). None when its terminal is not
+    /// hosted here.
+    pub fn term_sections(&self, view: &Node, w: WindowId) -> Option<(Vec<char>, apex_edit::Outline)> {
+        let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return None };
+        let h = self.terms.get(&t)?;
+        let text: Vec<char> = h.body().chars().collect();
+        let marks: Vec<&apex_core::PromptMark> = h.marks.iter().filter(|m| m.started.is_some() || m.cmd.is_some()).collect();
+        let starts = h.body_offsets(&text, &marks.iter().map(|m| m.prompt).collect::<Vec<_>>());
+        let entries = marks.iter().zip(starts).map(|(m, at)| ((m.seq > 0).then(|| m.seq.to_string()), 1u8, m.cmd.clone().unwrap_or_default(), at));
+        let sections = apex_edit::Outline::from_starts(entries, text.len()).named(view.name_of(w));
+        Some((text, sections))
+    }
+
+    /// Terminal window `w` scrolled to show what `address` means in its
+    /// text: the line it starts on at the top (a section: the command's
+    /// prompt), unless that is on the screen already. What going to a
+    /// place in a terminal does; nothing is selected, a terminal's
+    /// selection being its client's.
+    pub fn term_show(&mut self, view: &Node, w: WindowId, address: &str) -> Result<(), String> {
+        let Ok(Body::Term(t)) = view.state.window(w).map(|x| x.body) else { return Err(format!("%{}: not a terminal", w.0)) };
+        let (text, sections) = self.term_sections(view, w).ok_or_else(|| format!("%{}: its terminal is not running here", w.0))?;
+        let end = text.len();
+        let (q0, _) = apex_core::names::range(&text, &sections, (end, end), address)?;
+        let line = text[..q0.min(end)].iter().filter(|c| **c == '\n').count();
+        let Some(h) = self.terms.get_mut(&t) else { return Ok(()) };
+        let row = h.row_of_line(line);
+        let top = view.state.terms.get(&t).map(|x| x.top).unwrap_or(0);
+        if row < top || row >= top + h.rows as u64 {
+            h.scroll(row as isize - top as isize);
+            // published as any change to it is, when the server next turns
+            let _ = self.tx.unbounded_send(ServerEvent::Term(t, TermEvent::Wakeup));
+        }
+        Ok(())
     }
 
     /// Look in a terminal: `text` found in its screen and history from
@@ -1054,7 +1103,7 @@ impl Server {
                                 }
                                 h.input_at = None;
                                 if h.marks.last().is_none_or(|m| m.prompt != line) {
-                                    h.marks.push(apex_core::PromptMark { prompt: line, output: None, end: None, exit: None, cmd: None, started: None, ended: None });
+                                    h.marks.push(apex_core::PromptMark { prompt: line, output: None, end: None, exit: None, cmd: None, started: None, ended: None, seq: 0 });
                                 }
                                 // a long history keeps its latest commands
                                 let n = h.marks.len();
@@ -1073,7 +1122,13 @@ impl Server {
                                     Some(at) if at.1 >= m.prompt => Some(h.text(at, (0, line))),
                                     _ => command_read(&h.text((0, m.prompt), (0, line))),
                                 });
+                                let ran = h.commands + 1;
                                 if let Some(m) = h.marks.last_mut() {
+                                    // run: the next of its terminal's commands
+                                    if m.seq == 0 {
+                                        m.seq = ran;
+                                        h.commands = ran;
+                                    }
                                     m.output = Some(line);
                                     m.started = Some(now_ms);
                                     m.cmd = cmd.clone().or(read.flatten()).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).or(m.cmd.take());
@@ -1540,7 +1595,7 @@ impl Server {
                 // or one in a terminal, whose text is here: read, and what
                 // it prints shown as any Edit's is
                 if matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
-                    let out = self.term_edit(view, w, text[cmd.len()..].trim())?;
+                    let out = self.term_edit(view, w, text[cmd.len()..].trim(), None)?;
                     if !out.is_empty() {
                         props.push(Proposal::Errors { dir: errdir, text: out });
                     }
@@ -1711,10 +1766,11 @@ impl Server {
             refused: None,
         };
         let (text, dot, version, program) = (buf.text.clone(), (v.q0, v.q1), buf.version, program.to_string());
+        let sections = view.sections(w);
         let mut edit = self.edit.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let outcome = edit.run_with(&text, dot, own.as_deref(), &program, &mut host).map_err(|e| e.0);
+            let outcome = edit.run_over(&text, &sections, dot, own.as_deref(), &program, &mut host).map_err(|e| e.0);
             let run = EditRun { ctx, exec: seq, window: w, buffer: b, version, dir: dir.to_string_lossy().to_string(), outcome, edit, written: host.written, own_hash: host.own_hash, refused: host.refused };
             let _ = tx.unbounded_send(ServerEvent::Edit(Box::new(run)));
         });
@@ -2162,8 +2218,23 @@ impl Server {
                     let said = view.said_of(w);
                     trace.push(if said.is_empty() { format!("apex: would go to {to}") } else { format!("apex: would go to {to} ({said})") });
                     let loc = Loc { session: None, name: format!("%{}", w.0), pos: addr.as_deref().map(address_pos).unwrap_or(Pos::Keep) };
+                    // in a terminal the place is shown by its host, which
+                    // has its text: scrolled to, where the address is one
+                    // it has (what is not found is said, and not gone to)
+                    let hosted = matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(t)) if self.terms.contains_key(&t));
+                    let shown = match &addr {
+                        Some(a) if hosted && !dry => self.term_show(view, w, a),
+                        _ => Ok(()),
+                    };
                     self.plumbs.insert(id, Plumb { req, dir, name, kind, base, remaining: Vec::new(), file: None, trace, failed: false, swept });
-                    if dry { self.plumb_trace(id) } else { self.plumb_finish(id, vec![Proposal::Goto { loc }]) }
+                    match shown {
+                        Err(why) => {
+                            self.plumbs.remove(&id);
+                            PlumbStep::Refused { props: vec![Proposal::Errors { dir: None, text: format!("{why}\n") }], why }
+                        }
+                        Ok(()) if dry => self.plumb_trace(id),
+                        Ok(()) => self.plumb_finish(id, vec![Proposal::Goto { loc }]),
+                    }
                 }
                 Err(why) => {
                     trace.push(format!("apex: {why}"));
@@ -3478,7 +3549,7 @@ mod said {
         let now = 1_800_000_000_000;
         assert_eq!(began(now - 20_000, now), "just now");
         assert_eq!(began(now - 18 * 60_000, now), "18m ago");
-        let mark = |end: Option<u64>, exit| apex_core::PromptMark { prompt: 0, output: Some(1), end: end.map(|_| 2), exit, cmd: Some("make".into()), started: Some(now - 18 * 60_000), ended: end };
+        let mark = |end: Option<u64>, exit| apex_core::PromptMark { prompt: 0, output: Some(1), end: end.map(|_| 2), exit, cmd: Some("make".into()), started: Some(now - 18 * 60_000), ended: end, seq: 1 };
         assert_eq!(run_said(&mark(Some(now - 18 * 60_000 + 172_000), Some(0)), now).as_deref(), Some("18m ago › took 2m 52s"));
         assert_eq!(run_said(&mark(Some(now - 18 * 60_000 + 5_000), Some(2)), now).as_deref(), Some("18m ago › failed after 5.0s (exit 2)"));
         assert_eq!(run_said(&mark(None, None), now).as_deref(), Some("18m ago › running"));

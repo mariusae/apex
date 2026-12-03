@@ -159,6 +159,10 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
     if debug() {
         eprintln!("preview: document lens {lens} on {base}");
     }
+    // the document's outline, its headings: ours to give while it is
+    // previewed, and to keep as the text changes (DESIGN.md "Names")
+    let mut outlined = None;
+    keep_outline(&mut remote, buf, me, &mut outlined);
     // where the lens is showing, as last seen: a lens deleted (Del, its
     // ×) is not there to ask when it is found gone
     let mut last = origin(&remote, lens);
@@ -168,6 +172,7 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
         if !remote.handle(m) {
             return Ok(());
         }
+        keep_outline(&mut remote, buf, me, &mut outlined);
         last = origin(&remote, lens).or(last);
         for p in std::mem::take(&mut remote.link.plumbs) {
             let ok = p.verb == "View" && p.ctx == ExecCtx::Window(lens);
@@ -194,6 +199,53 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
             return Ok(());
         }
     }
+}
+
+/// A markdown text's outline as its preview gives it: a heading an
+/// entry, at its line, as deep as its marks say, under the name a link
+/// to it would use -- the one it gives itself (`# Title {#name}`), else
+/// its slug, a repeat numbered (`names::slugs`, the rule a document's
+/// own links are followed by). That name is what the heading's section
+/// is addressed by: `notes.md%preview:@getting-started`.
+pub fn outline_of(text: &str) -> Vec<apex_core::OutlineItem> {
+    let heads = apex_server::outline::headings(text);
+    // a title's own name, `{#name}` at its end, apart from its words
+    let named: Vec<(Option<String>, String)> = heads
+        .iter()
+        .map(|(_, title, _)| match title.trim_end().strip_suffix('}').and_then(|t| t.rsplit_once("{#")) {
+            Some((words, name)) if !name.is_empty() && !name.contains(char::is_whitespace) => (Some(name.to_string()), words.trim_end().to_string()),
+            _ => (None, title.clone()),
+        })
+        .collect();
+    let ids = apex_core::names::slugs(named.iter().map(|(n, t)| (n.as_deref(), t.as_str())));
+    heads
+        .iter()
+        .zip(named)
+        .zip(ids)
+        .map(|(((level, _, at), (_, title)), id)| apex_core::OutlineItem { level: *level, title, at: *at, id: Some(id).filter(|i| i.chars().next().is_some_and(char::is_alphanumeric)), ..Default::default() })
+        .collect()
+}
+
+/// Buffer `buf`'s outline kept as its text's headings are
+/// (`outline_of`), ours (`me`): given when the text is another version
+/// than the one last read (`seen`), and its headings are not what the
+/// outline says already. Another tool's outline of the text, while
+/// that tool is here, is left as it is.
+fn keep_outline(remote: &mut Remote, buf: apex_core::BufferId, me: apex_core::AttachmentId, seen: &mut Option<u64>) {
+    let Ok(b) = remote.node.state.buffer(buf) else { return };
+    if *seen == Some(b.version) {
+        return;
+    }
+    *seen = Some(b.version);
+    let theirs = b.outline.as_ref().is_some_and(|o| o.by != me && (o.by == apex_core::SERVER || remote.node.state.meta.attachments.contains_key(&o.by)));
+    if theirs {
+        return;
+    }
+    let items = outline_of(&b.text.to_string());
+    if b.outline.as_ref().is_some_and(|o| o.by == me && o.items == items) {
+        return;
+    }
+    let _ = remote.propose(Proposal::Outline { buffer: buf, by: me, items: Some(items) }, TIMEOUT);
 }
 
 struct Tool {
@@ -793,5 +845,36 @@ fn lasting_rules(t: &mut apex_tool::Tool, offered: &mut std::collections::BTreeS
         if t.offer_lasting(rule).is_ok() {
             offered.insert(ext);
         }
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::outline_of;
+
+    #[test]
+    fn a_documents_headings_are_its_outline_each_under_its_links_name() {
+        let text = "# Guide\n\nwords\n\n## Getting Started\n\n```\n# not one\n```\n\n## Use\n\n### Use\n\nUnderlined\n----------\n\n## Named {#Intro}\n\n## !!!\n";
+        let got: Vec<(u8, String, Option<String>)> = outline_of(text).into_iter().map(|i| (i.level, i.title, i.id)).collect();
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(
+            got,
+            vec![
+                (1, "Guide".into(), s("guide")),
+                (2, "Getting Started".into(), s("getting-started")),
+                (2, "Use".into(), s("use")),
+                // a repeat numbered, as GitHub numbers it
+                (3, "Use".into(), s("use-1")),
+                (2, "Underlined".into(), s("underlined")),
+                // the name a heading gives itself, and its words without it
+                (2, "Named".into(), s("intro")),
+                // nothing to make a name of: its place in the outline
+                (2, "!!!".into(), None),
+            ]
+        );
+        // each where its line starts, in runes
+        let at: Vec<usize> = outline_of("é\n# One\n## Two\n").into_iter().map(|i| i.at).collect();
+        assert_eq!(at, vec![2, 8]);
+        assert!(outline_of("plain words\n").is_empty());
     }
 }

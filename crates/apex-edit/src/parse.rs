@@ -91,12 +91,20 @@ pub fn lookup(c: char) -> Option<&'static CmdTab> {
     CMDTAB.iter().find(|t| t.cmdc == c)
 }
 
-/// An address. `typ` is one of `# l / ? . $ + - , ; " ' *` (`*` is the
-/// internal "whole file" address).
+/// An address. `typ` is one of `# l / ? . $ + - , ; " ' * @ S` (`*` is
+/// the internal "whole file" address).
+///
+/// `@` is a section, apex's (it is not acme's): with `id`, the section
+/// of that id (`@34`, `@intro`); with `re`, the next whose title matches
+/// (`@/re/`), or with `num` negative the one before (`@?re?`); with
+/// neither, the innermost the address so far is in. `S` is `@n` after a
+/// sign (`+@2`): `num` sections on, or back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Addr {
     pub typ: char,
     pub re: Option<Vec<char>>,
+    /// a section's id (`@ID`)
+    pub id: Option<String>,
     /// left side of `,` and `;`
     pub left: Option<Box<Addr>>,
     pub num: i64,
@@ -464,8 +472,47 @@ impl<'a> Parser<'a> {
     }
 
     fn simpleaddr(&mut self) -> Result<Option<Addr>> {
+        self.simpleaddr_after(None)
+    }
+
+    /// A simple address, `after` the one before it in its chain: `@`
+    /// and a number is a count after a sign (`+@2`), and an id anywhere
+    /// else (`@2`).
+    fn simpleaddr_after(&mut self, after: Option<char>) -> Result<Option<Addr>> {
         let mut addr = Addr::default();
         match self.cmdskipbl() {
+            Some('@') => {
+                addr.typ = self.getch().unwrap();
+                let signed = matches!(after, Some('+') | Some('-'));
+                match self.nextc() {
+                    Some(d @ ('/' | '?')) => {
+                        self.getch();
+                        addr.re = Some(self.getregexp(d)?);
+                        addr.num = if d == '/' { 1 } else { -1 };
+                    }
+                    Some(c) if signed && !c.is_alphabetic() => {
+                        addr.typ = 'S';
+                        addr.num = self.getnum(1);
+                    }
+                    None if signed => {
+                        addr.typ = 'S';
+                        addr.num = 1;
+                    }
+                    Some(c) if c.is_alphanumeric() => {
+                        // an id runs as far as its runes do -- letters
+                        // and digits (a slug's may be any script's), and
+                        // `.`, `_`, `-` after the first: a command after
+                        // one is set off by a blank (`@34 p`)
+                        let mut id = String::new();
+                        while let Some(c) = self.nextc().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+                            id.push(c);
+                            self.getch();
+                        }
+                        addr.id = Some(id);
+                    }
+                    _ => {}
+                }
+            }
             Some('#') => {
                 addr.typ = self.getch().unwrap();
                 addr.num = self.getnum(1);
@@ -484,8 +531,16 @@ impl<'a> Parser<'a> {
             }
             _ => return Ok(None),
         }
-        if let Some(next) = self.simpleaddr()? {
+        if let Some(next) = self.simpleaddr_after(Some(addr.typ))? {
             let insert_plus = match next.typ {
+                // a section of what came before (`120@`, `$@`,
+                // `@/Design/@/Icons/`), or so many on from it (`+@2`)
+                '@' | 'S' => {
+                    if addr.typ == '"' {
+                        return Err(Error("bad address syntax".into()));
+                    }
+                    false
+                }
                 '.' | '$' | '\'' => {
                     if addr.typ != '"' {
                         return Err(Error("bad address syntax".into()));
@@ -526,6 +581,7 @@ impl<'a> Parser<'a> {
         Ok(Some(Addr {
             typ,
             re: None,
+            id: None,
             left: left.map(Box::new),
             num: 0,
             next: next.map(Box::new),

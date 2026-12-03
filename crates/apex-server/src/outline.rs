@@ -42,6 +42,12 @@ pub struct Entry {
     /// It went wrong: a command that failed.
     pub failed: bool,
     pub at: At,
+    /// What it is addressed by as a section (`@ID`), where the window's
+    /// text has sections: a text's entry by its provider's id or its
+    /// place in the outline, a terminal's command by its number. None
+    /// where there are none: a page's, and a document's headings that
+    /// no tool has given it.
+    pub id: Option<String>,
 }
 
 /// Window `w`'s outline, as it is at `now_ms` (milliseconds since the
@@ -54,7 +60,7 @@ pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
         // conversation is given its turns)
         Body::Text(b) if win.doc && node.window_outline(w).is_none() => {
             let text = node.state.buffer(b).ok()?.text.to_string();
-            headings(&text).into_iter().map(|(level, title, at)| Entry { level: level.clamp(1, 4), title, detail: None, failed: false, at: At::Text(at) }).collect()
+            headings(&text).into_iter().map(|(level, title, at)| Entry { level: level.clamp(1, 4), title, detail: None, failed: false, at: At::Text(at), id: None }).collect()
         }
         Body::Text(b) => {
             let o = node.window_outline(w)?;
@@ -65,7 +71,8 @@ pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
             o.items
                 .iter()
                 .filter(|it| it.of.is_none())
-                .map(|it| Entry { level: it.level.clamp(1, 4), title: it.title.clone(), detail: crate::run_said_of(it.started, it.ended, it.exit, now_ms), failed: it.exit.is_some_and(|x| x != 0), at: At::Text(it.at.min(len)) })
+                .enumerate()
+                .map(|(i, it)| Entry { level: it.level.clamp(1, 4), title: it.title.clone(), detail: crate::run_said_of(it.started, it.ended, it.exit, now_ms), failed: it.exit.is_some_and(|x| x != 0), at: At::Text(it.at.min(len)), id: Some(it.id.clone().unwrap_or_else(|| (i + 1).to_string())) })
                 .collect()
         }
         Body::Term(t) => {
@@ -73,12 +80,13 @@ pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
             term.marks
                 .iter()
                 .filter(|m| m.started.is_some() || m.cmd.is_some())
-                .map(|m| Entry { level: 1, title: m.cmd.clone().unwrap_or_else(|| "a command".into()), detail: crate::run_said(m, now_ms), failed: m.exit.is_some_and(|x| x != 0), at: At::Term(m.prompt) })
+                .enumerate()
+                .map(|(i, m)| Entry { level: 1, title: m.cmd.clone().unwrap_or_else(|| "a command".into()), detail: crate::run_said(m, now_ms), failed: m.exit.is_some_and(|x| x != 0), at: At::Term(m.prompt), id: Some(if m.seq > 0 { m.seq.to_string() } else { (i + 1).to_string() }) })
                 .collect()
         }
         Body::Page(Source::Buffer(b)) => {
             let html = node.state.buffer(b).ok()?.text.to_string();
-            page(&html).into_iter().enumerate().map(|(i, (level, title))| Entry { level, title, detail: None, failed: false, at: At::Page(i as u32) }).collect()
+            page(&html).into_iter().enumerate().map(|(i, (level, title))| Entry { level, title, detail: None, failed: false, at: At::Page(i as u32), id: None }).collect()
         }
         Body::Page(Source::Url) => return None,
     };

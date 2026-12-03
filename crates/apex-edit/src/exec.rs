@@ -6,6 +6,7 @@
 //! [`Intent`]s instead of performing anything.
 
 use crate::elog::{adjust_dot, Change, Elog};
+use crate::outline::Outline;
 use crate::parse::{lookup, Addr, Arg, Cmd, DefAddr, Parser};
 use crate::regx::{Rangeset, Regex, INFINITY};
 use crate::{Error, Result, Text};
@@ -187,9 +188,24 @@ impl Edit {
         program: &str,
         host: &mut dyn Host,
     ) -> Result<Outcome> {
+        self.run_over(text, &Outline::none(), dot, name, program, host)
+    }
+
+    /// [`Edit::run_with`], over a text that has `outline`: its sections
+    /// are what `@` addresses, and what `=@` names.
+    pub fn run_over(
+        &mut self,
+        text: &dyn Text,
+        outline: &Outline,
+        dot: (usize, usize),
+        name: Option<&str>,
+        program: &str,
+        host: &mut dyn Host,
+    ) -> Result<Outcome> {
         let mut parser = Parser::new(program, &mut self.last_pat);
         let mut ex = Exec {
             t: text,
+            outline,
             name: name.map(String::from),
             host,
             dot: Rg::new(dot.0.min(text.len()), dot.1.min(text.len())),
@@ -222,6 +238,8 @@ impl Edit {
 
 struct Exec<'a> {
     t: &'a dyn Text,
+    /// the text's sections (`@`)
+    outline: &'a Outline,
     name: Option<String>,
     host: &'a mut dyn Host,
     /// the current selection (acme's `t->q0`, `t->q1`)
@@ -549,18 +567,39 @@ impl<'a> Exec<'a> {
 
     fn eq_cmd(&mut self, cp: &Cmd) -> Result<()> {
         let text = cp.text();
-        let mode = match text.len() {
+        let mut mode = match text.len() {
             0 => 0,
             1 if text[0] == '#' => 1,
             1 if text[0] == '+' => 2,
+            1 if text[0] == '@' => 3,
             _ => return err("newline expected"),
         };
-        let mut line = String::new();
-        if let Some(name) = &self.name {
-            line.push_str(name);
-            line.push(':');
-        }
         let a = self.addr;
+        let mut line = String::new();
+        // `=@` names the text as a reference does, where it is told how
+        match (mode, &self.outline.name, &self.name) {
+            (3, Some(name), _) | (_, _, Some(name)) => {
+                line.push_str(name);
+                line.push(':');
+            }
+            _ => {}
+        }
+        if mode == 3 {
+            // the section: the one a caret is in, or the one that is
+            // exactly what is selected
+            let o = self.outline;
+            let found = if a.q0 == a.q1 { o.containing(a.q0, a.q1, self.len()) } else { o.exactly(a.q0, a.q1) };
+            if let Some(i) = found {
+                line.push_str(&format!("@{}\n", o.sections[i].id));
+                self.out.push(Printed::Address(line));
+                return Ok(());
+            }
+            // else the range, exactly: lines where it is whole lines (or
+            // a caret, which `=` says by its line), and runes otherwise
+            let starts = |q: usize| q == 0 || self.t.char_at(q - 1) == '\n';
+            let whole = a.q0 == a.q1 || (starts(a.q0) && (starts(a.q1) || a.q1 == self.len()));
+            mode = if whole { 0 } else { 1 };
+        }
         match mode {
             1 => {
                 line.push_str(&format!("#{}", a.q0));
@@ -871,6 +910,8 @@ impl<'a> Exec<'a> {
                     a = self.nextmatch(&re, p, sign)?;
                 }
                 '"' => return err("file addresses are not supported"),
+                '@' => a = self.sectionaddr(cur, a, sign)?,
+                'S' => a = self.sectionstep(cur.num, a, sign)?,
                 '*' => return Ok(Rg::new(0, self.len())),
                 ',' | ';' => {
                     let a1 = match &cur.left {
@@ -903,6 +944,75 @@ impl<'a> Exec<'a> {
             ap = cur.next.as_deref();
         }
         Ok(a)
+    }
+
+    /// `@`: a section by its id; the next, or the one before, whose
+    /// title matches; or the innermost one `a` is in.
+    fn sectionaddr(&mut self, ap: &Addr, a: Rg, sign: i32) -> Result<Rg> {
+        let o = self.outline;
+        let rg = |i: usize| Rg::new(o.sections[i].start, o.sections[i].end);
+        if let Some(id) = &ap.id {
+            return match o.sections.iter().position(|s| s.id == *id) {
+                Some(i) => Ok(rg(i)),
+                None => err(format!("no section @{id}")),
+            };
+        }
+        let Some(re) = &ap.re else {
+            return match o.containing(a.q0, a.q1, self.len()) {
+                Some(i) => Ok(rg(i)),
+                None => err("no section here"),
+            };
+        };
+        // by title: forwards among the sections that start after `a`
+        // does -- so that one begun from a section looks inside it
+        // first -- or where it does when `a` is a caret; backwards among
+        // those that start before it; either wrapping round, as a
+        // pattern in the text does
+        let back = (ap.num < 0) != (sign < 0);
+        let re = self.compile(re, "bad regexp in command address")?.clone();
+        let matches = |i: &usize| {
+            let title: Vec<char> = o.sections[*i].title.chars().collect();
+            re.execute(&title, 0, INFINITY).is_some()
+        };
+        let n = o.sections.len();
+        let ahead = |s: usize| if a.q0 == a.q1 { s >= a.q0 } else { s > a.q0 };
+        let found = if back {
+            let split = o.sections.iter().position(|s| s.start >= a.q0).unwrap_or(n);
+            (0..split).rev().chain((split..n).rev()).find(matches)
+        } else {
+            let split = o.sections.iter().position(|s| ahead(s.start)).unwrap_or(n);
+            (split..n).chain(0..split).find(matches)
+        };
+        match found {
+            Some(i) => Ok(rg(i)),
+            None => err("no section matches"),
+        }
+    }
+
+    /// `+@n`, `-@n`: `n` sections on from `a`, or back, in the
+    /// outline's order and at any level. On is among those that start
+    /// after `a` does; back, among those before the one `a` is in.
+    fn sectionstep(&self, n: i64, a: Rg, sign: i32) -> Result<Rg> {
+        let o = self.outline;
+        let n = n.max(0) as usize;
+        if n == 0 {
+            return match o.containing(a.q0, a.q1, self.len()) {
+                Some(i) => Ok(Rg::new(o.sections[i].start, o.sections[i].end)),
+                None => err("no section here"),
+            };
+        }
+        let i = if sign < 0 {
+            let from = o.containing(a.q0, a.q1, self.len()).map_or(a.q0, |i| o.sections[i].start);
+            let before = o.sections.iter().position(|s| s.start >= from).unwrap_or(o.sections.len());
+            before.checked_sub(n)
+        } else {
+            let after = o.sections.iter().position(|s| s.start > a.q0).unwrap_or(o.sections.len());
+            Some(after + n - 1).filter(|i| *i < o.sections.len())
+        };
+        match i {
+            Some(i) => Ok(Rg::new(o.sections[i].start, o.sections[i].end)),
+            None => err("address out of range"),
+        }
     }
 
     fn charaddr(&self, l: i64, a: Rg, sign: i32) -> Result<Rg> {

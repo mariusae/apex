@@ -1506,27 +1506,10 @@ impl Doc {
     /// case; else its slug (`slug`), the second of a name with `-1`
     /// after it, the third `-2`, as GitHub has them.
     pub fn slugs(&self, src: &str) -> Vec<String> {
-        let mut seen: HashMap<String, usize> = HashMap::new();
-        let mut out = Vec::with_capacity(self.headings.len());
-        for h in &self.headings {
-            if let Some(name) = &h.name {
-                let name = name.to_lowercase();
-                seen.entry(name.clone()).or_insert(0);
-                out.push(name);
-                continue;
-            }
-            let base = slug(&self.title(src, h));
-            let mut name = base.clone();
-            // (a name already had, by a heading or by another's suffix)
-            while seen.contains_key(&name) {
-                let k = seen.entry(base.clone()).or_insert(0);
-                *k += 1;
-                name = format!("{base}-{k}");
-            }
-            seen.entry(name.clone()).or_insert(0);
-            out.push(name);
-        }
-        out
+        // (one rule for it, the session's: a heading's slug is its id as
+        // a section too)
+        let titles: Vec<String> = self.headings.iter().map(|h| self.title(src, h)).collect();
+        apex_core::names::slugs(self.headings.iter().zip(&titles).map(|(h, t)| (h.name.as_deref(), t.as_str())))
     }
 
     /// The heading a link's fragment names: one of `headings`. Whatever
@@ -1542,21 +1525,6 @@ impl Doc {
 /// it. No heading's name has a `^` (`slug`).
 pub fn note_name(label: &str) -> String {
     format!("^{}", label.to_lowercase())
-}
-
-/// A heading's words as a link's fragment names them, by GitHub's rule:
-/// in lower case, each space a hyphen, and nothing kept but letters,
-/// digits, hyphens and underscores.
-pub fn slug(title: &str) -> String {
-    let mut out = String::new();
-    for c in title.trim().chars() {
-        match c {
-            ' ' => out.push('-'),
-            c if c.is_alphanumeric() || matches!(c, '-' | '_') => out.extend(c.to_lowercase()),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Where a link goes, for B3 to follow.
@@ -1958,6 +1926,7 @@ impl Cached {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apex_core::names::slug;
 
     fn runes(src: &str, a: usize, z: usize) -> String {
         src.chars().skip(a).take(z - a).collect()

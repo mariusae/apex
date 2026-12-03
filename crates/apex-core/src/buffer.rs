@@ -71,6 +71,13 @@ pub struct OutlineItem {
     /// items are no outline of their own; what is done to one (a
     /// command's dot) is done to the entry.
     pub of: Option<usize>,
+    /// What the entry is addressed by as a section (`@ID`; DESIGN.md
+    /// "Names"), which its provider keeps the same while the text
+    /// changes: a command's number since its shell began, a turn's
+    /// number, a heading's slug. None: its place in the outline as it
+    /// stands, from 1.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

@@ -371,7 +371,7 @@ mod tests {
         // a shell at its prompt, and one whose command merely runs (OSC
         // 133 says it began and not that it ended): nothing
         let idle = term(&mut log, &mut node, col, Vec::new());
-        let running = term(&mut log, &mut node, col, vec![PromptMark { prompt: 0, output: Some(1), end: None, exit: None, cmd: Some("make".into()), started: Some(1), ended: None }]);
+        let running = term(&mut log, &mut node, col, vec![PromptMark { prompt: 0, output: Some(1), end: None, exit: None, cmd: Some("make".into()), started: Some(1), ended: None, seq: 1 }]);
         assert_eq!((look(&node, idle), look(&node, running)), (None, None));
         // a status at rest, whatever it says: nothing
         node.set_window_status(&mut log, idle, Some(WindowStatus { msg: Some("Ready".into()), ..status(State::Idle) })).unwrap();

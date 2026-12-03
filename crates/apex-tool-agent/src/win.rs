@@ -1392,7 +1392,7 @@ impl Pane {
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
         let _ = self.t.set_tag(w, &lens_tag(false));
-        let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
+        let _ = self.t.set_outline(w, Some(outline(&doc.turns, &doc.numbers)));
         let _ = self.t.set_clean(w);
         let mut rules = Vec::new();
         for v in LENS_VERBS {
@@ -1643,7 +1643,7 @@ impl Pane {
                 self.t.replace(w, q0, q1, &text)?;
             }
             if turns {
-                let _ = self.t.set_outline(w, Some(outline(&doc.turns)));
+                let _ = self.t.set_outline(w, Some(outline(&doc.turns, &doc.numbers)));
             }
             let _ = self.t.set_clean(w);
             if let Some(l) = self.lenses.get_mut(&w) {
@@ -1886,9 +1886,11 @@ fn lens_tag(asking: bool) -> String {
     if asking { format!("Look Changes Stop {}", ASKING_VERBS.join(" ")) } else { "Look Changes Stop".to_string() }
 }
 
-/// A conversation's outline: its turns, each where what was asked is.
-fn outline(turns: &[(usize, String)]) -> Vec<apex_tool::OutlineItem> {
-    turns.iter().map(|(at, title)| apex_tool::OutlineItem { level: 1, title: title.clone(), at: *at, ..Default::default() }).collect()
+/// A conversation's outline: its turns, each where what was asked is,
+/// under its number in the agent's session (`numbers`), which is what
+/// it is addressed by as a section.
+fn outline(turns: &[(usize, String)], numbers: &[usize]) -> Vec<apex_tool::OutlineItem> {
+    turns.iter().enumerate().map(|(i, (at, title))| apex_tool::OutlineItem { level: 1, title: title.clone(), at: *at, id: numbers.get(i).map(|n| n.to_string()), ..Default::default() }).collect()
 }
 
 /// An event that may have changed a file's contents or existence: a

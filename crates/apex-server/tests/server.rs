@@ -842,32 +842,32 @@ fn a_terminal_is_read_as_a_buffer_and_refuses_writes() {
     // one joined, no blanks at a line's end and no blank lines after
     let want: String = (1..=40).map(|i| format!("line{i}\n")).chain([format!("{long}\n"), "alpha\nbeta\ngamma beta\n".to_string()]).collect();
     assert_eq!(server.term(t).unwrap().body(), want);
-    assert_eq!(server.term_edit(&node, w, ",p").as_deref(), Ok(want.as_str()));
+    assert_eq!(server.term_edit(&node, w, ",p", None).as_deref(), Ok(want.as_str()));
     // by line, counted from the top of the scrollback; by range; from the end
-    assert_eq!(server.term_edit(&node, w, "3p").as_deref(), Ok("line3\n"));
-    assert_eq!(server.term_edit(&node, w, "39,41p"), Ok(format!("line39\nline40\n{long}\n")));
-    assert_eq!(server.term_edit(&node, w, "$-2,$p").as_deref(), Ok("beta\ngamma beta\n"));
+    assert_eq!(server.term_edit(&node, w, "3p", None).as_deref(), Ok("line3\n"));
+    assert_eq!(server.term_edit(&node, w, "39,41p", None), Ok(format!("line39\nline40\n{long}\n")));
+    assert_eq!(server.term_edit(&node, w, "$-2,$p", None).as_deref(), Ok("beta\ngamma beta\n"));
     // by pattern: dot is the end, so forwards wraps to the first and
     // backwards finds the last
-    assert_eq!(server.term_edit(&node, w, "/beta/p").as_deref(), Ok("beta"));
-    assert_eq!(server.term_edit(&node, w, "-/line[0-9]+/p").as_deref(), Ok("line40"));
-    assert_eq!(server.term_edit(&node, w, "/alpha/+p").as_deref(), Ok("beta\n"));
+    assert_eq!(server.term_edit(&node, w, "/beta/p", None).as_deref(), Ok("beta"));
+    assert_eq!(server.term_edit(&node, w, "-/line[0-9]+/p", None).as_deref(), Ok("line40"));
+    assert_eq!(server.term_edit(&node, w, "/alpha/+p", None).as_deref(), Ok("beta\n"));
     // the loops that only print, and =, which names it as a reference does
-    assert_eq!(server.term_edit(&node, w, ",x/line[0-9]*0\\n/ p").as_deref(), Ok("line10\nline20\nline30\nline40\n"));
-    assert_eq!(server.term_edit(&node, w, ",x/beta/ =#"), Ok(format!("%{0}:#{1},#{2}\n%{0}:#{3},#{4}\n", w.0, want.find("beta").unwrap(), want.find("beta").unwrap() + 4, want.rfind("beta").unwrap(), want.rfind("beta").unwrap() + 4)));
-    assert_eq!(server.term_edit(&node, w, "2="), Ok(format!("%{}:2\n", w.0)));
-    assert_eq!(server.term_edit(&node, w, "/nowhere/p").unwrap_err(), "no match for regexp");
+    assert_eq!(server.term_edit(&node, w, ",x/line[0-9]*0\\n/ p", None).as_deref(), Ok("line10\nline20\nline30\nline40\n"));
+    assert_eq!(server.term_edit(&node, w, ",x/beta/ =#", None), Ok(format!("%{0}:#{1},#{2}\n%{0}:#{3},#{4}\n", w.0, want.find("beta").unwrap(), want.find("beta").unwrap() + 4, want.rfind("beta").unwrap(), want.rfind("beta").unwrap() + 4)));
+    assert_eq!(server.term_edit(&node, w, "2=", None), Ok(format!("%{}:2\n", w.0)));
+    assert_eq!(server.term_edit(&node, w, "/nowhere/p", None).unwrap_err(), "no match for regexp");
 
     // a write, of any kind, alone or inside a loop: one error, before
     // anything runs, and the text as it was
     for program in ["1d", ",c/gone/", "$a/more/", "1,2m$", "1t$", ",s/line/LINE/g", ",x/beta/ d", ",g/alpha/ i/x/", "u", ",|sort", "1,2>cat", "<date", "w /tmp/apex-term-text", "e /etc/passwd", "D", "{\n1p\n2d\n}"] {
-        assert_eq!(server.term_edit(&node, w, program).unwrap_err(), "Edit: a terminal is read, not written", "{program}");
+        assert_eq!(server.term_edit(&node, w, program, None).unwrap_err(), "Edit: a terminal is read, not written", "{program}");
     }
     assert_eq!(server.term(t).unwrap().body(), want);
     // a window that is no terminal is not read this way
     let other = node.state.windows.values().find(|x| !matches!(x.body, Body::Term(_))).map(|x| x.id);
     if let Some(o) = other {
-        assert!(server.term_edit(&node, o, ",p").unwrap_err().ends_with("not a terminal"));
+        assert!(server.term_edit(&node, o, ",p", None).unwrap_err().ends_with("not a terminal"));
     }
 
     // Edit as a word in the terminal's window is the server's, and what
@@ -881,6 +881,59 @@ fn a_terminal_is_read_as_a_buffer_and_refuses_writes() {
     assert!(errors_text(&node).contains("Edit: a terminal is read, not written"), "errors: {}", errors_text(&node));
     assert!(matches!(exec_status(&node, w), ExecStatus::Failed(_)));
     assert_eq!(server.term(t).unwrap().body(), want);
+}
+
+/// A terminal's commands are its sections, each under the number it
+/// was run as: read by `@`, named by `=@`, and gone to.
+#[test]
+fn a_terminals_commands_are_its_sections() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    // three commands as a shell's integration marks them (OSC 133: A the
+    // prompt, B its end, C the output, D the end), then a prompt waiting
+    let cmd = |line: &str, out: &str, exit: u8| format!("printf \"\\033]133;A\\007$ \\033]133;B\\007{line}\\n\\033]133;C\\007{out}\\033]133;D;{exit}\\007\"; ");
+    let script = format!("{}{}{}printf \"\\033]133;A\\007$ \"; sleep 30", cmd("true", "", 0), cmd("false", "", 1), cmd("echo hi", "hi\\n", 0));
+    node.exec(&mut log, ExecCtx::Top, &format!("Newterm sh -c '{script}'")).unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let w = node.state.windows.values().find(|w| matches!(w.body, Body::Term(_))).map(|w| w.id).expect("terminal window");
+    let Body::Term(t) = node.state.window(w).unwrap().body else { unreachable!() };
+    server.close_orphan_terms(&mut log, &node);
+    let run = |n: &Node| n.state.terms.get(&t).map(|t| t.marks.iter().filter(|m| m.end.is_some()).count()).unwrap_or(0);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| run(n) == 3 && n.state.terms[&t].marks.len() == 4), "{:?}", node.state.terms.get(&t).map(|t| t.marks.clone()));
+    let name = format!("%{}", w.0);
+    assert_eq!(server.term(t).unwrap().body(), "$ true\n$ false\n$ echo hi\nhi\n$\n");
+    // each command numbered as it was run; the prompt that waits is none
+    assert_eq!(node.state.terms[&t].marks.iter().map(|m| (m.seq, m.cmd.as_deref())).collect::<Vec<_>>(), vec![(1, Some("true")), (2, Some("false")), (3, Some("echo hi")), (0, None)]);
+    let ids: Vec<Option<String>> = apex_server::outline::of(&node, w, 0).unwrap().into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![Some("1".to_string()), Some("2".into()), Some("3".into())]);
+    let edit = |server: &mut Server, program: &str, dot| server.term_edit(&node, w, program, dot);
+    // a command is its prompt's line through its output; the last, to the end
+    assert_eq!(edit(&mut server, "@1 p", None).as_deref(), Ok("$ true\n"));
+    assert_eq!(edit(&mut server, "@2 p", None).as_deref(), Ok("$ false\n"));
+    assert_eq!(edit(&mut server, "@3 p", None).as_deref(), Ok("$ echo hi\nhi\n$\n"));
+    assert_eq!(edit(&mut server, "$@ p", None).as_deref(), Ok("$ echo hi\nhi\n$\n"));
+    assert_eq!(edit(&mut server, "@/fal/ p", None).as_deref(), Ok("$ false\n"));
+    assert_eq!(edit(&mut server, "@2,@3 x/hi\\n/ =", None), Ok(format!("{name}:3\n{name}:4\n")));
+    assert_eq!(edit(&mut server, "@9 p", None).unwrap_err(), "no section @9");
+    assert_eq!(edit(&mut server, "@2 d", None).unwrap_err(), "Edit: a terminal is read, not written");
+    // =@ with nothing selected: the place is the end, so the last command
+    assert_eq!(edit(&mut server, "=@", None), Ok(format!("{name}:@3\n")));
+    // with a selection of the client's, as it says one -- (column,
+    // history line): a caret in a command; a command exactly; lines; runes
+    assert_eq!(edit(&mut server, "=@", Some(((3, 1), (3, 1)))), Ok(format!("{name}:@2\n")));
+    assert_eq!(edit(&mut server, "=@", Some(((0, 1), (0, 2)))), Ok(format!("{name}:@2\n")));
+    assert_eq!(edit(&mut server, "=@", Some(((0, 2), (0, 1)))), Ok(format!("{name}:@2\n")), "swept backwards");
+    assert_eq!(edit(&mut server, "=@", Some(((0, 0), (0, 2)))), Ok(format!("{name}:1,2\n")));
+    assert_eq!(edit(&mut server, "=@", Some(((2, 2), (6, 2)))), Ok(format!("{name}:#17,#21\n")));
+    assert_eq!(edit(&mut server, "p", Some(((2, 2), (6, 2)))).as_deref(), Ok("echo"));
+    // gone to: an address it has is shown (here on the screen already),
+    // and one it has not is said
+    assert_eq!(server.term_show(&node, w, "@2"), Ok(()));
+    assert_eq!(server.term_show(&node, w, "@9").unwrap_err(), "@9: no section @9");
+    // more commands than are kept: the numbers go on from where they were
+    server.term_clear(&mut log, t);
+    node.catch_up(&log).unwrap();
+    assert!(node.state.terms[&t].marks.is_empty());
+    assert_eq!(server.term(t).unwrap().commands, 3, "the next is the fourth, whatever was cleared");
 }
 
 #[test]

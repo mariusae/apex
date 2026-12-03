@@ -247,7 +247,7 @@ A terminal's shard is **pinned to the daemon**, which is the only replica that c
 | `Resize { cols, rows }` | Grid resized, padded with blanks |
 | `View { top, total }` | History line of the viewport's first row; rows in history plus screen |
 | `Progress { going, at }` | Whether the program's work goes on, and how far |
-| `Marks { marks }` | All OSC 133 `PromptMark`s (prompt, output, end, exit) |
+| `Marks { marks }` | All OSC 133 `PromptMark`s (prompt, output, end, exit, and `seq`, the command's number since the terminal began) |
 | `Screen { alt }` | Whether the alternate screen is active |
 | `Status { records }` | Every OSC 7501 record, as they now stand (`Term::status`) |
 | `Exit { status }` | The program ended |
@@ -319,7 +319,7 @@ The client never writes to a term shard. It sends these `ClientMsg`s, which the 
 | `TermScroll { delta, at }` | `term_wheel`: with a cell, the wheel; without one, the scrollbar |
 | `TermText`, `TermRead` | Text of a selection (answered with a `Snarf` proposal) or of history lines |
 | `TermFind` | Look in the terminal; answered by `TermFound` |
-| `TermEdit { window, program }` | `term_edit`: an Edit program that only reads, run over the terminal's `body()`; answered by `TermEdited` with what it printed, or why it was refused |
+| `TermEdit { window, program, dot }` | `term_edit`: an Edit program that only reads, run over the terminal's `body()` from `dot` (the sender's selection, or the end); answered by `TermEdited` with what it printed, or why it was refused. The client's `Addr` in a terminal is this with `=@` |
 | `TermFocus`, `TermClear` | Focus reports; `Clear` drops the scrollback and the marks |
 | `ClientConfig { term: TermColors }` | From a UI only: the ink, paper and 16 ANSI colours that OSC 4/10/11 queries are answered from |
 
@@ -329,7 +329,9 @@ Sources: [crates/apex-server/src/proto.rs:28-37](crates/apex-server/src/proto.rs
 
 A terminal's text is read through the paths a text buffer's is (DESIGN.md "Names"), and the reading is done by the daemon, which has the scrollback; a replica has only the screen.
 
-`Server::term_edit(view, window, program)` runs an Edit program over `TermHost::body()`. It first lists the program's commands (`apex_edit::commands`) and refuses the whole program, before anything runs, unless every one is in `TERM_READS`: a bare address, `p`, `=`, `x`, `y`, `g`, `v` and a `{}` block of them. Anything else (`a c i d s m t u`, `< | >`, `e r w f`, `B D`) gets the one error `Edit: a terminal is read, not written`. Dot is the end of the text, because a terminal's selection belongs to each client and is not in the session; so `/re/` wraps to the first match and `-/re/` finds the last. `=` names the text by the window's reference name, `%N`.
+`Server::term_edit(view, window, program, dot)` runs an Edit program over `TermHost::body()`. It first lists the program's commands (`apex_edit::commands`) and refuses the whole program, before anything runs, unless every one is in `TERM_READS`: a bare address, `p`, `=`, `x`, `y`, `g`, `v` and a `{}` block of them. Anything else (`a c i d s m t u`, `< | >`, `e r w f`, `B D`) gets the one error `Edit: a terminal is read, not written`. Dot is the end of the text unless the asker sends one, because a terminal's selection belongs to each client and is not in the session; so `/re/` wraps to the first match and `-/re/` finds the last. A client that has a selection sends it as two `(column, history line)` places, which `TermHost::body_places` turns into offsets in the text. `=` names the text by the window's reference name, `%N`.
+
+The terminal's sections are its commands (`Server::term_sections`). Each prompt mark that became a command (it has a command line or a start time) is a section from its prompt's line to the next command's prompt, or to the text's end, so the last command includes the prompt waiting after it. Marks count history rows and the text joins wrapped rows, so each mark goes through `TermHost::body_offsets` (`lines_of_rows` walks the rows once, asking which wrapped). A section's id is `PromptMark::seq`: `TermHost::commands` counts the commands run since the terminal began, and a mark takes the next number when its `C` arrives. The number stays the command's own when scrollback is trimmed, when the list of marks is capped, and through `Clear`. It does not survive a restart, where the terminal is a new one under a new window id and what it showed is restored as text with no marks. So `%12:@34` is the thirty-fourth command run in window 12, `$@` the last, and `=@` with no selection prints `%12:@N` for the last.
 
 Three things reach it:
 
@@ -337,7 +339,7 @@ Three things reach it:
 - `ClientMsg::TermEdit`, answered at once with `TermEdited`; `Remote::term_edit` is the blocking call.
 - The CLI, through that message: `apex text read %T` is the program `,p`, `-addr=A` or a reference's address is `Ap`, and `apex edit %T PROGRAM` prints what the program prints. `apex sel %T` prints where the text ends, and `apex sel %T:ADDR` the offsets the address means (`ADDR=#`), setting nothing.
 
-Going to an address in a terminal (B3 on `%T:3,5`) shows the terminal and selects nothing yet.
+Going to an address in a terminal (B3 or `apex plumb` on `%T:@34`) is done by the host too: `Server::term_show` evaluates the address, finds the history row its first line is on (`TermHost::row_of_line`) and scrolls that row to the top unless it is on screen, waking the server to publish. Nothing is selected. An address the terminal does not have (`no section @99`) is refused and said, and the window is not gone to.
 
 ## Painting the grid (`term_element.rs`)
 

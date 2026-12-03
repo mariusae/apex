@@ -331,11 +331,17 @@ of window WIN, as `Edit PROGRAM` in its tag would:
 
 	apex edit main.go ',x/foo/ c/bar/'
 
-A terminal is read, not written: a program of addresses and the
-commands that only read (p, =, x, y, g, v) runs over its text and
-prints here, and any other is refused, nothing changed:
+A program that only reads -- addresses, p and =, and the loops round
+them (x, y, g, v) -- prints here, and leaves the window's selection
+where Edit would; any other prints, as Edit in a tag does, in the
+window's errors. apex edit FILE '=@' prints a reference to what is
+selected there (apex help windows).
 
-	apex edit %12 ',x/error.*\\n/ p'" },
+A terminal is read, not written: a program that only reads runs over
+its text, and any other is refused, nothing changed:
+
+	apex edit %12 ',x/error.*\\n/ p'
+	apex edit %12 '$@ p'    the last command and its output" },
     Cmd { name: "sel", usage: "apex sel WIN [Q0 Q1] | apex sel REF", short: "read or set a window's selection", flags: &[], run: sel, long: "\
 Sel prints the selection of window WIN as two character offsets, or with
 Q0 and Q1 sets it. A whole reference, WIN:ADDR (apex sel '%12:3,5'),
@@ -1530,6 +1536,12 @@ fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
         if files.len() == 1 {
             return Ok(files[0]);
         }
+        // the file's own window, not a lens that shows the same text
+        // (its preview as a document: that is `PATH%preview`)
+        let own: Vec<WindowId> = files.iter().copied().filter(|w| c.node.state.layout.base_of(*w).is_none()).collect();
+        if own.len() == 1 {
+            return Ok(own[0]);
+        }
     }
     if exact.len() == 1 {
         return Ok(exact[0]);
@@ -1547,6 +1559,9 @@ fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
         }
     }
     let hits: Vec<WindowId> = ws.iter().copied().filter(|w| c.node.window_path(*w).contains(spec) || c.node.window_label(*w).is_some_and(|l| l.contains(spec))).collect();
+    // (a lens that matches as the window it is on does is that window's
+    // face, not another window of the name)
+    let hits: Vec<WindowId> = hits.iter().copied().filter(|w| !c.node.state.layout.base_of(*w).is_some_and(|b| hits.contains(&b))).collect();
     match hits.len() {
         1 => Ok(hits[0]),
         0 => Err(format!("no window matches {spec:?}")),
@@ -1609,7 +1624,6 @@ fn find_reference(c: &Remote, spec: &str) -> Result<(WindowId, Option<String>), 
     };
     match addr {
         Some(a) if apex_core::names::is_address(a) => Ok((find_window(c, name)?, Some(a.to_string()))),
-        Some(a) if a.starts_with('@') => Err(format!("{spec}: sections (@) are not read yet")),
         _ => Err(whole),
     }
 }
@@ -1858,7 +1872,7 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
             // a terminal's text is its host's, scrollback and all, and
             // is read there, as a buffer's is here
             if is_term(&c, w) {
-                let program = format!("{}p", addr.as_deref().unwrap_or(","));
+                let program = format!("{} p", addr.as_deref().unwrap_or(","));
                 print!("{}", c.term_edit(w, &program, TIMEOUT)?);
                 let _ = std::io::stdout().flush();
                 return Ok(());
@@ -1870,7 +1884,9 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
                     let t = Text::new(&text);
                     let (q0, q1) = c.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
                     let name = c.node.window_path(w);
-                    let outcome = apex_edit::Edit::new().run(&t, (q0, q1), Some(&name), &format!("{a}p")).map_err(|e| e.to_string())?;
+                    // (the command set off from the address: a section's
+                    // id runs as far as its runes do)
+                    let outcome = apex_edit::Edit::new().run_over(&t, &c.node.sections(w), (q0, q1), Some(&name), &format!("{a} p"), &mut apex_edit::NoHost).map_err(|e| e.to_string())?;
                     outcome.output_string()
                 }
             };
@@ -1892,6 +1908,24 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
         let _ = std::io::stdout().flush();
         return Ok(());
     }
+    // a program that only reads -- addresses, and what prints -- is run
+    // on the text as it is here and prints here, as it does on a
+    // terminal; the dot it leaves is the window's, as Edit leaves it
+    let reads = apex_edit::commands(program).is_ok_and(|cs| cs.iter().all(|c| apex_server::TERM_READS.contains(c)) && cs.iter().any(|c| matches!(c, 'p' | '=')));
+    if reads {
+        let v = ViewId::Body(w);
+        let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;
+        let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
+        let name = Some(buf.name.as_str()).filter(|n| !n.is_empty());
+        let dot = c.node.selection(v).unwrap_or((0, 0));
+        let out = apex_edit::Edit::new().run_over(&buf.text, &c.node.sections(w), dot, name, program, &mut apex_edit::NoHost).map_err(|e| e.to_string())?;
+        print!("{}", out.output_string());
+        let _ = std::io::stdout().flush();
+        if out.dot != dot {
+            c.propose(Proposal::Select { view: v, q0: out.dot.0, q1: out.dot.1 }, TIMEOUT)?;
+        }
+        return Ok(());
+    }
     c.propose(Proposal::Edit { window: w, program: program.clone() }, TIMEOUT)?;
     Ok(())
 }
@@ -1906,7 +1940,7 @@ fn term_range(c: &mut Remote, w: WindowId, addr: &str) -> Result<(usize, usize),
     if !apex_core::names::is_address(addr) {
         return Err(format!("{addr}: not an address"));
     }
-    let said = c.term_edit(w, &format!("{addr}=#"), TIMEOUT)?;
+    let said = c.term_edit(w, &format!("{addr} =#"), TIMEOUT)?;
     // `#q0` or `#q0,#q1`, after the name and its colon
     let offsets = said.trim().rsplit_once(':').map_or(said.trim(), |(_, a)| a);
     let mut qs = offsets.split(',').map(|q| q.trim_start_matches('#').parse::<usize>());
@@ -1922,7 +1956,7 @@ fn address_range(c: &Remote, w: WindowId, addr: &str) -> Result<(usize, usize), 
     let v = ViewId::Body(w);
     let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;
     let text = &c.node.state.buffer(b).map_err(|e| e.to_string())?.text;
-    apex_core::names::range(text, c.node.selection(v).unwrap_or((0, 0)), addr)
+    apex_core::names::range(text, &c.node.sections(w), c.node.selection(v).unwrap_or((0, 0)), addr)
 }
 
 fn sel(ctx: &Ctx, p: &Parsed) -> R {

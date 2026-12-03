@@ -1893,7 +1893,7 @@ mod tests {
         let t = TermId(node.state.terms.len() as u64 + 1);
         node.create_shard(log, Shard::Term(t)).unwrap();
         let blank = Cell { ch: ' ', fg: 0, bg: 0, flags: 0, link: 0 };
-        let marks = cmds.iter().map(|c| PromptMark { prompt: 0, output: Some(1), end: Some(2), exit: Some(0), cmd: Some(c.to_string()), started: Some(1), ended: Some(2) }).collect();
+        let marks = cmds.iter().map(|c| PromptMark { prompt: 0, output: Some(1), end: Some(2), exit: Some(0), cmd: Some(c.to_string()), started: Some(1), ended: Some(2), seq: 0 }).collect();
         node.state.terms.insert(t, Term { cols: 20, rows: 4, grid: vec![vec![blank; 20]; 4], links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 4, working: false, progress: None, marks, alt: false, status: Vec::new(), resume });
         node.open_term_window(log, col, "/tmp/proj/", Some(label.into()), t).unwrap()
     }

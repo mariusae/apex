@@ -17,11 +17,13 @@
 
 pub mod elog;
 pub mod exec;
+pub mod outline;
 pub mod parse;
 pub mod regx;
 
 pub use elog::Change;
 pub use exec::{commands, Edit, Host, Intent, NoHost, Outcome, Printed, Ran, WORLDLY};
+pub use outline::{Outline, Section};
 pub use regx::{Range, Rangeset, Regex};
 
 /// Read-only, rune-indexed text.
