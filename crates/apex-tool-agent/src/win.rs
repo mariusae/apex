@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use apex_tool::{Event, Range, Rule, RuleId, Tool, WinKind, WindowId, END};
+use apex_tool::{Event, FaceRef, Range, Rule, RuleId, Tool, WinKind, WindowId, END};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::agent::{self, Agents, State};
@@ -107,7 +107,8 @@ struct Detail {
     send: RuleId,
 }
 
-/// An agent's conversation, a lens on its terminal (`View`, ⌘↩): what
+/// An agent's conversation, a lens on its terminal (`View`, ⌘↩), which
+/// is a face of the terminal's window (DESIGN.md "Lenses"): what
 /// was asked and answered, a document (markdown in a text of the tool's,
 /// which apex draws: DESIGN.md "Documents"), kept up as it goes, an
 /// input strip under it for the next prompt; `View` again, the terminal
@@ -115,8 +116,6 @@ struct Detail {
 /// `/resume`, the session resumed, from the start of its transcript.
 struct Lens {
     session: String,
-    /// The terminal it is a lens on.
-    base: WindowId,
     /// The words offered on it (`LENS_VERBS`), each with its rule; and
     /// those that answer a permission (`ASKING_VERBS`), offered, and in
     /// its tag, for as long as its agent asks one apex can answer.
@@ -248,8 +247,9 @@ pub struct Pane {
     pages: HashMap<WindowId, Page>,
     /// The diff windows open, by agent.
     diffs: HashMap<WindowId, String>,
-    /// The conversations that are lenses on agents' terminals.
-    lenses: HashMap<WindowId, Lens>,
+    /// The conversations that are lenses on agents' terminals, each by
+    /// the face it is: its window is the terminal's.
+    lenses: HashMap<FaceRef, Lens>,
     /// What was in a lens's input strip, not sent, when it went: put back
     /// the next time, by agent.
     drafts: HashMap<String, String>,
@@ -311,7 +311,7 @@ pub struct Pane {
 /// `seen` it and idle after; failed, and why; once it has ended,
 /// nothing. The one account of it: the handle,
 /// the sidebar and the foot of its conversation (a document's foot is
-/// its place's status) all say this.
+/// its window's status) all say this.
 fn status_of(a: &agent::Agent, seen: bool, now: i64) -> Option<apex_tool::Status> {
     use crate::transcript::brief;
     use apex_tool::{Kind, State as S, Status};
@@ -486,14 +486,15 @@ impl Pane {
                 None if self.w.is_none() && !self.t.alive() => return Ok(()),
                 None => {}
                 Some(Event::Deleted { window }) if Some(window) == self.w => return Ok(()),
+                // a conversation taken away (Del in it, or a face under
+                // it gone), or its terminal closed
+                Some(Event::Unfaced { face }) => self.drop_lens(face),
                 Some(Event::Deleted { window }) => {
-                    if let Some(l) = self.lenses.remove(&window) {
-                        for (r, _) in l.rules.into_iter().chain(l.asking) {
-                            self.t.withdraw(r);
-                        }
-                        if let Some(dir) = l.told.as_ref().and_then(|t| t.tail.path.parent()).map(Path::to_path_buf) {
-                            self.unwatch(&dir);
-                        }
+                    // (a terminal closed takes its conversation with it,
+                    // whichever of the two is said first)
+                    let on: Vec<FaceRef> = self.lenses.keys().copied().filter(|f| f.window == window).collect();
+                    for face in on {
+                        self.drop_lens(face);
                     }
                     if let Some(page) = self.pages.remove(&window) {
                         self.t.withdraw(page.back);
@@ -511,13 +512,14 @@ impl Pane {
                         }
                     }
                 }
-                Some(Event::Edit(e)) => {
+                // (a face on a transcript's window has a text of its own)
+                Some(Event::Edit(e)) if e.face.is_none() => {
                     if let Some(d) = self.details.get_mut(&e.window) {
                         d.wr.shift(e.q0, e.nd, e.text.chars().count());
                     }
                 }
                 Some(Event::Plumb(p)) if self.copy.contains(&p.rule) => {
-                    let taken = self.copy_context(p.window, p.at)?;
+                    let taken = self.copy_context(p.body(), p.at)?;
                     self.t.answer(&p, taken)?;
                 }
                 Some(Event::Plumb(p)) => {
@@ -535,9 +537,11 @@ impl Pane {
                         })
                     });
                     // in an agent's own window, the verb means that agent
-                    let target = p.window.and_then(|w| self.targets.get(&w).map(|t| t.session.clone()));
+                    // (in the terminal itself: a word in a face of its
+                    // window is that face's)
+                    let target = p.window.filter(|_| p.face.is_none()).and_then(|w| self.targets.get(&w).map(|t| t.session.clone()));
                     // a word in a conversation lens
-                    let lens = p.window.and_then(|w| self.lenses.get(&w).and_then(|l| l.word(p.rule)).map(|v| (w, v)));
+                    let lens = p.body().and_then(|w| self.lenses.get(&w).and_then(|l| l.word(p.rule)).map(|v| (w, v)));
                     let taken = match (page_nav, self.verbs.get(&p.rule).copied(), target) {
                         _ if lens.is_some() => {
                             let (w, v) = lens.unwrap();
@@ -626,10 +630,10 @@ impl Pane {
         Ok(())
     }
 
-    /// `CopyContext` in a window: its selection, or the line at dot when
+    /// `CopyContext` in a window (in the body of it that shows): its selection, or the line at dot when
     /// the selection is empty, headed by where it is and fenced, into the
     /// snarf buffer and the clipboard, for whatever prompt it goes into.
-    fn copy_context(&mut self, w: Option<WindowId>, at: Option<Range>) -> apex_tool::Result<bool> {
+    fn copy_context(&mut self, w: Option<FaceRef>, at: Option<Range>) -> apex_tool::Result<bool> {
         let Some(w) = w else { return Ok(false) };
         let at = match at {
             Some(r) => r,
@@ -1375,17 +1379,25 @@ impl Pane {
     /// terminal's place, a lens on it (DESIGN.md "Lenses") drawn as a
     /// document, the draft left last time back in its input strip.
     fn view_for(&mut self, base: WindowId, key: &str) -> apex_tool::Result<bool> {
+        // (the word run in the terminal's own body while its conversation
+        // is on it -- `apex exec %N View` -- is the word in the
+        // conversation: there is one, and View takes it away)
+        if let Some(w) = self.lenses.keys().copied().find(|f| f.window == base) {
+            return self.lens_verb(w, "View", "");
+        }
         let Some(a) = self.agents.get(key).cloned() else { return Ok(false) };
         // where the agent works is where its conversation is: its text is
         // called by that directory, as the terminal under it is, so that
         // its tag says the place and a path in it is B3'd from there. Which
-        // agent's it is, its label says (each lens has a buffer of its own
+        // agent's it is, its label says (each face has a buffer of its own
         // whatever it is called)
         let path = format!("{}/", a.cwd.trim_end_matches('/'));
         // (with what was sent to it and it has not taken: a lens made
         // again says what the last one did)
         let sent: Vec<page::Sent> = self.sent.get(key).map(|q| q.iter().map(|p| p.sent.clone()).collect()).unwrap_or_default();
         let doc = page::conversation(&a, &page::Standing { sent: &sent, ..page::Standing::of(&a, event::now_ms()) });
+        // (a face of the terminal's window, and no window of its own:
+        // `w` is the face from here on, `base` the window)
         let w = self.t.lens_text(base, "conversation", &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
         let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
@@ -1404,7 +1416,7 @@ impl Pane {
         // that look takes where the lens is now, its top, for where it is
         let spot = self.spots.get(key).copied();
         // written again from the transcript, once it is read
-        self.lenses.insert(w, Lens { session: key.to_string(), base, rules, asking: Vec::new(), md: doc.md, outline: doc.turns, told: None });
+        self.lenses.insert(w, Lens { session: key.to_string(), rules, asking: Vec::new(), md: doc.md, outline: doc.turns, told: None });
         self.render_lenses()?;
         // where it was left: showing what it showed then, which at its
         // end is its end still (and what has come since is under it, the
@@ -1413,7 +1425,7 @@ impl Pane {
         // scroll is the client's (a live window whose end is in view
         // follows what is written there, one scrolled up stays)
         match spot {
-            // (its dot there too, an empty one: a UI brings a window just
+            // (its dot there too, an empty one: a UI brings a body just
             // made to its dot, which at the text's start would take the
             // lens to its top after it was put here)
             Some(at) => {
@@ -1427,8 +1439,9 @@ impl Pane {
     }
 
     /// Where conversation lens `w` is scrolled to now, kept for its
-    /// session (`spots`).
-    fn note_spot(&mut self, w: WindowId) {
+    /// session (`spots`). A face keeps its place while another body of
+    /// its window shows, so this is asked whenever it is there.
+    fn note_spot(&mut self, w: FaceRef) {
         let Some(l) = self.lenses.get(&w) else { return };
         let Some(at) = self.t.origin(w) else { return };
         self.spots.insert(l.session.clone(), at);
@@ -1451,9 +1464,22 @@ impl Pane {
     }
 
     /// A conversation's lens with its end in view.
-    fn show_end(&mut self, w: WindowId) {
+    fn show_end(&mut self, w: FaceRef) {
         if let Some(end) = self.lenses.get(&w).map(|l| l.md.chars().count()) {
             let _ = self.t.show(w, end);
+        }
+    }
+
+    /// A conversation gone: its words withdrawn, its transcript's
+    /// directory no longer watched. Its draft and where it was scrolled
+    /// to were noted as it was looked at, and stay for the next.
+    fn drop_lens(&mut self, w: FaceRef) {
+        let Some(l) = self.lenses.remove(&w) else { return };
+        for (r, _) in l.rules.into_iter().chain(l.asking) {
+            self.t.withdraw(r);
+        }
+        if let Some(dir) = l.told.as_ref().and_then(|t| t.tail.path.parent()).map(Path::to_path_buf) {
+            self.unwatch(&dir);
         }
     }
 
@@ -1465,9 +1491,9 @@ impl Pane {
     /// agent's repository says has changed since its session began, in
     /// a window of its own, as the word in its terminal has it; Stop
     /// interrupts its turn.
-    fn lens_verb(&mut self, w: WindowId, verb: &str, args: &str) -> apex_tool::Result<bool> {
+    fn lens_verb(&mut self, w: FaceRef, verb: &str, args: &str) -> apex_tool::Result<bool> {
         let Some(l) = self.lenses.get(&w) else { return Ok(false) };
-        let (base, key) = (l.base, l.session.clone());
+        let (base, key) = (w.window, l.session.clone());
         if verb == "View" {
             // where it is scrolled to, for the next time
             self.note_spot(w);
@@ -1478,7 +1504,12 @@ impl Pane {
             } else {
                 self.drafts.insert(key, draft);
             }
+            // the face, and not the window it is a face of: the terminal
+            // is what is left. Forgotten here and now, and not when apex
+            // says it is gone: a look between the two would find no
+            // strip, and take that for a draft cleared
             self.t.delete(w)?;
+            self.drop_lens(w);
         } else if verb == "Send" {
             let text = if args.trim().is_empty() {
                 let text = self.t.take_input(w)?;
@@ -1533,11 +1564,16 @@ impl Pane {
         self.sent.retain(|_, q| !q.is_empty());
         let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
         let now: HashMap<WindowId, String> = current_in_windows(&self.agents, &self.session, &windows, self.w).into_iter().map(|(w, a)| (w, a.session.clone())).collect();
-        let ws: Vec<WindowId> = self.lenses.keys().copied().collect();
+        let ws: Vec<FaceRef> = self.lenses.keys().copied().collect();
         for w in ws {
+            // (one gone that we have not been told of yet has no strip
+            // and no place to ask after: what was last seen of it stands)
+            if self.t.window(w).is_none() {
+                continue;
+            }
             // the agent its terminal runs now
             let (base, was) = match self.lenses.get(&w) {
-                Some(l) => (l.base, l.session.clone()),
+                Some(l) => (w.window, l.session.clone()),
                 None => continue,
             };
             if let Some(key) = now.get(&base).filter(|k| **k != was).cloned() {
@@ -1560,7 +1596,7 @@ impl Pane {
             // called what its terminal is called now (an agent names its
             // session once it knows what it is about, and again as that
             // changes)
-            let label = self.lens_label(l.base, &a);
+            let label = self.lens_label(base, &a);
             if self.t.window(w).and_then(|i| i.label).as_deref() != Some(label.as_str()) {
                 let _ = self.t.set_label(w, Some(&label));
             }
@@ -1615,8 +1651,8 @@ impl Pane {
                 Some(items) => page::told(items, &st),
                 None => page::conversation(&a, &st),
             };
-            // where it is scrolled to, as of this look (a lens deleted
-            // out from under us is not there to ask)
+            // where it is scrolled to, as of this look (a face taken
+            // away from under us is not there to ask)
             self.note_spot(w);
             let Some(l) = self.lenses.get(&w) else { continue };
             // the draft is what the strip holds, nothing when it is empty
@@ -1656,10 +1692,10 @@ impl Pane {
 
     /// Whether conversation `w` offers the words that answer a
     /// permission: while its agent asks one apex can answer, they are
-    /// words of the window (so B2 on one, in the question the document
+    /// words of the face (so B2 on one, in the question the document
     /// ends with or in the tag, is the answer) and in its tag; and not
     /// before or after, when they would answer nothing.
-    fn lens_asking(&mut self, w: WindowId, on: bool) -> apex_tool::Result<()> {
+    fn lens_asking(&mut self, w: FaceRef, on: bool) -> apex_tool::Result<()> {
         let Some(l) = self.lenses.get(&w) else { return Ok(()) };
         if on == !l.asking.is_empty() {
             return Ok(());

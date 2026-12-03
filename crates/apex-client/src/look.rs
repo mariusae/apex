@@ -81,12 +81,12 @@ impl Acme {
         let (anchor, term_at) = match self.looking.as_ref().filter(|l| l.window == w) {
             Some(l) if l.arg == arg => return, // the caret moved, the word did not
             Some(l) => (l.anchor, l.term_at),
-            None => (self.node.selection(ViewId::Body(w)).unwrap_or((0, 0)), self.term_anchor(w)),
+            None => (self.node.selection(self.node.body_view(w)).unwrap_or((0, 0)), self.term_anchor(w)),
         };
         self.looking = Some(Live { window: w, anchor, term_at, arg: arg.clone(), failed: false });
         let failed = match self.elsewhere(w) {
             Some(Elsewhere::Page) => {
-                self.webs.find_typed(w, &arg);
+                self.webs.find_typed(self.node.shown(w), &arg);
                 false
             }
             // what it finds comes back (`term_found`), and says then
@@ -103,11 +103,13 @@ impl Acme {
         }
     }
 
-    /// A window with no buffer to look in, and what is looked in instead.
+    /// A window that shows what is no buffer to look in, and what is
+    /// looked in instead.
     fn elsewhere(&self, w: WindowId) -> Option<Elsewhere> {
-        match self.node.state.window(w).ok()?.body {
+        let shows = self.node.state.window(w).ok()?.showing();
+        match shows.body {
             Body::Term(_) => Some(Elsewhere::Term),
-            _ if self.node.state.window(w).ok()?.is_page() => Some(Elsewhere::Page),
+            _ if shows.is_page() => Some(Elsewhere::Page),
             _ => None,
         }
     }
@@ -180,7 +182,7 @@ impl Acme {
             self.after();
             return;
         }
-        let v = ViewId::Body(w);
+        let v = self.node.body_view(w);
         let (_, q1) = self.node.selection(v).unwrap_or((0, 0));
         let _ = self.node.select(&mut self.log, v, q1, q1);
         self.node.warp = Some(apex_core::tiling::Warp::Sel(v));
@@ -188,11 +190,11 @@ impl Acme {
         self.after();
     }
 
-    /// `arg` looked for in window `w`'s body from `from` (forwards from its
+    /// `arg` looked for in the body window `w` shows from `from` (forwards from its
     /// start, or back from it), selected and brought into view; empty, the
     /// selection put back at `from`. False when it is nowhere.
     fn look_from(&mut self, w: WindowId, arg: &str, from: (usize, usize), reverse: bool) -> bool {
-        let v = ViewId::Body(w);
+        let v = self.node.body_view(w);
         let (q0, q1) = if arg.is_empty() {
             from
         } else {
@@ -229,7 +231,7 @@ impl Acme {
         let Some(LookArg { start, end, arg, .. }) = self.node.look_arg(w) else { return };
         let _ = self.node.select(&mut self.log, ViewId::Tag(w), start, end);
         self.node.warp = Some(apex_core::tiling::Warp::Sel(ViewId::Tag(w)));
-        let anchor = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
+        let anchor = self.node.selection(self.node.body_view(w)).unwrap_or((0, 0));
         let term_at = self.term_anchor(w);
         self.looking = Some(Live { window: w, anchor, term_at, arg, failed: false });
         self.after();
@@ -245,13 +247,13 @@ impl Acme {
             crate::attention::beep();
             return;
         };
-        let v = ViewId::Body(w);
+        let v = self.node.body_view(w);
         // a page: the browser's find, again; a terminal: the host's, past
         // its selection
         match self.elsewhere(w) {
             Some(Elsewhere::Page) => {
                 let arg = self.node.look_arg(w).map(|a| a.arg).unwrap_or_default();
-                self.webs.find(w, &arg, reverse);
+                self.webs.find(self.node.shown(w), &arg, reverse);
                 self.after();
                 cx.notify();
                 return;
@@ -303,27 +305,32 @@ impl Acme {
         cx.notify();
     }
 
-    /// Where window `w`'s Look's word is in its body, to be washed: every
+    /// Where its window's Look's word is in body `at`, to be washed: every
     /// place, while a look goes on there (live, or the selection one of
-    /// them); else none. Found once a version and word, in the whole
+    /// them); else none -- and none in a body that is not the one its
+    /// window shows, which the tag's Look is not looking in. Found once a version and word, in the whole
     /// text however long it is, and kept -- and only while a look does
     /// go on: a selection that is not the word is none of its places,
     /// so typing in the body, which leaves a caret, looks for nothing.
     /// The places are the scrollbar's ticks too (`look_ticks`).
-    pub fn look_marks(&mut self, w: WindowId) -> Rc<Vec<(usize, usize)>> {
+    pub fn look_marks(&mut self, at: FaceRef) -> Rc<Vec<(usize, usize)>> {
         let none = Rc::new(Vec::new());
+        let w = at.window;
+        if self.node.shown(w) != at {
+            return none;
+        }
         let Some(arg) = self.node.look_arg(w).map(|a| a.arg).filter(|a| !a.is_empty()) else { return none };
-        let Some(buf) = self.node.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()) else { return none };
-        let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
+        let Some(buf) = self.node.pane(at).and_then(|x| x.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()) else { return none };
+        let sel = self.node.selection(at.view()).unwrap_or((0, 0));
         let live = self.looking.as_ref().is_some_and(|l| l.window == w);
         if !live && !(sel.0 < sel.1 && sel.1 <= buf.text.len() && sel.1 - sel.0 == arg.chars().count() && buf.text.slice(sel.0, sel.1) == arg) {
             return none;
         }
-        let marks = match self.look_cache.get(&w) {
+        let marks = match self.look_cache.get(&at) {
             Some((a, v, m)) if *a == arg && *v == buf.version => m.clone(),
             _ => {
                 let m = Rc::new(find_all(&buf.text.to_string(), &arg));
-                self.look_cache.insert(w, (arg, buf.version, m.clone()));
+                self.look_cache.insert(at, (arg, buf.version, m.clone()));
                 m
             }
         };
@@ -334,23 +341,23 @@ impl Acme {
         }
     }
 
-    /// Window `w`'s `marks` (`look_marks`, places in a text of `len`
+    /// Body `w`'s `marks` (`look_marks`, places in a text of `len`
     /// runes) as ticks down its scrollbar's lane, `height` high
     /// (`lane::ticks`): every place in the text, each as far down the
     /// lane as it is through the text, which is how the bar is placed.
     /// Made once a word, a version and a lane, and kept: a frame takes
     /// them as they are.
-    pub fn look_ticks(&mut self, w: WindowId, marks: &[(usize, usize)], len: usize, height: f32, scale: f32) -> Rc<Vec<(f32, f32)>> {
+    pub fn look_ticks(&mut self, w: FaceRef, marks: &[(usize, usize)], len: usize, height: f32, scale: f32) -> Rc<Vec<(f32, f32)>> {
         let Some((word, version, _)) = self.look_cache.get(&w) else { return Default::default() };
         let key = crate::lane::TickKey::new(word, *version, height, scale);
         self.look_ticks.entry(w).or_default().of(key, || crate::lane::ticks(marks.iter().map(|m| crate::lane::share(m.0, len)), height, scale))
     }
 
-    /// Is window `w`'s body's selection what its look found -- one of the
+    /// Is body `w`'s selection what its window's look found -- one of the
     /// places its Look's word is (`look_marks`)? Escape there ends the
     /// look and cuts nothing.
-    pub fn look_found(&mut self, w: WindowId) -> bool {
-        let sel = self.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
+    pub fn look_found(&mut self, w: FaceRef) -> bool {
+        let sel = self.node.selection(w.view()).unwrap_or((0, 0));
         on_mark(&self.look_marks(w), sel)
     }
 

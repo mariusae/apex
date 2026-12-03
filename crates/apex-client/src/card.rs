@@ -12,9 +12,9 @@
 //! no longer than its bound.
 
 use apex_core::status::State;
-use apex_core::{Body, Node, Source, Text, ViewId, WinKind, WindowId};
+use apex_core::{Body, FaceRef, Node, Source, Text, WinKind, WindowId};
 
-use crate::sidebar::{age, names, shortened};
+use crate::sidebar::{age, names_of, shortened};
 
 /// The most a title, a place, a line and a note hold, in characters; and
 /// the most lines.
@@ -70,18 +70,23 @@ impl Kind {
     }
 }
 
-/// What kind of window `w` is, by its icon.
+/// What kind of window `w` is, by its icon: the kind of what it shows.
 pub fn kind(node: &Node, w: WindowId) -> Kind {
-    let Ok(win) = node.state.window(w) else { return Kind::Text };
+    kind_of(node, node.shown(w))
+}
+
+/// What kind of body `w` is.
+pub fn kind_of(node: &Node, w: FaceRef) -> Kind {
+    let Some(win) = node.pane(w) else { return Kind::Text };
     match win.body {
         Body::Term(_) => Kind::Term,
-        // (the conversation is a lens of text on its agent's terminal,
+        // (the conversation is a face of text on its agent's terminal,
         // drawn as a document; a page with a strip is one too)
         Body::Text(_) | Body::Page(Source::Buffer(_)) if win.input.is_some() => Kind::Agent,
         Body::Page(_) => Kind::Page,
         // (a text with an outline of commands is a shell's transcript: win's)
         Body::Text(_) if last_run(node, w).is_some() => Kind::Term,
-        Body::Text(_) => match node.window_kind(w) {
+        Body::Text(_) => match node.kind_of(w) {
             WinKind::Dir => Kind::Dir,
             WinKind::Errors => Kind::Errors,
             WinKind::Term => Kind::Term,
@@ -225,14 +230,22 @@ pub fn summary(node: &Node, w: WindowId) -> Summary {
     summary_at(node, w, now_ms())
 }
 
-/// `summary` as it would be said at `now_ms`.
+/// `summary` as it would be said at `now_ms`: what the window shows,
+/// and what its work says of itself.
 pub fn summary_at(node: &Node, w: WindowId, now_ms: u64) -> Summary {
-    let mut s = own(node, w, now_ms);
-    // a lens with nothing of its own to show (a preview, a page): what
-    // is under it, under the lens's name
+    let mut s = body(node, node.shown(w), now_ms);
+    said(node, w, now_ms / 1000, &mut s);
+    s
+}
+
+/// Body `at` as its window's card has it while it shows: what it says
+/// for itself, or, a face with nothing of its own to show (a preview,
+/// a page), what the body under it says, under the face's name.
+fn body(node: &Node, at: FaceRef, now_ms: u64) -> Summary {
+    let mut s = own(node, at, now_ms);
     if s.lines.is_empty() {
-        if let Some(base) = node.state.layout.base_of(w) {
-            let under = summary_at(node, base, now_ms);
+        if let Some(under) = node.under(at) {
+            let under = body(node, under, now_ms);
             s.lines = under.lines;
             s.code = under.code;
             s.place = s.place.or(under.place);
@@ -241,17 +254,16 @@ pub fn summary_at(node: &Node, w: WindowId, now_ms: u64) -> Summary {
             }
         }
     }
-    said(node, w, now_ms / 1000, &mut s);
     s
 }
 
-/// What window `w` says for itself, by its kind.
-fn own(node: &Node, w: WindowId, now_ms: u64) -> Summary {
-    let (title, place) = names(node, w);
+/// What body `w` says for itself, by its kind.
+fn own(node: &Node, w: FaceRef, now_ms: u64) -> Summary {
+    let (title, place) = names_of(node, w);
     let mut s = Summary { title: one_line(&title, TITLE), place: Some(one_line(&place, PLACE)).filter(|p| !p.is_empty()), ..Default::default() };
-    let Ok(win) = node.state.window(w) else { return s };
+    let Some(win) = node.pane(w) else { return s };
     let text = win.body_buffer().and_then(|b| node.state.buffer(b).ok()).map(|b| &b.text);
-    match (kind(node, w), text) {
+    match (kind_of(node, w), text) {
         (Kind::Term, Some(text)) if matches!(win.body, Body::Text(_)) => transcript(node, w, text, now_ms, &mut s),
         (Kind::Term, _) => terminal(node, w, win.body, now_ms, &mut s),
         (Kind::Agent, Some(text)) => {
@@ -278,14 +290,14 @@ fn own(node: &Node, w: WindowId, now_ms: u64) -> Summary {
             s.tail = true;
         }
         (Kind::Text, Some(text)) => {
-            if node.window_unsaved(w) {
+            if node.unsaved_of(w) {
                 s.note = Some("modified".to_string());
             }
             // where it is scrolled to, not its first line: what is on
             // its screen
-            let origin = win.body_buffer().and_then(|b| node.state.buffer(b).ok()).and_then(|b| b.views.get(&ViewId::Body(w))).map_or(0, |v| v.origin);
+            let origin = win.body_buffer().and_then(|b| node.state.buffer(b).ok()).and_then(|b| b.views.get(&w.view())).map_or(0, |v| v.origin);
             let first = text.line_of(origin);
-            let prose = win.doc || [".md", ".markdown"].iter().any(|e| node.window_path(w).ends_with(e));
+            let prose = win.doc || [".md", ".markdown"].iter().any(|e| node.path_of(w).ends_with(e));
             let shown = (first..text.line_count().min(first + SCAN)).map(|n| line_of(text, n));
             s.lines = if prose {
                 shown.filter(|l| !l.starts_with("```") && !l.starts_with(":::")).map(|l| one_line(&plain(&l), LINE)).filter(|l| !l.is_empty()).take(LINES).collect()
@@ -362,19 +374,19 @@ fn ran(run: &Run, alive: bool, now_ms: u64, s: &mut Summary) {
     }
 }
 
-/// The last command of window `w`: the last entry of its outline
+/// The last command of body `w`: the last entry of its outline
 /// (`Node::outline`) that is one -- any of a terminal's, whose entries
 /// are its commands; in a text (a shell's transcript, win's), one that
 /// says when it began. An outline of commands is what says a text is a
 /// transcript.
-fn last_run(node: &Node, w: WindowId) -> Option<apex_core::OutlineItem> {
-    let term = matches!(node.state.window(w).ok()?.body, Body::Term(_));
+fn last_run(node: &Node, w: FaceRef) -> Option<apex_core::OutlineItem> {
+    let term = matches!(node.pane(w)?.body, Body::Term(_));
     node.outline(w)?.into_iter().rev().find(|i| term || i.started.is_some())
 }
 
 /// A shell's transcript (win's), as a terminal: its last command and
 /// how it ended; with none that says what it was, its last line.
-fn transcript(node: &Node, w: WindowId, text: &Text, now_ms: u64, s: &mut Summary) {
+fn transcript(node: &Node, w: FaceRef, text: &Text, now_ms: u64, s: &mut Summary) {
     s.code = true;
     if let Some(i) = last_run(node, w) {
         let run = Run { cmd: Some(&i.title), started: i.started, ended: i.ended, exit: i.exit, over: i.ended.is_some() || i.exit.is_some() };
@@ -389,7 +401,7 @@ fn transcript(node: &Node, w: WindowId, text: &Text, now_ms: u64, s: &mut Summar
 /// ended -- still running and for how long, done, or failed and with
 /// what status. A shell that marks nothing: the last row with anything
 /// on it.
-fn terminal(node: &Node, w: WindowId, body: Body, now_ms: u64, s: &mut Summary) {
+fn terminal(node: &Node, w: FaceRef, body: Body, now_ms: u64, s: &mut Summary) {
     let Body::Term(t) = body else { return };
     let Some(term) = node.state.terms.get(&t) else { return };
     s.code = true;
@@ -440,12 +452,12 @@ pub fn last_exchange(md: &str) -> (Option<String>, Option<String>) {
     (asked.filter(|a| !a.trim().is_empty()), answered)
 }
 
-/// What the work in window `w`'s place says of itself (`Node::
-/// place_status`), over whatever its kind said: its message the note,
+/// What the work in window `w` says of itself (`Node::window_status`:
+/// the most pressing of its bodies'), over whatever its kind said: its message the note,
 /// its state the tone, and for one that asks for the user, how long it
 /// has.
 fn said(node: &Node, w: WindowId, now_secs: u64, s: &mut Summary) {
-    let Some(st) = node.place_status(w) else { return };
+    let Some(st) = node.window_status(w) else { return };
     s.tone = match st.state {
         State::Idle => s.tone,
         State::Working => Tone::Running,
@@ -470,7 +482,7 @@ mod tests {
     use super::*;
     use apex_core::state::WindowStatus;
     use apex_core::state::Term;
-    use apex_core::{AttachmentKind, Cell, ColumnId, Log, PromptMark, Rect, Shard, TermId, SERVER};
+    use apex_core::{AttachmentKind, Cell, ColumnId, Log, PromptMark, Rect, Shard, TermId, ViewId, SERVER};
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -587,64 +599,74 @@ mod tests {
         bounded(&s);
     }
 
-    /// (`app::first_base`, here for the session this module's tests make.)
+    /// (What ⌘W and a tag's × run, `Acme::menu_command` and
+    /// `Acme::ctx_of`, here for the session this module's tests make.)
     #[test]
-    fn the_key_that_closes_a_lens_closes_the_window_under_it_too() {
+    fn the_key_that_closes_a_window_closes_its_faces_too_and_del_in_a_face_takes_only_it() {
         let (mut log, mut node, col) = session();
-        let base = node.new_window(&mut log, col, "/tmp/proj/a.md", "# a\n").unwrap();
+        let w = node.new_window(&mut log, col, "/tmp/proj/a.md", "# a\n").unwrap();
         let plain = node.new_window(&mut log, col, "/tmp/proj/b.rs", "").unwrap();
         let by = node.attachment;
         let b1 = node.create_buffer_as(&mut log, "/tmp/proj/+one", "", None, WinKind::File, true).unwrap();
-        let one = node.lens_text(&mut log, base, b1, by).unwrap();
+        let one = node.face_text(&mut log, w, "one", b1, by).unwrap();
         let b2 = node.create_buffer_as(&mut log, "/tmp/proj/+two", "", None, WinKind::File, true).unwrap();
-        let two = node.lens_text(&mut log, one, b2, by).unwrap();
-        // from anywhere in the chain, its foot; a window with no lens, itself
-        for w in [base, one, two] {
-            assert_eq!(crate::app::first_base(&node, w), base);
-        }
-        assert_eq!(crate::app::first_base(&node, plain), plain);
-        // and the foot closed, the lenses on it are closed
-        node.delete_window(&mut log, crate::app::first_base(&node, two)).unwrap();
-        assert!([base, one, two].iter().all(|w| node.state.window(*w).is_err()));
+        let two = node.face_text(&mut log, w, "two", b2, by).unwrap();
+        // one window, whatever is on it: a word run in it is run in the
+        // face that shows, and the key that closes names the window
+        assert_eq!((one.window, two.window, node.shown(w)), (w, w, two));
+        assert_eq!((node.ctx_of(w), node.ctx_of(plain)), (two.ctx(), apex_core::ExecCtx::Window(plain)));
+        // Del in the face that shows (its tag's ×) takes it away, and
+        // what was under it shows
+        node.exec(&mut log, node.ctx_of(w), "Del").unwrap();
+        assert_eq!((node.shown(w), node.under(one)), (one, Some(FaceRef::body(w))));
+        // Del in the window itself (⌘W) closes it, all of it
+        node.exec(&mut log, apex_core::ExecCtx::Window(w), "Del").unwrap();
+        assert!(node.state.window(w).is_err() && node.pane(one).is_none());
         assert!(node.state.window(plain).is_ok());
     }
 
     #[test]
     fn a_conversation_says_what_was_last_asked_and_how_its_agent_stands() {
         let (mut log, mut node, col) = session();
-        let base = term(&mut log, &mut node, col, vec![mark("claude", NOW - 600_000, None, None)]);
+        let w = term(&mut log, &mut node, col, vec![mark("claude", NOW - 600_000, None, None)]);
         let md = ":::prompt\nwhat is in hosts?\n:::\n\nIt names **localhost**.\n\n:::prompt\nfix the `build`,\nthen \\*test\\*\n:::\n\n:::fold Read 2 files\n- Read: Makefile\n:::\n\n:::aside\nLet me look.\n:::\n\nFixed: [make](https://example.com/make) passes.\n";
         let b = node.create_buffer_as(&mut log, "/tmp/proj/+claude", md, None, WinKind::File, true).unwrap();
         let by = node.attachment;
-        let w = node.lens_text(&mut log, base, b, by).unwrap();
-        node.set_window_label(&mut log, w, Some("claude: fix the build")).unwrap();
-        node.set_input(&mut log, w, Some("")).unwrap();
-        assert_eq!(kind(&node, w), Kind::Agent);
+        // (a face on the terminal's window: one window, its card what it
+        // shows, its status the terminal's under it)
+        let face = node.face_text(&mut log, w, "conversation", b, by).unwrap();
+        node.set_window_label(&mut log, face, Some("claude: fix the build")).unwrap();
+        node.set_input(&mut log, face, Some("")).unwrap();
+        assert_eq!((kind(&node, w), kind_of(&node, FaceRef::body(w))), (Kind::Agent, Kind::Term));
         // working
-        node.set_window_status(&mut log, base, Some(status(State::Working, None, "Running make", NOW / 1000))).unwrap();
+        node.set_window_status(&mut log, w, Some(status(State::Working, None, "Running make", NOW / 1000))).unwrap();
         let s = summary_at(&node, w, NOW);
         assert_eq!(s.title, "claude: fix the build");
         assert_eq!(s.lines, vec!["fix the build, then *test*".to_string(), "Fixed: make passes.".to_string()]);
         assert_eq!((s.tone, s.note.as_deref(), s.code), (Tone::Running, Some("Running make"), false));
         bounded(&s);
         // blocked on a question
-        node.set_window_status(&mut log, base, Some(status(State::Blocked, Some(apex_core::status::Kind::Question), "Which target?", NOW / 1000))).unwrap();
+        node.set_window_status(&mut log, w, Some(status(State::Blocked, Some(apex_core::status::Kind::Question), "Which target?", NOW / 1000))).unwrap();
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.tone, s.note.as_deref(), s.asks), (Tone::Attention, Some("Which target?"), Some(apex_core::status::Kind::Question)));
         // done
-        node.set_window_status(&mut log, base, Some(status(State::Done, None, "", NOW / 1000))).unwrap();
+        node.set_window_status(&mut log, w, Some(status(State::Done, None, "", NOW / 1000))).unwrap();
         assert_eq!(summary_at(&node, w, NOW).tone, Tone::Done);
+        // the face taken away: the card is the terminal's own again
+        node.take_face(&mut log, face).unwrap();
+        let s = summary_at(&node, w, NOW);
+        assert_eq!((kind(&node, w), s.lines.clone(), s.tone), (Kind::Term, vec!["claude".to_string()], Tone::Done));
     }
 
     #[test]
     fn a_conversation_with_nothing_asked_says_what_is_under_it() {
         let (mut log, mut node, col) = session();
-        let base = term(&mut log, &mut node, col, vec![mark("claude --resume", NOW - 5_000, None, None)]);
+        let w = term(&mut log, &mut node, col, vec![mark("claude --resume", NOW - 5_000, None, None)]);
         let b = node.create_buffer_as(&mut log, "/tmp/proj/+claude", ":::aside\nNothing asked yet: what you write below is its first prompt.\n:::\n", None, WinKind::File, true).unwrap();
         let by = node.attachment;
-        let w = node.lens_text(&mut log, base, b, by).unwrap();
-        node.set_window_label(&mut log, w, Some("claude")).unwrap();
-        node.set_input(&mut log, w, Some("")).unwrap();
+        let face = node.face_text(&mut log, w, "conversation", b, by).unwrap();
+        node.set_window_label(&mut log, face, Some("claude")).unwrap();
+        node.set_input(&mut log, face, Some("")).unwrap();
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.title.as_str(), s.lines.clone(), s.code, s.tone), ("claude", vec!["claude --resume".to_string()], true, Tone::Running));
     }
@@ -709,8 +731,8 @@ mod tests {
         let file = node.new_window(&mut log, col, "/tmp/proj/notes.md", "# Notes\n\nShip it.\n").unwrap();
         let page = apex_core::NewPage { content: apex_core::NewContent::Html { name: "/tmp/proj/notes.md".into(), text: "<h1>Notes</h1>".into() }, via: Default::default(), base: String::new(), label: None };
         let by = node.attachment;
-        let lens = node.lens_page(&mut log, file, page, by).unwrap();
-        let s = summary_at(&node, lens, NOW);
+        node.face_page(&mut log, file, "preview", page, by).unwrap();
+        let s = summary_at(&node, file, NOW);
         assert_eq!((s.title.as_str(), s.lines.clone()), ("notes.md preview", vec!["Notes".to_string(), "Ship it.".to_string()]));
     }
 

@@ -114,7 +114,7 @@ impl Subject {
     /// above it (nor on a toast over either).
     pub fn on_strip(&self) -> Option<WindowId> {
         match self.view {
-            Some(ViewId::Input(w)) if self.over.is_none() && !self.kept => Some(w),
+            Some(v) if v.is_input() && self.over.is_none() && !self.kept => v.window(),
             _ => None,
         }
     }
@@ -158,11 +158,13 @@ pub fn wants_mark(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apex_core::ColumnId;
+    use apex_core::{ColumnId, FaceRef};
 
     const W: WindowId = WindowId(7);
     const OTHER: WindowId = WindowId(3);
     const LAST: ViewId = ViewId::Body(OTHER);
+    /// A face of `W`, showing.
+    const FACE: FaceRef = FaceRef { window: W, face: Some(apex_core::FaceId(1)) };
 
     fn at(place: Place) -> Subject {
         decide(Inputs { place, heading: None, field: false, was: Subject::default(), last: Some(LAST) })
@@ -202,9 +204,14 @@ mod tests {
             ("a terminal", Place::Term(W, term), Some(W), None, Some(term), false),
             ("a page", Place::Page(W), Some(W), None, None, true),
             ("a page's header", Place::PageEdge(W), Some(W), None, None, false),
-            // (a lens is a window as any other here: `first_base` finds
-            // what ⌘W closes under it; a stashed window's card peeked
-            // at is its body or its tag, found as any is)
+            // a face showing: its body and its strip are the window's
+            // texts while it does, and the ring is the window's still
+            // (⌘W is `Del` in the window, all of it)
+            ("a face's body", text(FACE.view()), Some(W), Some(FACE.view()), None, false),
+            ("a face's input strip", text(FACE.input()), Some(W), Some(FACE.input()), None, false),
+            ("a face's read-only body over its strip", Place::Text { view: FACE.view(), strip: Some(FACE.input()) }, Some(W), Some(FACE.input()), None, false),
+            // (a stashed window's card peeked at is its body or its tag,
+            // found as any is)
             // no window's: typed into, and no window ringed
             ("a column's tag", text(ViewId::ColTag(ColumnId(1))), None, Some(ViewId::ColTag(ColumnId(1))), None, false),
             ("the top row", text(ViewId::Top), None, Some(ViewId::Top), None, false),
@@ -259,6 +266,13 @@ mod tests {
         // body only when something is typed (`strip_waiting`)
         assert_eq!(s.on_strip(), None);
         assert_eq!(at(text(ViewId::Input(W))).on_strip(), Some(W));
+        // and so with a face's: its strip typed into, its body copied
+        // from -- the views are the face's own, the window the one ringed
+        let s = at(Place::Text { view: FACE.view(), strip: Some(FACE.input()) });
+        assert_eq!((s.text(true), s.text(false)), (Some(FACE.input()), Some(FACE.view())));
+        assert_eq!((s.on_strip(), s.ringed()), (None, Some(W)));
+        assert_eq!(s.text(true).and_then(|v| v.face()), Some(FACE), "the keys are in the face");
+        assert_eq!(at(text(FACE.input())).on_strip(), Some(W));
     }
 
     #[test]

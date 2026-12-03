@@ -8,7 +8,7 @@
 //! seen.**
 //!
 //! A window has a look only by what its program, or the tool behind it,
-//! says (`Node::place_status`: OSC 7501, OSC 9;4, an agent's hooks, a
+//! says (`Node::window_status`: OSC 7501, OSC 9;4, an agent's hooks, a
 //! tool's `set_status`). Nothing is inferred: a shell at its prompt, a
 //! command that merely runs (OSC 133 says so, and its card does), a page
 //! loading, a process of the session's -- none of them is at work here.
@@ -119,14 +119,13 @@ pub fn asks(state: State) -> bool {
     Tone::of(state).is_some()
 }
 
-/// How the work in window `w`'s place stands (`Node::place_status`: a
-/// chain of lenses is one place, its top's, with the most pressing of
-/// what its windows say). None for a place that says nothing, or is at
-/// rest -- and for a window under a lens, which is its lens's to say.
+/// How the work in window `w` stands (`Node::window_status`: the most
+/// pressing of what its bodies say, its own and its faces' -- an agent's
+/// terminal under its conversation is the window's). None for a window
+/// that says nothing, or is at rest.
 pub fn look(node: &Node, w: WindowId) -> Option<Look> {
-    let s = node.place_status(w)?;
-    // (a notification on a window under a lens is its place's)
-    let read = || !node.state.layout.chain(w).iter().any(|x| node.window_notified(*x));
+    let s = node.window_status(w)?;
+    let read = || !node.window_notified(w);
     match s.state {
         State::Idle => None,
         State::Working => Some(Look::Working(s.progress)),
@@ -159,15 +158,15 @@ pub fn session_look(node: &Node) -> Option<Look> {
 /// The status behind a place's look when it wants the user: what its
 /// row says under its name, and since when.
 pub fn wanting(node: &Node, w: WindowId) -> Option<apex_core::state::WindowStatus> {
-    look(node, w).filter(|l| l.wants()).and_then(|_| node.place_status(w))
+    look(node, w).filter(|l| l.wants()).and_then(|_| node.window_status(w))
 }
 
-/// Has the place of window `key` -- the one with the keys -- finished,
-/// or failed, and not been read? Then it is read at once, the user being
+/// Has window `key` -- the one with the keys -- finished, or failed,
+/// and not been read? Then it is read at once, the user being
 /// there (`Acme::attend_finished`): nothing is left to say of a turn
 /// that ended under the user's eyes.
 pub fn finished(node: &Node, key: WindowId) -> bool {
-    matches!(look(node, node.state.layout.top_of(key)), Some(Look::Done { read: false } | Look::Failed { read: false }))
+    matches!(look(node, key), Some(Look::Done { read: false } | Look::Failed { read: false }))
 }
 
 // ---- the wave -----------------------------------------------------------------
@@ -418,26 +417,33 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_of_lenses_is_one_place_with_the_most_pressing_of_what_its_windows_say() {
+    fn a_window_with_faces_is_one_place_with_the_most_pressing_of_what_its_bodies_say() {
         let (mut log, mut node, col) = session();
-        let base = term(&mut log, &mut node, col, Vec::new());
+        let w = term(&mut log, &mut node, col, Vec::new());
         let by = node.attachment;
         let buf = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
-        let lens = node.lens_text(&mut log, base, buf, by).unwrap();
-        // the agent under its conversation works; the conversation says
-        // it is blocked: the place needs the user, and it is the top's
-        node.set_window_status(&mut log, base, Some(status(State::Working))).unwrap();
-        assert_eq!((look(&node, lens), look(&node, base)), (Some(Look::Working(None)), None));
-        node.set_window_status(&mut log, lens, Some(WindowStatus { kind: Some(Kind::Question), ..status(State::Blocked) })).unwrap();
-        assert_eq!(look(&node, lens), Some(Look::NeedsYou(Some(Kind::Question))));
-        // done under the lens, its notification on the window under: not
-        // read, and the place's
-        node.set_window_status(&mut log, lens, None).unwrap();
-        node.set_window_status(&mut log, base, Some(status(State::Done))).unwrap();
-        notify(&mut log, &mut node, base);
-        assert_eq!(look(&node, lens), Some(Look::Done { read: false }));
-        assert_eq!(places(&node).collect::<Vec<_>>(), [lens], "one place");
-        assert!(finished(&node, base) && finished(&node, lens), "the keys in either are in the place");
+        let face = node.face_text(&mut log, w, "conversation", buf, by).unwrap();
+        // the agent under its conversation works: the window is at work,
+        // whatever it shows
+        node.set_window_status(&mut log, w, Some(status(State::Working))).unwrap();
+        assert_eq!(look(&node, w), Some(Look::Working(None)));
+        // the conversation says it is blocked: the window needs the user
+        node.set_window_status(&mut log, face, Some(WindowStatus { kind: Some(Kind::Question), ..status(State::Blocked) })).unwrap();
+        assert_eq!(look(&node, w), Some(Look::NeedsYou(Some(Kind::Question))));
+        // done under the face, the window notified: not read, and the
+        // window's -- one notification, one place
+        node.set_window_status(&mut log, face, None).unwrap();
+        node.set_window_status(&mut log, w, Some(status(State::Done))).unwrap();
+        notify(&mut log, &mut node, w);
+        assert_eq!(look(&node, w), Some(Look::Done { read: false }));
+        assert_eq!(places(&node).collect::<Vec<_>>(), [w], "one place");
+        assert!(finished(&node, w), "the keys in it, whatever it shows");
+        // the face taken away: the window is as it was, its terminal's
+        // status its own still
+        node.take_face(&mut log, face).unwrap();
+        assert_eq!(look(&node, w), Some(Look::Done { read: false }));
+        take(&mut log, &mut node, w);
+        assert_eq!(look(&node, w), Some(Look::Done { read: true }));
     }
 
     #[test]

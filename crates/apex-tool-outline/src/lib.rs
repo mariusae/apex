@@ -1,7 +1,7 @@
 //! `apex tool outline`: Outline, in a window's tools menu (shift-B1) or
-//! written in its tag, makes the window's outline a text lens on it
-//! (DESIGN.md "Lenses"), and Outline (or ⌘↩, View) on that lens takes it
-//! away. The outline is whatever the window's scrollbar shows: a file's
+//! written in its tag, makes the outline of what the window shows a text
+//! lens on it -- a face of the window, called `outline` (DESIGN.md
+//! "Lenses") -- and Outline (or ⌘↩, View) in that face takes it away. The outline is whatever the window's scrollbar shows: a file's
 //! symbols (as lsp gave them), a terminal's commands with when they ran
 //! and how they went, a page's headings or the entries its maker marked
 //! (an agent's turns).
@@ -9,7 +9,7 @@
 //! The lens is a document (DESIGN.md "Documents"), its text one list
 //! (`:::list`): an entry a line, indented by its depth, what else there
 //! is to say of it (a command's when and how) after a tab. B1 on a
-//! line, or B3, goes there -- the window under the lens shown at the
+//! line, or B3, goes there -- what was under the lens shown at the
 //! entry, the lens gone. Its input strip filters it: what is typed there
 //! keeps the entries whose titles have its letters in order, the first
 //! selected, and ↩ (or ⌘↩, Send) goes to the selected one. It is kept as
@@ -17,7 +17,7 @@
 //! Its lines are its own outline too, each standing for the entry it
 //! shows (`OutlineItem::of`): a command's line has its dot at its end,
 //! as by its prompt, its buttons the command's. Taken away without an
-//! entry gone to, it leaves the window under it scrolled where it was.
+//! entry gone to, it leaves the body under it scrolled where it was.
 //!
 //! A tool like any other, using only the tool API (`apex_tool`): it
 //! reads the outline (`Tool::outline`), shows it, and goes to an entry
@@ -30,17 +30,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use apex_tool::{Event, OutlineEntry, OutlineItem, Plumb, Rule, RuleId, Tool, WindowId};
+use apex_tool::{Event, FaceRef, OutlineEntry, OutlineItem, Plumb, Rule, RuleId, Tool};
 
 /// How long the tool stays with no lens open.
 const IDLE: Duration = Duration::from_secs(60);
 /// How often the outlines are looked at again.
 const TICK: Duration = Duration::from_millis(250);
 
-/// An outline lens: on `base`, showing `shown` (indices into `entries`)
-/// as `text`, the line of `selected` dot.
+/// An outline lens: over `base`, the body of its window it outlines (the
+/// window's own, or the face that was showing: a conversation's),
+/// showing `shown` (indices into `entries`) as `text`, the line of
+/// `selected` dot.
 struct Lens {
-    base: WindowId,
+    base: FaceRef,
     entries: Vec<OutlineEntry>,
     shown: Vec<usize>,
     selected: Option<usize>,
@@ -51,7 +53,7 @@ struct Lens {
     text: String,
     dot: (usize, usize),
     rules: Vec<RuleId>,
-    /// Where the window under it was scrolled to when the lens was made
+    /// Where the body under it was scrolled to when the lens was made
     /// (a text's): put back there when the lens goes with nowhere gone to.
     was: Option<usize>,
 }
@@ -63,13 +65,14 @@ const SHUT: &str = ":::\n";
 
 pub fn run(socket: &Path, session: &str) -> Result<(), String> {
     let mut t = Tool::attach_to(socket, session, "outline").map_err(|e| e.to_string())?;
-    let mut lenses: BTreeMap<WindowId, Lens> = BTreeMap::new();
+    let mut lenses: BTreeMap<FaceRef, Lens> = BTreeMap::new();
     let mut idle_since = Some(Instant::now());
     loop {
         match t.next_event(Some(TICK)) {
             Ok(Some(Event::Plumb(p))) => plumbed(&mut t, &mut lenses, &p),
-            Ok(Some(Event::Deleted { window })) => {
-                if let Some(l) = lenses.remove(&window) {
+            // (its window closed is each of its faces gone)
+            Ok(Some(Event::Unfaced { face })) => {
+                if let Some(l) = lenses.remove(&face) {
                     for r in l.rules {
                         t.withdraw(r);
                     }
@@ -78,7 +81,7 @@ pub fn run(socket: &Path, session: &str) -> Result<(), String> {
             Err(e) if e.is_closed() => return Ok(()),
             _ => {}
         }
-        let ws: Vec<WindowId> = lenses.keys().copied().collect();
+        let ws: Vec<FaceRef> = lenses.keys().copied().collect();
         for w in ws {
             if let Err(e) = keep(&mut t, &mut lenses, w) {
                 eprintln!("outline: {e}");
@@ -95,10 +98,11 @@ pub fn run(socket: &Path, session: &str) -> Result<(), String> {
     }
 }
 
-/// A rule of ours used: Outline on a window, or View, Send or B3 on a
-/// lens of ours.
-fn plumbed(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, p: &Plumb) {
-    let Some(w) = p.window else {
+/// A rule of ours used: Outline in a window, or View, Send or B3 in a
+/// lens of ours. Where it was is the body the word was run in: the
+/// window's own, or the face showing.
+fn plumbed(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, p: &Plumb) {
+    let Some(w) = p.body() else {
         let _ = t.answer(p, false);
         return;
     };
@@ -120,15 +124,15 @@ fn plumbed(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, p: &Plumb) {
     }
 }
 
-/// Window `base`'s outline, a lens on it.
-fn open(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, base: WindowId) -> Result<(), String> {
+/// Body `base`'s outline, a lens on its window, over it.
+fn open(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, base: FaceRef) -> Result<(), String> {
     let entries = t.outline(base).ok_or("this window has no outline")?;
     let path = t.window(base).map(|i| i.path).unwrap_or_default();
     let current = t.outline_current(base, &entries);
     let was = t.origin(base);
     let mut l = Lens { base, entries, shown: Vec::new(), selected: None, query: String::new(), text: String::new(), dot: (0, 0), rules: Vec::new(), was };
     l.filter(current);
-    let w = t.lens_text(base, "outline", &format!("{path}+Outline"), &l.text).map_err(|e| e.to_string())?;
+    let w = t.lens_text(base.window, "outline", &format!("{path}+Outline"), &l.text).map_err(|e| e.to_string())?;
     // drawn as the list it is, not as its text
     let _ = t.set_doc(w, true);
     for rule in [Rule::verb("View").window(w).unlisted(), Rule::verb("Send").window(w).unlisted(), Rule::plumb().window(w)] {
@@ -145,9 +149,9 @@ fn open(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, base: WindowId) -> 
     Ok(())
 }
 
-/// Lens `w` taken away with no entry gone to: the window under it as it
+/// Lens `w` taken away with no entry gone to: what was under it as it
 /// was, scrolled where it was.
-fn close(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
+fn close(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef) -> Result<(), String> {
     let back = lenses.get(&w).and_then(|l| l.was.map(|at| (l.base, at)));
     shut(t, lenses, w)?;
     if let Some((base, at)) = back {
@@ -157,7 +161,7 @@ fn close(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Re
 }
 
 /// Lens `w` gone, and its rules.
-fn shut(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
+fn shut(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef) -> Result<(), String> {
     if let Some(l) = lenses.remove(&w) {
         for r in l.rules {
             t.withdraw(r);
@@ -166,15 +170,15 @@ fn shut(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Res
     t.delete(w).map_err(|e| e.to_string())
 }
 
-/// To entry `i` of lens `w`'s: the lens gone, its window shown there.
-fn go(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId, i: usize) -> Result<(), String> {
+/// To entry `i` of lens `w`'s: the lens gone, what it outlined shown there.
+fn go(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef, i: usize) -> Result<(), String> {
     let Some(l) = lenses.get(&w) else { return Ok(()) };
     let (base, at) = (l.base, l.entries[i].at);
     shut(t, lenses, w)?;
     t.reveal(base, at).map_err(|e| e.to_string())
 }
 
-fn go_selected(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
+fn go_selected(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef) -> Result<(), String> {
     match lenses.get(&w).and_then(|l| l.selected) {
         Some(i) => go(t, lenses, w, i),
         None => Err("nothing matches".into()),
@@ -182,7 +186,7 @@ fn go_selected(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId)
 }
 
 /// To the entry on the line at `q` in lens `w`.
-fn go_line(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId, q: usize) -> Result<(), String> {
+fn go_line(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef, q: usize) -> Result<(), String> {
     let Some(l) = lenses.get(&w) else { return Ok(()) };
     let text = t.read(w).map_err(|e| e.to_string())?;
     // (the list's opening fence is the text's first line)
@@ -195,7 +199,7 @@ fn go_line(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId, q: 
 
 /// Lens `w` kept: written again when the outline or the filter changed;
 /// gone to where the user clicked, or the entry ↩ was typed for.
-fn keep(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Result<(), String> {
+fn keep(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, w: FaceRef) -> Result<(), String> {
     let Some(l) = lenses.get_mut(&w) else { return Ok(()) };
     if t.window(w).is_none() {
         lenses.remove(&w);
@@ -239,8 +243,8 @@ fn keep(t: &mut Tool, lenses: &mut BTreeMap<WindowId, Lens>, w: WindowId) -> Res
 /// Lens `w`'s lines as its own outline, each standing for the entry it
 /// shows (`OutlineItem::of`): what the UI does to a line's entry -- a
 /// command's dot at its end, its buttons -- it does to the entry, in the
-/// window under the lens. Written with the lines, which a rewrite moves.
-fn mirror(t: &mut Tool, w: WindowId, l: &Lens) {
+/// body under the lens. Written with the lines, which a rewrite moves.
+fn mirror(t: &mut Tool, w: FaceRef, l: &Lens) {
     let mut at = 0;
     let mut items = Vec::new();
     for (k, line) in l.text.split_inclusive('\n').enumerate() {
@@ -285,7 +289,7 @@ impl Lens {
     }
 
     /// Dot on the selected entry's line, shown.
-    fn select(&mut self, t: &mut Tool, w: WindowId) {
+    fn select(&mut self, t: &mut Tool, w: FaceRef) {
         let Some(line) = self.selected.and_then(|i| self.shown.iter().position(|&s| s == i)) else {
             self.dot = (0, 0);
             let _ = t.select(w, 0, 0);
@@ -327,7 +331,7 @@ mod tests {
     }
 
     fn lens(entries: Vec<OutlineEntry>, query: &str) -> Lens {
-        Lens { base: WindowId(1), entries, shown: Vec::new(), selected: None, query: query.into(), text: String::new(), dot: (0, 0), rules: Vec::new(), was: None }
+        Lens { base: apex_tool::WindowId(1).into(), entries, shown: Vec::new(), selected: None, query: query.into(), text: String::new(), dot: (0, 0), rules: Vec::new(), was: None }
     }
 
     #[test]

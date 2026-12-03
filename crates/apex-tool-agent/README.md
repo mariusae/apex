@@ -103,7 +103,8 @@ is added to the agents, and nothing to apex.
 ## The conversation
 
 `View` (⌘↩) in an agent's terminal puts its conversation there, a lens
-on the terminal: markdown in a text of the tool's, which apex draws as
+on the terminal (a face of the terminal's window, `%N%conversation`,
+and no window of its own): markdown in a text of the tool's, which apex draws as
 a document (DESIGN.md "Documents"), kept up as the agent goes, with a
 strip under it for the next prompt. `View` again is the terminal back.
 Its tag has `Changes` and `Stop` (Escape, the agents' interrupt); what

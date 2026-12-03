@@ -10,7 +10,7 @@ use apex_edit::{Edit as EditLang, Intent};
 use crate::entry::*;
 use crate::ids::*;
 use crate::log::{Log, LogError};
-use crate::state::{Applied, ApplyError, Layout, State};
+use crate::state::{Applied, ApplyError, Face, Layout, Pane, State};
 use crate::text::Text;
 use crate::tiling::{self, Rect, Warp};
 use crate::words::LeaderWord;
@@ -276,7 +276,7 @@ pub struct Node {
     /// showing this replica should close its window.
     pub quit_requested: bool,
     /// Windows that were warned once about Del on a dirty buffer.
-    warned: BTreeMap<WindowId, Version>,
+    warned: BTreeMap<FaceRef, Version>,
     edit: EditLang,
     /// What acme's tiling needs to know about text on screen; the client
     /// supplies its measurements, a headless leader the defaults.
@@ -317,7 +317,7 @@ impl Node {
 
     /// Append the whole tiling as it now stands in `l`.
     pub(crate) fn arrange(&mut self, log: &mut Log, l: &Layout) -> Result<()> {
-        self.append(log, Shard::Layout, Op::Layout(LayoutOp::Arrange { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone(), lenses: l.lenses.clone() }))?;
+        self.append(log, Shard::Layout, Op::Layout(LayoutOp::Arrange { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }))?;
         Ok(())
     }
 
@@ -554,84 +554,159 @@ impl Node {
         Ok(id)
     }
 
-    /// A lens on `base`, made by `by` (`state::Lens`): a window on `body`
-    /// in the place of the top of `base`'s chain, the window under it --
-    /// `apex editor` from a terminal, the file where the terminal was, the
-    /// terminal back when it goes.
-    #[allow(clippy::too_many_arguments)]
-    pub fn lens_window(&mut self, log: &mut Log, base: WindowId, body: Body, path: String, label: Option<String>, via: Via, dir: String, by: AttachmentId) -> Result<WindowId> {
-        self.state.window(base)?;
-        let top = self.state.layout.top_of(base);
-        if self.state.layout.place_of(top).is_none() && !self.state.layout.is_stashed(top) {
-            return Err(CoreError::Missing(format!("window {base} is not placed")));
-        }
-        let id = self.make_window_shards(log, body, path, label, false, via, dir)?;
-        let mut l = self.state.layout.clone();
-        tiling::lens_on(&mut l, top, id, by, &*self.tiling);
-        self.arrange(log, &l)?;
-        self.warp = Some(Warp::NewWindow(id));
-        Ok(id)
+    // ---- faces --------------------------------------------------------------
+
+    /// The body window `w` shows: its top face, else its own
+    /// (`state::Window::shown`). A window that is not there reads as its
+    /// own body, which every reader then finds missing.
+    pub fn shown(&self, w: WindowId) -> FaceRef {
+        self.state.window(w).map_or(FaceRef::body(w), |x| x.shown())
     }
 
-    /// Lens `lens` called `face` (`state::Lens::face`): what it is named
-    /// by after its base. A name that is no face's (`names::is_face`)
-    /// leaves it unnamed, which reads as `lens`.
-    pub fn name_face(&mut self, log: &mut Log, lens: WindowId, face: &str) -> Result<()> {
-        let mut l = self.state.layout.clone();
-        let Some(c) = l.lenses.iter_mut().find(|c| c.lens == lens) else {
-            return Err(CoreError::Missing(format!("window {lens} is no lens")));
+    /// The body under `at` in its window: what shows when `at` is taken
+    /// away. None for a window's own body.
+    pub fn under(&self, at: FaceRef) -> Option<FaceRef> {
+        self.state.window(at.window).ok()?.under(at.face)
+    }
+
+    /// The pane of a body, when the body is there.
+    pub fn pane(&self, at: impl Into<FaceRef>) -> Option<&Pane> {
+        self.state.pane(at.into()).ok()
+    }
+
+    /// A face, when `at` is one that is there.
+    pub fn face(&self, at: FaceRef) -> Option<&Face> {
+        self.state.window(at.window).ok()?.face(at.face?)
+    }
+
+    /// The view of what window `w` shows, and of its input strip when
+    /// what shows has one.
+    pub fn body_view(&self, w: WindowId) -> ViewId {
+        self.shown(w).view()
+    }
+    pub fn input_view(&self, w: WindowId) -> Option<ViewId> {
+        let at = self.shown(w);
+        self.pane(at)?.input.map(|_| at.input())
+    }
+
+    /// Where a word run in window `w` is run: in the body it shows.
+    pub fn ctx_of(&self, w: WindowId) -> ExecCtx {
+        self.shown(w).ctx()
+    }
+
+    /// An op on a body's pane: the window's own, or wrapped for a face
+    /// (`WindowOp::In`).
+    fn append_pane(&mut self, log: &mut Log, at: FaceRef, op: WindowOp) -> Result<()> {
+        let op = match at.face {
+            Some(face) => WindowOp::In { face, op: Box::new(op) },
+            None => op,
         };
-        let face = if crate::names::is_face(face) { face } else { "" };
-        if c.face == face {
-            return Ok(());
-        }
-        c.face = face.to_string();
-        self.arrange(log, &l)
-    }
-
-    /// A lens on `base` that is a window on text `body`.
-    pub fn lens_text(&mut self, log: &mut Log, base: WindowId, body: BufferId, by: AttachmentId) -> Result<WindowId> {
-        self.lens_window(log, base, Body::Text(body), String::new(), None, Via::Host, String::new(), by)
-    }
-
-    /// A page lens on `base` (as `open_page` makes a page in a column).
-    pub fn lens_page(&mut self, log: &mut Log, base: WindowId, page: NewPage, by: AttachmentId) -> Result<WindowId> {
-        let NewPage { content, via, base: dir, label } = page;
-        match content {
-            NewContent::Html { name, text } => {
-                let dir = if dir.is_empty() { base_of(&name) } else { dir };
-                let body = self.create_buffer_as(log, &name, &text, None, WinKind::Page, true)?;
-                self.lens_window(log, base, Body::Page(Source::Buffer(body)), String::new(), label, via, dir, by)
-            }
-            NewContent::Url(url) => self.lens_window(log, base, Body::Page(Source::Url), url, label, via, dir, by),
-        }
-    }
-
-    /// The lenses `by` made, gone with it, and the lenses over each with
-    /// it (it is their base). One that would take text that is nowhere
-    /// else and not put stays, the session's now (`SERVER`'s), for the
-    /// user to Put or Del.
-    pub fn drop_lenses_of(&mut self, log: &mut Log, by: AttachmentId) -> Result<()> {
-        while let Some(c) = self.state.layout.lenses.iter().find(|c| c.by == by).cloned() {
-            let l = &self.state.layout;
-            let chain = l.chain(c.lens);
-            let upto = chain.iter().position(|&w| w == c.lens).unwrap_or(0);
-            if chain[..=upto].iter().any(|&w| self.lone_dirty(w)) {
-                let mut l = self.state.layout.clone();
-                for d in l.lenses.iter_mut().filter(|d| d.lens == c.lens) {
-                    d.by = SERVER;
-                }
-                self.arrange(log, &l)?;
-                continue;
-            }
-            self.delete_window(log, c.lens)?;
-        }
+        self.append(log, Shard::Window(at.window), Op::Window(op))?;
         Ok(())
     }
 
-    /// Does window `w` hold the only view of text not yet put?
-    fn lone_dirty(&self, w: WindowId) -> bool {
-        let Some(b) = self.state.window(w).ok().and_then(|w| w.body_buffer()) else { return false };
+    /// A face on window `w`, put on by `by` (`state::Face`): a body
+    /// called `name` over whatever the window shows, and showing now --
+    /// `apex editor` from a terminal, the file where the terminal was,
+    /// the terminal again when it goes. A name that is no face's
+    /// (`names::is_face`) leaves it unnamed, which reads as `lens`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_face(&mut self, log: &mut Log, w: WindowId, name: &str, body: Body, path: String, label: Option<String>, via: Via, dir: String, by: AttachmentId) -> Result<FaceRef> {
+        let win = self.state.window(w)?;
+        if self.state.layout.place_of(w).is_none() && !self.state.layout.is_stashed(w) {
+            return Err(CoreError::Missing(format!("window {w} is not placed")));
+        }
+        let id = FaceId(win.faces_made + 1);
+        let name = if crate::names::is_face(name) { name.to_string() } else { String::new() };
+        let tag = self.create_buffer(log, "", &self.tag_words(TAG_WINDOW), None)?;
+        self.append(log, Shard::Window(w), Op::Window(WindowOp::Face { id, name, by, tag, body, path, label, via, base: dir }))?;
+        self.append(log, Shard::Buffer(tag), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Tag(w) }))?;
+        if let Body::Text(b) | Body::Page(Source::Buffer(b)) = body {
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Face(w, id) }))?;
+        }
+        // another tag, another strip: the window fitted to what it shows
+        let _ = self.refit_window(log, w);
+        self.warp = Some(Warp::NewWindow(w));
+        Ok(FaceRef::of(w, id))
+    }
+
+    /// A face on `w` that is a view of text `body`.
+    pub fn face_text(&mut self, log: &mut Log, w: WindowId, name: &str, body: BufferId, by: AttachmentId) -> Result<FaceRef> {
+        self.put_face(log, w, name, Body::Text(body), String::new(), None, Via::Host, String::new(), by)
+    }
+
+    /// A page that is a face on `w` (as `open_page` makes a page in a
+    /// column).
+    pub fn face_page(&mut self, log: &mut Log, w: WindowId, name: &str, page: NewPage, by: AttachmentId) -> Result<FaceRef> {
+        let NewPage { content, via, base: dir, label } = page;
+        match content {
+            NewContent::Html { name: file, text } => {
+                let dir = if dir.is_empty() { base_of(&file) } else { dir };
+                let body = self.create_buffer_as(log, &file, &text, None, WinKind::Page, true)?;
+                self.put_face(log, w, name, Body::Page(Source::Buffer(body)), String::new(), label, via, dir, by)
+            }
+            NewContent::Url(url) => self.put_face(log, w, name, Body::Page(Source::Url), url, label, via, dir, by),
+        }
+    }
+
+    /// Face `at` taken away, and those put on over it with it, the top
+    /// first: what was under it shows. Each one's strip, its tag's
+    /// words and its views go, and its body's buffer with its last view.
+    /// (The pointer is left be: onto the Del of what comes back -- a
+    /// terminal -- a second click would close that too.)
+    pub fn take_face(&mut self, log: &mut Log, at: FaceRef) -> Result<()> {
+        let w = at.window;
+        let win = self.state.window(w)?;
+        let Some(i) = win.faces.iter().position(|f| Some(f.id) == at.face) else {
+            return Err(CoreError::Missing(format!("window {w} has no such face")));
+        };
+        let going: Vec<Face> = win.faces[i..].iter().rev().cloned().collect();
+        for f in &going {
+            let x = FaceRef::of(w, f.id);
+            if f.input.is_some() {
+                self.set_input(log, x, None)?;
+            }
+            self.append(log, Shard::Buffer(f.tag), Op::Buffer(BufferOp::ViewDel { view: ViewId::Tag(w) }))?;
+            if let Some(b) = f.body_buffer() {
+                self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewDel { view: x.view() }))?;
+            }
+        }
+        self.append(log, Shard::Window(w), Op::Window(WindowOp::Unface { face: going.last().expect("at least the one").id }))?;
+        for f in &going {
+            self.delete_shard(log, Shard::Buffer(f.tag))?;
+            if let Some(b) = f.body_buffer() {
+                if self.state.buffer(b).map(|b| b.views.is_empty()).unwrap_or(false) {
+                    self.delete_shard(log, Shard::Buffer(b))?;
+                }
+            }
+            self.warned.remove(&FaceRef::of(w, f.id));
+        }
+        if self.seltext.is_some_and(|v| v.window() == Some(w) && v.face().is_some_and(|x| going.iter().any(|f| Some(f.id) == x.face))) {
+            self.seltext = None;
+        }
+        let _ = self.refit_window(log, w);
+        Ok(())
+    }
+
+    /// The faces `by` put on, gone with it, and those over each with it.
+    /// One that would take text that is nowhere else and not put stays,
+    /// the session's now (`SERVER`'s), for the user to Put or Del.
+    pub fn drop_faces_of(&mut self, log: &mut Log, by: AttachmentId) -> Result<()> {
+        loop {
+            let found = self.state.windows.values().find_map(|w| w.faces.iter().position(|f| f.by == by).map(|i| (w.id, i)));
+            let Some((w, i)) = found else { return Ok(()) };
+            let faces: Vec<FaceId> = self.state.window(w)?.faces[i..].iter().map(|f| f.id).collect();
+            if faces.iter().any(|f| self.lone_dirty(FaceRef::of(w, *f))) {
+                self.append(log, Shard::Window(w), Op::Window(WindowOp::FaceBy { face: faces[0], by: SERVER }))?;
+                continue;
+            }
+            self.take_face(log, FaceRef::of(w, faces[0]))?;
+        }
+    }
+
+    /// Does body `at` hold the only view of text not yet put?
+    fn lone_dirty(&self, at: FaceRef) -> bool {
+        let Some(b) = self.pane(at).and_then(|p| p.body_buffer()) else { return false };
         self.state.buffer(b).is_ok_and(|b| !b.name.is_empty() && !b.scratch && b.dirty() && b.views.len() <= 1)
     }
 
@@ -700,31 +775,33 @@ impl Node {
         self.open_page(log, col, NewPage { content: NewContent::Html { name: path.to_string(), text: text.to_string() }, via: Via::Host, base: String::new(), label })
     }
 
-    /// Window `w` is a page at an address (a web page).
+    /// What window `w` shows is a page at an address (a web page).
     pub fn is_url_page(&self, w: WindowId) -> bool {
-        self.state.window(w).is_ok_and(|x| x.body == Body::Page(Source::Url))
+        self.state.window(w).is_ok_and(|x| x.showing().body == Body::Page(Source::Url))
     }
 
-    /// Window `w` is a page whose document is a buffer (a preview, a diff).
+    /// What window `w` shows is a page whose document is a buffer (a
+    /// preview, a diff).
     pub fn is_buffer_page(&self, w: WindowId) -> bool {
-        self.state.window(w).is_ok_and(|x| matches!(x.body, Body::Page(Source::Buffer(_))))
+        self.state.window(w).is_ok_and(|x| matches!(x.showing().body, Body::Page(Source::Buffer(_))))
     }
 
     /// Page `w` loaded again: every client showing it fetches anew.
-    pub fn reload_page(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
-        if !self.state.window(w)?.is_page() {
+    pub fn reload_page(&mut self, log: &mut Log, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
+        if !self.state.pane(w)?.is_page() {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
-        self.append(log, Shard::Window(w), Op::Window(WindowOp::Reload))?;
-        Ok(())
+        self.append_pane(log, w, WindowOp::Reload)
     }
 
     /// Buffer page `w` scrolled to `scroll` (a preview following its
     /// file's caret); an address's page scrolls on the client, but to
     /// an entry of its outline (`Scroll::Outline`), which any page is
     /// gone to by.
-    pub fn scroll_page(&mut self, log: &mut Log, w: WindowId, scroll: Option<Scroll>) -> Result<()> {
-        let win = self.state.window(w)?;
+    pub fn scroll_page(&mut self, log: &mut Log, w: impl Into<FaceRef>, scroll: Option<Scroll>) -> Result<()> {
+        let w = w.into();
+        let win = self.state.pane(w)?;
         let entry = matches!(scroll, Some(Scroll::Outline(_))) && win.is_page();
         if !matches!(win.body, Body::Page(Source::Buffer(_))) && !entry {
             return Err(CoreError::Missing(format!("window {w}: not a buffer page")));
@@ -733,7 +810,7 @@ impl Node {
         // conversation's end once a prompt is sent, though it was there
         // before the user scrolled up); none, once
         if win.scroll != scroll || scroll.is_some() {
-            self.append(log, Shard::Window(w), Op::Window(WindowOp::PageScroll { scroll }))?;
+            self.append_pane(log, w, WindowOp::PageScroll { scroll })?;
         }
         Ok(())
     }
@@ -741,8 +818,9 @@ impl Node {
     /// Where window `w` is, set: a text window's buffer renamed (acme's
     /// wincommit, and Put's rename), a terminal's directory or a page's
     /// address changed.
-    pub fn set_window_path(&mut self, log: &mut Log, w: WindowId, path: &str) -> Result<()> {
-        let win = self.state.window(w)?;
+    pub fn set_window_path(&mut self, log: &mut Log, w: impl Into<FaceRef>, path: &str) -> Result<()> {
+        let w = w.into();
+        let win = self.state.pane(w)?;
         match win.body_buffer() {
             Some(b) => {
                 let was = &self.state.buffer(b)?.name;
@@ -755,13 +833,13 @@ impl Node {
                     // name (`apex new NAME`) has no file to differ from
                     // and stays clean, as acme's New NAME does
                     if named {
-                        self.mark(log, ViewId::Body(w))?;
+                        self.mark(log, w.view())?;
                     }
                 }
             }
             None => {
                 if win.path != path {
-                    self.append(log, Shard::Window(w), Op::Window(WindowOp::Path { path: path.to_string() }))?;
+                    self.append_pane(log, w, WindowOp::Path { path: path.to_string() })?;
                 }
             }
         }
@@ -769,20 +847,22 @@ impl Node {
     }
 
     /// Window `w`'s label, set (none, empty).
-    pub fn set_window_label(&mut self, log: &mut Log, w: WindowId, label: Option<&str>) -> Result<()> {
+    pub fn set_window_label(&mut self, log: &mut Log, w: impl Into<FaceRef>, label: Option<&str>) -> Result<()> {
+        let w = w.into();
         let label = label.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
-        if self.state.window(w)?.label != label {
-            self.append(log, Shard::Window(w), Op::Window(WindowOp::Label { label }))?;
+        if self.state.pane(w)?.label != label {
+            self.append_pane(log, w, WindowOp::Label { label })?;
         }
         Ok(())
     }
 
-    /// Window `w`'s status, set (none: it says nothing). The same state,
-    /// kind and message as it stands keeps the time it was first said:
-    /// only its progress has moved.
-    pub fn set_window_status(&mut self, log: &mut Log, w: WindowId, status: Option<crate::state::WindowStatus>) -> Result<()> {
-        self.state.window(w)?;
-        let was = self.window_status(w);
+    /// What body `w` says of its work, set (none: it says nothing). The
+    /// same state, kind and message as it stands keeps the time it was
+    /// first said: only its progress has moved.
+    pub fn set_window_status(&mut self, log: &mut Log, w: impl Into<FaceRef>, status: Option<crate::state::WindowStatus>) -> Result<()> {
+        let w = w.into();
+        self.state.pane(w)?;
+        let was = self.status_of(w);
         let status = status.map(|mut s| {
             s.msg = s.msg.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
             if let Some(o) = was.as_ref().filter(|o| (o.state, o.kind, &o.msg) == (s.state, s.kind, &s.msg)) {
@@ -790,26 +870,26 @@ impl Node {
             }
             s
         });
-        if status != was || self.state.window(w)?.status != status {
-            self.append(log, Shard::Window(w), Op::Window(WindowOp::ProgramStatus { status }))?;
+        if status != was || self.state.pane(w)?.status != status {
+            self.append_pane(log, w, WindowOp::ProgramStatus { status })?;
         }
         Ok(())
     }
 
     /// A page at an address went somewhere: its path follows it.
-    pub fn web_navigate(&mut self, log: &mut Log, w: WindowId, url: &str) -> Result<()> {
-        let win = self.state.window(w)?;
+    pub fn web_navigate(&mut self, log: &mut Log, w: impl Into<FaceRef>, url: &str) -> Result<()> {
+        let w = w.into();
+        let win = self.state.pane(w)?;
         if win.body != Body::Page(Source::Url) {
             return Err(CoreError::Missing(format!("window {w}: not a page at an address")));
         }
-        let from = self.window_path(w);
+        let from = self.path_of(w);
         if from == url {
             return Ok(());
         }
         // (its history is its tool's: the session's back stack is for
         // places in its files, not a page's every link)
-        self.append(log, Shard::Window(w), Op::Window(WindowOp::Path { path: url.to_string() }))?;
-        Ok(())
+        self.append_pane(log, w, WindowOp::Path { path: url.to_string() })
     }
 
     /// Put a (new) window into a column (acme's `coladd`) and record the
@@ -893,8 +973,6 @@ impl Node {
     /// tag, or obscured): grow it a little (`colgrow` with button 1) so
     /// what is shown can be seen. No mouse warp: that is the caller's.
     pub fn reveal(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
-        // under a lens: the lens is what shows, in their place
-        let w = self.state.layout.top_of(w);
         // a stashed window is never a dead end: whatever goes to it
         // brings it back where it was; nor is one hidden behind a window
         // grown to the whole column
@@ -925,8 +1003,6 @@ impl Node {
     /// What each had before the B3 is still what B1 on the box gives
     /// back. A stashed window stays put: its card in the stash says so.
     pub fn notice(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
-        // under a lens: the chain's top is what shows (its handle says it)
-        let w = self.state.layout.top_of(w);
         let Some((ci, _)) = self.state.layout.place_of(w) else { return Ok(()) };
         let mut l = self.state.layout.clone();
         let mut moved = false;
@@ -1239,24 +1315,40 @@ impl Node {
     /// to that tool's windows and no others. acme says the same by a
     /// program holding the window's `event` file (`xfid.c`).
     pub fn window_owner(&self, w: WindowId) -> Option<&str> {
-        self.state.window(w).ok()?.owner_name.as_deref()
+        self.owner_of(self.shown(w))
     }
 
-    /// The tool this window waits for: it owns the window, and is not
-    /// here -- gone, or not yet back since the session was made again
-    /// from a dump. Until a tool of that name takes it back, the window
-    /// says so, and nothing in it is answered.
+    /// The tool that owns body `at` (`window_owner`, of one body).
+    pub fn owner_of(&self, at: impl Into<FaceRef>) -> Option<&str> {
+        self.pane(at)?.owner_name.as_deref()
+    }
+
+    /// The tool this window waits for: it owns what the window shows,
+    /// and is not here -- gone, or not yet back since the session was
+    /// made again from a dump. Until a tool of that name takes it back,
+    /// the window says so, and nothing in it is answered.
     pub fn window_waiting(&self, w: WindowId) -> Option<&str> {
-        let x = self.state.window(w).ok()?;
+        self.waiting_of(self.shown(w))
+    }
+
+    /// The tool body `at` waits for (`window_waiting`, of one body).
+    pub fn waiting_of(&self, at: impl Into<FaceRef>) -> Option<&str> {
+        let x = self.pane(at)?;
         let here = x.owner.is_some_and(|a| self.state.meta.attachments.contains_key(&a));
         x.owner_name.as_deref().filter(|_| !here)
     }
 
-    /// Is a process behind this window: a terminal whose program runs, or a
-    /// text window a tool (win) keeps live? A third state beside clean and
-    /// dirty; it ends with the program, or with the tool's attachment.
+    /// Is a process behind what this window shows: a terminal whose
+    /// program runs, or a text a tool (win) keeps live? A third state
+    /// beside clean and dirty; it ends with the program, or with the
+    /// tool's attachment.
     pub fn window_live(&self, w: WindowId) -> bool {
-        let Ok(win) = self.state.window(w) else { return false };
+        self.live_of(self.shown(w))
+    }
+
+    /// Is a process behind body `at` (`window_live`, of one body)?
+    pub fn live_of(&self, at: impl Into<FaceRef>) -> bool {
+        let Some(win) = self.pane(at) else { return false };
         match win.body {
             Body::Term(t) => self.state.terms.get(&t).is_some_and(|t| t.exit.is_none()),
             _ => win.live.is_some_and(|a| self.state.meta.attachments.contains_key(&a)),
@@ -1291,24 +1383,36 @@ impl Node {
         self.notifications().any(|n| n.window == w)
     }
 
-    /// What kind of window `window` is, as the table of apex's words
-    /// tells them apart (`words::Kind`): what a word may be for.
+    /// What kind of window `window` is as it shows, as the table of
+    /// apex's words tells them apart (`words::Kind`): what a word may be
+    /// for.
     pub fn window_sort(&self, window: WindowId) -> crate::words::Kind {
+        self.sort_of(self.shown(window))
+    }
+
+    /// What kind of body `at` is (`window_sort`, of one body).
+    pub fn sort_of(&self, at: impl Into<FaceRef>) -> crate::words::Kind {
         use crate::words::Kind;
-        match self.state.window(window).map(|w| w.body) {
-            Ok(Body::Term(_)) => Kind::Term,
-            Ok(Body::Page(Source::Url)) => Kind::Web,
-            Ok(Body::Page(Source::Buffer(_))) => Kind::Page,
-            _ if self.window_kind(window) == WinKind::Dir => Kind::Dir,
+        let at = at.into();
+        match self.pane(at).map(|w| w.body) {
+            Some(Body::Term(_)) => Kind::Term,
+            Some(Body::Page(Source::Url)) => Kind::Web,
+            Some(Body::Page(Source::Buffer(_))) => Kind::Page,
+            _ if self.kind_of(at) == WinKind::Dir => Kind::Dir,
             _ => Kind::Text,
         }
     }
 
-    /// What window this is: its text's kind (a file, a directory,
+    /// What this window shows: its text's kind (a file, a directory,
     /// errors, a preview), or a terminal, or a page. Said when it was
     /// made; for plumbing rules too.
     pub fn window_kind(&self, window: WindowId) -> WinKind {
-        let Ok(w) = self.state.window(window) else { return WinKind::File };
+        self.kind_of(self.shown(window))
+    }
+
+    /// What body `at` is (`window_kind`, of one body).
+    pub fn kind_of(&self, at: impl Into<FaceRef>) -> WinKind {
+        let Some(w) = self.pane(at) else { return WinKind::File };
         match w.body {
             Body::Text(b) | Body::Page(Source::Buffer(b)) => self.state.buffer(b).map(|b| b.kind).unwrap_or_default(),
             Body::Term(_) => WinKind::Term,
@@ -1316,54 +1420,54 @@ impl Node {
         }
     }
 
-    /// Where a window is: its file's or directory's path (the directory
-    /// an errors window is for, the file a preview shows), a terminal's
-    /// directory, a page's address. Empty for a new window not yet named.
+    /// Where what a window shows is: its file's or directory's path
+    /// (the directory an errors window is for, the file a preview
+    /// shows), a terminal's directory, a page's address. Empty for a new
+    /// window not yet named.
     pub fn window_path(&self, window: WindowId) -> String {
-        let Ok(w) = self.state.window(window) else { return String::new() };
+        self.path_of(self.shown(window))
+    }
+
+    /// Where body `at` is (`window_path`, of one body).
+    pub fn path_of(&self, at: impl Into<FaceRef>) -> String {
+        let Some(w) = self.pane(at) else { return String::new() };
         match w.body_buffer() {
             Some(b) => self.state.buffer(b).map(|b| b.name.clone()).unwrap_or_default(),
             None => w.path.clone(),
         }
     }
 
-    /// The label beside a window's path: a terminal's title, a tool's
-    /// window's name.
+    /// The label beside a window's path as it shows: a terminal's
+    /// title, a tool's window's name, a conversation's.
     pub fn window_label(&self, window: WindowId) -> Option<String> {
-        self.state.window(window).ok()?.label.clone()
+        self.label_of(self.shown(window))
     }
 
-    /// How the work behind a window stands, while whoever said so is
+    /// Body `at`'s label (`window_label`, of one body).
+    pub fn label_of(&self, at: impl Into<FaceRef>) -> Option<String> {
+        self.pane(at)?.label.clone()
+    }
+
+    /// How the work behind one body stands, while whoever said so is
     /// here: a tool's status goes with the tool, the session's own (a
     /// program in a terminal saying it) is here as long as the session is.
-    /// A window waiting for its tool says that, whatever was said before.
-    pub fn window_status(&self, window: WindowId) -> Option<crate::state::WindowStatus> {
-        if let Some(tool) = self.window_waiting(window) {
+    /// A body waiting for its tool says that, whatever was said before.
+    pub fn status_of(&self, at: impl Into<FaceRef>) -> Option<crate::state::WindowStatus> {
+        let at = at.into();
+        if let Some(tool) = self.waiting_of(at) {
             return Some(crate::state::WindowStatus { state: crate::status::State::Idle, kind: None, progress: None, msg: Some(format!("{tool} not running")), by: SERVER, since: 0 });
         }
-        let s = self.state.window(window).ok()?.status.clone()?;
+        let s = self.pane(at)?.status.clone()?;
         (s.by == SERVER || self.state.meta.attachments.contains_key(&s.by)).then_some(s)
     }
 
-    /// The status a window's place shows: the most pressing in its chain
-    /// (`state::Lens`), the top's of those alike -- an agent done under its
-    /// conversation is done. A window under a lens shows nothing itself.
-    pub fn place_status(&self, window: WindowId) -> Option<crate::state::WindowStatus> {
-        let chain = self.state.layout.chain(window);
-        if chain[0] != window {
-            return None;
-        }
-        chain.iter().filter_map(|&w| self.window_status(w)).rev().max_by_key(|s| s.state.rank())
-    }
-
-    /// Is the work in a window's place going on (`place_status`)?
-    pub fn place_working(&self, w: WindowId) -> bool {
-        self.place_status(w).is_some_and(|s| s.state == crate::status::State::Working)
-    }
-
-    /// How far along the work in a window's place says it is.
-    pub fn place_progress(&self, w: WindowId) -> Option<u8> {
-        self.place_status(w).filter(|s| s.state == crate::status::State::Working).and_then(|s| s.progress)
+    /// How the work behind a window stands: the most pressing of what
+    /// its bodies say (`status_of`), the topmost's of those alike -- an
+    /// agent done under its conversation is done. The status is the
+    /// window's, whoever says it and whichever body shows.
+    pub fn window_status(&self, window: WindowId) -> Option<crate::state::WindowStatus> {
+        let w = self.state.window(window).ok()?;
+        w.bodies().filter_map(|(at, _)| self.status_of(at)).max_by_key(|s| s.state.rank())
     }
 
     /// The owning tool's note on a window (`WindowOp::Note`).
@@ -1376,29 +1480,35 @@ impl Node {
         self.state.window(window).ok()?.start.as_deref()
     }
 
-    /// Is a window scratch: no file behind it (a transcript, a tool's
-    /// window, errors, a preview; a terminal, a page)?
+    /// Is what a window shows scratch: no file behind it (a transcript,
+    /// a tool's window, errors, a preview; a terminal, a page)?
     pub fn window_scratch(&self, window: WindowId) -> bool {
-        let Ok(w) = self.state.window(window) else { return true };
+        self.scratch_of(self.shown(window))
+    }
+
+    /// Is body `at` scratch (`window_scratch`, of one body)?
+    pub fn scratch_of(&self, at: impl Into<FaceRef>) -> bool {
+        let Some(w) = self.pane(at) else { return true };
         match w.body_buffer() {
             Some(b) => self.state.buffer(b).map(|b| b.scratch).unwrap_or(true),
             None => true,
         }
     }
 
-    /// The words apex gives a window (acme's `winsettag1`), from its
-    /// state: `Del Snarf`, then `Undo`, `Redo`, `Put`, `Get` as they
-    /// apply to a file's (or directory's) window; `Back Fwd Get` on a
-    /// page, `Send` on a terminal. Drawn before the user's words, and
-    /// run as any word is.
+    /// The words apex gives a window (acme's `winsettag1`), from the
+    /// state of what it shows: `Del Snarf`, then `Undo`, `Redo`, `Put`,
+    /// `Get` as they apply to a file's (or directory's) body; `Back Fwd
+    /// Get` on a page, `Send` on a terminal. Drawn before the user's
+    /// words, and run as any word is.
     pub fn window_verbs(&self, w: WindowId) -> Vec<&'static str> {
+        let at = self.shown(w);
         let mut out = vec!["Del", "Snarf"];
-        let Ok(win) = self.state.window(w) else { return out };
+        let Some(win) = self.pane(at) else { return out };
         // live is a third state beside clean and dirty: the text is a
         // program's, so there is nothing to Put; a tool that owns it
         // says the same (acme drops the file menu while a program holds
         // the window's `event` file); and a scratch window has no file
-        let filemenu = self.window_owner(w).is_none() && !self.window_scratch(w);
+        let filemenu = self.owner_of(at).is_none() && !self.scratch_of(at);
         if let (Some(b), true) = (win.body_buffer(), filemenu) {
             if let Ok(buf) = self.state.buffer(b) {
                 if !buf.undo.is_empty() {
@@ -1408,7 +1518,7 @@ impl Node {
                     out.push("Redo");
                 }
                 let isdir = buf.kind == WinKind::Dir;
-                if !isdir && !buf.name.is_empty() && buf.dirty() && !self.window_live(w) {
+                if !isdir && !buf.name.is_empty() && buf.dirty() && !self.live_of(at) {
                     out.push("Put");
                 }
                 // only when there is something to get: the file (or the
@@ -1430,10 +1540,13 @@ impl Node {
     }
 
     /// acme's `zeroxx`: `coladd(w->col, nil, w, -1)`, another window on
-    /// the same buffer, splitting the column's last window.
-    pub fn zerox(&mut self, log: &mut Log, window: WindowId) -> Result<WindowId> {
-        let w = self.state.window(window)?.clone();
-        let col = self.column_of(window)?;
+    /// the same buffer, splitting the column's last window. The body
+    /// copied is the one named: a face's is a window of its own, on its
+    /// text, and the faces stay where they are.
+    pub fn zerox(&mut self, log: &mut Log, at: impl Into<FaceRef>) -> Result<WindowId> {
+        let at = at.into();
+        let w = self.state.pane(at)?.clone();
+        let col = self.column_of(at.window)?;
         // a page's copy is the page again (a preview's, its document the
         // same buffer, kept up as the preview is), not its HTML as text
         if let Body::Page(_) = w.body {
@@ -1443,16 +1556,13 @@ impl Node {
         self.open_window_as(log, col, Body::Text(body), String::new(), w.label, None, false)
     }
 
-    /// Close a window (acme's `colclose`). The body buffer's shard goes
-    /// away with its last view. When the next window down takes the
-    /// space, acme moves the mouse onto its `Del`; that is recorded in
-    /// `warp`.
+    /// Close a window (acme's `colclose`), all of it: its faces go with
+    /// it, the top first. The body buffer's shard goes away with its
+    /// last view. When the next window down takes the space, acme moves
+    /// the mouse onto its `Del`; that is recorded in `warp`.
     pub fn delete_window(&mut self, log: &mut Log, window: WindowId) -> Result<()> {
-        // the lenses on it go with it, the top first: each the top as it
-        // goes
-        while let Some(o) = self.state.layout.lens_of(window) {
-            let top = self.state.layout.top_of(o);
-            self.delete_window(log, top)?;
+        if let Some(f) = self.state.window(window)?.faces.first().map(|f| f.id) {
+            self.take_face(log, FaceRef::of(window, f))?;
         }
         // its input strip with it
         if self.state.window(window)?.input.is_some() {
@@ -1464,14 +1574,7 @@ impl Node {
             self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewDel { view: ViewId::Body(window) }))?;
         }
         let mut next = None;
-        if self.state.layout.base_of(window).is_some() {
-            // a lens: its base back in its place (and the pointer left be:
-            // onto the Del of the one coming back -- a terminal -- a second
-            // click would close it too)
-            let mut l = self.state.layout.clone();
-            tiling::unlens(&mut l, window, &*self.tiling);
-            self.arrange(log, &l)?;
-        } else if let Some((ci, wi)) = self.state.layout.place_of(window) {
+        if let Some((ci, wi)) = self.state.layout.place_of(window) {
             let mut l = self.state.layout.clone();
             let above = tiling::stash_above(&l, ci, window);
             let (_, n) = tiling::colclose(&mut l, ci, wi, &*self.tiling);
@@ -1496,7 +1599,7 @@ impl Node {
         if self.seltext.and_then(|v| v.window()) == Some(window) {
             self.seltext = None;
         }
-        self.warned.remove(&window);
+        self.warned.remove(&FaceRef::body(window));
         Ok(())
     }
 
@@ -1507,13 +1610,14 @@ impl Node {
     /// The buffer a view looks at.
     pub fn view_buffer(&self, view: ViewId) -> Result<BufferId> {
         match view {
-            ViewId::Tag(w) => Ok(self.state.window(w)?.tag),
-            ViewId::Body(w) => self.state.window(w)?.body_buffer().ok_or_else(|| CoreError::Missing("terminal body".into())),
+            // the window's one tag: its words are the showing body's
+            ViewId::Tag(w) => Ok(self.state.window(w)?.showing().tag),
+            ViewId::Body(_) | ViewId::Face(..) => self.state.pane(view.face().expect("a body's"))?.body_buffer().ok_or_else(|| CoreError::Missing("terminal body".into())),
             ViewId::ColTag(c) => {
                 self.state.layout.column(c).map(|c| c.tag).ok_or_else(|| CoreError::Missing(format!("column {c}")))
             }
             ViewId::Top => self.state.layout.top.ok_or_else(|| CoreError::Missing("no top row".into())),
-            ViewId::Input(w) => self.state.window(w)?.input.ok_or_else(|| CoreError::Missing(format!("window {w} has no input strip"))),
+            ViewId::Input(w) | ViewId::FaceInput(w, _) => self.state.pane(view.face().expect("a strip's"))?.input.ok_or_else(|| CoreError::Missing(format!("window {w} has no input strip"))),
         }
     }
 
@@ -1530,8 +1634,9 @@ impl Node {
     /// (`None`). Each item's `at` is its place among them. Said only
     /// when it is another than the one there, so a page that says its
     /// outline again and again writes nothing.
-    pub fn set_page_outline(&mut self, log: &mut Log, w: WindowId, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>) -> Result<()> {
-        let win = self.state.window(w)?;
+    pub fn set_page_outline(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>) -> Result<()> {
+        let w = w.into();
+        let win = self.state.pane(w)?;
         if !win.is_page() {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
@@ -1544,18 +1649,18 @@ impl Node {
             _ => false,
         };
         if !same {
-            self.append(log, Shard::Window(w), Op::Window(WindowOp::Outline { outline }))?;
+            self.append_pane(log, w, WindowOp::Outline { outline })?;
         }
         Ok(())
     }
 
-    /// What a provider said window `w`'s outline is, as it said it,
-    /// while it is here to say it (the session's own always): a tool's
-    /// for a text, the client's for a page. The store under
-    /// `Node::outline`, which is what a reader of outlines wants; this
-    /// has a lens's lines too (`OutlineItem::of`), which are no outline.
-    pub fn window_outline(&self, w: WindowId) -> Option<&crate::buffer::Outline> {
-        let win = self.state.window(w).ok()?;
+    /// What a provider said body `w`'s outline is, as it said it, while
+    /// it is here to say it (the session's own always): a tool's for a
+    /// text, the client's for a page. The store under `Node::outline`,
+    /// which is what a reader of outlines wants; this has the Outline
+    /// face's lines too (`OutlineItem::of`), which are no outline.
+    pub fn said_outline(&self, w: impl Into<FaceRef>) -> Option<&crate::buffer::Outline> {
+        let win = self.pane(w)?;
         let o = match win.body {
             Body::Text(b) => self.state.buffer(b).ok()?.outline.as_ref()?,
             Body::Page(_) => win.outline.as_ref()?,
@@ -1564,22 +1669,42 @@ impl Node {
         (o.by == SERVER || self.state.meta.attachments.contains_key(&o.by)).then_some(o)
     }
 
-    /// Window `w`'s input strip (`Window::input`) made, with `text` in it,
+    /// Body `w`'s input strip (`Pane::input`) made, with `text` in it,
     /// or taken away (`None`). Made again, it is a new one.
-    pub fn set_input(&mut self, log: &mut Log, w: WindowId, text: Option<&str>) -> Result<Option<BufferId>> {
-        let win = self.state.window(w)?.clone();
-        if let Some(b) = win.input {
-            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewDel { view: ViewId::Input(w) }))?;
-            self.append(log, Shard::Window(w), Op::Window(WindowOp::Input { buffer: None }))?;
+    pub fn set_input(&mut self, log: &mut Log, w: impl Into<FaceRef>, text: Option<&str>) -> Result<Option<BufferId>> {
+        let w = w.into();
+        let view = w.input();
+        if let Some(b) = self.state.pane(w)?.input {
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewDel { view }))?;
+            self.append_pane(log, w, WindowOp::Input { buffer: None })?;
             self.delete_shard(log, Shard::Buffer(b))?;
         }
         let Some(text) = text else { return Ok(None) };
         let b = self.create_buffer_as(log, "", text, None, WinKind::File, true)?;
-        self.append(log, Shard::Window(w), Op::Window(WindowOp::Input { buffer: Some(b) }))?;
-        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Input(w) }))?;
+        self.append_pane(log, w, WindowOp::Input { buffer: Some(b) })?;
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewAdd { view }))?;
         let end = text.chars().count();
-        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view: ViewId::Input(w), q0: end, q1: end }))?;
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0: end, q1: end }))?;
         Ok(Some(b))
+    }
+
+    /// Body `w` drawn as a document (`Pane::doc`), or as its text.
+    pub fn set_doc(&mut self, log: &mut Log, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        self.append_pane(log, w.into(), WindowOp::Doc { on })
+    }
+
+    /// Body `w` its tool's (`by`, here called `name`), or nobody's
+    /// (`WindowOp::Own`); a process of `by`'s behind it, or none
+    /// (`WindowOp::Live`); a draft, or not (`WindowOp::Draft`).
+    pub fn set_owner(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: Option<AttachmentId>) -> Result<()> {
+        let name = by.and_then(|a| self.state.meta.attachments.get(&a)).map(|a| a.name.clone());
+        self.append_pane(log, w.into(), WindowOp::Own { by, name })
+    }
+    pub fn set_live(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: Option<AttachmentId>) -> Result<()> {
+        self.append_pane(log, w.into(), WindowOp::Live { by })
+    }
+    pub fn set_draft(&mut self, log: &mut Log, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        self.append_pane(log, w.into(), WindowOp::Draft { on })
     }
 
     pub fn selection(&self, view: ViewId) -> Result<(usize, usize)> {
@@ -1616,12 +1741,12 @@ impl Node {
     /// And a body drawn as a document (`Window::doc`): what is on screen
     /// is not the runes that would be typed among.
     pub fn read_only(&self, view: ViewId) -> bool {
-        matches!(view, ViewId::Body(w) if self.state.window(w).is_ok_and(|x| x.input.is_some() || x.doc))
+        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc)
     }
 
-    /// Is window `w`'s body drawn as a document (`Window::doc`)?
+    /// Is what window `w` shows drawn as a document (`Pane::doc`)?
     pub fn window_doc(&self, w: WindowId) -> bool {
-        self.state.window(w).is_ok_and(|x| x.doc)
+        self.state.window(w).is_ok_and(|x| x.showing().doc)
     }
 
     /// The user's edit in `view` refused when it is `read_only`.
@@ -1665,7 +1790,7 @@ impl Node {
         let (q0, q1) = self.selection(view)?;
         let group = self.typing_group(view);
         let mut text = text.to_string();
-        if text == "\n" && matches!(view, ViewId::Body(_)) {
+        if text == "\n" && view.is_body() {
             // acme's autoindent: copy the previous line's leading blanks
             let auto = view.window().and_then(|w| self.state.window(w).ok()).is_some_and(|w| w.autoindent);
             if auto {
@@ -1823,7 +1948,7 @@ impl Node {
     /// Cut and Paste do this first, so a 1-2 chord with nothing selected
     /// is how to make Put appear in a clean window.
     pub fn mark(&mut self, log: &mut Log, view: ViewId) -> Result<()> {
-        if !matches!(view, ViewId::Body(_)) || self.read_only(view) {
+        if !view.is_body() || self.read_only(view) {
             return Ok(());
         }
         let b = self.view_buffer(view)?;
@@ -1879,7 +2004,7 @@ impl Node {
     /// the slash is what says so, in the text, for a client to see. A
     /// closing slash lets it have spaces: `Look/two words/`.
     pub fn look_arg(&self, w: WindowId) -> Option<LookArg> {
-        let tag = self.state.window(w).ok()?.tag;
+        let tag = self.state.window(w).ok()?.showing().tag;
         let text: Vec<char> = self.state.buffer(tag).ok()?.text.to_string().chars().collect();
         let word = ['L', 'o', 'o', 'k'];
         let gap = |c: char| c == ' ' || c == '\t';
@@ -1911,7 +2036,7 @@ impl Node {
         if a.closed && a.arg == arg {
             return Ok(());
         }
-        let tag = self.state.window(w)?.tag;
+        let tag = self.state.window(w)?.showing().tag;
         let (from, to) = (a.at + 4, a.span().1);
         let group = self.new_group();
         self.edit_op(log, tag, from, to - from, &format!("/{arg}/"), group)
@@ -1924,7 +2049,7 @@ impl Node {
         if a.closed {
             return Ok(());
         }
-        let tag = self.state.window(w)?.tag;
+        let tag = self.state.window(w)?.showing().tag;
         let group = self.new_group();
         // the closer first, so the opening's edit leaves where it goes be
         self.edit_op(log, tag, a.end, 0, "/", group)?;
@@ -1981,12 +2106,13 @@ impl Node {
     /// previews, transcripts) and directories always; a dirty window warns once
     /// ("name modified") and goes the second time, as acme clears its
     /// dirty flag after warning.
-    pub fn winclean(&mut self, log: &mut Log, w: WindowId, _conservative: bool) -> Result<bool> {
-        if !self.window_unsaved(w) {
+    pub fn winclean(&mut self, log: &mut Log, w: impl Into<FaceRef>, _conservative: bool) -> Result<bool> {
+        let w = w.into();
+        if !self.unsaved_of(w) {
             return Ok(true);
         }
-        let name = self.window_path(w);
-        let Some(b) = self.state.window(w)?.body_buffer() else { return Ok(true) };
+        let name = self.path_of(w);
+        let Some(b) = self.state.pane(w)?.body_buffer() else { return Ok(true) };
         let (version, len) = {
             let buf = self.state.buffer(b)?;
             (buf.version, buf.text.len())
@@ -1994,7 +2120,7 @@ impl Node {
         if self.warned.get(&w) == Some(&version) {
             return Ok(true);
         }
-        let dir = self.error_dir(Some(w));
+        let dir = self.error_dir_of(Some(w));
         if !name.is_empty() {
             self.errors(log, dir.as_deref(), &format!("{name} modified\n"))?;
         } else {
@@ -2017,11 +2143,11 @@ impl Node {
     pub fn session_clean(&mut self, log: &mut Log) -> Result<bool> {
         let mut seen = std::collections::HashSet::new();
         let mut clean = true;
-        let wins: Vec<WindowId> = self.state.windows.keys().copied().collect();
-        for w in wins {
-            let Some(b) = self.state.window(w).ok().and_then(|x| x.body_buffer()) else { continue };
+        let bodies: Vec<(FaceRef, Option<BufferId>)> = self.state.windows.values().flat_map(|w| w.bodies().map(|(at, p)| (at, p.body_buffer()))).collect();
+        for (at, b) in bodies {
+            let Some(b) = b else { continue };
             if seen.insert(b) {
-                clean &= self.winclean(log, w, true)?;
+                clean &= self.winclean(log, at, true)?;
             }
         }
         Ok(clean)
@@ -2032,18 +2158,22 @@ impl Node {
         let wins: Vec<WindowId> = self.state.layout.column(col).map(|c| c.wins.iter().map(|s| s.window).collect()).unwrap_or_default();
         let mut clean = true;
         for w in wins {
-            clean &= self.winclean(log, w, true)?;
+            let bodies: Vec<FaceRef> = self.state.window(w).map(|x| x.bodies().map(|(at, _)| at).collect()).unwrap_or_default();
+            for at in bodies {
+                clean &= self.winclean(log, at, true)?;
+            }
         }
         Ok(clean)
     }
 
-    /// Run an Edit program on a window's body as leader and lower its
+    /// Run an Edit program on a body as leader and lower its
     /// changes into entries. Effects come back as intents. A program with
     /// file or shell commands is the server's (`edit_is_servers`); here
     /// they fail, before anything is changed.
-    pub fn run_edit(&mut self, log: &mut Log, window: WindowId, program: &str) -> Result<EditRun> {
+    pub fn run_edit(&mut self, log: &mut Log, window: impl Into<FaceRef>, program: &str) -> Result<EditRun> {
         self.end_typing();
-        let view = ViewId::Body(window);
+        let window = window.into();
+        let view = window.view();
         let b = self.view_buffer(view)?;
         let (buf_name, dot, text) = {
             let buf = self.state.buffer(b)?;
@@ -2091,9 +2221,9 @@ impl Node {
     /// the text the program ran over. Then the buffer is clean at the
     /// version that leaves, with `clean` on disk, if its file commands
     /// left it so, or marked changed (`mark`).
-    pub fn apply_edit(&mut self, log: &mut Log, window: WindowId, version: Version, changes: &[(usize, usize, String)], dot: (usize, usize), clean: Option<String>, mark: bool) -> Result<()> {
+    pub fn apply_edit(&mut self, log: &mut Log, window: impl Into<FaceRef>, version: Version, changes: &[(usize, usize, String)], dot: (usize, usize), clean: Option<String>, mark: bool) -> Result<()> {
         self.end_typing();
-        let view = ViewId::Body(window);
+        let view = window.into().view();
         let b = self.view_buffer(view)?;
         let now = self.state.buffer(b)?.version;
         if now != version {
@@ -2118,21 +2248,27 @@ impl Node {
         apex_edit::commands(program).map(|cs| cs.iter().any(|c| apex_edit::WORLDLY.contains(c))).unwrap_or(false)
     }
 
-    /// acme's `errorwin`: the directory a window's errors go to -- its
-    /// file's, a directory's own, a terminal's, an errors window's.
-    /// `None` for unnamed windows (their errors are the session's).
+    /// acme's `errorwin`: the directory a window's errors go to, as it
+    /// shows -- its file's, a directory's own, a terminal's, an errors
+    /// window's. `None` for unnamed windows (their errors are the
+    /// session's).
     pub fn error_dir(&self, w: Option<WindowId>) -> Option<String> {
+        self.error_dir_of(w.map(|w| self.shown(w)))
+    }
+
+    /// The directory body `w`'s errors go to (`error_dir`, of one body).
+    pub fn error_dir_of(&self, w: Option<FaceRef>) -> Option<String> {
         let w = w?;
-        let path = self.window_path(w);
+        let path = self.path_of(w);
         if path.is_empty() {
             return None;
         }
-        match self.window_kind(w) {
+        match self.kind_of(w) {
             WinKind::Dir | WinKind::Errors | WinKind::Term => Some(match path.trim_end_matches('/') {
                 "" => "/".to_string(),
                 d => d.to_string(),
             }),
-            WinKind::Page if matches!(self.state.window(w).map(|x| x.body), Ok(Body::Page(Source::Url))) => None,
+            WinKind::Page if matches!(self.pane(w).map(|x| x.body), Some(Body::Page(Source::Url))) => None,
             _ => path.rsplit_once('/').map(|(d, _)| if d.is_empty() { "/".to_string() } else { d.to_string() }),
         }
     }
@@ -2144,10 +2280,19 @@ impl Node {
         self.window_of(&errors_path(dir), WinKind::Errors)
     }
 
-    /// The window of this kind at this path: a directory's errors window,
-    /// a file's preview.
+    /// The window whose own body is of this kind at this path: a
+    /// directory's errors window, a file's preview.
     pub fn window_of(&self, path: &str, kind: WinKind) -> Option<WindowId> {
-        self.state.windows.keys().copied().find(|w| self.window_kind(*w) == kind && self.window_path(*w) == path)
+        self.state.windows.keys().copied().find(|w| self.kind_of(*w) == kind && self.path_of(*w) == path)
+    }
+
+    /// The body of this kind at this path: a window's own before any
+    /// face (a file open in a window of its own, before the same file
+    /// `apex editor` shows over a terminal).
+    pub fn body_at(&self, path: &str, kind: WinKind) -> Option<FaceRef> {
+        let is = |at: &FaceRef| self.kind_of(*at) == kind && self.path_of(*at) == path;
+        let own = self.state.windows.keys().map(|w| FaceRef::body(*w)).find(is);
+        own.or_else(|| self.state.windows.values().flat_map(|w| w.bodies().map(|(at, _)| at)).find(is))
     }
 
     /// acme's `errorwin1`: append `text` to `dir`'s errors window (or the
@@ -2251,17 +2396,17 @@ impl Node {
         }
     }
 
-    /// The window a place names: by its id as digits, or as a
+    /// The body a place names: by its window's id as digits, or as a
     /// reference names one (`names`): `%N`, a path, either with faces.
     /// A path several windows are at is the file's (or directory's) own
     /// window, not its errors window or preview; a path only a preview
     /// is at names no window (the file is to be opened). A path whose
     /// faces no window has is read as the path it is written as.
-    pub fn window_named(&self, name: &str) -> Option<WindowId> {
+    pub fn named(&self, name: &str) -> Option<FaceRef> {
         if let Ok(n) = name.parse::<u64>() {
             let w = WindowId(n);
             if self.state.window(w).is_ok() {
-                return Some(w);
+                return Some(FaceRef::body(w));
             }
         }
         match crate::names::parse(name) {
@@ -2269,8 +2414,13 @@ impl Node {
                 Ok(crate::names::Named::Window(w)) => Some(w),
                 _ => None,
             },
-            _ => self.window_at(name),
+            _ => self.at_path(name),
         }
+    }
+
+    /// The window a place names (`named`), whichever of its bodies.
+    pub fn window_named(&self, name: &str) -> Option<WindowId> {
+        self.named(name).map(|at| at.window)
     }
 
     pub fn take_gotos(&mut self) -> Vec<Loc> {
@@ -2281,9 +2431,9 @@ impl Node {
     /// page (a web window, a preview), whose text the user sees is the
     /// page, or a terminal, whose text is its screen and history.
     pub fn found_by_client(&self, ctx: ExecCtx) -> Option<WindowId> {
-        let ExecCtx::Window(w) = ctx else { return None };
-        let win = self.state.window(w).ok()?;
-        (win.is_page() || matches!(win.body, Body::Term(_))).then_some(w)
+        let at = ctx.at()?;
+        let win = self.pane(at)?;
+        (win.is_page() || matches!(win.body, Body::Term(_))).then_some(at.window)
     }
 
     /// A Look in a page or a terminal: for the client (`found_by_client`).
@@ -2305,7 +2455,7 @@ impl Node {
     /// its name is its file's or its address, which a text window may
     /// have too. None for any other window.
     pub fn page_loc(&self, w: WindowId) -> Option<Loc> {
-        self.state.window(w).ok().filter(|x| x.is_page())?;
+        self.state.window(w).ok().filter(|x| x.showing().is_page())?;
         let session = (!self.state.meta.id.is_empty()).then(|| self.state.meta.id.clone());
         Some(Loc { session, name: w.0.to_string(), pos: Pos::Keep })
     }
@@ -2317,19 +2467,21 @@ impl Node {
 
     pub fn current_loc(&self) -> Option<Loc> {
         let v = self.seltext?;
-        let w = v.window()?;
-        let name = self.window_path(w);
+        // (a tag's place is the body its window shows)
+        let at = v.face().or_else(|| v.window().map(|w| self.shown(w)))?;
+        let name = self.path_of(at);
         if name.is_empty() {
             return None;
         }
-        let (q0, q1) = self.selection(ViewId::Body(w)).ok()?;
+        let (q0, q1) = self.selection(at.view()).ok()?;
         let session = (!self.state.meta.id.is_empty()).then(|| self.state.meta.id.clone());
         Some(Loc { session, name, pos: Pos::Chars(q0, q1) })
     }
 
-    /// The character range a position names in `w`'s body.
-    pub fn loc_range(&self, w: WindowId, pos: &Pos) -> Option<(usize, usize)> {
-        let b = self.view_buffer(ViewId::Body(w)).ok()?;
+    /// The character range a position names in body `w`.
+    pub fn loc_range(&self, w: impl Into<FaceRef>, pos: &Pos) -> Option<(usize, usize)> {
+        let w = w.into();
+        let b = self.view_buffer(w.view()).ok()?;
         let t = &self.state.buffer(b).ok()?.text;
         let n = t.len();
         Some(match pos {
@@ -2357,7 +2509,7 @@ impl Node {
             // an address, from the window's dot; one that finds nothing
             // leaves the selection alone
             Pos::Addr(a) => {
-                let dot = self.selection(ViewId::Body(w)).ok()?;
+                let dot = self.selection(w.view()).ok()?;
                 return crate::names::range(t, &self.sections(w), dot, a).ok();
             }
         })
@@ -2365,41 +2517,41 @@ impl Node {
 
     /// Land at a location whose window is open: select, show, warp.
     pub fn land(&mut self, log: &mut Log, loc: &Loc) -> Result<Option<WindowId>> {
-        let Some(w) = self.window_named(&loc.name) else {
+        let Some(at) = self.named(&loc.name) else {
             // `%N` is a window or nothing: there is no file to open for it
             return match crate::names::parse(&loc.name) {
                 Ok(r) if matches!(r.base, crate::names::Base::Window(_)) => Err(CoreError::Missing(self.resolve_name(&r).err().unwrap_or_else(|| format!("no window {}", loc.name)))),
                 _ => Ok(None),
             };
         };
-        // what shows: a window under a lens is shown as its lens, in their
-        // place, and the pointer goes there -- the window under is not in
-        // the tiling, so a warp to it would land nowhere
-        let top = self.state.layout.top_of(w);
-        let is_page = |n: &Self, x: WindowId| n.state.window(x).is_ok_and(|x| x.is_page());
+        // what shows: the window is shown as it is, whatever body was
+        // named, and the pointer goes to what it shows
+        let w = at.window;
+        let top = self.shown(w);
+        let is_page = |n: &Self, x: FaceRef| n.pane(x).is_some_and(|x| x.is_page());
         // a page: shown, and the pointer onto it -- its HTML is no text to
         // select in, nor for commands to act on (`seltext`)
-        if is_page(self, w) {
+        if is_page(self, at) {
             // a section of it (`%N:@id`): scrolled to that heading, as
             // its outline's go does; any other address has no text here
             // to mean anything in, and the page is shown as it is
             if let Pos::Addr(a) = &loc.pos {
-                if let Ok(i) = self.page_entry(w, a) {
-                    self.scroll_page(log, w, Some(Scroll::Outline(i)))?;
+                if let Ok(i) = self.page_entry(at, a) {
+                    self.scroll_page(log, at, Some(Scroll::Outline(i)))?;
                 }
             }
             self.reveal(log, w)?;
-            self.warp = Some(Warp::Sel(ViewId::Body(top)));
+            self.warp = Some(Warp::Sel(top.view()));
             return Ok(Some(w));
         }
-        if let Some((q0, q1)) = self.loc_range(w, &loc.pos) {
-            self.select(log, ViewId::Body(w), q0, q1)?;
+        if let Some((q0, q1)) = self.loc_range(at, &loc.pos) {
+            self.select(log, at.view(), q0, q1)?;
         }
         self.reveal(log, w)?;
-        if top == w || !is_page(self, top) {
-            self.seltext = Some(ViewId::Body(top));
+        if !is_page(self, top) {
+            self.seltext = Some(top.view());
         }
-        self.warp = Some(Warp::Sel(ViewId::Body(top)));
+        self.warp = Some(Warp::Sel(top.view()));
         Ok(Some(w))
     }
 
@@ -2443,12 +2595,14 @@ impl Node {
 
     /// Where editing commands executed from `ctx` apply.
     pub fn edit_target(&self, ctx: ExecCtx) -> Option<ViewId> {
-        match ctx {
-            ExecCtx::Window(w) => match self.seltext {
-                Some(v) if v.window() == Some(w) && self.selection(v).map(|(a, b)| a < b).unwrap_or(false) => Some(v),
-                _ => Some(ViewId::Body(w)),
+        match ctx.at() {
+            // what is selected in that body, its strip, or the window's
+            // tag; else the body
+            Some(at) => match self.seltext {
+                Some(v) if v.window() == Some(at.window) && v.face().is_none_or(|x| x == at) && self.selection(v).map(|(a, b)| a < b).unwrap_or(false) => Some(v),
+                _ => Some(at.view()),
             },
-            _ => self.seltext,
+            None => self.seltext,
         }
     }
 
@@ -2467,7 +2621,7 @@ impl Node {
 
     fn append_exec(&mut self, log: &mut Log, ctx: ExecCtx, op: ExecOp) -> Result<Seq> {
         match ctx {
-            ExecCtx::Window(w) => Ok(self.append(log, Shard::Window(w), Op::Window(WindowOp::Exec(op)))?.0),
+            ExecCtx::Window(w) | ExecCtx::Face(w, _) => Ok(self.append(log, Shard::Window(w), Op::Window(WindowOp::Exec(op)))?.0),
             _ => Ok(self.append(log, Shard::Layout, Op::Layout(LayoutOp::Exec { ctx, op }))?.0),
         }
     }
@@ -2475,7 +2629,7 @@ impl Node {
     /// Report the outcome of an exec (the performer does this).
     pub fn append_status(&mut self, log: &mut Log, ctx: ExecCtx, exec: Seq, status: ExecStatusOp) -> Result<()> {
         match ctx {
-            ExecCtx::Window(w) => {
+            ExecCtx::Window(w) | ExecCtx::Face(w, _) => {
                 self.append(log, Shard::Window(w), Op::Window(WindowOp::Status { exec, status }))?;
             }
             _ => {
@@ -2511,10 +2665,10 @@ impl Node {
     /// replicated, so every node answers this the same way, and the
     /// question costs nothing when nobody has claimed anything.
     pub fn claimed(&self, ctx: ExecCtx, text: &str) -> bool {
-        let ExecCtx::Window(w) = ctx else { return false };
+        let Some(at) = ctx.at() else { return false };
         let text = look_spaced(text.trim_start());
         let Some(verb) = text.split_whitespace().next() else { return false };
-        crate::plumb::claims_verb(&self.state.meta.rules, verb, &self.window_path(w), self.window_kind(w), w, self.window_owner(w))
+        crate::plumb::claims_verb(&self.state.meta.rules, verb, &self.path_of(at), self.kind_of(at), at, self.owner_of(at))
     }
 
     /// Which handler a command resolves to here: the rules first, so a
@@ -2526,9 +2680,9 @@ impl Node {
         }
         // Edit in a terminal: its text is where its scrollback is, with
         // the server that hosts it, and is read there (DESIGN.md "Names")
-        if let ExecCtx::Window(w) = ctx {
+        if let Some(at) = ctx.at() {
             let verb = look_spaced(text.trim_start()).split_whitespace().next().map(str::to_string);
-            if verb.as_deref() == Some("Edit") && matches!(self.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
+            if verb.as_deref() == Some("Edit") && matches!(self.pane(at).map(|x| x.body), Some(Body::Term(_))) {
                 return Handler::Server;
             }
         }
@@ -2546,16 +2700,16 @@ impl Node {
     pub fn exec_from(&mut self, log: &mut Log, ctx: ExecCtx, text: &str, from: Option<Span>) -> Result<Executed> {
         // acme's get: a dirty window is asked once before reloading
         if text.trim() == "Get" && !self.claimed(ctx, "Get") {
-            if let ExecCtx::Window(w) = ctx {
-                let len = self.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).map(|b| b.text.len()).unwrap_or(0);
-                if len > 0 && self.window_kind(w) != WinKind::Dir && !self.winclean(log, w, true)? {
+            if let Some(w) = ctx.at() {
+                let len = self.pane(w).and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).map(|b| b.text.len()).unwrap_or(0);
+                if len > 0 && self.kind_of(w) != WinKind::Dir && !self.winclean(log, w, true)? {
                     return Ok(Executed::Done(0));
                 }
             }
         }
         // acme's e_cmd: a dirty window is asked once before it is loaded
         // over (the server runs the program; the asking is here)
-        if let (ExecCtx::Window(w), Some(prog)) = (ctx, text.trim().strip_prefix("Edit")) {
+        if let (Some(w), Some(prog)) = (ctx.at(), text.trim().strip_prefix("Edit")) {
             let loads = apex_edit::commands(prog).map(|cs| cs.contains(&'e')).unwrap_or(false);
             if loads && !prog.starts_with(|c: char| !c.is_whitespace()) && !self.winclean(log, w, true)? {
                 return Ok(Executed::Done(0));
@@ -2565,14 +2719,14 @@ impl Node {
         let text = text.trim().to_string();
         let mut handler = self.resolve_in(ctx, &text);
         if text == "Send" {
-            if let ExecCtx::Window(w) = ctx {
-                if matches!(self.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
+            if let Some(w) = ctx.at() {
+                if matches!(self.pane(w).map(|x| x.body), Some(Body::Term(_))) {
                     handler = Handler::Server; // the shell gets it
                 }
             }
         }
         let at = self.exec_at(ctx);
-        let seq = self.append_exec(log, ctx, ExecOp { text: text.clone(), handler: handler.clone(), at, from })?;
+        let seq = self.append_exec(log, ctx, ExecOp { text: text.clone(), handler: handler.clone(), at, from, face: ctx.at().and_then(|a| a.face) })?;
         if handler != Handler::Leader {
             return Ok(Executed::Deferred(seq));
         }
@@ -2580,7 +2734,7 @@ impl Node {
             Ok(quit) => {
                 // Del removes the window and its log; the metalog's ShardDel
                 // is the record then.
-                let gone = matches!(ctx, ExecCtx::Window(w) if self.state.window(w).is_err());
+                let gone = ctx.window().is_some_and(|w| self.state.window(w).is_err());
                 if !gone {
                     self.append_status(log, ctx, seq, ExecStatusOp::Done)?;
                 }
@@ -2599,7 +2753,7 @@ impl Node {
 
     fn column_ctx(&self, ctx: ExecCtx) -> Result<ColumnId> {
         match ctx {
-            ExecCtx::Window(w) => self.column_of(w),
+            ExecCtx::Window(w) | ExecCtx::Face(w, _) => self.column_of(w),
             ExecCtx::Column(c) => Ok(c),
             ExecCtx::Top => self.state.layout.cols.first().map(|c| c.id).ok_or_else(|| CoreError::Missing("no column".into())),
         }
@@ -2625,10 +2779,9 @@ impl Node {
         let cmd = words.next().unwrap_or("");
         let rest = text[cmd.len()..].trim();
         let arg = rest.split_whitespace().next();
-        let win = match ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        };
+        // the window it was run in, and which of its bodies
+        let win = ctx.window();
+        let body = ctx.at();
         use LeaderWord as W;
         let Some(word) = W::of(cmd) else { return Err(CoreError::Missing(format!("{cmd}: not a built-in"))) };
         match word {
@@ -2660,13 +2813,14 @@ impl Node {
                     self.find_in_client(w, rest, false);
                     return Ok(false);
                 }
-                let needle = if rest.is_empty() { self.selected_text(ViewId::Body(w))? } else { rest.to_string() };
-                self.look(log, ViewId::Body(w), &needle)?;
+                let v = body.map_or(ViewId::Body(w), |at| at.view());
+                let needle = if rest.is_empty() { self.selected_text(v)? } else { rest.to_string() };
+                self.look(log, v, &needle)?;
             }
             W::Edit => {
-                let w = win.ok_or_else(|| CoreError::Missing("Edit needs a window".into()))?;
+                let w = body.ok_or_else(|| CoreError::Missing("Edit needs a window".into()))?;
                 let run = self.run_edit(log, w, rest)?;
-                let dir = self.error_dir(Some(w));
+                let dir = self.error_dir_of(Some(w));
                 if !run.output.is_empty() {
                     self.errors(log, dir.as_deref(), &run.output)?;
                 }
@@ -2709,9 +2863,15 @@ impl Node {
             W::Del | W::Delete => {
                 // acme's del: Delete forces; another view on the file, or a
                 // clean window, goes at once; a dirty one warns first
-                let w = win.ok_or_else(|| CoreError::Missing("Del needs a window".into()))?;
-                if word == W::Delete || !self.window_last_view(w) || self.winclean(log, w, false)? {
-                    self.delete_window(log, w)?;
+                // In a face it takes the face away, and what was under
+                // it shows; in the window itself it closes the window,
+                // all of it (⌘W's Del, whatever shows)
+                let at = body.ok_or_else(|| CoreError::Missing("Del needs a window".into()))?;
+                if word == W::Delete || !self.last_view(at) || self.winclean(log, at, false)? {
+                    match at.face {
+                        Some(_) => self.take_face(log, at)?,
+                        None => self.delete_window(log, at.window)?,
+                    }
                 }
             }
             W::Stash => {
@@ -2762,10 +2922,10 @@ impl Node {
                 self.errors(log, dir.as_deref(), &format!("{}\n", w.0))?;
             }
             W::Zerox => {
-                let w = win.ok_or_else(|| CoreError::Missing("Zerox needs a window".into()))?;
-                let name = self.window_path(w);
-                if self.window_kind(w) == WinKind::Dir {
-                    let dir = self.error_dir(Some(w));
+                let w = body.ok_or_else(|| CoreError::Missing("Zerox needs a window".into()))?;
+                let name = self.path_of(w);
+                if self.kind_of(w) == WinKind::Dir {
+                    let dir = self.error_dir_of(Some(w));
                     self.errors(log, dir.as_deref(), &format!("{name} is a directory; Zerox illegal\n"))?;
                 } else {
                     self.zerox(log, w)?;
@@ -2774,8 +2934,8 @@ impl Node {
             W::Send => {
                 // acme's sendx on a text window: the selection, else the
                 // snarf buffer, appended to the body with a newline
-                let w = win.ok_or_else(|| CoreError::Missing("Send needs a window".into()))?;
-                let v = ViewId::Body(w);
+                let w = body.ok_or_else(|| CoreError::Missing("Send needs a window".into()))?;
+                let v = w.view();
                 let mut text = self.selected_text(v).unwrap_or_default();
                 if text.is_empty() {
                     text = self.state.layout.snarf.clone();
@@ -2807,32 +2967,31 @@ impl Node {
         Ok(false)
     }
 
-    /// Does the window hold edits a file has not had: dirty, and a file's
-    /// window at all? Scratch windows (errors, previews, transcripts, a
-    /// tool's), directories, and windows a tool owns or keeps live are
+    /// Does the window hold edits a file has not had, in any of its
+    /// bodies (`unsaved_of`)? What a handle shows as dirty.
+    pub fn window_unsaved(&self, w: WindowId) -> bool {
+        self.state.window(w).is_ok_and(|x| x.bodies().any(|(at, _)| self.unsaved_of(at)))
+    }
+
+    /// Does body `at` hold edits a file has not had: dirty, and a
+    /// file's body at all? Scratch texts (errors, previews, transcripts,
+    /// a tool's), directories, and bodies a tool owns or keeps live are
     /// not: their text is not a file's, so it is never unsaved however
     /// it changed -- unless it is a draft, the user's text, which is
-    /// unsaved until its tool says otherwise. What `Del` asks about, and
-    /// what a handle shows as dirty.
-    pub fn window_unsaved(&self, w: WindowId) -> bool {
-        let draft = self.state.window(w).is_ok_and(|x| x.draft);
-        if !draft && (self.window_scratch(w) || self.window_kind(w) == WinKind::Dir || self.window_owner(w).is_some() || self.window_live(w)) {
+    /// unsaved until its tool says otherwise. What `Del` asks about.
+    pub fn unsaved_of(&self, at: impl Into<FaceRef>) -> bool {
+        let at = at.into();
+        let draft = self.pane(at).is_some_and(|x| x.draft);
+        if !draft && (self.scratch_of(at) || self.kind_of(at) == WinKind::Dir || self.owner_of(at).is_some() || self.live_of(at)) {
             return false;
         }
-        self.window_dirty(w)
+        self.pane(at).and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).is_some_and(|b| b.dirty())
     }
 
-    fn window_dirty(&self, w: WindowId) -> bool {
-        self.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).is_some_and(|b| b.dirty())
-    }
-
-    fn window_last_view(&self, w: WindowId) -> bool {
-        self.state
-            .window(w)
-            .ok()
-            .and_then(|x| x.body_buffer())
-            .and_then(|b| self.state.buffer(b).ok())
-            .is_some_and(|b| b.views.iter().filter(|(v, _)| matches!(v, ViewId::Body(_))).count() <= 1)
+    /// Is body `at` the last view of its text as a body (a tag's or a
+    /// strip's view is none)?
+    fn last_view(&self, at: FaceRef) -> bool {
+        self.pane(at).and_then(|x| x.body_buffer()).and_then(|b| self.state.buffer(b).ok()).is_some_and(|b| b.views.iter().filter(|(v, _)| v.is_body()).count() <= 1)
     }
 }
 

@@ -44,7 +44,7 @@ fn a_texts_outline_is_what_a_tool_said_and_a_document_nobody_outlined_has_none()
     assert_eq!(node.outline(w), None);
     assert!(node.sections(w).is_empty());
     assert_eq!(node.outline_stamp(w), None);
-    // a tool says it (as Preview does, before the lens it makes is there)
+    // a tool says it (as Preview does, before the face it puts on is there)
     node.set_outline(&mut log, b, SERVER, Some(vec![item(1, "One", 0, Some("one")), item(2, "Two", 12, None)])).unwrap();
     assert_eq!(said(&node, w), Some(vec![e(1, "One", "one", 0), e(2, "Two", "2", 12)]), "an entry given no id has its place");
     assert_eq!(node.sections(w).sections.iter().map(|s| (s.id.as_str(), s.start, s.end)).collect::<Vec<_>>(), vec![("one", 0, 24), ("2", 12, 24)]);
@@ -153,16 +153,16 @@ fn a_pages_outline_is_the_windows_and_is_written_only_when_it_differs() {
     assert!(node.set_page_outline(&mut log, text, me, Some(heads())).is_err());
 }
 
-/// A lens whose lines stand for the entries of the window under it
-/// (the Outline lens) has no outline of its own.
+/// A face whose lines stand for the entries of the body under it (the
+/// Outline lens) has no outline of its own.
 #[test]
-fn a_lenss_lines_for_anothers_entries_are_no_outline() {
+fn lines_that_stand_for_anothers_entries_are_no_outline() {
     let (mut log, mut node, col, _) = session();
     let w = node.new_window(&mut log, col, "/a/+Outline", "make\nls\n").unwrap();
     let b = node.state.window(w).unwrap().body_buffer().unwrap();
     node.set_outline(&mut log, b, SERVER, Some(vec![OutlineItem { of: Some(0), ..item(1, "make", 0, None) }, OutlineItem { of: Some(1), ..item(1, "ls", 5, None) }])).unwrap();
     assert_eq!(node.outline(w), None);
-    assert_eq!(node.window_outline(w).map(|o| o.items.len()), Some(2), "what was said is still there for what reads a line's entry");
+    assert_eq!(node.said_outline(w).map(|o| o.items.len()), Some(2), "what was said is still there for what reads a line's entry");
 }
 
 #[test]

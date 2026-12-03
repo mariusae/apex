@@ -80,7 +80,7 @@ pub use apex_core::entry::{AttachmentKind, Scroll, WinKind};
 pub use apex_core::buffer::OutlineItem;
 /// A window's outline's entries, and where each is (`Tool::outline`).
 pub use apex_server::outline::{At as OutlineAt, Entry as OutlineEntry};
-pub use apex_core::ids::{RuleId, WindowId};
+pub use apex_core::ids::{FaceId, FaceRef, RuleId, WindowId};
 pub use apex_core::status::{Kind, State};
 
 /// How the work behind a window stands, as a program says its own in
@@ -187,6 +187,11 @@ pub struct WindowInfo {
     pub waiting: bool,
     /// Its owner's note on it (`set_note`).
     pub note: Option<String>,
+    /// The faces on the window, as they were put on, each with its
+    /// name: the last is the one showing. What is said above is the
+    /// window's own body's (or, from `Tool::window` given a face, that
+    /// face's), whatever shows.
+    pub faces: Vec<(FaceRef, String)>,
 }
 
 /// A range of characters in a window's body.
@@ -210,6 +215,10 @@ pub struct Plumb {
     pub dir: String,
     /// The window it happened in; `None` from the top row.
     pub window: Option<WindowId>,
+    /// The face of that window it happened in (the one showing, for a
+    /// word run there); `None` in the window's own body. `Plumb::body`
+    /// is the two together.
+    pub face: Option<FaceId>,
     /// The rule's text regexp's groups, `$0` first.
     pub groups: Vec<String>,
     /// Where it happened in the window's body: for a verb, the window's
@@ -228,6 +237,11 @@ pub struct Plumb {
 }
 
 impl Plumb {
+    /// The body it happened in: the window's own, or a face of it.
+    pub fn body(&self) -> Option<FaceRef> {
+        self.window.map(|window| FaceRef { window, face: self.face })
+    }
+
     /// The text a handler should act on: what B3 took when there is
     /// such a thing, else the window's dot; `None` when neither, or empty.
     pub fn range(&self) -> Option<Range> {
@@ -241,6 +255,8 @@ impl Plumb {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub window: WindowId,
+    /// The face of the window whose text it is; `None`, its own body's.
+    pub face: Option<FaceId>,
     pub q0: usize,
     pub nd: usize,
     pub text: String,
@@ -261,6 +277,9 @@ pub enum Event {
     Relabeled { window: WindowId, label: Option<String> },
     /// Such a window was deleted.
     Deleted { window: WindowId },
+    /// A face the tool put on a window is gone: taken away (`Del` in
+    /// it, the tool's own `delete`), or its window closed.
+    Unfaced { face: FaceRef },
     /// A link was followed in a page the tool owns: answer where it goes
     /// (`answer_navigation`). Only once the tool said it handles its
     /// pages (`handle_pages`); before that the link does what it would.
@@ -268,7 +287,7 @@ pub enum Event {
     /// Something happened in a page the tool owns: it went somewhere,
     /// loaded, took a title, or its script said something. Only once the
     /// tool said it handles its pages.
-    Page { window: WindowId, event: PageEvent },
+    Page { window: FaceRef, event: PageEvent },
     /// A request for a page the tool serves (`tool://NAME/...`, a page
     /// `via` the tool): answer it with `respond`.
     Request(Served),
@@ -296,7 +315,8 @@ pub use apex_server::proto::NavAnswer;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Navigation {
     pub id: u64,
-    pub window: WindowId,
+    /// The page: a window's own body, or a face of one.
+    pub window: FaceRef,
     pub url: String,
 }
 
@@ -316,7 +336,7 @@ pub struct Rule {
     text: Option<String>,
     file: Option<String>,
     kind: Option<WinKind>,
-    window: Option<WindowId>,
+    window: Option<FaceRef>,
     priority: i32,
     start: Option<String>,
 }
@@ -364,9 +384,11 @@ impl Rule {
         self
     }
 
-    /// This one window only, whatever its name (ids are never reused).
-    pub fn window(mut self, w: WindowId) -> Rule {
-        self.window = Some(w);
+    /// This one window only, whatever its name (ids are never reused):
+    /// its own body, or -- given a face -- that face of it, where the
+    /// rule applies while the face shows and not in what is under it.
+    pub fn window(mut self, w: impl Into<FaceRef>) -> Rule {
+        self.window = Some(w.into());
         self
     }
 
@@ -408,10 +430,10 @@ impl Rule {
 pub struct Tool {
     remote: Remote,
     /// Windows whose body edits (by others) are reported.
-    watched: BTreeSet<WindowId>,
+    watched: BTreeSet<FaceRef>,
     /// Windows we made, opened, own or watch, with their names as last
     /// seen: renames and deletions are reported for these.
-    ours: BTreeMap<WindowId, (String, Option<String>)>,
+    ours: BTreeMap<FaceRef, (String, Option<String>)>,
     events: VecDeque<Event>,
     /// Replacements of ours in watched windows still to come back: the
     /// leader applies proposals as itself, so an edit's entries do not
@@ -541,14 +563,14 @@ impl Tool {
     fn before(&mut self, m: &ServerMsg) {
         let ServerMsg::Entries { shard, entries } = m else { return };
         let Shard::Buffer(b) = shard else { return };
-        let Some(w) = self.watched.iter().copied().find(|w| self.remote.node.state.window(*w).ok().and_then(|x| x.body_buffer()) == Some(*b)) else { return };
+        let Some(w) = self.watched.iter().copied().find(|w| self.remote.node.pane(*w).and_then(|x| x.body_buffer()) == Some(*b)) else { return };
         for e in entries {
             if let Op::Buffer(BufferOp::Edit { q0, nd, text, .. }) = &e.op {
                 if let Some(i) = self.own.iter().position(|(ob, oq0, ond, otext)| ob == b && oq0 == q0 && ond == nd && otext == text) {
                     self.own.remove(i);
                     continue;
                 }
-                self.events.push_back(Event::Edit(Edit { window: w, q0: *q0, nd: *nd, text: text.clone() }));
+                self.events.push_back(Event::Edit(Edit { window: w.window, face: w.face, q0: *q0, nd: *nd, text: text.clone() }));
             }
         }
     }
@@ -596,35 +618,38 @@ impl Tool {
         }
         let plumbs: Vec<ToolPlumb> = std::mem::take(&mut self.remote.link.plumbs);
         for p in plumbs {
-            let window = match p.ctx {
-                ExecCtx::Window(w) => Some(w),
-                _ => None,
-            };
+            let (window, face) = (p.ctx.window(), p.ctx.at().and_then(|at| at.face));
             let range = |s: Option<Span>| s.map(|s| Range { q0: s.q0, q1: s.q1 });
-            self.events.push_back(Event::Plumb(Plumb { id: p.id, rule: p.rule, verb: p.verb, text: p.text, dir: p.dir, window, groups: p.groups, at: range(p.at), sel: range(p.sel), swept: p.swept, word: range(p.word) }));
+            self.events.push_back(Event::Plumb(Plumb { id: p.id, rule: p.rule, verb: p.verb, text: p.text, dir: p.dir, window, face, groups: p.groups, at: range(p.at), sel: range(p.sel), swept: p.swept, word: range(p.word) }));
         }
         let mut gone = Vec::new();
         for (w, (path, label)) in self.ours.iter_mut() {
-            match self.remote.node.state.window(*w) {
-                Ok(_) => {
-                    let now = self.remote.node.window_path(*w);
+            match self.remote.node.pane(*w) {
+                // (a face is where its tool put it and called what its
+                // tool called it: only a window's own are news)
+                Some(_) if w.face.is_some() => {}
+                Some(_) => {
+                    let now = self.remote.node.path_of(*w);
                     if now != *path {
                         *path = now.clone();
-                        self.events.push_back(Event::Renamed { window: *w, path: now });
+                        self.events.push_back(Event::Renamed { window: w.window, path: now });
                     }
-                    let now = self.remote.node.window_label(*w);
+                    let now = self.remote.node.label_of(*w);
                     if now != *label {
                         *label = now.clone();
-                        self.events.push_back(Event::Relabeled { window: *w, label: now });
+                        self.events.push_back(Event::Relabeled { window: w.window, label: now });
                     }
                 }
-                Err(_) => gone.push(*w),
+                None => gone.push(*w),
             }
         }
         for w in gone {
             self.ours.remove(&w);
             self.watched.remove(&w);
-            self.events.push_back(Event::Deleted { window: w });
+            self.events.push_back(match w.face {
+                Some(_) => Event::Unfaced { face: w },
+                None => Event::Deleted { window: w.window },
+            });
         }
     }
 
@@ -654,7 +679,8 @@ impl Tool {
     /// Say `json` to the script of a page the tool owns: its
     /// `apex.onmessage` is handed it, on the client showing it. Not kept:
     /// a page that wants it again asks (`apex.send`).
-    pub fn post_to_page(&mut self, w: WindowId, json: &str) -> Result<()> {
+    pub fn post_to_page(&mut self, w: impl Into<FaceRef>, json: &str) -> Result<()> {
+        let w = w.into();
         self.remote.send(&apex_server::proto::ClientMsg::PostToPage { window: w, json: json.to_string() });
         Ok(())
     }
@@ -696,23 +722,42 @@ impl Tool {
     /// The session's windows.
     pub fn windows(&self) -> Vec<WindowInfo> {
         let node = &self.remote.node;
-        let mut out: Vec<WindowInfo> = node.state.windows.keys().copied().map(|w| self.window_info(w)).collect();
+        let mut out: Vec<WindowInfo> = node.state.windows.keys().copied().map(|w| self.window_info(w.into())).collect();
         out.sort_by_key(|w| w.id);
         out
     }
 
-    fn window_info(&self, w: WindowId) -> WindowInfo {
+    /// Body `w` as a `WindowInfo`: a window's own body (what a
+    /// `WindowId` reads as), or a face's, under its window's id.
+    fn window_info(&self, w: FaceRef) -> WindowInfo {
         let node = &self.remote.node;
-        WindowInfo { id: w, path: node.window_path(w), label: node.window_label(w), status: node.window_status(w).map(|s| Status { state: s.state, kind: s.kind, progress: s.progress, msg: s.msg }), kind: node.window_kind(w), scratch: node.window_scratch(w), live: node.window_live(w), dirty: node.window_unsaved(w), stashed: node.state.layout.is_stashed(w), owner: node.window_owner(w).map(String::from), waiting: node.window_waiting(w).is_some(), note: node.window_note(w).map(String::from) }
+        let faces = node.state.window(w.window).map(|x| x.faces.iter().map(|f| (FaceRef::of(w.window, f.id), node.face_name(FaceRef::of(w.window, f.id)).unwrap_or_default().to_string())).collect()).unwrap_or_default();
+        WindowInfo {
+            id: w.window,
+            path: node.path_of(w),
+            label: node.label_of(w),
+            status: node.status_of(w).map(|s| Status { state: s.state, kind: s.kind, progress: s.progress, msg: s.msg }),
+            kind: node.kind_of(w),
+            scratch: node.scratch_of(w),
+            live: node.live_of(w),
+            dirty: node.unsaved_of(w),
+            stashed: node.state.layout.is_stashed(w.window),
+            owner: node.owner_of(w).map(String::from),
+            waiting: node.waiting_of(w).is_some(),
+            note: node.window_note(w.window).map(String::from),
+            faces,
+        }
     }
 
     /// A window, if it exists: its path, label, kind and so on.
-    pub fn window(&self, w: WindowId) -> Option<WindowInfo> {
-        self.remote.node.state.window(w).ok().map(|_| self.window_info(w))
+    pub fn window(&self, w: impl Into<FaceRef>) -> Option<WindowInfo> {
+        let w = w.into();
+        self.remote.node.pane(w).map(|_| self.window_info(w))
     }
 
-    fn body_of(&self, w: WindowId) -> Result<BufferId> {
-        self.remote.node.state.window(w).map_err(|_| Error(format!("no window {}", w.0)))?.body_buffer().ok_or_else(|| "not a text window".into())
+    fn body_of(&self, w: impl Into<FaceRef>) -> Result<BufferId> {
+        let w = w.into();
+        self.remote.node.pane(w).ok_or_else(|| Error(format!("no window {w}")))?.body_buffer().ok_or_else(|| "not a text window".into())
     }
 
     /// A new, empty window for a file at `path` in the last column.
@@ -755,23 +800,35 @@ impl Tool {
     }
 
     /// A page of `html` as a lens on window `base` (DESIGN.md "Lenses"):
-    /// in its place, `base` under it, until the lens is deleted, `base`
-    /// goes, or this tool does. Ours, as `new_page`'s is. `face` is what
-    /// this way of seeing `base` is called (`[a-z][a-z0-9-]*`): the lens
-    /// is named by it after its base, `%12%face` (DESIGN.md "Names").
-    pub fn lens_page(&mut self, base: WindowId, face: &str, path: &str, label: Option<&str>, html: &str) -> Result<WindowId> {
-        let me = self.remote.attachment();
+    /// a face of it, shown in its place over whatever it showed, until
+    /// the face is taken away (`delete`), the window goes, or this tool
+    /// does. Ours, as `new_page`'s is. `face` is what this way of seeing
+    /// the window is called (`[a-z][a-z0-9-]*`): it is named by it after
+    /// its window, `%12%face` (DESIGN.md "Names"). What comes back is
+    /// the face, which every call that takes a window takes: it has no
+    /// window id of its own.
+    pub fn lens_page(&mut self, base: WindowId, face: &str, path: &str, label: Option<&str>, html: &str) -> Result<FaceRef> {
         let page = apex_core::NewPage { content: apex_core::NewContent::Html { name: path.to_string(), text: html.to_string() }, via: apex_core::Via::Host, base: String::new(), label: label.map(str::to_string) };
-        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Page(page), face: face.to_string() })?.ok_or("no lens made")?;
-        self.remember(w);
-        Ok(w)
+        self.put_face(base, face, apex_server::FaceBody::Page(page))
+    }
+
+    /// A face put on `base`, ours: the one of ours on top of it once
+    /// the session has answered.
+    fn put_face(&mut self, base: WindowId, face: &str, body: apex_server::FaceBody) -> Result<FaceRef> {
+        let me = self.remote.attachment();
+        let had: Vec<FaceId> = self.remote.node.state.window(base).map(|w| w.faces.iter().map(|f| f.id).collect()).unwrap_or_default();
+        self.propose(Proposal::Face { window: base, by: me, body, name: face.to_string() })?.ok_or("no lens made")?;
+        let made = self.remote.node.state.window(base).ok().and_then(|w| w.faces.iter().rev().find(|f| f.by == me && !had.contains(&f.id)).map(|f| FaceRef::of(base, f.id))).ok_or("no lens made")?;
+        self.remember(made);
+        Ok(made)
     }
 
     /// Give window `w`'s text an outline: its items (a symbol each, say),
     /// in order, each where it is in the text -- which moves with the
     /// edits -- or none. The client shows it down the window's scrollbar,
     /// and the pointer there lists it to go to; it goes with this tool.
-    pub fn set_outline(&mut self, w: WindowId, items: Option<Vec<apex_core::OutlineItem>>) -> Result<()> {
+    pub fn set_outline(&mut self, w: impl Into<FaceRef>, items: Option<Vec<apex_core::OutlineItem>>) -> Result<()> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let by = self.remote.attachment();
         self.propose(Proposal::Outline { buffer: b, by, items })?;
@@ -779,22 +836,30 @@ impl Tool {
     }
 
     /// A text lens of the tool's on window `base` (DESIGN.md "Lenses"):
-    /// `text` in a scratch buffer called `path`, in `base`'s place until
-    /// the lens is deleted, `base` goes, or this tool does. Ours, as
-    /// `new_window`'s is; `replace` rewrites it. `face` names it after
-    /// its base, as `lens_page`'s does.
-    pub fn lens_text(&mut self, base: WindowId, face: &str, path: &str, text: &str) -> Result<WindowId> {
-        let me = self.remote.attachment();
-        let w = self.propose(Proposal::Lens { base, by: me, body: apex_server::LensBody::Scratch { name: path.to_string(), text: text.to_string() }, face: face.to_string() })?.ok_or("no lens made")?;
-        self.remember(w);
-        Ok(w)
+    /// `text` in a scratch buffer called `path`, a face of `base` shown
+    /// in its place until the face is taken away, the window goes, or
+    /// this tool does. Ours, as `new_window`'s is; `replace` rewrites
+    /// it. `face` names it after its window, as `lens_page`'s does.
+    pub fn lens_text(&mut self, base: WindowId, face: &str, path: &str, text: &str) -> Result<FaceRef> {
+        self.put_face(base, face, apex_server::FaceBody::Scratch { name: path.to_string(), text: text.to_string() })
+    }
+
+    /// The body window `w` shows: its top face, or its own.
+    pub fn shown(&self, w: WindowId) -> FaceRef {
+        self.remote.node.shown(w)
+    }
+
+    /// The body under face `w` in its window: what shows when it goes.
+    pub fn under(&self, w: FaceRef) -> Option<FaceRef> {
+        self.remote.node.under(w)
     }
 
     /// Window `w`'s outline, whatever its body, as the scrollbar shows
     /// it (`apex_server::outline`): the outline a tool gave its text, a
     /// terminal's commands, a page's headings or marked elements. Each
     /// entry says where it is, for `reveal`; `None` when it has none.
-    pub fn outline(&self, w: WindowId) -> Option<Vec<OutlineEntry>> {
+    pub fn outline(&self, w: impl Into<FaceRef>) -> Option<Vec<OutlineEntry>> {
+        let w = w.into();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         apex_server::outline::of(&self.remote.node, w, now)
     }
@@ -802,22 +867,24 @@ impl Tool {
     /// Which of window `w`'s outline's `entries` it is showing: the last
     /// at or before the top of its view. `None` for a page, whose scroll
     /// only its clients know.
-    pub fn outline_current(&self, w: WindowId, entries: &[OutlineEntry]) -> Option<usize> {
+    pub fn outline_current(&self, w: impl Into<FaceRef>, entries: &[OutlineEntry]) -> Option<usize> {
+        let w = w.into();
         apex_server::outline::current(&self.remote.node, w, entries)
     }
 
     /// Window `w` shown at `at`, one of its outline's entries, on every
     /// client: a text with the entry's line at the top and dot there, a
     /// terminal scrolled to the command's prompt, a page to the entry.
-    pub fn reveal(&mut self, w: WindowId, at: OutlineAt) -> Result<()> {
+    pub fn reveal(&mut self, w: impl Into<FaceRef>, at: OutlineAt) -> Result<()> {
+        let w = w.into();
         match (self.window_body(w), at) {
             (Some(apex_core::Body::Text(b)), OutlineAt::Text(a)) => {
                 let (a, start) = self.remote.node.state.buffer(b).map(|buf| {
                     let a = a.min(buf.text.len());
                     (a, buf.text.line_start(buf.text.line_of(a)))
                 }).map_err(|e| Error(e.to_string()))?;
-                self.propose(Proposal::Origin { view: ViewId::Body(w), at: start })?;
-                self.propose(Proposal::Select { view: ViewId::Body(w), q0: a, q1: a })?;
+                self.propose(Proposal::Origin { view: w.view(), at: start })?;
+                self.propose(Proposal::Select { view: w.view(), q0: a, q1: a })?;
             }
             (Some(apex_core::Body::Term(t)), OutlineAt::Term(line)) => {
                 let top = self.remote.node.state.terms.get(&t).map(|x| x.top).unwrap_or(0);
@@ -826,7 +893,7 @@ impl Tool {
             (Some(apex_core::Body::Page(_)), OutlineAt::Page(i)) => {
                 self.propose(Proposal::PageScroll { window: w, scroll: Some(Scroll::Outline(i)) })?;
             }
-            (None, _) => return Err(Error(format!("no window {}", w.0))),
+            (None, _) => return Err(Error(format!("no window {w}"))),
             _ => return Err("not where that window's outline is".into()),
         }
         Ok(())
@@ -834,7 +901,8 @@ impl Tool {
 
     /// Scroll page `w`, on every client showing it: to a source line's
     /// mark (a converter's `data-line`), or a fraction of the way down.
-    pub fn scroll_page(&mut self, w: WindowId, scroll: apex_core::Scroll) -> Result<()> {
+    pub fn scroll_page(&mut self, w: impl Into<FaceRef>, scroll: apex_core::Scroll) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::PageScroll { window: w, scroll: Some(scroll) })?;
         Ok(())
     }
@@ -843,21 +911,24 @@ impl Tool {
     /// back), the caret at its end, or take it away (`None`). Text the
     /// user writes there is the tool's to take (`take_input`), when the
     /// user sends it (`Send`, ⌘↩ in the strip).
-    pub fn set_input(&mut self, w: WindowId, text: Option<&str>) -> Result<()> {
+    pub fn set_input(&mut self, w: impl Into<FaceRef>, text: Option<&str>) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::Input { window: w, text: text.map(str::to_string) })?;
         Ok(())
     }
 
     /// What is in window `w`'s input strip, if it has one.
-    pub fn input(&self, w: WindowId) -> Option<String> {
-        let b = self.remote.node.state.window(w).ok()?.input?;
+    pub fn input(&self, w: impl Into<FaceRef>) -> Option<String> {
+        let w = w.into();
+        let b = self.remote.node.pane(w)?.input?;
         self.remote.node.state.buffer(b).ok().map(|b| b.text.to_string())
     }
 
     /// The text in window `w`'s input strip, taken: the strip left empty.
     /// An error, and the text left, when the user typed meanwhile.
-    pub fn take_input(&mut self, w: WindowId) -> Result<String> {
-        let b = self.remote.node.state.window(w).ok().and_then(|x| x.input).ok_or("no input strip")?;
+    pub fn take_input(&mut self, w: impl Into<FaceRef>) -> Result<String> {
+        let w = w.into();
+        let b = self.remote.node.pane(w).and_then(|x| x.input).ok_or("no input strip")?;
         let buf = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (text, len, version) = (buf.text.to_string(), buf.text.len(), buf.version);
         if len > 0 {
@@ -924,13 +995,15 @@ impl Tool {
 
     /// What window `w`'s body is: text, a terminal, a page (and whose
     /// document: a buffer's, or at an address).
-    pub fn window_body(&self, w: WindowId) -> Option<apex_core::Body> {
-        self.remote.node.state.window(w).ok().map(|x| x.body)
+    pub fn window_body(&self, w: impl Into<FaceRef>) -> Option<apex_core::Body> {
+        let w = w.into();
+        self.remote.node.pane(w).map(|x| x.body)
     }
 
     /// The attachment that owns window `w`, if a tool does.
-    pub fn window_owner(&self, w: WindowId) -> Option<AttachmentId> {
-        let a = self.remote.node.state.window(w).ok().and_then(|x| x.owner)?;
+    pub fn window_owner(&self, w: impl Into<FaceRef>) -> Option<AttachmentId> {
+        let w = w.into();
+        let a = self.remote.node.pane(w).and_then(|x| x.owner)?;
         self.remote.node.state.meta.attachments.contains_key(&a).then_some(a)
     }
 
@@ -961,13 +1034,15 @@ impl Tool {
     }
 
     /// Page `w` goes to `url` (every client showing it follows).
-    pub fn navigate(&mut self, w: WindowId, url: &str) -> Result<()> {
+    pub fn navigate(&mut self, w: impl Into<FaceRef>, url: &str) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::Navigate { window: w, url: url.to_string() })?;
         Ok(())
     }
 
     /// Page `w` loaded again, on every client showing it.
-    pub fn reload(&mut self, w: WindowId) -> Result<()> {
+    pub fn reload(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::Reload { window: w })?;
         Ok(())
     }
@@ -1040,14 +1115,16 @@ impl Tool {
     }
 
     /// The window's whole text.
-    pub fn read(&self, w: WindowId) -> Result<String> {
+    pub fn read(&self, w: impl Into<FaceRef>) -> Result<String> {
+        let w = w.into();
         let b = self.body_of(w)?;
         Ok(self.remote.node.state.buffer(b).map_err(|e| e.to_string())?.text.to_string())
     }
 
     /// The window's selection (dot).
-    pub fn selection(&self, w: WindowId) -> Result<Range> {
-        let (q0, q1) = self.remote.node.selection(ViewId::Body(w)).map_err(|e| e.to_string())?;
+    pub fn selection(&self, w: impl Into<FaceRef>) -> Result<Range> {
+        let w = w.into();
+        let (q0, q1) = self.remote.node.selection(w.view()).map_err(|e| e.to_string())?;
         Ok(Range { q0, q1 })
     }
 
@@ -1056,7 +1133,8 @@ impl Tool {
     /// nothing is selected on the tool's behalf. An error, and nothing
     /// written, when the text changed since this tool's replica last saw
     /// it (the user typing meanwhile): read again and retry.
-    pub fn replace(&mut self, w: WindowId, q0: usize, q1: usize, text: &str) -> Result<()> {
+    pub fn replace(&mut self, w: impl Into<FaceRef>, q0: usize, q1: usize, text: &str) -> Result<()> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let buf = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (len, version) = (buf.text.len(), buf.version);
@@ -1087,7 +1165,8 @@ impl Tool {
     /// when the text changed since this tool's replica last saw it, as
     /// for `replace`. What a tool writing a window it renders afresh
     /// wants, its changes several and none of them to land alone.
-    pub fn edit(&mut self, w: WindowId, edits: &[(usize, usize, String)]) -> Result<()> {
+    pub fn edit(&mut self, w: impl Into<FaceRef>, edits: &[(usize, usize, String)]) -> Result<()> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let buf = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (len, version) = (buf.text.len(), buf.version);
@@ -1120,7 +1199,8 @@ impl Tool {
     }
 
     /// Add text at the end.
-    pub fn append(&mut self, w: WindowId, text: &str) -> Result<()> {
+    pub fn append(&mut self, w: impl Into<FaceRef>, text: &str) -> Result<()> {
+        let w = w.into();
         self.replace(w, END, END, text)
     }
 
@@ -1131,7 +1211,8 @@ impl Tool {
     /// keeps its cursor in it while output arrives before it. What a
     /// window a program writes wants: nothing need be clicked to go on
     /// typing at the end of it, and what is typed is not interrupted.
-    pub fn insert_following(&mut self, w: WindowId, at: usize, text: &str) -> Result<()> {
+    pub fn insert_following(&mut self, w: impl Into<FaceRef>, at: usize, text: &str) -> Result<()> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let buf = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (len, version) = (buf.text.len(), buf.version);
@@ -1147,9 +1228,10 @@ impl Tool {
         Ok(())
     }
 
-    pub fn select(&mut self, w: WindowId, q0: usize, q1: usize) -> Result<()> {
+    pub fn select(&mut self, w: impl Into<FaceRef>, q0: usize, q1: usize) -> Result<()> {
+        let w = w.into();
         self.body_of(w)?;
-        self.propose(Proposal::Select { view: ViewId::Body(w), q0, q1 })?;
+        self.propose(Proposal::Select { view: w.view(), q0, q1 })?;
         Ok(())
     }
 
@@ -1158,52 +1240,59 @@ impl Tool {
     /// moves: not dot, not the mouse, not the back stack. What a tool
     /// keeping a line it changed in sight wants, where `open` would jump
     /// the user there. acme's `show` after `addr=`.
-    pub fn show(&mut self, w: WindowId, at: usize) -> Result<()> {
+    pub fn show(&mut self, w: impl Into<FaceRef>, at: usize) -> Result<()> {
+        let w = w.into();
         self.body_of(w)?;
-        self.propose(Proposal::Show { view: ViewId::Body(w), at })?;
+        self.propose(Proposal::Show { view: w.view(), at })?;
         Ok(())
     }
 
     /// Where window `w`'s text is scrolled to: the place of the first
     /// rune it shows. None for a window that is not text.
-    pub fn origin(&self, w: WindowId) -> Option<usize> {
+    pub fn origin(&self, w: impl Into<FaceRef>) -> Option<usize> {
+        let w = w.into();
         let node = &self.remote.node;
-        let b = node.state.window(w).ok()?.body_buffer()?;
-        node.state.buffer(b).ok()?.views.get(&ViewId::Body(w)).map(|v| v.origin)
+        let b = node.pane(w)?.body_buffer()?;
+        node.state.buffer(b).ok()?.views.get(&w.view()).map(|v| v.origin)
     }
 
     /// Window `w`'s text scrolled so that `at` is on its first line: put
     /// back where it was (`origin`), as a lens going leaves the window
     /// under it. Dot is not moved, and the window is not brought out.
-    pub fn set_origin(&mut self, w: WindowId, at: usize) -> Result<()> {
+    pub fn set_origin(&mut self, w: impl Into<FaceRef>, at: usize) -> Result<()> {
+        let w = w.into();
         self.body_of(w)?;
-        self.propose(Proposal::Origin { view: ViewId::Body(w), at })?;
+        self.propose(Proposal::Origin { view: w.view(), at })?;
         Ok(())
     }
 
     /// `show` at the start of line `n` (1-based).
-    pub fn show_line(&mut self, w: WindowId, n: usize) -> Result<()> {
+    pub fn show_line(&mut self, w: impl Into<FaceRef>, n: usize) -> Result<()> {
+        let w = w.into();
         let at = self.line_start(w, n)?;
         self.show(w, at)
     }
 
     /// The characters `[q0, q1)` of line `n` (1-based), the newline
     /// excluded; an error past the last line.
-    pub fn line(&self, w: WindowId, n: usize) -> Result<Range> {
+    pub fn line(&self, w: impl Into<FaceRef>, n: usize) -> Result<Range> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let text = &self.remote.node.state.buffer(b).map_err(|e| e.to_string())?.text;
         let (q0, q1) = text.line_range(n.saturating_sub(1)).ok_or_else(|| format!("no line {n}"))?;
         Ok(Range { q0, q1 })
     }
 
-    fn line_start(&self, w: WindowId, n: usize) -> Result<usize> {
+    fn line_start(&self, w: impl Into<FaceRef>, n: usize) -> Result<usize> {
+        let w = w.into();
         Ok(self.line(w, n)?.q0)
     }
 
     /// The window's tag: the user's words (and a tool's). apex's own
     /// (`Del Snarf Undo Put` ...) are no text in it but the window's
     /// state, and its path and label are its own (`window`).
-    pub fn tag(&self, w: WindowId) -> Result<String> {
+    pub fn tag(&self, w: impl Into<FaceRef>) -> Result<String> {
+        let w = w.into();
         let b = self.tag_of(w)?;
         Ok(self.remote.node.state.buffer(b).map_err(|e| e.to_string())?.text.to_string())
     }
@@ -1211,7 +1300,8 @@ impl Tool {
     /// Write it: `text`, the whole of it -- nothing that was there is put
     /// back, `Look` included, so a tool furnishing its window's tag says
     /// all of it (`"Look Send"`).
-    pub fn set_tag(&mut self, w: WindowId, text: &str) -> Result<()> {
+    pub fn set_tag(&mut self, w: impl Into<FaceRef>, text: &str) -> Result<()> {
+        let w = w.into();
         let b = self.tag_of(w)?;
         let buf = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (len, version) = (buf.text.len(), buf.version);
@@ -1244,13 +1334,15 @@ impl Tool {
         Ok(true)
     }
 
-    fn tag_of(&self, w: WindowId) -> Result<BufferId> {
-        Ok(self.remote.node.state.window(w).map_err(|_| Error(format!("no window {}", w.0)))?.tag)
+    fn tag_of(&self, w: impl Into<FaceRef>) -> Result<BufferId> {
+        let w = w.into();
+        Ok(self.remote.node.pane(w).ok_or_else(|| Error(format!("no window {w}")))?.tag)
     }
 
     /// Put the window somewhere else: a text window's file renamed (its
     /// buffer's, and so every window on it), a terminal's directory.
-    pub fn rename(&mut self, w: WindowId, path: &str) -> Result<()> {
+    pub fn rename(&mut self, w: impl Into<FaceRef>, path: &str) -> Result<()> {
+        let w = w.into();
         self.tag_of(w)?;
         // known before it comes back, as it does while the proposal is
         // answered: not an event of ours
@@ -1260,7 +1352,8 @@ impl Tool {
     }
 
     /// Give the window a label beside its path (none to take it away).
-    pub fn set_label(&mut self, w: WindowId, label: Option<&str>) -> Result<()> {
+    pub fn set_label(&mut self, w: impl Into<FaceRef>, label: Option<&str>) -> Result<()> {
+        let w = w.into();
         self.tag_of(w)?;
         let label = label.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
         self.ours.entry(w).and_modify(|(_, l)| *l = label.clone());
@@ -1274,10 +1367,11 @@ impl Tool {
     /// user; its message beside the label and in the sidebar, with how
     /// long it has stood, which the same state and message said again do
     /// not change. It holds while the tool is attached.
-    pub fn set_status(&mut self, w: WindowId, status: Option<Status>) -> Result<()> {
+    pub fn set_status(&mut self, w: impl Into<FaceRef>, status: Option<Status>) -> Result<()> {
+        let w = w.into();
         self.tag_of(w)?;
         let by = self.remote.attachment();
-        let now = self.remote.node.window_status(w);
+        let now = self.remote.node.status_of(w);
         let same = match (&now, &status) {
             (None, None) => true,
             (Some(n), Some(s)) => n.by == by && (n.state, n.kind, n.progress, &n.msg) == (s.state, s.kind, s.progress, &s.msg),
@@ -1301,21 +1395,24 @@ impl Tool {
     /// place in the queue. It goes when the tool retracts it (`unnotify`),
     /// when the user takes it or uses the window (a click or a key in it),
     /// when the window goes, or when the tool detaches.
-    pub fn notify(&mut self, w: WindowId) -> Result<()> {
-        self.remote.send(&ClientMsg::Notify { window: w });
+    pub fn notify(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
+        self.remote.send(&ClientMsg::Notify { window: w.window });
         Ok(())
     }
 
     /// Retract the window's notification, if this tool raised one.
-    pub fn unnotify(&mut self, w: WindowId) -> Result<()> {
-        self.remote.send(&ClientMsg::Unnotify { window: w });
+    pub fn unnotify(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
+        self.remote.send(&ClientMsg::Unnotify { window: w.window });
         Ok(())
     }
 
     /// Whether the window is still notified: false once the notification
     /// has been retracted, or the user has taken it or used the window.
-    pub fn notified(&self, w: WindowId) -> bool {
-        self.remote.node.window_notified(w)
+    pub fn notified(&self, w: impl Into<FaceRef>) -> bool {
+        let w = w.into();
+        self.remote.node.window_notified(w.window)
     }
 
     /// Whether the session is still there, taking in whatever the link
@@ -1343,7 +1440,8 @@ impl Tool {
     /// gives the window up, to be nobody's. A window claimed is the
     /// tool's as one it made is: its renames and its deletion are
     /// reported, though another made it.
-    pub fn set_owner(&mut self, w: WindowId, on: bool) -> Result<()> {
+    pub fn set_owner(&mut self, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        let w = w.into();
         let by = on.then_some(self.remote.attachment());
         self.propose(Proposal::Own { window: w, by })?;
         if on && !self.ours.contains_key(&w) {
@@ -1382,7 +1480,8 @@ impl Tool {
     /// win writes after every write of its own. What the user types
     /// into it afterwards makes it dirty again, which is then worth
     /// saying: it is theirs, and has not been acted on.
-    pub fn set_clean(&mut self, w: WindowId) -> Result<()> {
+    pub fn set_clean(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
         let b = self.body_of(w)?;
         let version = self.remote.node.state.buffer(b).map_err(|e| e.to_string())?.version;
         self.propose(Proposal::Clean { buffer: b, version, hash: None })?;
@@ -1392,7 +1491,8 @@ impl Tool {
     /// Mark the window as having this tool behind it: its handle shows
     /// so, and Del does not ask about unsaved text. The mark goes when
     /// the tool detaches.
-    pub fn set_live(&mut self, w: WindowId, on: bool) -> Result<()> {
+    pub fn set_live(&mut self, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        let w = w.into();
         let by = on.then_some(self.remote.attachment());
         self.propose(Proposal::Live { window: w, by })?;
         Ok(())
@@ -1405,7 +1505,8 @@ impl Tool {
     /// copied; in this window it is read only. With `lens_text`, a
     /// rendered lens of the tool's own; on a lens over a file's own
     /// buffer, that file's preview, always what the file says.
-    pub fn set_doc(&mut self, w: WindowId, on: bool) -> Result<()> {
+    pub fn set_doc(&mut self, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::Doc { window: w, on })?;
         Ok(())
     }
@@ -1414,7 +1515,8 @@ impl Tool {
     /// no file holds it (a tool's window they write in, a message to
     /// send). Dirty, its handle says so and `Del` asks, as for a file;
     /// `set_clean` when it has been acted on.
-    pub fn set_draft(&mut self, w: WindowId, on: bool) -> Result<()> {
+    pub fn set_draft(&mut self, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        let w = w.into();
         self.propose(Proposal::Draft { window: w, on })?;
         Ok(())
     }
@@ -1429,18 +1531,30 @@ impl Tool {
         Ok(())
     }
 
-    /// Close the window (Del there).
-    pub fn delete(&mut self, w: WindowId) -> Result<()> {
-        self.exec_in(Some(w), "Del")
+    /// Close the window (Del there): all of it, whatever face it
+    /// shows. Given a face, take the face away, and what was under it
+    /// shows; nothing is asked, the face being the tool's own.
+    pub fn delete(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
+        match w.face {
+            Some(_) => self.propose(Proposal::Unface { face: w }).map(|_| ()),
+            None => self.exec_in(Some(w.window), "Del"),
+        }
     }
 
-    /// Run `text` as a command, as B2 on it would: in a window, or in
-    /// the top row.
+    /// Run `text` as a command, as B2 on it would: in a window (its
+    /// own body), or in the top row.
     pub fn exec_in(&mut self, w: Option<WindowId>, text: &str) -> Result<()> {
+        self.exec_at(w.map(FaceRef::body), text)
+    }
+
+    /// Run `text` as a command in body `w`: a window's own, or a face
+    /// of it, where a word acts on that face's text.
+    pub fn exec_at(&mut self, w: Option<FaceRef>, text: &str) -> Result<()> {
         let ctx = match w {
             Some(w) => {
-                self.remote.node.state.window(w).map_err(|_| Error(format!("no window {}", w.0)))?;
-                ExecCtx::Window(w)
+                self.remote.node.pane(w).ok_or_else(|| Error(format!("no window {w}")))?;
+                w.ctx()
             }
             None => ExecCtx::Top,
         };
@@ -1468,19 +1582,22 @@ impl Tool {
     }
 
     /// Report edits by others to the window's body as `Event::Edit`.
-    pub fn watch(&mut self, w: WindowId) -> Result<()> {
+    pub fn watch(&mut self, w: impl Into<FaceRef>) -> Result<()> {
+        let w = w.into();
         self.body_of(w)?;
         self.watched.insert(w);
         self.remember(w);
         Ok(())
     }
 
-    pub fn unwatch(&mut self, w: WindowId) {
+    pub fn unwatch(&mut self, w: impl Into<FaceRef>) {
+        let w = w.into();
         self.watched.remove(&w);
     }
 
-    fn remember(&mut self, w: WindowId) {
-        let (path, label) = (self.remote.node.window_path(w), self.remote.node.window_label(w));
+    fn remember(&mut self, w: impl Into<FaceRef>) {
+        let w = w.into();
+        let (path, label) = (self.remote.node.path_of(w), self.remote.node.label_of(w));
         self.ours.insert(w, (path, label));
     }
 

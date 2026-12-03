@@ -62,7 +62,7 @@ pub const COPIED: &str = "doc:copied";
 /// A page's Open, in its header (the command is `Open`, in a page): out
 /// to the Mac's browser.
 pub const OPEN_OUT: &str = "page:open";
-/// Del on a lens (`state::Lens`): back to what is under it, a terminal or
+/// Del on a lens (a face, `state::Face`): back to what is under it, a terminal or
 /// a page of text, its icon saying which; the command still Del
 /// (`verb_command`).
 pub const DEL_TO_TERM: &str = "Del/to-term";

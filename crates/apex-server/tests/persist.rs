@@ -156,7 +156,7 @@ fn a_session_made_again_starts_the_tools_its_windows_wait_for() {
     let me = tool.attachment();
     let start = format!("echo started >> {}", apex_server::shell_quote(&ran.display().to_string()));
     for &w in &mine {
-        tool.propose(apex_server::Proposal::Own { window: w, by: Some(me) }, Duration::from_secs(5)).unwrap();
+        tool.propose(apex_server::Proposal::Own { window: w.into(), by: Some(me) }, Duration::from_secs(5)).unwrap();
     }
     for &w in &mine[..2] {
         tool.propose(apex_server::Proposal::Start { window: w, start: Some(start.clone()) }, Duration::from_secs(5)).unwrap();

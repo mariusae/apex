@@ -56,6 +56,17 @@ What a tool can do:
 - `w.Watch(fn)`: edits by others to the window's body, as win follows
   typing; `t.OnRename`, `t.OnDelete`: the windows the tool made or
   watches.
+- `w.Lens(face, path, label, html)`, `w.LensText(face, path, text)`: a
+  lens on the window, another way to see it (a page, or text of the
+  tool's), shown in its place. It is a face of that window and no
+  window of its own: what comes back is a `*Window` with the window's
+  `ID` and `Face` set, named after its window (`%12%preview`), and
+  everything a `Window` does it does to that face. `Delete` on it takes
+  the face away and what was under it shows; `Delete` on the window
+  closes it, all of it. `t.OnDelete` is told of a face gone too
+  (`w.Face` says which); `p.Window.Face` says which face a plumb was
+  in; `w.Info().Faces` lists a window's faces, the last the one
+  showing; `w.FaceOf(n)` names one by its number.
 - `t.Switch(session, window)`: another session shown by the UI on this
   one, at a window there; sessions are named by id (a prefix will do)
   or label.

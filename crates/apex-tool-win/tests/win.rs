@@ -81,7 +81,7 @@ fn typed_lines_reach_the_shell_and_its_output_the_window() {
     assert!(c.node.state.buffer(b).unwrap().dirty());
     // the tools menu offers Interrupt and EOF here (exec is no word),
     // and Outline, as every window's does
-    let verbs = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, Some(w), None);
+    let verbs = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, Some(w.into()), None);
     assert_eq!(verbs, vec!["Interrupt", "EOF", "Outline"]);
     // they are the window's, not its name's: another window of that name has none
     assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, None, None), vec!["Outline"]);
@@ -94,9 +94,9 @@ fn typed_lines_reach_the_shell_and_its_output_the_window() {
     // the window renamed (the shell's awd on cd): the rules are the
     // window's, so the menu's verbs, and B2 sending, are there as before
     let renamed = format!("{}/elsewhere/", dir.display());
-    c.propose(Proposal::SetPath { window: w, path: renamed.clone() }, Duration::from_secs(5)).unwrap();
+    c.propose(Proposal::SetPath { window: w.into(), path: renamed.clone() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| n.window_path(w) == renamed));
-    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &renamed, WinKind::File, Some(w), None), vec!["Interrupt", "EOF", "Outline"]);
+    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &renamed, WinKind::File, Some(w.into()), None), vec!["Interrupt", "EOF", "Outline"]);
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "echo win-$((6*7))".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| text(n).matches("win-42\n").count() == 3), "output:\n{}", text(&c.node));
     let _ = std::fs::remove_dir_all(&dir);
@@ -211,11 +211,11 @@ fn the_shells_prompt_marks_are_the_windows_outline() {
     let t = text(&c.node);
     assert!(!t.contains('\u{1b}') && t.contains("built\n"), "{t:?}");
     // its output, as copied: `$` and the command, then what it printed
-    let run = apex_server::outline::run_of(&c.node, w, 0).unwrap();
+    let run = apex_server::outline::run_of(&c.node, w.into(), 0).unwrap();
     let apex_server::outline::RunOutput::Text(out) = run.output else { panic!("{run:?}") };
     assert_eq!(apex_server::outline::transcript(&run.cmd, &out), "$ make; ls\nbuilt\n");
     // said as a terminal's command is: failed, and how
-    let entries = apex_server::outline::of(&c.node, w, items[0].ended.unwrap()).unwrap();
+    let entries = apex_server::outline::of(&c.node, w.into(), items[0].ended.unwrap()).unwrap();
     assert!(entries[0].failed);
     assert!(entries[0].detail.as_deref().is_some_and(|d| d.contains("exit 2")), "{:?}", entries[0].detail);
     let _ = std::fs::remove_dir_all(&dir);

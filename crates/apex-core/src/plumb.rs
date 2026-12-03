@@ -3,7 +3,7 @@
 //! walks it in priority order for a plumb or a verb, and the leader reads
 //! it for the verbs a window's tag shows.
 
-use crate::ids::WindowId;
+use crate::ids::FaceRef;
 use std::collections::BTreeMap;
 
 use crate::entry::{PlumbRule, WinKind};
@@ -82,7 +82,10 @@ impl PlumbRule {
     /// Whether the rule is about this window: its id, its kind, its
     /// name, and the tool that owns it (`Node::window_owner`, `None`
     /// when no tool does).
-    pub fn applies_to(&self, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> bool {
+    pub fn applies_to(&self, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> bool {
+        // a rule for one window is for one body of it: the window's own,
+        // or a face (a word in a conversation is not one in the terminal
+        // under it)
         if let Some(id) = self.win {
             if w != Some(id) {
                 return false;
@@ -183,7 +186,10 @@ impl PlumbRule {
             out.push(format!("-kind={}", k.name()));
         }
         if let Some(w) = self.win {
-            out.push(format!("-win={}", w.0));
+            out.push(format!("-win={}", w.window.0));
+            if let Some(f) = w.face {
+                out.push(format!("-face={}", f.0));
+            }
         }
         if let Some(t) = &self.isfile {
             out.push(format!("-isfile={}", word(t)));
@@ -243,14 +249,14 @@ pub fn is_builtin(word: &str) -> bool {
 /// or a kind -- because a claim on a word apex has its own meaning for
 /// is a claim to be that meaning, and a rule that says nothing about
 /// where it applies would be making it everywhere.
-pub fn claims_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: WindowId, owner: Option<&str>) -> bool {
+pub fn claims_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: FaceRef, owner: Option<&str>) -> bool {
     rules.values().any(|r| {
         let scoped = r.rule.win.is_some() || r.rule.file.is_some() || r.rule.kind.is_some() || r.rule.owner.is_some();
         r.rule.verb == verb && scoped && r.rule.applies_to(name, kind, Some(w), owner)
     })
 }
 
-pub fn offers_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> bool {
+pub fn offers_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> bool {
     rules
         .values()
         .any(|r| r.rule.verb == verb && r.rule.applies_to(name, kind, w, owner))
@@ -260,7 +266,7 @@ pub fn offers_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind:
 /// to it and answers something other than `plumb`, once each, in order.
 /// An `unlisted` rule is left out, and so is `exec`, which is every
 /// word and so no word.
-pub fn verbs_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> Vec<String> {
+pub fn verbs_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, r) in ordered(rules) {
         if r.rule.verb != "plumb" && r.rule.verb != EXEC && !r.rule.unlisted && r.rule.applies_to(name, kind, w, owner) && !out.contains(&r.rule.verb) {
@@ -285,13 +291,13 @@ pub fn says(rule: &PlumbRule) -> String {
 
 /// The rule that offers `verb` in a window: the first that applies, in
 /// the order the server tries them.
-pub fn rule_of<'a>(rules: &'a BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> Option<&'a PlumbRule> {
+pub fn rule_of<'a>(rules: &'a BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Option<&'a PlumbRule> {
     ordered(rules).into_iter().map(|(_, r)| &r.rule).find(|r| r.verb == verb && r.applies_to(name, kind, w, owner))
 }
 
 /// The words a window's tag always has after apex's own: every `tag`
 /// rule that applies to it, once each, in order.
-pub fn tag_words(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<WindowId>, owner: Option<&str>) -> Vec<String> {
+pub fn tag_words(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, r) in ordered(rules) {
         if r.rule.tag && r.rule.verb != "plumb" && r.rule.verb != EXEC && r.rule.applies_to(name, kind, w, owner) && !out.contains(&r.rule.verb) {

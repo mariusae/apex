@@ -1027,7 +1027,7 @@ impl Tool {
         let Some(w) = self.server_window(key) else { return };
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let status = working.then(|| apex_core::WindowStatus { state: apex_core::status::State::Working, kind: None, progress: at, msg, by: self.remote.attachment(), since });
-        if self.propose(Proposal::SetStatus { window: w, status }, TIMEOUT).is_ok() {
+        if self.propose(Proposal::SetStatus { window: w.into(), status }, TIMEOUT).is_ok() {
             if let Some(s) = self.servers.get_mut(key) {
                 s.said = Some((working, at));
             }

@@ -699,19 +699,22 @@ fn editor_in_a_terminal_edits_over_it_and_gives_it_back() {
         let out = Command::new(env!("CARGO_BIN_EXE_apex")).env("APEX_SOCKET", &s2).env("apexsession", "main").env("winid", t.0.to_string()).args(["editor", &p2]).output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
     });
-    let over = |r: &Remote| r.node.state.layout.lens_of(t);
+    let over = |r: &Remote| Some(r.node.shown(t)).filter(|e| e.face.is_some());
     let deadline = Instant::now() + Duration::from_secs(5);
     while over(&c).is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let e = over(&c).expect("a lens on the terminal");
-    assert_eq!(c.node.window_path(e), path);
-    assert_eq!(c.node.state.layout.slot(e).map(|s| s.r.y0), Some(place.y0));
-    assert!(c.node.state.layout.place_of(t).is_none(), "the terminal under it");
+    let e = over(&c).expect("a face on the terminal");
+    assert_eq!(c.node.path_of(e), path);
+    // the window where it was, the file what it shows and the terminal
+    // its own body still, under it
+    assert_eq!(c.node.state.layout.slot(t).map(|s| s.r.y0), Some(place.y0));
+    assert_eq!((c.node.window_kind(t), c.node.kind_of(t)), (WinKind::File, WinKind::Term), "the terminal under it");
+    assert_eq!(c.node.state.windows.len(), 1, "and no second window");
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!child.is_finished(), "editor returned while the window was open");
-    // Del: the file's window goes, the terminal is back, the editor returns
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(e), text: "Del".into() }, Duration::from_secs(5)).unwrap();
+    assert!(!child.is_finished(), "editor returned while the face was up");
+    // Del in the face: the file goes, the terminal is back, the editor returns
+    c.propose(apex_server::Proposal::Exec { ctx: e.ctx(), text: "Del".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !child.is_finished() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -719,7 +722,8 @@ fn editor_in_a_terminal_edits_over_it_and_gives_it_back() {
     let (success, err) = child.join().unwrap();
     assert!(success, "{err}");
     assert_eq!(c.node.state.layout.slot(t).map(|s| s.r.y0), Some(place.y0), "the terminal back in its place");
-    assert!(c.node.state.layout.lenses.is_empty());
+    assert!(c.node.state.window(t).unwrap().faces.is_empty());
+    assert_eq!(c.node.window_kind(t), WinKind::Term);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -737,26 +741,28 @@ fn editor_from_any_window_edits_over_it() {
     let (s2, p2) = (sock.clone(), path.clone());
     let child = std::thread::spawn(move || Command::new(env!("CARGO_BIN_EXE_apex")).env("APEX_SOCKET", &s2).env("apexsession", "main").env("winid", t.0.to_string()).args(["editor", &p2]).output().unwrap());
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.layout.lens_of(t).is_none() && Instant::now() < deadline {
+    while c.node.shown(t).face.is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let e = c.node.state.layout.lens_of(t).expect("a window over the text window");
-    assert_eq!(c.node.window_path(e), path);
+    let e = c.node.shown(t);
+    assert!(e.face.is_some(), "the file over the text window");
+    assert_eq!(c.node.path_of(e), path);
     // the window's editor face
     assert_eq!(c.node.name_of(e), format!("%{}%editor", t.0));
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(e), text: "Del".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: e.ctx(), text: "Del".into() }, Duration::from_secs(5)).unwrap();
     let out = child.join().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.layout.slot(t).is_none() && Instant::now() < deadline {
+    while c.node.shown(t).face.is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(c.node.state.layout.slot(t).is_some(), "the window back");
+    assert_eq!(c.node.shown(t), FaceRef::body(t), "the window's own body back");
+    assert!(c.node.state.layout.slot(t).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn an_editor_gone_takes_its_lens_with_it() {
+fn an_editor_gone_takes_its_face_with_it() {
     let sock = daemon();
     let dir = std::env::temp_dir().join(format!("apex-editor-gone-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -767,22 +773,22 @@ fn an_editor_gone_takes_its_lens_with_it() {
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).env("APEX_SOCKET", &sock).env("apexsession", "main").env("winid", t.0.to_string()).args(["editor", &path]).stderr(std::process::Stdio::null()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.layout.lens_of(t).is_none() && Instant::now() < deadline {
+    while c.node.shown(t).face.is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let e = c.node.state.layout.lens_of(t).expect("a lens on the window");
+    let e = c.node.shown(t);
+    assert!(e.face.is_some(), "a face on the window");
     // the editor killed (not interrupted: nothing of its own said): its
-    // lens goes as it detaches, the window back in its place
+    // face goes as it detaches, the window's own body showing again
     child.kill().unwrap();
     let _ = child.wait();
-    // (the shards' entries come each in their own time: the window's
-    // going may come before the tiling that puts the other back)
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (c.node.state.window(e).is_ok() || c.node.state.layout.slot(t).is_none()) && Instant::now() < deadline {
+    while c.node.pane(e).is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(c.node.state.window(e).is_err(), "the lens gone with its editor");
-    assert!(c.node.state.layout.slot(t).is_some(), "the window back");
+    assert!(c.node.pane(e).is_none(), "the face gone with its editor");
+    assert_eq!(c.node.shown(t), FaceRef::body(t), "the window's own body back");
+    assert!(c.node.state.layout.slot(t).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1118,7 +1124,7 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     let page = ui.node.window_of(&a, WinKind::Page).unwrap();
     // a link to b.md, at a line: b's preview at that line, and only that --
     // b.md itself not opened
-    let asked = ui.link.ask(apex_server::proto::Request::Navigate { window: page, url: format!("apexfile://{b}:3") });
+    let asked = ui.link.ask(apex_server::proto::Request::Navigate { window: page.into(), url: format!("apexfile://{b}:3") });
     assert!(until(&mut ui, &|r| r.node.window_of(&b, WinKind::Page).is_some_and(|w| r.node.state.window(w).is_ok_and(|x| x.scroll == Some(apex_core::Scroll::Line(3))))), "b's preview, at line 3");
     assert!(until(&mut ui, &|r| r.link.answered.iter().any(|(id, _)| *id == asked)));
     let answer = ui.link.answered.iter().find(|(id, _)| *id == asked).and_then(|(_, a)| a.clone());
@@ -1135,7 +1141,7 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     // the jump was from a's page to b's; Back in b's page goes to a's,
     // and b's page is what Fwd returns to
     assert_eq!(ui.node.state.layout.nav_back.last().map(|l| l.name.clone()), Some(page.0.to_string()), "the jump from a's page");
-    assert!(until(&mut ui, &|r| apex_core::plumb::verbs_for(&r.node.state.meta.rules, &r.node.window_path(pb), WinKind::Page, Some(pb), r.node.window_owner(pb)).iter().any(|v| v == "Back")), "Back offered in b's preview");
+    assert!(until(&mut ui, &|r| apex_core::plumb::verbs_for(&r.node.state.meta.rules, &r.node.window_path(pb), WinKind::Page, Some(pb.into()), r.node.window_owner(pb)).iter().any(|v| v == "Back")), "Back offered in b's preview");
     ui.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(pb), text: "Back".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut ui, &|r| r.node.state.layout.nav_forward.last().is_some_and(|l| l.name == pb.0.to_string())), "Back from b's page: {:?} / {:?}", ui.node.state.layout.nav_back, ui.node.state.layout.nav_forward);
     ui.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(page), text: "Fwd".into() }, Duration::from_secs(5)).unwrap();
@@ -1153,11 +1159,11 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     ui.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: sb, version, q0: 0, q1: 0, text: "four\n\n".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut ui, &|r| text_of(r, pb).contains("four")), "b's preview of the edited window: {}", text_of(&ui, pb));
     // a link to c.go, which Preview does not convert: plumbed, so open
-    ui.link.ask(apex_server::proto::Request::Navigate { window: page, url: format!("file://{c}") });
+    ui.link.ask(apex_server::proto::Request::Navigate { window: page.into(), url: format!("file://{c}") });
     assert!(until(&mut ui, &|r| r.node.window_of(&c, WinKind::File).is_some()), "c.go plumbed open");
     assert!(ui.node.window_of(&c, WinKind::Page).is_none(), "and not previewed");
     // a link off the host: the client's to follow
-    let web = ui.link.ask(apex_server::proto::Request::Navigate { window: page, url: "https://example.org/".into() });
+    let web = ui.link.ask(apex_server::proto::Request::Navigate { window: page.into(), url: "https://example.org/".into() });
     assert!(until(&mut ui, &|r| r.link.answered.iter().any(|(id, _)| *id == web)));
     let answer = ui.link.answered.iter().find(|(id, _)| *id == web).and_then(|(_, a)| a.clone());
     assert!(matches!(answer, Some(apex_server::proto::Answer::Navigate(apex_server::proto::NavAnswer::Default))), "{answer:?}");
@@ -1166,11 +1172,11 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// ⌘↩ (`View`) on a file Preview converts: its preview a lens on the
+/// ⌘↩ (`View`) on a file Preview converts: its preview a face of the
 /// file's window, where the window was showing; `View` on the page takes
-/// the lens away, the window at the page's top.
+/// the face away, the window at the page's top.
 #[test]
-fn view_makes_a_preview_the_files_lens_and_view_again_gives_the_file_back() {
+fn view_makes_a_preview_the_files_face_and_view_again_gives_the_file_back() {
     let sock = daemon();
     let dir = std::env::temp_dir().join(format!("apex-cli-view-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1190,39 +1196,56 @@ fn view_makes_a_preview_the_files_lens_and_view_again_gives_the_file_back() {
     let at = line_at(&c, 21);
     c.propose(apex_server::Proposal::Origin { view: ViewId::Body(w), at }, Duration::from_secs(5)).unwrap();
     // View, with no tool attached: the rule starts Preview, which makes
-    // the page a lens on the window, scrolled where the window was
+    // the page a face on the window, scrolled where the window was
+    let place = c.node.state.layout.place_of(w);
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, Duration::from_secs(5)).unwrap();
-    let lensed = |r: &Remote| r.node.state.layout.lens_of(w).filter(|p| r.node.window_kind(*p) == WinKind::Page && r.node.state.window(*p).is_ok_and(|x| x.scroll.is_some()));
+    let faced = |r: &Remote| Some(r.node.shown(w)).filter(|p| p.face.is_some() && r.node.kind_of(*p) == WinKind::Page && r.node.pane(*p).is_some_and(|x| x.scroll.is_some()));
     let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline && lensed(&c).is_none() {
+    while Instant::now() < deadline && faced(&c).is_none() {
         let _ = c.step(Duration::from_millis(50));
     }
-    let page = lensed(&c).expect("the preview a lens on the file's window");
-    assert!(c.node.state.layout.place_of(w).is_none(), "the file under its preview");
+    let page = faced(&c).expect("the preview a face of the file's window");
+    assert_eq!((c.node.window_kind(w), c.node.kind_of(w)), (WinKind::Page, WinKind::File), "the file under its preview");
+    assert!(place.is_some() && c.node.state.layout.place_of(w) == place, "the window where it was");
     // and it is the file's preview face, by name
     assert_eq!(c.node.name_of(page), format!("{path}%preview"));
-    assert!(ok(&sock, &["win", "list", "-names"]).lines().any(|l| l.starts_with(&format!("{}\t", page.0)) && l.ends_with(&format!("\t{path}%preview"))));
-    assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Line(21)));
+    // win list: the window once, a file as its own body is, its face's
+    // name on its line with -names; and in -json one window, the
+    // preview among its faces and showing, with no id of its own
+    let wins = ok(&sock, &["win", "list", "-names"]);
+    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t\t{path}\t{path}%preview", w.0)], "{wins}");
+    assert_eq!(ok(&sock, &["win", "list"]).lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t", w.0)]);
+    let json: Vec<serde_json::Value> = ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(json.iter().map(|v| v["id"].as_u64().unwrap()).collect::<Vec<_>>(), c.node.state.windows.keys().map(|w| w.0).collect::<Vec<_>>(), "{json:?}");
+    let row = json.iter().find(|v| v["id"] == w.0).unwrap();
+    assert_eq!((row["kind"].as_str(), row["path"].as_str(), row["name"].as_str()), (Some("file"), Some(&*path), Some(&*path)));
+    assert!(row.get("face").is_none() && row.get("base").is_none(), "{row}");
+    assert_eq!(row["faces"], serde_json::json!([{"face": "preview", "name": format!("{path}%preview"), "kind": "page", "path": path, "label": null, "showing": true}]));
+    assert_eq!(c.node.pane(page).unwrap().scroll, Some(apex_core::Scroll::Line(21)));
     // the page scrolled, as a client says (to its owner, the preview)
     c.link.window_event(page, apex_server::proto::WindowEvent::Scrolled { line: 41, end: false });
     std::thread::sleep(Duration::from_millis(300));
-    // View on the page: the lens gone, the window back, at the page's top
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(page), text: "View".into() }, Duration::from_secs(5)).unwrap();
+    // View on the page, by its name: the face gone, the file showing
+    // again, at the page's top
+    ok(&sock, &["exec", &format!("{path}%preview"), "View"]);
     let want = line_at(&c, 41);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && (c.node.state.window(page).is_ok() || c.node.state.layout.place_of(w).is_none() || origin(&c) != want) {
+    while Instant::now() < deadline && (c.node.pane(page).is_some() || origin(&c) != want) {
         let _ = c.step(Duration::from_millis(50));
     }
-    assert!(c.node.state.window(page).is_err(), "the lens gone");
-    assert!(c.node.state.layout.place_of(w).is_some(), "the window back in its place");
+    assert!(c.node.pane(page).is_none() && c.node.state.window(w).unwrap().faces.is_empty(), "the face gone");
+    assert_eq!(c.node.shown(w), FaceRef::body(w), "the file showing again");
+    assert!(c.node.state.layout.place_of(w) == place, "the window in its place");
     assert_eq!(origin(&c), want, "at the line the page had at its top");
+    assert!(ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).any(|v| v["id"] == w.0 && v["faces"] == serde_json::json!([])));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Outline (the tools menu's) on a page: the rule starts the outline
-/// tool, which makes the page's headings a text lens on it; a click on a
-/// line goes there (the page scrolled to that entry, the lens gone), and
-/// so does Return in the lens's filter, on the entry it kept.
+/// tool, which makes the page's headings a text lens on it, its outline
+/// face; a click on a line goes there (the page scrolled to that entry,
+/// the lens gone), and so does Return in the lens's filter, on the entry
+/// it kept.
 #[test]
 fn outline_is_a_lens_to_filter_and_go_to() {
     let sock = daemon();
@@ -1236,7 +1259,7 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     // (as a client would say it, from the page's own script)
     let head = |level, title: &str, at| apex_core::OutlineItem { level, title: title.into(), at, id: Some(title.to_lowercase()), ..Default::default() };
     let by = c.attachment();
-    c.propose(apex_server::Proposal::PageOutline { window: page, by, items: Some(vec![head(1, "One", 0), head(2, "Two", 1), head(2, "Three", 2)]) }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::PageOutline { window: page.into(), by, items: Some(vec![head(1, "One", 0), head(2, "Two", 1), head(2, "Three", 2)]) }, Duration::from_secs(5)).unwrap();
     // a section of it is gone to, and its text is not read
     ok(&sock, &["show", &format!("%{}:@three", page.0)]);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1248,36 +1271,37 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     assert!(!success && err.contains("a page's text is not read"), "{err}");
     let (success, _, err) = apex(&sock, &["show", &format!("%{}:@four", page.0)]);
     assert!(!success && err.contains("no section @four"), "{err}");
-    let lens = |c: &mut Remote| -> WindowId {
+    let lens = |c: &mut Remote| -> FaceRef {
         c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(page), text: "Outline".into() }, Duration::from_secs(5)).unwrap();
         // made, its filter there, and dot on the entry it starts at
-        let ready = |r: &Remote| r.node.state.layout.lens_of(page).filter(|l| r.node.state.window(*l).is_ok_and(|x| x.input.is_some()) && r.node.selection(ViewId::Body(*l)).is_ok_and(|(q0, q1)| q1 > q0));
+        let ready = |r: &Remote| Some(r.node.shown(page)).filter(|l| l.face.is_some() && r.node.pane(*l).is_some_and(|x| x.input.is_some()) && r.node.selection(l.view()).is_ok_and(|(q0, q1)| q1 > q0));
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline && ready(c).is_none() {
             let _ = c.step(Duration::from_millis(50));
         }
         ready(c).expect("the outline a lens on the page")
     };
-    let text = |r: &Remote, w: WindowId| r.node.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| r.node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
-    let gone_to = |c: &mut Remote, l: WindowId, i: u32| {
+    let text = |r: &Remote, w: FaceRef| r.node.pane(w).and_then(|x| x.body_buffer()).and_then(|b| r.node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
+    let gone_to = |c: &mut Remote, l: FaceRef, i: u32| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline && (c.node.state.window(l).is_ok() || c.node.state.window(page).unwrap().scroll != Some(apex_core::Scroll::Outline(i))) {
+        while Instant::now() < deadline && (c.node.pane(l).is_some() || c.node.state.window(page).unwrap().scroll != Some(apex_core::Scroll::Outline(i))) {
             let _ = c.step(Duration::from_millis(50));
         }
-        assert!(c.node.state.window(l).is_err(), "the lens gone");
+        assert!(c.node.pane(l).is_none() && c.node.shown(page) == FaceRef::body(page), "the lens gone");
         assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Outline(i)));
     };
     let l = lens(&mut c);
     assert_eq!(text(&c, l), ":::list\nOne\n    Two\n    Three\n:::\n");
-    // the page's outline face, by name
+    // the page's outline face, by name, and the page's own window still
     assert_eq!(c.node.name_of(l), format!("%{}%outline", page.0));
+    assert_eq!(l.window, page);
     // a click on the third line
     let at = text(&c, l).find("Three").unwrap();
-    c.propose(apex_server::Proposal::Select { view: ViewId::Body(l), q0: at + 1, q1: at + 1 }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Select { view: l.view(), q0: at + 1, q1: at + 1 }, Duration::from_secs(5)).unwrap();
     gone_to(&mut c, l, 2);
     // again, filtered: "tw" keeps Two, and Return goes to it
     let l = lens(&mut c);
-    let strip = c.node.state.window(l).unwrap().input.unwrap();
+    let strip = c.node.pane(l).unwrap().input.unwrap();
     let version = c.node.state.buffer(strip).unwrap().version;
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: strip, version, q0: 0, q1: 0, text: "tw".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1290,12 +1314,12 @@ fn outline_is_a_lens_to_filter_and_go_to() {
     gone_to(&mut c, l, 1);
     // and Outline on the lens takes it away, the page as it was
     let l = lens(&mut c);
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(l), text: "Outline".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: l.ctx(), text: "Outline".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && c.node.state.window(l).is_ok() {
+    while Instant::now() < deadline && c.node.pane(l).is_some() {
         let _ = c.step(Duration::from_millis(50));
     }
-    assert!(c.node.state.window(l).is_err(), "the lens gone");
+    assert!(c.node.pane(l).is_none(), "the lens gone");
     assert_eq!(c.node.state.window(page).unwrap().scroll, Some(apex_core::Scroll::Outline(1)), "the page where it was");
 }
 
@@ -2026,15 +2050,26 @@ fn windows_are_taken_by_name_and_references_whole() {
     ok(&sock, &["open", &path]);
     let mut c = Remote::connect_as(&sock, "main", "lenser", AttachmentKind::Tool).unwrap();
     let w = c.node.window_of(&path, WinKind::File).expect("the file open");
-    // a lens on it, called its conversation, and that lens's outline
+    // a face on it, called its conversation, and over that its outline
     let me = c.attachment();
-    let lens = |c: &mut Remote, base: WindowId, face: &str, text: &str| {
-        let body = apex_server::LensBody::Scratch { name: format!("{}/+{face}", dir.display()), text: text.into() };
-        c.propose(apex_server::Proposal::Lens { base, by: me, body, face: face.into() }, Duration::from_secs(5)).unwrap().expect("a lens")
+    let lens = |c: &mut Remote, face: &str, text: &str| -> FaceRef {
+        let body = apex_server::FaceBody::Scratch { name: format!("{}/+{face}", dir.display()), text: text.into() };
+        assert_eq!(c.propose(apex_server::Proposal::Face { window: w, by: me, body, name: face.into() }, Duration::from_secs(5)).unwrap(), Some(w), "a face is its window's");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while c.node.face_name(c.node.shown(w)) != Some(face) && Instant::now() < deadline {
+            let _ = c.step(Duration::from_millis(20));
+        }
+        assert_eq!(c.node.face_name(c.node.shown(w)), Some(face));
+        c.node.shown(w)
     };
-    let conv = lens(&mut c, w, "conversation", "one\ntwo\nthree\n");
-    let outline = lens(&mut c, conv, "outline", "o\n");
+    let conv = lens(&mut c, "conversation", "one\ntwo\nthree\n");
+    let outline = lens(&mut c, "outline", "o\n");
+    assert_eq!(c.node.under(outline), Some(conv));
     let (n, cn) = (format!("%{}", w.0), format!("%{}%conversation", w.0));
+    // a face over a face is named from the window, and the longer name
+    // still reads
+    assert_eq!((c.node.name_of(conv), c.node.name_of(outline)), (format!("{path}%conversation"), format!("{path}%outline")));
+    assert_eq!(ok(&sock, &["text", "read", &format!("{n}%outline")]), "o\n");
 
     // the window by its name, and its faces by theirs
     assert_eq!(ok(&sock, &["text", "read", &n]), "pear\napple\nfig\nplum\n");
@@ -2057,19 +2092,25 @@ fn windows_are_taken_by_name_and_references_whole() {
     ok(&sock, &["sel", &format!("{n}:/fig/")]);
     assert_eq!(ok(&sock, &["sel", &n]).trim(), "11 14");
     ok(&sock, &["show", &format!("{n}:3")]);
-    // win list: the window, then each lens on it; with -names each with
-    // its name last, and without it the six fields there always were
-    assert!(ok(&sock, &["win", "list"]).lines().all(|l| l.split('\t').count() == 6));
+    // win list: a window once, whatever faces it has, the six fields
+    // there always were; with -names its name after them, and then each
+    // face's as they were put on, the one showing last
+    let count = c.node.state.windows.len();
+    let wins = ok(&sock, &["win", "list"]);
+    assert!(wins.lines().count() == count && wins.lines().all(|l| l.split('\t').count() == 6), "{wins}");
     let wins = ok(&sock, &["win", "list", "-names"]);
-    let names: Vec<(&str, &str)> = wins.lines().map(|l| (l.split('\t').next().unwrap(), l.rsplit('\t').next().unwrap())).collect();
-    let at = names.iter().position(|(id, _)| *id == w.0.to_string()).expect("the window under its lenses is listed");
-    assert_eq!(names[at..at + 3], [(&*w.0.to_string(), &*path), (&*conv.0.to_string(), &*format!("{path}%conversation")), (&*outline.0.to_string(), &*format!("{path}%conversation%outline"))], "{wins}");
-    assert!(wins.lines().all(|l| l.split('\t').count() == 7), "{wins}");
+    assert_eq!(wins.lines().count(), count, "{wins}");
+    let line: Vec<&str> = wins.lines().find(|l| l.starts_with(&format!("{}\t", w.0))).expect("the window under its faces is listed").split('\t').collect();
+    assert_eq!((line[1], line[3]), ("file", &*path), "as its own body is: {wins}");
+    assert_eq!(line[6..], [&*path, &*format!("{path}%conversation"), &*format!("{path}%outline")], "{wins}");
+    assert!(wins.lines().filter(|l| !l.starts_with(&format!("{}\t", w.0))).all(|l| l.split('\t').count() == 7), "{wins}");
     let json: Vec<serde_json::Value> = ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    let row = |id: WindowId| json.iter().find(|v| v["id"] == id.0).unwrap().clone();
-    assert_eq!((row(conv)["face"].as_str(), row(conv)["base"].as_u64(), row(conv)["name"].as_str()), (Some("conversation"), Some(w.0), Some(&*format!("{path}%conversation"))));
-    assert!(row(w)["face"].is_null() && row(w)["base"].is_null());
-    assert_eq!(row(w)["name"], path);
+    assert_eq!(json.len(), count);
+    let row = json.iter().find(|v| v["id"] == w.0).unwrap();
+    assert_eq!((row["name"].as_str(), row["kind"].as_str()), (Some(&*path), Some("file")));
+    assert!(row.get("face").is_none() && row.get("base").is_none(), "{row}");
+    let faces: Vec<(Option<&str>, Option<&str>, Option<bool>)> = row["faces"].as_array().unwrap().iter().map(|f| (f["face"].as_str(), f["name"].as_str(), f["showing"].as_bool())).collect();
+    assert_eq!(faces, [(Some("conversation"), Some(&*format!("{path}%conversation")), Some(false)), (Some("outline"), Some(&*format!("{path}%outline")), Some(true))]);
 
     // what is not there says which part is not
     for (args, why) in [
@@ -2086,18 +2127,36 @@ fn windows_are_taken_by_name_and_references_whole() {
 
     // plumbed (B3's way from a shell): gone to, the address selected
     let would = ok(&sock, &["plumb", "-dry-run", &format!("{cn}:3")]);
-    assert!(would.lines().last().is_some_and(|l| l.starts_with(&format!("apex: would go to %{}:3 (the conversation of ", conv.0))), "{would}");
+    assert!(would.lines().last().is_some_and(|l| l.starts_with(&format!("apex: would go to {cn}:3 (the conversation of "))), "{would}");
     ok(&sock, &["plumb", &format!("{cn}:3")]);
     assert_eq!(ok(&sock, &["sel", &cn]).trim(), "8 14");
     let (success, _, err) = apex(&sock, &["plumb", "%9999:3"]);
     assert!(!success && err.contains("no window %9999"), "{err}");
-    // and a word run in a face by its name: Del takes the lens away
+    // and a word run in a face by its name: Del takes the face away,
+    // and what was under it shows
     ok(&sock, &["exec", &format!("{cn}%outline"), "Del"]);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.window(outline).is_ok() && Instant::now() < deadline {
+    while c.node.pane(outline).is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(c.node.state.window(outline).is_err() && c.node.state.window(conv).is_ok());
+    assert!(c.node.pane(outline).is_none() && c.node.shown(w) == conv);
+    // win del a face likewise, the window left with none
+    ok(&sock, &["win", "del", &cn]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.node.pane(conv).is_some() && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()), "the window, with no faces");
+    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().find(|l| l.starts_with(&format!("{}\t", w.0))).map(|l| l.split('\t').count()), Some(7));
+    // Del in the window itself closes it, all of it, a face on it or not
+    let conv = lens(&mut c, "conversation", "one\n");
+    ok(&sock, &["exec", &n, "Del"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.node.state.window(w).is_ok() && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(c.node.state.window(w).is_err() && c.node.pane(conv).is_none(), "the window gone, its face with it");
+    assert!(!ok(&sock, &["win", "list", "-names"]).contains(&path));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2152,16 +2211,17 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     // nobody has outlined has no outline, and a caret in it is its line)
     assert_eq!(c.node.outline(w), None);
     assert_eq!(ok(&sock, &["edit", &path, "=@"]), format!("{path}:1\n"));
-    // View: Preview makes its document lens, and gives the text its
-    // outline -- before the lens, so that in every state the lens is in
-    // its stops are too: the first that has the lens is looked at as it
-    // is, nothing more awaited
+    // View: Preview makes its document lens, the file's preview face,
+    // and gives the text its outline -- before the lens, so that in every
+    // state the lens is in its stops are too: the first that has the lens
+    // is looked at as it is, nothing more awaited
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline && c.node.state.layout.lens_of(w).is_none() {
+    while Instant::now() < deadline && c.node.shown(w).face.is_none() {
         let _ = c.step(Duration::from_millis(50));
     }
-    let lens = c.node.state.layout.lens_of(w).expect("the preview's lens");
+    let lens = c.node.shown(w);
+    assert!(lens.face.is_some(), "the preview's lens");
     assert_eq!(c.node.outline(lens).map(|o| o.into_iter().map(|i| i.id.unwrap()).collect::<Vec<_>>()), Some(vec!["guide".to_string(), "getting-started".into(), "icons".into(), "use".into()]), "the outline is there when the lens is");
     let preview = format!("{path}%preview");
     assert_eq!(ok(&sock, &["text", "read", &format!("{preview}:@use")]), "## Use\n\nu1\n");
@@ -2182,5 +2242,80 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     // the file's own window, by its path: a caret in a section
     ok(&sock, &["sel", &path, "3", "3"]);
     assert_eq!(ok(&sock, &["edit", &path, "=@"]), format!("{path}:@guide\n"));
+    // one window, listed once, its preview on its line
+    let wins = ok(&sock, &["win", "list", "-names"]);
+    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t\t{path}\t{preview}", w.0)], "{wins}");
+    // Del in the preview takes it away and leaves the file's window
+    ok(&sock, &["exec", &preview, "Del"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && c.node.pane(lens).is_some() {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert!(c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()), "the window, with no faces");
+    let (success, _, err) = apex(&sock, &["text", "read", &preview]);
+    assert!(!success && err.contains("has no preview face"), "{err}");
+    // previewed again, by the file's name: View in its own body
+    ok(&sock, &["exec", &path, "View"]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && c.node.shown(w).face.is_none() {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert_eq!(c.node.face_name(c.node.shown(w)), Some("preview"), "previewed again");
+    // and View there once more, under the preview, leaves a preview up
+    // (it is View in the preview that takes it away)
+    ok(&sock, &["exec", &path, "View"]);
+    let deadline = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert_eq!(c.node.face_name(c.node.shown(w)), Some("preview"), "the preview still up");
+    // Del in the window closes it whole, whatever is on it
+    ok(&sock, &["exec", &format!("%{}", w.0), "Del"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && c.node.state.window(w).is_ok() {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert!(c.node.state.window(w).is_err(), "the window gone, its preview with it");
+    assert!(!ok(&sock, &["win", "list", "-names"]).contains(&path));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `apex new -scratch -view PATH` again at the same PATH: the same
+/// window, what it shows replaced, and its View left up -- one preview,
+/// a face of the one window.
+#[test]
+fn a_scratch_view_made_again_is_the_same_window_and_its_one_preview() {
+    use std::io::Write;
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-scratch-view-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("x.md").display().to_string();
+    let show = |text: &str| -> String {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "new", "-scratch", "-view", &path]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let first = show("# One\n");
+    let w = WindowId(first.parse().unwrap());
+    let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && c.node.shown(w).face.is_none() {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    let preview = c.node.shown(w);
+    assert_eq!(c.node.name_of(preview), format!("%{}%preview", w.0));
+    // again: the window found by its own path, under the preview, and
+    // View not run a second time (which would take the preview away)
+    assert_eq!(show("# Two\n"), first);
+    let deadline = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert_eq!(c.node.shown(w), preview, "the preview still up");
+    assert_eq!((c.node.state.windows.len(), c.node.state.window(w).unwrap().faces.len()), (1, 1));
+    assert_eq!(ok(&sock, &["text", "read", &format!("%{}%preview", w.0)]), "# Two\n");
+    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().collect::<Vec<_>>(), vec![format!("{}\tfile\t+\t{path}\t\t\t%{}\t%{}%preview", w.0, w.0, w.0)]);
     let _ = std::fs::remove_dir_all(&dir);
 }

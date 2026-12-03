@@ -121,7 +121,7 @@ fn a_rule_may_name_the_tool_that_owns_the_window() {
             let _ = c.step(Duration::from_millis(20));
         }
         // (Outline, every window's, aside)
-        apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w), c.node.window_owner(w)).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>()
+        apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w.into()), c.node.window_owner(w)).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>()
     };
     assert_eq!(menu(&mut c, a), vec!["Snarfout"]);
     assert_eq!(c.node.window_owner(a), Some("win-42"));
@@ -215,7 +215,7 @@ fn an_unlisted_verb_works_but_is_not_in_the_menu() {
     // the menu has the one, not the other
     let mut other = Remote::connect_as(&sock, "main", "other", AttachmentKind::Tool).unwrap();
     // (Outline, every window's, aside)
-    let menu = |r: &Remote| apex_core::plumb::verbs_for(&r.node.state.meta.rules, "/tmp/acp-notes", WinKind::File, Some(w), r.node.window_owner(w)).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
+    let menu = |r: &Remote| apex_core::plumb::verbs_for(&r.node.state.meta.rules, "/tmp/acp-notes", WinKind::File, Some(w.into()), r.node.window_owner(w)).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
     let deadline = Instant::now() + Duration::from_secs(5);
     while menu(&other).is_empty() && Instant::now() < deadline {
         let _ = other.step(Duration::from_millis(20));
@@ -274,7 +274,7 @@ fn a_tool_works_a_window_and_answers_its_verb() {
     let version = other.node.state.buffer(b).unwrap().version;
     other.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: END.min(16), q1: 16, text: "typed\n".into() }, Duration::from_secs(5)).unwrap();
     let ev = t.next_event(Some(Duration::from_secs(5))).unwrap().expect("an edit");
-    assert_eq!(ev, Event::Edit(apex_tool::Edit { window: w, q0: 16, nd: 0, text: "typed\n".into() }));
+    assert_eq!(ev, Event::Edit(apex_tool::Edit { window: w, face: None, q0: 16, nd: 0, text: "typed\n".into() }));
     // our own rename, label and status are not events, as our edits are not
     t.rename(w, "/tmp/shout-mine").unwrap();
     t.set_label(w, Some("shouted")).unwrap();
@@ -296,10 +296,10 @@ fn a_tool_works_a_window_and_answers_its_verb() {
     // someone else's rename and relabel, and a deletion, are (live, so
     // Del does not ask)
     t.set_live(w, true).unwrap();
-    other.propose(apex_server::Proposal::SetPath { window: w, path: "/tmp/shout-renamed".into() }, Duration::from_secs(5)).unwrap();
+    other.propose(apex_server::Proposal::SetPath { window: w.into(), path: "/tmp/shout-renamed".into() }, Duration::from_secs(5)).unwrap();
     let ev = t.next_event(Some(Duration::from_secs(5))).unwrap().expect("a rename");
     assert_eq!(ev, Event::Renamed { window: w, path: "/tmp/shout-renamed".into() });
-    other.propose(apex_server::Proposal::SetLabel { window: w, label: None }, Duration::from_secs(5)).unwrap();
+    other.propose(apex_server::Proposal::SetLabel { window: w.into(), label: None }, Duration::from_secs(5)).unwrap();
     let ev = t.next_event(Some(Duration::from_secs(5))).unwrap().expect("a relabel");
     assert_eq!(ev, Event::Relabeled { window: w, label: None });
     other.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "Del".into() }, Duration::from_secs(5)).unwrap();
@@ -611,21 +611,21 @@ fn a_tool_answers_where_links_in_its_pages_go() {
     while Instant::now() < deadline && client.node.state.window(w).map(|x| x.owner.is_none()).unwrap_or(true) {
         let _ = client.step(Duration::from_millis(20));
     }
-    let id = client.link.ask(Request::Navigate { window: w, url: "file:///tmp/x".into() });
-    client.link.window_event(w, WindowEvent::Title { title: "Pages".into() });
+    let id = client.link.ask(Request::Navigate { window: w.into(), url: "file:///tmp/x".into() });
+    client.link.window_event(w.into(), WindowEvent::Title { title: "Pages".into() });
     let mut asked = None;
     let mut titled = false;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && (asked.is_none() || !titled) {
         match t.next_event(Some(Duration::from_millis(50))) {
             Ok(Some(Event::Navigate(n))) => asked = Some(n),
-            Ok(Some(Event::Page { window, event: WindowEvent::Title { title } })) => titled = window == w && title == "Pages",
+            Ok(Some(Event::Page { window, event: WindowEvent::Title { title } })) => titled = window == w.into() && title == "Pages",
             _ => {}
         }
         let _ = client.step(Duration::from_millis(10));
     }
     let n = asked.expect("asked where the link goes");
-    assert_eq!((n.window, n.url.as_str()), (w, "file:///tmp/x"));
+    assert_eq!((n.window, n.url.as_str()), (w.into(), "file:///tmp/x"));
     assert!(titled, "told the page's title");
     t.answer_navigation(&n, NavAnswer::Handled).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -678,7 +678,7 @@ fn a_word_is_put_in_the_top_row_once() {
     assert_eq!(tool.top().unwrap(), after);
 }
 
-/// A lens a tool makes on a window, with an input strip: the strip's
+/// A lens a tool puts on a window, a face of it with an input strip: the strip's
 /// text the user's to write and the tool's to take, and a draft put
 /// back as the strip is made again; the lens gone with the tool.
 #[test]
@@ -689,18 +689,21 @@ fn a_tools_lens_has_an_input_strip_and_goes_with_the_tool() {
     let lens = t.lens_page(base, "conversation", "/tmp/lensed", Some("conversation"), "<p>hi</p>").unwrap();
     let mut ui = Remote::connect_as(&sock, "main", "ui", AttachmentKind::Tool).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while ui.node.state.layout.lens_of(base) != Some(lens) && Instant::now() < deadline {
+    while ui.node.shown(base) != lens && Instant::now() < deadline {
         let _ = ui.step(Duration::from_millis(20));
     }
-    assert_eq!(ui.node.state.layout.lens_of(base), Some(lens));
+    assert_eq!(ui.node.shown(base), lens);
+    // a face of the window it was put on, with no window of its own
+    assert_eq!((lens.window, ui.node.name_of(lens)), (base, format!("%{}%conversation", base.0)));
+    assert_eq!(t.windows().into_iter().filter(|w| w.path == "/tmp/lensed").map(|w| (w.id, w.faces.iter().map(|f| f.1.clone()).collect::<Vec<_>>())).collect::<Vec<_>>(), vec![(base, vec!["conversation".to_string()])]);
     // a strip, a draft in it, written to as the user would
     t.set_input(lens, Some("half")).unwrap();
     assert_eq!(t.input(lens).as_deref(), Some("half"));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while ui.node.state.window(lens).ok().and_then(|w| w.input).is_none() && Instant::now() < deadline {
+    while ui.node.pane(lens).and_then(|w| w.input).is_none() && Instant::now() < deadline {
         let _ = ui.step(Duration::from_millis(20));
     }
-    let ib = ui.node.state.window(lens).unwrap().input.expect("the strip, replicated");
+    let ib = ui.node.pane(lens).unwrap().input.expect("the strip, replicated");
     let version = ui.node.state.buffer(ib).unwrap().version;
     ui.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 4, q1: 4, text: " a prompt".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -710,12 +713,12 @@ fn a_tools_lens_has_an_input_strip_and_goes_with_the_tool() {
     // taken: the strip empty
     assert_eq!(t.take_input(lens).unwrap(), "half a prompt");
     assert_eq!(t.input(lens).as_deref(), Some(""));
-    // the tool gone: its lens with it, the window back
+    // the tool gone: its face with it, the window showing its own body
     drop(t);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (ui.node.state.window(lens).is_ok() || ui.node.state.layout.slot(base).is_none()) && Instant::now() < deadline {
+    while ui.node.pane(lens).is_some() && Instant::now() < deadline {
         let _ = ui.step(Duration::from_millis(20));
     }
-    assert!(ui.node.state.window(lens).is_err() && ui.node.state.buffer(ib).is_err());
-    assert!(ui.node.state.layout.slot(base).is_some());
+    assert!(ui.node.pane(lens).is_none() && ui.node.state.buffer(ib).is_err());
+    assert!(ui.node.state.layout.slot(base).is_some() && ui.node.shown(base) == base.into());
 }

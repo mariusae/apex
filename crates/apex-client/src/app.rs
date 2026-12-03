@@ -47,7 +47,7 @@ impl Kind {
             ViewId::ColTag(_) => Kind::ColTag,
             ViewId::Tag(_) => Kind::WinTag,
             // an input strip is text as a body is (DESIGN.md "Lenses")
-            ViewId::Body(_) | ViewId::Input(_) => Kind::Body,
+            ViewId::Body(_) | ViewId::Input(_) | ViewId::Face(..) | ViewId::FaceInput(..) => Kind::Body,
         }
     }
 }
@@ -198,8 +198,8 @@ pub(crate) enum Region {
 pub(crate) enum Target {
     View(ViewId),
     Term(WindowId, TermId),
-    /// A page's window, where apex draws on it: its scrollbar.
-    Web(WindowId),
+    /// A page, where apex draws on it: its scrollbar.
+    Web(FaceRef),
 }
 
 /// A body's scroll between whole rows, and past its ends (`Acme::smooth`).
@@ -432,19 +432,6 @@ pub fn words_drawn(says: Option<&str>, badge: Option<Badge>, badged: bool) -> Op
     says.filter(|_| !(badged && badge.is_some_and(Badge::says_it)))
 }
 
-/// The window at the foot of the chain of lenses `w` is in: `w` itself,
-/// when it is no lens. Closing it closes every lens on it.
-pub fn first_base(node: &Node, w: WindowId) -> WindowId {
-    let l = &node.state.layout;
-    let mut at = w;
-    for _ in 0..=l.lenses.len() {
-        match l.base_of(at) {
-            Some(b) => at = b,
-            None => break,
-        }
-    }
-    at
-}
 
 /// The spring that brings a body back past an end: critically damped, so
 /// that it goes out and back once and never rings; at this rate a bounce
@@ -617,7 +604,8 @@ impl Target {
     pub(crate) fn window(self) -> Option<WindowId> {
         match self {
             Target::View(v) => v.window(),
-            Target::Term(w, _) | Target::Web(w) => Some(w),
+            Target::Term(w, _) => Some(w),
+            Target::Web(at) => Some(at.window),
         }
     }
 }
@@ -699,10 +687,10 @@ pub struct Acme {
     /// The terminal window ⌘G last asked its host to look in, until the
     /// answer comes (`term_found`): nothing found there, the key beeps.
     pub(crate) look_key: Option<WindowId>,
-    pub look_cache: std::collections::HashMap<WindowId, (String, Version, std::rc::Rc<Vec<(usize, usize)>>)>,
+    pub look_cache: std::collections::HashMap<FaceRef, (String, Version, std::rc::Rc<Vec<(usize, usize)>>)>,
     /// Those places as ticks down each window's scrollbar
     /// (`look_ticks`), kept as the places are.
-    pub look_ticks: std::collections::HashMap<WindowId, crate::lane::Ticks>,
+    pub look_ticks: std::collections::HashMap<FaceRef, crate::lane::Ticks>,
     /// What a terminal's Look last found (`term_found`): its selection
     /// then. While it is still the selection, it is a tick in the
     /// terminal's scrollbar.
@@ -712,17 +700,17 @@ pub struct Acme {
     /// place among its document's folds, `doc::toggle`); and B1 gone
     /// down on a fold's summary, with the selection there was, to toggle
     /// it if it comes up there with nothing swept.
-    pub doc_cache: std::collections::HashMap<WindowId, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
-    pub doc_open: HashSet<(WindowId, usize)>,
+    pub doc_cache: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<crate::doc::Cached>)>,
+    pub doc_open: HashSet<(FaceRef, usize)>,
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
-    fold_press: Option<(WindowId, usize, (usize, usize))>,
+    fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
     /// `codes`), and whether it is on the block's copy handle: the handle
     /// is drawn while it is. And the block whose handle last copied, and
     /// when: it says so for a moment (`text_element::HANDLE_SAYS`).
-    code_hover: Option<(WindowId, u32, bool)>,
-    code_copied: Option<(WindowId, u32, std::time::Instant)>,
+    code_hover: Option<(FaceRef, u32, bool)>,
+    code_copied: Option<(FaceRef, u32, std::time::Instant)>,
     /// A link of a document just followed to a file not yet shown as the
     /// link wants it.
     followed: Option<Followed>,
@@ -983,7 +971,7 @@ pub struct Acme {
     pub read_seq: u64,
     /// B1 held from a command's dot (`runs::RunDot`): its window and
     /// entry, for B2's chord; and whether that chord was made.
-    pub dot_held: Option<(WindowId, usize)>,
+    pub dot_held: Option<(FaceRef, usize)>,
     pub dot_chorded: bool,
     /// Previews of remote files waiting for their first bytes: (ask id,
     /// path, app, the watch stream).
@@ -1011,9 +999,9 @@ pub struct Acme {
     pub standing_card: bool,
     /// Links asked of their pages' owners, by the question's id: the
     /// page, and where the link was going.
-    pub page_asks: HashMap<u64, (WindowId, String)>,
+    pub page_asks: HashMap<u64, (FaceRef, String)>,
     /// The source line each page last said is at its top (`Scrolled`).
-    pub page_lines: HashMap<WindowId, (u32, bool)>,
+    pub page_lines: HashMap<FaceRef, (u32, bool)>,
     /// A remote daemon is being restarted for this window: the page
     /// says so, with nothing to press meanwhile.
     pub restarting: bool,
@@ -1032,7 +1020,7 @@ pub struct Acme {
     pub layouts: HashMap<ViewId, TextLayout>,
     pub term_layouts: HashMap<WindowId, TermLayout>,
     /// Where each page's scrollbar was drawn this frame, beside its view.
-    pub web_bars: HashMap<WindowId, Bounds<Pixels>>,
+    pub web_bars: HashMap<FaceRef, Bounds<Pixels>>,
     /// Where each web window's header was drawn this frame, in its tag's
     /// place (`web_header`): no tag's text is laid out there to say whose
     /// it is.
@@ -1057,7 +1045,7 @@ pub struct Acme {
     pub outline: crate::outline::Outline,
     /// Each window's outline as its lane draws it, kept
     /// (`lane_marks`): made when the outline changes, not at a frame.
-    pub outline_kept: std::collections::HashMap<WindowId, crate::outline::Kept>,
+    pub outline_kept: std::collections::HashMap<FaceRef, crate::outline::Kept>,
     /// Each scrollbar's last position and when it last moved: its bar is
     /// in the full ink while it moves (`lane::in_use`).
     scroll_pos: HashMap<ViewId, u64>,
@@ -1082,10 +1070,10 @@ pub struct Acme {
     pub strip_room: HashMap<WindowId, f32>,
     /// The documents scrolled up from an end they follow, as of the last
     /// frame, and whether more has come to each since (`note_ends`).
-    ends_up: HashMap<WindowId, bool>,
+    ends_up: HashMap<FaceRef, bool>,
     /// How long each such document's text was when its end was last in
     /// sight.
-    end_seen: HashMap<WindowId, usize>,
+    end_seen: HashMap<FaceRef, usize>,
     /// What the host has been asked and has not yet answered, in the
     /// order asked (its answers come in that order, and say nothing of
     /// which they are): the text each was for.
@@ -1747,7 +1735,9 @@ impl Acme {
     /// found by the transcript heuristic, into the snarf buffer and the
     /// clipboard.
     fn snarfout(&mut self, id: u64, w: WindowId) {
-        match self.node.state.window(w).map(|x| x.body) {
+        // (in what the window shows)
+        let at = self.node.shown(w);
+        match self.node.pane(at).map(|x| x.body).ok_or_else(|| format!("no window {w}")) {
             Ok(Body::Term(t)) => {
                 let Some(term) = self.node.state.terms.get(&t) else {
                     self.send(ClientMsg::Applied { id, result: Err("no such terminal".into()) });
@@ -1759,7 +1749,7 @@ impl Acme {
                 self.send(ClientMsg::TermRead { term: t, from: 0, to });
             }
             Ok(_) => {
-                let text = self.view_text(ViewId::Body(w));
+                let text = self.view_text(at.view());
                 let result = self.snarf_output(&text);
                 self.send(ClientMsg::Applied { id, result });
             }
@@ -2417,7 +2407,7 @@ impl Acme {
         for (v, q) in self.node.take_shows() {
             // errors just written to a diagnostic window not open: its
             // toast says them, and it is not brought out
-            if let ViewId::Body(w) = v {
+            if let Some(w) = v.window().filter(|_| v.is_body()) {
                 if self.node.window_diagnostic(w) && !self.diagnostic_seen(w) {
                     continue;
                 }
@@ -2430,7 +2420,7 @@ impl Acme {
             if self.term_of(w).is_some() {
                 self.term_look(w, &text, reverse, None);
             } else {
-                self.webs.find(w, &text, reverse);
+                self.webs.find(self.node.shown(w), &text, reverse);
             }
         }
         let found: Vec<(TermId, Option<((u16, u64), (u16, u64))>)> = match &mut self.backend {
@@ -2460,11 +2450,11 @@ impl Acme {
         }
         // a place whose file was being opened: land once it is
         if let Some(loc) = self.pending_goto.clone() {
-            if let Some(w) = self.node.window_named(&loc.name) {
+            if let Some(at) = self.node.named(&loc.name) {
                 self.pending_goto = None;
                 self.pending_open = false;
                 let _ = self.node.land(&mut self.log, &loc);
-                self.want_visible.insert(ViewId::Body(w));
+                self.want_visible.insert(at.view());
             } else if self.pending_open && self.connected && self.waiting.is_none() && !self.node.state.layout.cols.is_empty() {
                 // a file's place in a session just come to (an address
                 // followed from another): opened here, as B3 on its path
@@ -2526,7 +2516,10 @@ impl Acme {
     /// notification lowered). The next status said for it, by its program
     /// or its tool, is shown again.
     pub fn clear_status(&mut self, w: WindowId) {
-        apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::SetStatus { window: w, status: None }]);
+        // (the window's status is the most pressing of its bodies': none
+        // at all is none of theirs)
+        let said: Vec<FaceRef> = self.node.state.window(w).map(|x| x.bodies().filter(|(_, p)| p.status.is_some()).map(|(at, _)| at).collect()).unwrap_or_default();
+        apex_server::perform(&mut self.node, &mut self.log, said.into_iter().map(|at| apex_server::Proposal::SetStatus { window: at, status: None }).collect());
         self.after();
     }
 
@@ -2616,7 +2609,7 @@ impl Acme {
     /// it, and its notification is taken. A beep when nothing wants the
     /// user.
     pub fn next_notification(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let here = self.key_window().map(|w| (self.tab, self.node.state.layout.top_of(w)));
+        let here = self.key_window().map(|w| (self.tab, w));
         let Some(to) = crate::attention::next_after(&self.wants(cx), here) else {
             crate::attention::beep();
             return;
@@ -2641,16 +2634,13 @@ impl Acme {
         self.take_note(w, cx);
     }
 
-    /// Take a notification here: it is lowered -- its window's, and
-    /// those of the windows under it, a lens -- its window shown, and
+    /// Take a notification here: it is lowered, its window shown, and
     /// the pointer warped to it, as taking one from the square does.
     fn take_note(&mut self, w: WindowId, cx: &mut Context<Self>) {
         if self.node.state.window(w).is_err() {
             return;
         }
-        for x in self.handle_of(w) {
-            let _ = self.dismiss(x);
-        }
+        let _ = self.dismiss(w);
         self.show(w);
         self.node.warp = Some(Warp::NewWindow(w));
         self.after();
@@ -2665,7 +2655,7 @@ impl Acme {
         // its text is not brought to its dot (`show`'s doing, right for a
         // Look and wrong here: a conversation's dot is wherever it was
         // last set, and going to one by its row put it at its top)
-        self.node.seltext = Some(ViewId::Body(w));
+        self.node.seltext = Some(self.node.body_view(w));
         if self.shelf.peeking() != Some(w) {
             let _ = self.node.reveal(&mut self.log, w);
         }
@@ -2681,22 +2671,9 @@ impl Acme {
         l.column_of(w).and_then(|c| l.column(c)).is_some_and(|c| c.hiding() && c.full.is_some_and(|f| f.window == w))
     }
 
-    /// Does the window carry a notification this client shows -- it, or
-    /// a window it is a lens on (whose handle is this one's while it is)?
+    /// Does the window carry a notification this client shows?
     pub fn window_notified(&self, w: WindowId) -> bool {
-        let ws = self.handle_of(w);
-        self.shown_notifications().any(|n| ws.contains(&n.window))
-    }
-
-    /// The windows a window's handle speaks for: itself, and, the top of
-    /// a chain of lenses (`state::Lens`), the windows under it.
-    fn handle_of(&self, w: WindowId) -> Vec<WindowId> {
-        let l = &self.node.state.layout;
-        if l.lens_of(w).is_none() && l.base_of(w).is_some() {
-            l.chain(w)
-        } else {
-            vec![w]
-        }
+        self.shown_notifications().any(|n| n.window == w)
     }
 
     /// A session shown here for the first time: what it already holds is
@@ -2724,9 +2701,7 @@ impl Acme {
 
     /// How long ago window `w`'s notification came, if it has one shown.
     pub fn note_age(&self, w: WindowId) -> Option<f32> {
-        // the latest of the windows its handle speaks for
-        let ws = self.handle_of(w);
-        self.shown_notifications().filter(|n| ws.contains(&n.window)).map(|n| self.noted.get(&(n.window, n.at)).map_or(f32::MAX, |t| t.elapsed().as_secs_f32())).reduce(f32::min)
+        self.shown_notifications().filter(|n| n.window == w).map(|n| self.noted.get(&(n.window, n.at)).map_or(f32::MAX, |t| t.elapsed().as_secs_f32())).reduce(f32::min)
     }
 
     fn take_notification(&mut self, cx: &mut Context<Self>) {
@@ -2756,10 +2731,10 @@ impl Acme {
     }
 
     /// Anything done in a window -- a click, a key, the wheel: its
-    /// notification, if any, dismissed -- and, a lens on the top of its
-    /// chain, those of the windows under it, whose its handle shows: an
-    /// agent done under its conversation is attended to there. A Done
-    /// status goes with it, its news taken; one failed stays, seen now
+    /// notification, if any, dismissed. A Done status goes with it,
+    /// whichever of its bodies said it (an agent done under its
+    /// conversation is attended to there), its news taken; one failed
+    /// stays, seen now
     /// and said plainly (its pill no longer asks, and no row, disc or
     /// list marks it: `activity`); one blocked wants the user still,
     /// whatever is looked at.
@@ -2771,15 +2746,15 @@ impl Acme {
         }
     }
 
-    /// Window `w`'s place read, as attending to it reads it: its
-    /// notifications taken and a Done status with them. True when
+    /// Window `w` read, as attending to it reads it: its notification
+    /// taken and a Done status with it, of any of its bodies. True when
     /// anything was.
     fn read(&mut self, w: WindowId) -> bool {
-        let mut any = false;
-        for x in self.handle_of(w) {
-            any |= self.dismiss(x);
-            if self.node.window_status(x).is_some_and(|s| s.state == apex_core::status::State::Done) {
-                apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::SetStatus { window: x, status: None }]);
+        let mut any = self.dismiss(w);
+        let bodies: Vec<FaceRef> = self.node.state.window(w).map(|x| x.bodies().map(|(at, _)| at).collect()).unwrap_or_default();
+        for at in bodies {
+            if self.node.status_of(at).is_some_and(|s| s.state == apex_core::status::State::Done) {
+                apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::SetStatus { window: at, status: None }]);
                 any = true;
             }
         }
@@ -2820,13 +2795,11 @@ impl Acme {
             return false;
         }
         let Some(w) = self.key_window().filter(|w| crate::activity::finished(&self.node, *w)) else { return false };
-        // its place's top, whose handle speaks for the windows under it
-        let top = self.node.state.layout.top_of(w);
         // (a notification not shown here was taken as it came)
-        if self.note_age(top).is_some_and(|age| age < GRACE) {
+        if self.note_age(w).is_some_and(|age| age < GRACE) {
             return false;
         }
-        self.attend(top);
+        self.attend(w);
         true
     }
 
@@ -2860,7 +2833,7 @@ impl Acme {
         match self.locate(pos) {
             Some((Target::View(v), _)) => Place::Text { view: v, strip: self.strip_of(v) },
             Some((Target::Term(w, t), _)) => Place::Term(w, t),
-            Some((Target::Web(w), _)) => Place::PageEdge(w),
+            Some((Target::Web(w), _)) => Place::PageEdge(w.window),
             None => Place::Ground,
         }
     }
@@ -2870,9 +2843,12 @@ impl Acme {
     fn place_of(&self, v: ViewId) -> Place {
         let Some(w) = v.window() else { return Place::Text { view: v, strip: None } };
         let Ok(win) = self.node.state.window(w) else { return Place::Ground };
-        match (v, &win.body) {
-            (ViewId::Body(_), Body::Term(t)) => Place::Term(w, *t),
-            (ViewId::Body(_), Body::Page(_)) => Place::Page(w),
+        // a body of the window's is where the window is, and what is
+        // there is the body it shows
+        let v = if v.is_body() { win.shown().view() } else { v };
+        match (v, &win.showing().body) {
+            (v, Body::Term(t)) if v.is_body() => Place::Term(w, *t),
+            (v, Body::Page(_)) if v.is_body() => Place::Page(w),
             // a page's header is drawn in its tag's place
             (ViewId::Tag(_), Body::Page(_)) if !self.layouts.contains_key(&v) => Place::PageEdge(w),
             _ => Place::Text { view: v, strip: self.strip_of(v) },
@@ -2886,7 +2862,7 @@ impl Acme {
     fn heading(&self) -> Option<Place> {
         let v = match self.pending? {
             Pending::Restore(at) => return Some(self.place_at(at, None)),
-            Pending::Warp(Warp::NewWindow(w)) => ViewId::Body(w),
+            Pending::Warp(Warp::NewWindow(w)) => self.node.body_view(w),
             // onto its box, or its Del: both in its tag
             Pending::Warp(Warp::WinButton(w) | Warp::Closed { next: Some(w), .. }) => ViewId::Tag(w),
             Pending::Warp(Warp::ColButton(c)) => ViewId::ColTag(c),
@@ -2903,11 +2879,20 @@ impl Acme {
     /// subject until now and the last text selected in.
     fn subject_now(&self, window: &Window) -> Subject {
         let pos = self.pointer.unwrap_or_else(|| window.mouse_position());
-        let page = if self.webs.is_empty() { None } else { crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).or_else(|| self.pointer.and_then(|p| self.webs.window_at(p))) };
-        // a window gone since the last frame drew it is no place
-        let there = |p: Place| p.window().is_none_or(|w| self.node.state.window(w).is_ok());
+        let page = if self.webs.is_empty() { None } else { crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).or_else(|| self.pointer.and_then(|p| self.webs.window_at(p))).map(|at| at.window) };
+        // a window gone since the last frame drew it is no place, nor is
+        // a face taken away since: its text is no longer there to type in
+        let body = |v: ViewId| v.face().is_none_or(|at| self.node.pane(at).is_some());
+        let there = |p: Place| {
+            p.window().is_none_or(|w| self.node.state.window(w).is_ok())
+                && match p {
+                    Place::Text { view, strip } => body(view) && strip.is_none_or(body),
+                    _ => true,
+                }
+        };
         let place = Some(self.place_at(pos, page)).filter(|p| there(*p)).unwrap_or(Place::Ground);
-        let was = if self.subject.window.is_none_or(|w| self.node.state.window(w).is_ok()) { self.subject } else { Subject::default() };
+        let s = self.subject;
+        let was = if s.window.is_none_or(|w| self.node.state.window(w).is_ok()) && s.view.is_none_or(body) && s.over.is_none_or(body) { s } else { Subject::default() };
         subject::decide(subject::Inputs { place, heading: self.heading().filter(|p| there(*p)), field: self.has_field(), was, last: self.node.seltext })
     }
 
@@ -2946,11 +2931,10 @@ impl Acme {
     }
 
     /// The input strip that takes the keys typed in `v`: a body that is
-    /// read-only (`Node::read_only`) for its window's strip, while the
-    /// strip is shown.
+    /// read-only (`Node::read_only`) for its own strip, while the strip
+    /// is shown.
     fn strip_of(&self, v: ViewId) -> Option<ViewId> {
-        let ViewId::Body(w) = v else { return None };
-        let strip = ViewId::Input(w);
+        let strip = v.face().filter(|_| v.is_body())?.input();
         (self.node.read_only(v) && self.layouts.contains_key(&strip)).then_some(strip)
     }
 
@@ -3339,18 +3323,20 @@ impl Acme {
         let mut tags = HashMap::new();
         let mut bodies = HashMap::new();
         for (w, win) in &self.node.state.windows {
-            if win.body == Body::Page(apex_core::Source::Url) {
+            // (what it shows: a face's body is measured in its place)
+            let (at, pane) = (win.shown(), win.showing());
+            if pane.body == Body::Page(apex_core::Source::Url) {
                 tags.insert(*w, (1, false)); // a page's header is one line
             } else if !win.tagexpand {
                 tags.insert(*w, (1, false)); // acme: Up in the tag shrank it to one line
             } else if let Some((n, nl)) = self.tag_need.get(&ViewId::Tag(*w)) {
                 tags.insert(*w, (*n as i32, *nl));
             }
-            let term = matches!(win.body, Body::Term(_));
-            let lines = match self.layouts.get(&ViewId::Body(*w)) {
+            let term = matches!(pane.body, Body::Term(_));
+            let lines = match self.layouts.get(&at.view()) {
                 // (a document says how many lines it is as high as)
                 Some(tl) => tl.span.unwrap_or(tl.total_lines.saturating_sub(tl.first_line)) as i32,
-                None => win.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.line_count() as i32).unwrap_or(1),
+                None => pane.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.line_count() as i32).unwrap_or(1),
             };
             bodies.insert(*w, (win.mono, lines, term));
         }
@@ -3410,8 +3396,8 @@ impl Acme {
     fn column_of_view(&self, v: ViewId) -> Option<ColumnId> {
         match v {
             ViewId::ColTag(c) => Some(c),
-            ViewId::Tag(w) | ViewId::Body(w) | ViewId::Input(w) => self.node.state.layout.column_of(w),
             ViewId::Top => None,
+            v => v.window().and_then(|w| self.node.state.layout.column_of(w)),
         }
     }
 
@@ -3503,7 +3489,8 @@ impl Acme {
         // a window follows it when the point it went in at was on screen,
         // shown three quarters down as for a win; scrolled away, it stays
         for (b, at, end) in outputs {
-            let views: Vec<ViewId> = self.node.state.windows.iter().filter(|(_, x)| x.body_buffer() == Some(b)).map(|(w, _)| ViewId::Body(*w)).collect();
+            // (every body on the buffer, a face's as a window's own)
+            let views: Vec<ViewId> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.body_buffer() == Some(b)).map(|(at, _)| at.view()).collect();
             for v in views {
                 // output before the insertion point moves it along
                 if let Some(p) = self.iq1.get_mut(&v) {
@@ -3521,7 +3508,7 @@ impl Acme {
                 // a document's lines are not each a row, nor all drawn (a
                 // fold's are not, shut): it follows what comes when its end
                 // was in sight -- scrolled to the bottom -- and not otherwise
-                let doc = matches!(v, ViewId::Body(w) if self.node.window_doc(w));
+                let doc = v.face().and_then(|at| self.node.pane(at)).is_some_and(|p| p.doc);
                 let in_window = if doc {
                     let room = v.window().and_then(|w| self.strip_room.get(&w).copied()).unwrap_or(0.);
                     self.layouts.get(&v).is_some_and(|l| l.end_over(px(room)))
@@ -3559,8 +3546,9 @@ impl Acme {
     }
 
     pub fn show(&mut self, w: WindowId) {
-        self.node.seltext = Some(ViewId::Body(w));
-        self.want_visible.insert(ViewId::Body(w));
+        let v = self.node.body_view(w);
+        self.node.seltext = Some(v);
+        self.want_visible.insert(v);
         // the stashed window being worked in, in the stash's preview: shown
         // there, and left stashed
         if self.shelf.peeking() == Some(w) {
@@ -3673,12 +3661,11 @@ impl Acme {
     pub fn source(&mut self, view: ViewId) -> Option<Source> {
         let b = self.node.view_buffer(view).ok()?;
         // a body's scrollbar, in the full ink as it moves
-        let scroller = match view {
-            ViewId::Body(_) => {
-                let at = self.node.state.buffer(b).ok()?.view(view).origin as u64;
-                self.scroller(view, at)
-            }
-            _ => (false, None),
+        let scroller = if view.is_body() {
+            let at = self.node.state.buffer(b).ok()?.view(view).origin as u64;
+            self.scroller(view, at)
+        } else {
+            (false, None)
         };
         // a body drawn as a document: read once a version, with its folds
         // that are open, its status for its foot, and the room its input
@@ -3689,40 +3676,44 @@ impl Acme {
             let layout = &self.node.state.layout;
             let column = match view {
                 ViewId::ColTag(c) => layout.column(c),
-                ViewId::Tag(w) | ViewId::Body(w) | ViewId::Input(w) => layout.place_of(w).map(|(ci, _)| &layout.cols[ci]),
                 ViewId::Top => None,
+                v => v.window().and_then(|w| layout.place_of(w)).map(|(ci, _)| &layout.cols[ci]),
             };
             column.is_some_and(|c| tiling::is_strip(c.r))
         };
         let want_visible = !stripped && !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view);
-        let doc = match view {
-            ViewId::Body(w) if !stripped => self.doc_of(w).map(|doc| {
+        let doc = match view.face().filter(|_| view.is_body() && !stripped) {
+            Some(at) => self.doc_of(at).map(|doc| {
                 // a selection to be shown in a closed fold (Look found it
                 // there) opens it
                 if want_visible {
                     let q = self.node.selection(view).map_or(0, |s| s.0);
                     if let Some(f) = doc.doc.fold_of(q) {
-                        self.doc_open.insert((w, f));
+                        self.doc_open.insert((at, f));
                     }
                 }
-                let mut open: Vec<usize> = self.doc_open.iter().filter(|o| o.0 == w).map(|o| o.1).collect();
+                let mut open: Vec<usize> = self.doc_open.iter().filter(|o| o.0 == at).map(|o| o.1).collect();
                 open.sort_unstable();
-                let foot = self.node.place_status(w).as_ref().and_then(crate::text_element::Foot::of);
+                // (its window's: the terminal's under a conversation)
+                let foot = self.node.window_status(at.window).as_ref().and_then(crate::text_element::Foot::of);
                 // (as this frame's render reckoned it: the layouts of the
                 // last frame are gone by now, and said nothing here)
-                let under = self.strip_room.get(&w).copied().unwrap_or(0.);
-                let pictures = self.pictures_of(w, &doc.doc);
+                let under = self.strip_room.get(&at.window).copied().unwrap_or(0.);
+                let pictures = self.pictures_of(at, &doc.doc);
                 crate::text_element::DocSrc { doc, open, foot, under, pictures }
             }),
-            _ => None,
+            None => None,
         };
         let buf = self.node.state.buffer(b).ok()?;
         let v = buf.view(view);
         let tabstop = view.window().and_then(|w| self.node.state.window(w).ok()).map_or(crate::text_element::TABSTOP, |w| w.tabstop.max(1) as usize);
-        let (mono, dirty, stale, live, pulse) = match view {
-            ViewId::Body(w) | ViewId::Tag(w) => {
+        let (mono, dirty, stale, live, pulse) = match view.window().filter(|_| view.is_body() || matches!(view, ViewId::Tag(_))) {
+            Some(w) => {
                 let win = self.node.state.window(w).ok()?;
-                let body = win.body_buffer().and_then(|b| self.node.state.buffer(b).ok());
+                // a body's own; a tag's are of the body its window shows
+                let at = view.face().unwrap_or_else(|| win.shown());
+                let pane = win.pane_of(at.face)?;
+                let body = pane.body_buffer().and_then(|b| self.node.state.buffer(b).ok());
                 // dirty as Del asks about it: a transcript (a live, owned
                 // or scratch window's) is never unsaved, however it changed
                 let dirty = self.node.window_unsaved(w);
@@ -3730,16 +3721,16 @@ impl Acme {
                 // a page is live as a terminal is; while it loads, and
                 // while a tool works behind a window, the handle
                 // breathes between its colour and pale
-                let web = win.body == Body::Page(apex_core::Source::Url);
-                let pulse = ((web && self.webs.loading(w)) || self.node.place_working(w)).then(breath);
-                (win.mono, dirty, stale, web || self.node.window_live(w), pulse)
+                let web = pane.body == Body::Page(apex_core::Source::Url);
+                let pulse = ((web && self.webs.loading(at)) || self.node.window_working(w)).then(breath);
+                (win.mono, dirty, stale, web || self.node.live_of(at), pulse)
             }
-            _ => (false, false, false, false, None),
+            None => (false, false, false, false, None),
         };
         // a window's handle while it is notified (the session's square
         // says nothing of it: the tab's face does)
         let progress = match view {
-            ViewId::Tag(w) => self.node.place_progress(w),
+            ViewId::Tag(w) => self.node.window_progress(w),
             _ => None,
         };
         let note = match view {
@@ -3778,8 +3769,8 @@ impl Acme {
         let column = match view {
             ViewId::ColTag(c) => layout.column(c),
             // a stashed window (in the stash's preview) is in none
-            ViewId::Tag(w) | ViewId::Body(w) | ViewId::Input(w) => layout.place_of(w).map(|(ci, _)| &layout.cols[ci]),
             ViewId::Top => None,
+            v => v.window().and_then(|w| layout.place_of(w)).map(|(ci, _)| &layout.cols[ci]),
         };
         if column.is_some_and(|c| tiling::is_strip(c.r)) {
             return Some(Source {
@@ -3839,7 +3830,7 @@ impl Acme {
             // tag), a body's foot
             round: match view {
                 ViewId::Tag(w) => (true, layout.slot(w).is_none_or(|s| s.body.dy() <= 0) && !layout.is_stashed(w)),
-                ViewId::Body(_) => (false, true),
+                v if v.is_body() => (false, true),
                 _ => (false, false),
             },
             // a window grown to the whole column with others behind it:
@@ -3861,9 +3852,9 @@ impl Acme {
             ran,
             head_swept,
             hint,
-            marks: match view {
-                ViewId::Body(w) => self.look_marks(w),
-                _ => Default::default(),
+            marks: match view.face().filter(|_| view.is_body()) {
+                Some(at) => self.look_marks(at),
+                None => Default::default(),
             },
             strike: match view {
                 ViewId::Tag(w) => self.look_strike(w),
@@ -3882,9 +3873,10 @@ impl Acme {
     pub fn tag_head(&self, w: WindowId) -> Head {
         let n = &self.node;
         let kind = n.window_kind(w);
-        // a lens: its Del takes it away only, back to what is under it, and
-        // its icon says what that is
-        let under = n.state.layout.base_of(w).and_then(|b| n.state.window(b).ok()).map(|b| matches!(b.body, Body::Term(_)));
+        // a face showing: its Del takes it away only, back to what is
+        // under it, and its icon says what that is
+        let shown = n.shown(w);
+        let under = n.under(shown).and_then(|u| n.pane(u)).map(|u| matches!(u.body, Body::Term(_)));
         let verbs: Vec<&str> = n
             .window_verbs(w)
             .into_iter()
@@ -3895,7 +3887,7 @@ impl Acme {
             })
             .collect();
         // and the tools' words for it, which the user cannot erase
-        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), kind, Some(w), n.window_owner(w));
+        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), kind, Some(shown), n.window_owner(w));
         let label = n.window_label(w).or_else(|| match kind {
             WinKind::Errors => Some("Errors".into()),
             WinKind::Page if n.is_buffer_page(w) => Some("Preview".into()),
@@ -3906,7 +3898,7 @@ impl Acme {
         // how its work stands before its words (`activity`): wanting the
         // user while blocked, or done or failed and not yet seen; seen,
         // said plainly
-        let chip = n.place_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
+        let chip = n.window_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
         // the path's picker down: the path being chosen, typed in place
         if let Some(p) = self.picker.as_ref().filter(|p| p.window == w) {
             return Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd).with_words(&words);
@@ -3915,19 +3907,16 @@ impl Acme {
         Head::build_in(&n.window_path(w), label.as_deref(), chip, &verbs, !n.is_url_page(w), kind == WinKind::File && !n.window_scratch(w), &n.state.meta.cwd).with_words(&words)
     }
 
-    /// Window `w`'s body as a document, when it is drawn as one
-    /// (`Window::doc`): read from its text once a version of its buffer.
-    pub fn doc_of(&mut self, w: WindowId) -> Option<std::rc::Rc<crate::doc::Cached>> {
-        if !self.node.window_doc(w) {
-            return None;
-        }
-        let b = self.node.state.window(w).ok()?.body_buffer()?;
+    /// Body `at` as a document, when it is drawn as one (`Pane::doc`):
+    /// read from its text once a version of its buffer.
+    pub fn doc_of(&mut self, at: FaceRef) -> Option<std::rc::Rc<crate::doc::Cached>> {
+        let b = self.node.pane(at).filter(|p| p.doc)?.body_buffer()?;
         let buf = self.node.state.buffer(b).ok()?;
-        match self.doc_cache.get(&w) {
+        match self.doc_cache.get(&at) {
             Some((cb, v, d)) if *cb == b && *v == buf.version => Some(d.clone()),
             _ => {
                 let d = std::rc::Rc::new(crate::doc::Cached::new(crate::doc::Doc::parse(&buf.text.to_string())));
-                self.doc_cache.insert(w, (b, buf.version, d.clone()));
+                self.doc_cache.insert(at, (b, buf.version, d.clone()));
                 Some(d)
             }
         }
@@ -3938,12 +3927,12 @@ impl Acme {
     /// of the session's host, from the document's directory -- its
     /// file's, or the one a conversation is called by. Nothing where it
     /// has no image that is a figure, which is most.
-    fn pictures_of(&mut self, w: WindowId, doc: &crate::doc::Doc) -> Vec<Option<crate::pictures::Picture>> {
+    fn pictures_of(&mut self, at: FaceRef, doc: &crate::doc::Doc) -> Vec<Option<crate::pictures::Picture>> {
         use crate::doc::What;
         if !doc.figures.iter().any(|f| matches!(f.what, What::Image { .. })) {
             return Vec::new();
         }
-        let dir = apex_core::node::base_of(&self.node.window_path(w));
+        let dir = apex_core::node::base_of(&self.node.path_of(at));
         let Acme { pictures, backend, wake, .. } = self;
         doc.figures
             .iter()
@@ -3974,17 +3963,14 @@ impl Acme {
     /// in the source, not its label -- and elsewhere no more than is
     /// drawn together there (a name in `**`, without them).
     fn look_range_in(&mut self, view: ViewId, t: &Text, i: usize) -> (usize, usize) {
-        let doc = match view {
-            ViewId::Body(w) => self.doc_of(w),
-            _ => None,
-        };
+        let doc = view.face().filter(|_| view.is_body()).and_then(|at| self.doc_of(at));
         // a window's name, `%12%conversation:3`, whole, as the host
         // takes it (`Node::reference_at`)
-        let named = view.window().and_then(|w| {
+        let named = self.body_of(view).and_then(|at| {
             let n = t.line_of(i.min(t.len()));
             let (s, e) = t.line_range(n)?;
             let line: Vec<char> = t.slice(s, e).chars().collect();
-            let dir = apex_core::node::base_of(&self.node.window_path(w));
+            let dir = apex_core::node::base_of(&self.node.path_of(at));
             self.node.reference_at(&line, i.saturating_sub(s), &|p| if p.starts_with('/') { p.to_string() } else { format!("{dir}{p}") }).map(|(a, z)| (s + a, s + z))
         });
         let Some(doc) = doc else { return named.unwrap_or_else(|| look_range(t, i)) };
@@ -4021,10 +4007,10 @@ impl Acme {
     /// where its images are read from (`pictures_of`). None for a sweep,
     /// for a click in what is selected, and off any link.
     fn link_dest(&mut self, view: ViewId, off: usize) -> Option<crate::doc::Dest> {
-        let ViewId::Body(w) = view else { return None };
-        let doc = self.doc_of(w)?;
+        let at = view.face().filter(|_| view.is_body())?;
+        let doc = self.doc_of(at)?;
         let swept = self.explicit_range_at(Drag { view, anchor: off }).is_some();
-        let dir = apex_core::node::base_of(&self.node.window_path(w));
+        let dir = apex_core::node::base_of(&self.node.path_of(at));
         doc.doc.follows(off, swept, &dir)
     }
 
@@ -4040,15 +4026,15 @@ impl Acme {
     /// opens as any file does.
     fn follow_doc_link(&mut self, view: ViewId, dest: crate::doc::Dest) {
         use crate::doc::Dest;
-        let ViewId::Body(w) = view else { return };
+        let Some(at) = view.face().filter(|_| view.is_body()) else { return };
         if let Dest::Heading(name) = &dest {
-            self.goto_heading(w, name);
+            self.goto_heading(at, name);
             self.after();
             return;
         }
         let Some(text) = dest.text() else { return };
         if let Dest::File { path, heading, .. } = &dest {
-            let of_file = self.node.window_kind(w) == WinKind::File && !self.node.window_live(w);
+            let of_file = self.node.kind_of(at) == WinKind::File && !self.node.live_of(at);
             let view = dest.markdown() && of_file;
             self.followed = (view || heading.is_some()).then(|| Followed { path: path.clone(), view, viewed: false, heading: heading.clone(), since: std::time::Instant::now() });
         }
@@ -4067,14 +4053,17 @@ impl Acme {
             self.followed = None;
             return;
         }
-        let on = |a: &Self, doc: bool| a.node.state.windows.values().find(|x| x.doc == doc && !x.is_page() && x.body_buffer().is_some() && a.node.window_path(x.id) == f.path).map(|x| x.id);
+        // (a body on the file, a window's own or a face's: its document
+        // is a face on its text)
+        let on = |a: &Self, doc: bool| a.node.state.windows.values().flat_map(|x| x.bodies()).find(|(at, p)| p.doc == doc && !p.is_page() && p.body_buffer().is_some() && a.node.path_of(*at) == f.path).map(|(at, _)| at);
         let (as_doc, as_text) = (on(self, true), on(self, false));
         let shown = match (as_doc, as_text) {
             (Some(d), _) => Some(d),
-            (None, Some(w)) if !f.view || self.node.state.layout.lens_of(w).is_some() => Some(w),
-            (None, Some(w)) => {
+            // (its window showing something else already)
+            (None, Some(at)) if !f.view || self.node.shown(at.window) != at => Some(at),
+            (None, Some(at)) => {
                 if !f.viewed {
-                    let _ = self.node.exec(&mut self.log, ExecCtx::Window(w), "View");
+                    let _ = self.node.exec(&mut self.log, at.ctx(), "View");
                     if let Some(f) = self.followed.as_mut() {
                         f.viewed = true;
                     }
@@ -4083,23 +4072,23 @@ impl Acme {
             }
             (None, None) => None,
         };
-        if let Some(w) = shown {
+        if let Some(at) = shown {
             self.followed = None;
             if let Some(name) = &f.heading {
-                self.goto_heading(w, name);
+                self.goto_heading(at, name);
             }
         }
     }
 
     /// The heading a fragment names (`Doc::heading_named`: GitHub's names
-    /// for them) in window `w`'s text: its line selected and put at the
+    /// for them) in body `at`'s text: its line selected and put at the
     /// top, as an outline's entry takes one there. A name no heading has:
     /// the text's top, and nothing said.
-    fn goto_heading(&mut self, w: WindowId, name: &str) {
-        let v = ViewId::Body(w);
+    fn goto_heading(&mut self, at: FaceRef, name: &str) {
+        let v = at.view();
         let text = self.view_text(v);
         let line = |d: &crate::doc::Doc| d.heading_named(&text, name).and_then(|h| d.lines.get(d.headings[h].line)).map(|l| (l.start, l.end));
-        let found = match self.doc_of(w) {
+        let found = match self.doc_of(at) {
             Some(d) => line(&d.doc),
             // (a file's own window: read here for its headings alone)
             None => line(&crate::doc::Doc::parse_by(&text, &|_| false)),
@@ -4107,8 +4096,8 @@ impl Acme {
         let (q0, q1) = found.unwrap_or((0, 0));
         let _ = self.node.select(&mut self.log, v, q0, q1);
         // in a fold that is closed: opened, as Look opens one it lands in
-        if let Some(fold) = self.doc_of(w).and_then(|d| d.doc.fold_of(q0)) {
-            self.doc_open.insert((w, fold));
+        if let Some(fold) = self.doc_of(at).and_then(|d| d.doc.fold_of(q0)) {
+            self.doc_open.insert((at, fold));
         }
         self.forget_smooth(v);
         self.set_origin(v, q0);
@@ -4117,16 +4106,17 @@ impl Acme {
     /// The code block of a document under `pos`, and whether `pos` is on
     /// its copy handle (`TextLayout::code_at`): none under an overlay, or
     /// off a document's body.
-    fn code_at(&self, pos: Point<Pixels>) -> Option<(WindowId, u32, bool)> {
-        let Some((Target::View(v @ ViewId::Body(w)), Region::Text(_))) = self.locate(pos) else { return None };
-        self.layouts.get(&v)?.code_at(pos).map(|(code, on)| (w, code, on))
+    fn code_at(&self, pos: Point<Pixels>) -> Option<(FaceRef, u32, bool)> {
+        let Some((Target::View(v), Region::Text(_))) = self.locate(pos) else { return None };
+        let at = v.face().filter(|_| v.is_body())?;
+        self.layouts.get(&v)?.code_at(pos).map(|(code, on)| (at, code, on))
     }
 
-    /// What the copy handle of window `w`'s document is drawn by, while
+    /// What the copy handle of body `w`'s document is drawn by, while
     /// the pointer is on a code block of it: where the pointer is (the
     /// block under it is found again as the lines are drawn), and the
     /// block whose handle says it has copied, until when.
-    pub fn code_handle(&self, w: WindowId) -> Option<(Point<Pixels>, Option<(u32, std::time::Instant)>)> {
+    pub fn code_handle(&self, w: FaceRef) -> Option<(Point<Pixels>, Option<(u32, std::time::Instant)>)> {
         self.code_hover.filter(|h| h.0 == w)?;
         let says = self.code_copied.filter(|c| c.0 == w).map(|c| (c.1, c.2 + crate::text_element::HANDLE_SAYS)).filter(|c| c.1 > std::time::Instant::now());
         Some((self.pointer.unwrap_or(self.last_mouse), says))
@@ -4136,8 +4126,8 @@ impl Acme {
     /// what it draws, no fence and no indent of what it is in) into the
     /// snarf buffer and the clipboard, as a page's handle put it there
     /// (`snarf_text`), and the handle says so for a moment.
-    fn copy_code(&mut self, w: WindowId, code: u32) {
-        let text = self.view_text(ViewId::Body(w));
+    fn copy_code(&mut self, w: FaceRef, code: u32) {
+        let text = self.view_text(w.view());
         let Some(code_text) = self.doc_of(w).and_then(|d| d.doc.code(&text, code as usize)) else { return };
         self.code_copied = Some((w, code, std::time::Instant::now()));
         self.snarf_text(code_text);
@@ -4148,6 +4138,12 @@ impl Acme {
         let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
         self.clips.push(text);
         self.after();
+    }
+
+    /// The body a view is of: its own, or, a tag's, the one its window
+    /// shows.
+    pub(crate) fn body_of(&self, view: ViewId) -> Option<FaceRef> {
+        view.face().or_else(|| view.window().map(|w| self.node.shown(w)))
     }
 
     pub fn view_text(&self, view: ViewId) -> String {
@@ -4202,7 +4198,7 @@ impl Acme {
             return None;
         }
         let mine = |w: WindowId| only.is_none_or(|o| o == w);
-        if let Some((w, _)) = self.web_bars.iter().find(|(w, b)| mine(**w) && b.contains(&pos)) {
+        if let Some((w, _)) = self.web_bars.iter().find(|(w, b)| mine(w.window) && b.contains(&pos)) {
             return Some((Target::Web(*w), Region::WebScrollbar));
         }
         for (w, l) in &self.term_layouts {
@@ -4220,8 +4216,8 @@ impl Acme {
             return Some((Target::Term(*w, t), Region::Term(c, r)));
         }
         // an input strip floats over its window's body: it first
-        let strips = self.layouts.iter().filter(|(v, _)| matches!(v, ViewId::Input(_)));
-        for (v, l) in strips.chain(self.layouts.iter().filter(|(v, _)| !matches!(v, ViewId::Input(_)))) {
+        let strips = self.layouts.iter().filter(|(v, _)| v.is_input());
+        for (v, l) in strips.chain(self.layouts.iter().filter(|(v, _)| !v.is_input())) {
             if (only.is_some() && v.window() != only) || !l.bounds.contains(&pos) {
                 continue;
             }
@@ -4249,9 +4245,12 @@ impl Acme {
 
     fn ctx_of(&self, view: ViewId) -> ExecCtx {
         match view {
-            ViewId::Tag(w) | ViewId::Body(w) | ViewId::Input(w) => ExecCtx::Window(w),
+            // a word in a window's tag is run in the body it shows
+            ViewId::Tag(w) => self.node.ctx_of(w),
             ViewId::ColTag(c) => ExecCtx::Column(c),
             ViewId::Top => ExecCtx::Top,
+            // in a body or its strip, there
+            v => v.face().map_or(ExecCtx::Top, |at| at.ctx()),
         }
     }
 
@@ -4463,7 +4462,8 @@ impl Acme {
             }
             let at = match self.locate(e.position) {
                 Some((Target::View(v), _)) => v.window(),
-                Some((Target::Term(w, _), _)) | Some((Target::Web(w), _)) => Some(w),
+                Some((Target::Term(w, _), _)) => Some(w),
+                Some((Target::Web(w), _)) => Some(w.window),
                 None => None,
             };
             if let Some(w) = at {
@@ -4586,10 +4586,7 @@ impl Acme {
                     self.node.activecol = self.column_of_view(v); // button 1 only
                     // double-clicked on a command's prompt (win's): the
                     // command and its output, delimited by the prompts
-                    let run = match v {
-                        ViewId::Body(w) if e.click_count >= 2 => self.run_at_prompt_text(w, off).map(|i| (w, i)),
-                        _ => None,
-                    };
+                    let run = v.face().filter(|_| v.is_body() && e.click_count >= 2).and_then(|at| self.run_at_prompt_text(at, off).map(|i| (at, i)));
                     if let Some((w, i)) = run {
                         self.run_select(w, i);
                     } else if e.click_count >= 2 {
@@ -4601,10 +4598,7 @@ impl Acme {
                         // on a fold's summary in a document: let go there
                         // with nothing swept, it opens or closes
                         // (`mouse_up`), and the selection is as it was
-                        self.fold_press = match v {
-                            ViewId::Body(w) => self.doc_of(w).and_then(|d| d.doc.summary_at(off)).map(|f| (w, f, self.node.selection(v).unwrap_or((off, off)))),
-                            _ => None,
-                        };
+                        self.fold_press = v.face().filter(|_| v.is_body()).and_then(|at| self.doc_of(at).and_then(|d| d.doc.summary_at(off)).map(|f| (at, f, self.node.selection(v).unwrap_or((off, off)))));
                         let _ = self.node.select(&mut self.log, v, off, off);
                     }
                     self.mouse.b1 = Some(Drag { view: v, anchor: off });
@@ -4640,7 +4634,7 @@ impl Acme {
                     // and its output, delimited by the prompts
                     let run = (e.click_count >= 2).then(|| self.run_at_prompt_term(w, c, r)).flatten();
                     if let Some(i) = run {
-                        self.run_select(w, i);
+                        self.run_select(FaceRef::body(w), i);
                         self.mouse.term_dbl = Some(p);
                     } else if let Some(l) = self.term_layouts.get(&w).filter(|_| e.click_count >= 2) {
                         // double-clicked: what acme's text windows select,
@@ -4800,7 +4794,8 @@ impl Acme {
         // a scrollbar's lane under the pointer: its bar in the full ink
         let lane = match self.locate(pos) {
             Some((Target::View(v), Region::Scrollbar)) => Some(v),
-            Some((Target::Term(w, _), Region::TermScrollbar)) | Some((Target::Web(w), Region::WebScrollbar)) => Some(ViewId::Body(w)),
+            Some((Target::Term(w, _), Region::TermScrollbar)) => Some(ViewId::Body(w)),
+            Some((Target::Web(w), Region::WebScrollbar)) => Some(w.view()),
             _ => None,
         };
         if lane != self.lane_hover {
@@ -5068,7 +5063,7 @@ impl Acme {
                 // a click on a fold's summary: the fold opened or closed,
                 // and no selection left there
                 if let Some((w, f, was)) = self.fold_press.take() {
-                    let v = ViewId::Body(w);
+                    let v = w.view();
                     let caret = self.node.selection(v).ok().filter(|s| s.0 == s.1).map(|s| s.0);
                     let still = caret.is_some_and(|q| self.doc_of(w).is_some_and(|d| d.doc.summary_at(q) == Some(f)));
                     if still && self.mouse.b1.is_some() && !self.mouse.chorded {
@@ -5162,7 +5157,7 @@ impl Acme {
                 text.push(' ');
                 text.push_str(&a);
             }
-            self.execute(ExecCtx::Window(w), &text, cx);
+            self.execute(self.node.ctx_of(w), &text, cx);
         }
         cx.notify();
         true
@@ -5170,20 +5165,19 @@ impl Acme {
 
     /// plan9port chords: while B1 is held, option cuts and command pastes
     /// (`modifiers_changed`, and `Trackpad` for the accident they had).
-    /// ⌃⌥ held with the pointer on a window that is a lens: the window
-    /// under it is looked at -- drawn in the lens's place for as long
-    /// (`main.rs`), and nothing more: the chain is as it was, the lens's
-    /// tool hears nothing, and no key or click goes to what shows
+    /// ⌃⌥ held with the pointer on a window that shows a face: the body
+    /// under it is looked at -- drawn in the window's place for as long
+    /// (`main.rs`), and nothing more: the faces are as they were, the
+    /// face's tool hears nothing, and no key or click goes to what shows
     /// (`key_down`, `mouse_down`), so looking under is never typing into
-    /// it. The lens (its place's window) and what is under it.
-    pub fn peeked(&self) -> Option<(WindowId, WindowId)> {
+    /// it. The face that shows and the body under it, of one window.
+    pub fn peeked(&self) -> Option<(FaceRef, FaceRef)> {
         let m = self.mouse.mods;
         if !(m.control && m.alt && !m.platform && !m.shift && self.app_active) {
             return None;
         }
-        let l = &self.node.state.layout;
-        let top = l.top_of(self.subject.ringed()?);
-        Some((top, l.base_of(top)?))
+        let top = self.node.shown(self.subject.ringed()?);
+        Some((top, self.node.under(top)?))
     }
 
     pub fn modifiers_changed(&mut self, e: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -5437,9 +5431,9 @@ impl Acme {
         let (a, z) = match kind {
             HlKind::Exec => {
                 let r = self.exec_word(d.view, &t, d.anchor);
-                match d.view {
-                    ViewId::Body(w) => self.doc_of(w).map_or(r, |doc| Self::drawn_part(&doc.doc, d.anchor, r)),
-                    _ => r,
+                match d.view.face().filter(|_| d.view.is_body()) {
+                    Some(at) => self.doc_of(at).map_or(r, |doc| Self::drawn_part(&doc.doc, d.anchor, r)),
+                    None => r,
                 }
             }
             HlKind::Look => self.look_range_in(d.view, &t, d.anchor),
@@ -5649,8 +5643,10 @@ impl Acme {
         true
     }
 
+    /// The terminal window `w` shows, when what it shows is one (not
+    /// one under a face).
     pub(crate) fn term_of(&self, w: WindowId) -> Option<TermId> {
-        match self.node.state.window(w).ok()?.body {
+        match self.node.state.window(w).ok()?.showing().body {
             Body::Term(t) => Some(t),
             _ => None,
         }
@@ -5699,7 +5695,7 @@ impl Acme {
     fn term_copy_last(&mut self, t: TermId, cx: &mut Context<Self>) {
         // (the terminal's window: its outline has its commands)
         let Some(w) = self.node.state.windows.iter().find(|(_, x)| x.body == Body::Term(t)).map(|(w, _)| *w) else { return };
-        let last = self.node.outline(w).unwrap_or_default().into_iter().rev().find_map(|it| match it.output {
+        let last = self.node.outline(FaceRef::body(w)).unwrap_or_default().into_iter().rev().find_map(|it| match it.output {
             Some((a, Some(b))) if b > a => Some((a as u64, b as u64)),
             _ => None,
         });
@@ -5725,7 +5721,8 @@ impl Acme {
         }
         match self.node.land(&mut self.log, &loc) {
             Ok(Some(w)) => {
-                self.want_visible.insert(ViewId::Body(w));
+                // (the body it named, which is the one selected in)
+                self.want_visible.insert(self.node.named(&loc.name).map_or(self.node.body_view(w), |at| at.view()));
             }
             _ => {
                 let Some(col) = self.node.state.layout.cols.first().map(|c| c.id) else { return };
@@ -5733,7 +5730,7 @@ impl Acme {
                     // a page: a web window, here and now (we lead)
                     perform(&mut self.node, &mut self.log, vec![Proposal::open_url(col, &loc.name)]);
                     if let Ok(Some(w)) = self.node.land(&mut self.log, &loc) {
-                        self.want_visible.insert(ViewId::Body(w));
+                        self.want_visible.insert(self.node.body_view(w));
                     }
                     return;
                 }
@@ -5751,11 +5748,12 @@ impl Acme {
         }
     }
 
-    /// A web window's body landed at `bounds`: its native view goes there
-    /// (built on the window's path, the URL, the first time), hidden
+    /// A page landed at `bounds` -- a web window's body, or a face that
+    /// is a page, each with a view of its own: its native view goes there
+    /// (built on the body's path, the URL, the first time), hidden
     /// while a gpui overlay would be under it.
-    pub fn web_place(&mut self, w: WindowId, bounds: gpui::Bounds<Pixels>, window: &Window) {
-        let name = self.node.window_path(w);
+    pub fn web_place(&mut self, w: FaceRef, bounds: gpui::Bounds<Pixels>, window: &Window) {
+        let name = self.node.path_of(w);
         if name.is_empty() {
             return;
         }
@@ -5768,9 +5766,9 @@ impl Acme {
         // that did not come, whose window says so in the view's place
         let visible = self.webs.failure(w).is_none();
         if std::env::var_os("APEX_WEB_DEBUG").is_some() {
-            eprintln!("web: place {w} {name} at {bounds:?} body {:?}", self.node.state.window(w).map(|x| x.body));
+            eprintln!("web: place {w} {name} at {bounds:?} body {:?}", self.node.pane(w).map(|x| x.body));
         }
-        let Ok(win) = self.node.state.window(w).cloned() else { return };
+        let Some(win) = self.node.pane(w).cloned() else { return };
         match win.body {
             Body::Page(apex_core::Source::Buffer(b)) => {
                 // the buffer's HTML as a page, following its every version
@@ -5821,15 +5819,15 @@ impl Acme {
     /// A page's Back, Fwd or Get: the first two the view's own history
     /// (until the Web tool keeps it, ARCHITECTURE.md §5); Get a reload in
     /// the log, so every client showing the page loads it again.
-    pub fn page_nav(&mut self, w: WindowId, nav: crate::web::Nav) {
+    pub fn page_nav(&mut self, w: FaceRef, nav: crate::web::Nav) {
         // a page a tool owns: the word, run in it, for the tool to answer
-        if self.node.state.window(w).is_ok_and(|x| x.owner.is_some()) {
+        if self.node.pane(w).is_some_and(|x| x.owner.is_some()) {
             let word = match nav {
                 crate::web::Nav::Back => "Back",
                 crate::web::Nav::Fwd => "Fwd",
                 crate::web::Nav::Reload => "Get",
             };
-            perform(&mut self.node, &mut self.log, vec![Proposal::Exec { ctx: ExecCtx::Window(w), text: word.into() }]);
+            perform(&mut self.node, &mut self.log, vec![Proposal::Exec { ctx: w.ctx(), text: word.into() }]);
             self.after();
             return;
         }
@@ -5844,8 +5842,8 @@ impl Acme {
 
     /// A page served by a tool that is not attached: it shows a
     /// placeholder saying so (ARCHITECTURE.md §5), and the tool's name.
-    pub fn page_orphaned(&self, w: WindowId) -> Option<String> {
-        let win = self.node.state.window(w).ok()?;
+    pub fn page_orphaned(&self, w: FaceRef) -> Option<String> {
+        let win = self.node.pane(w)?;
         let apex_core::Via::Tool(name) = &win.via else { return None };
         (!self.node.state.meta.attachments.values().any(|a| a.name == *name)).then(|| name.clone())
     }
@@ -5916,7 +5914,7 @@ impl Acme {
                 WebEvent::Navigated(url) => {
                     self.webs.navigated(w, &url);
                     self.tell_owner(w, PageEvent::Navigated { url: url.clone() });
-                    if self.node.window_path(w) != url {
+                    if self.node.path_of(w) != url {
                         perform(&mut self.node, &mut self.log, vec![Proposal::Navigate { window: w, url }]);
                     }
                 }
@@ -5966,7 +5964,7 @@ impl Acme {
                 // attended to, as a click in a text is
                 WebEvent::Down => {
                     self.toasts.clear();
-                    self.attend(w);
+                    self.attend(w.window);
                 }
                 // a code block's copy handle: into the snarf buffer, and
                 // the clipboard with it
@@ -5977,7 +5975,7 @@ impl Acme {
                 WebEvent::Scroll { top, height, view, line } => {
                     self.webs.set_scroll(w, top, height, view);
                     // the line at its top, to its owner as it changes (a
-                    // preview, to put its file there as its lens goes)
+                    // preview, to put its file there as its face goes)
                     let end = top + view >= height - 4.;
                     if let Some(line) = line.filter(|l| self.page_lines.get(&w) != Some(&(*l, end))) {
                         self.page_lines.insert(w, (line, end));
@@ -5993,7 +5991,7 @@ impl Acme {
                 WebEvent::Toc(text) => {
                     if let Some(items) = self.webs.set_toc(w, &text) {
                         let by = self.node.attachment;
-                        if self.node.state.window(w).is_ok_and(|x| x.is_page()) {
+                        if self.node.pane(w).is_some_and(|x| x.is_page()) {
                             perform(&mut self.node, &mut self.log, vec![Proposal::PageOutline { window: w, by, items }]);
                         }
                     }
@@ -6009,7 +6007,7 @@ impl Acme {
                 // the host's loopback, by its bare name: through the proxy
                 WebEvent::Reroute(url) => {
                     self.webs.load(w, &url);
-                    if self.node.window_path(w) != url {
+                    if self.node.path_of(w) != url {
                         perform(&mut self.node, &mut self.log, vec![Proposal::Navigate { window: w, url }]);
                     }
                 }
@@ -6046,16 +6044,16 @@ impl Acme {
         }
     }
 
-    /// Window `w` is a page some tool owns, and we lead: what happens in
+    /// Body `w` is a page some tool owns, and we lead: what happens in
     /// it is the owner's to hear, and where its links go its to say.
-    fn page_owned(&self, w: WindowId) -> bool {
-        matches!(self.backend, Backend::Remote(_)) && !self.fenced() && self.node.state.window(w).is_ok_and(|x| x.is_page() && x.owner.is_some_and(|o| o != self.node.attachment))
+    fn page_owned(&self, w: FaceRef) -> bool {
+        matches!(self.backend, Backend::Remote(_)) && !self.fenced() && self.node.pane(w).is_some_and(|x| x.is_page() && x.owner.is_some_and(|o| o != self.node.attachment))
     }
 
     /// Page `w` has the script bridge: its document a buffer, or served by
     /// its tool -- never a page fetched from the web.
-    fn bridged(&self, w: WindowId) -> bool {
-        let Ok(win) = self.node.state.window(w) else { return false };
+    fn bridged(&self, w: FaceRef) -> bool {
+        let Some(win) = self.node.pane(w) else { return false };
         match win.body {
             Body::Page(apex_core::Source::Buffer(_)) => true,
             Body::Page(apex_core::Source::Url) => matches!(win.via, apex_core::Via::Tool(_)) && win.path.starts_with("tool://"),
@@ -6064,7 +6062,7 @@ impl Acme {
     }
 
     /// Tell page `w`'s owner what happened in it.
-    fn tell_owner(&mut self, w: WindowId, event: PageEvent) {
+    fn tell_owner(&mut self, w: FaceRef, event: PageEvent) {
         if self.page_owned(w) {
             if let Backend::Remote(link) = &self.backend {
                 link.window_event(w, event);
@@ -6074,7 +6072,7 @@ impl Acme {
 
     /// Ask page `w`'s owner where the link to `url` goes; the answer is
     /// carried out when it comes (`page_answers`).
-    fn ask_owner(&mut self, w: WindowId, url: String) {
+    fn ask_owner(&mut self, w: FaceRef, url: String) {
         let Backend::Remote(link) = &mut self.backend else { return };
         let id = link.ask(apex_server::proto::Request::Navigate { window: w, url: url.clone() });
         crate::shell::log_line(&format!("link {url} in window {w}: its owner asked"));
@@ -6105,10 +6103,11 @@ impl Acme {
             // a page navigates on the web and the host's files; a link of
             // another kind (mailto:) is the system's, as anywhere
             let web = ["http://", "https://", "apexfile://", "file://", "tool://"].iter().any(|s| to.starts_with(s));
-            if self.node.is_url_page(w) && web {
+            let url_page = self.node.pane(w).is_some_and(|x| x.body == Body::Page(apex_core::Source::Url));
+            if url_page && web {
                 perform(&mut self.node, &mut self.log, vec![Proposal::Navigate { window: w, url: to }]);
                 self.after();
-            } else if self.node.is_url_page(w) {
+            } else if url_page {
                 if let Err(e) = std::process::Command::new("/usr/bin/open").arg(&to).spawn() {
                     self.notice(&format!("open {to}: {e}\n"));
                 }
@@ -6158,9 +6157,9 @@ impl Acme {
                         let t = self.text_of(v)?;
                         match (k, v) {
                             (HlKind::Look, _) => self.look_range_in(v, &t, off),
-                            (HlKind::Exec, ViewId::Body(w)) => {
+                            (HlKind::Exec, v) if v.is_body() => {
                                 let r = self.exec_word(v, &t, off);
-                                self.doc_of(w).map_or(r, |doc| Self::drawn_part(&doc.doc, off, r))
+                                v.face().and_then(|at| self.doc_of(at)).map_or(r, |doc| Self::drawn_part(&doc.doc, off, r))
                             }
                             (HlKind::Exec, _) => self.exec_word(v, &t, off),
                         }
@@ -6206,7 +6205,7 @@ impl Acme {
         // of the document itself no rule is asked about: said here, when
         // there is one of the name
         let link = self.link_dest(v, at.unwrap_or(a));
-        if let (Some(crate::doc::Dest::Heading(name)), ViewId::Body(w)) = (&link, v) {
+        if let (Some(crate::doc::Dest::Heading(name)), Some(w)) = (&link, v.face().filter(|_| v.is_body())) {
             let text = self.view_text(v);
             let found = self.doc_of(w).is_some_and(|d| d.doc.heading_named(&text, name).is_some());
             self.hint_says = found.then(|| format!("Go to #{name}"));
@@ -6299,23 +6298,23 @@ impl Acme {
     pub fn note_ends(&mut self) {
         let mut up = HashMap::new();
         for (v, l) in &self.layouts {
-            let ViewId::Body(w) = *v else { continue };
-            if !(self.node.window_doc(w) && self.node.window_live(w)) {
+            let Some(w) = v.face().filter(|_| v.is_body()) else { continue };
+            if !(self.node.pane(w).is_some_and(|p| p.doc) && self.node.live_of(w)) {
                 continue;
             }
-            if l.end_over(px(self.strip_room.get(&w).copied().unwrap_or(0.))) {
+            if l.end_over(px(self.strip_room.get(&w.window).copied().unwrap_or(0.))) {
                 self.end_seen.insert(w, l.text_len);
             } else {
                 let fresh = self.end_seen.get(&w).is_some_and(|seen| l.text_len > *seen);
                 up.insert(w, fresh);
             }
         }
-        self.end_seen.retain(|w, _| self.node.state.windows.contains_key(w));
-        // what is kept for a document goes with its window, or when the
-        // window is drawn as a text again: its lines as read, which of
+        self.end_seen.retain(|w, _| self.node.pane(*w).is_some());
+        // what is kept for a document goes with its body, or when the
+        // body is drawn as a text again: its lines as read, which of
         // its folds are open
         if !(self.doc_cache.is_empty() && self.doc_open.is_empty()) {
-            let docs: HashSet<WindowId> = self.node.state.windows.values().filter(|x| x.doc).map(|x| x.id).collect();
+            let docs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.doc).map(|(at, _)| at).collect();
             self.doc_cache.retain(|w, _| docs.contains(w));
             self.doc_open.retain(|(w, _)| docs.contains(w));
         }
@@ -6328,12 +6327,12 @@ impl Acme {
     /// window goes on, the spinner is in it in the arrow's place; and
     /// what has come since the end was last in sight puts a dot at its
     /// corner. None for a window at its end, or not such a document.
-    pub fn end_pill(&self, w: WindowId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub fn end_pill(&self, w: FaceRef, cx: &mut Context<Self>) -> Option<gpui::Div> {
         use gpui::{div, prelude::*};
         const SIDE: f32 = 30.;
         let fresh = *self.ends_up.get(&w)?;
         let t = crate::theme::theme();
-        let working = self.node.place_status(w).is_some_and(|s| s.state == apex_core::status::State::Working);
+        let working = self.node.window_status(w.window).is_some_and(|s| s.state == apex_core::status::State::Working);
         let ink = crate::text_element::rgb(t.text);
         let mark = if working {
             gpui::canvas(|_, _, _| {}, move |b, _, window, _| crate::text_element::paint_spinner(window, b.center(), 6., 1.5, ink)).size(px(16.)).into_any_element()
@@ -6342,7 +6341,7 @@ impl Acme {
         };
         let shadow = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: point(px(0.), px(1.)), blur_radius: px(5.), spread_radius: px(0.), inset: false };
         let pill = div()
-            .id(("end-pill", w.0))
+            .id(("end-pill", w.window.0))
             .relative()
             .size(px(SIDE))
             .rounded(px(SIDE / 2.))
@@ -6362,7 +6361,7 @@ impl Acme {
                 MouseButton::Left,
                 cx.listener(move |acme, _, _, cx| {
                     cx.stop_propagation();
-                    let v = ViewId::Body(w);
+                    let v = w.view();
                     if let Some(len) = acme.text_of(v).map(|t| t.len()) {
                         // (at the foot of what shows, over the strip:
                         // four quarters, `lay_doc`)
@@ -6481,7 +6480,8 @@ impl Acme {
         let held = self.lane_hover == Some(key)
             || matches!(self.mouse.scrolling, Some((t, _, _)) if match t {
                 Target::View(v) => v == key,
-                Target::Term(w, _) | Target::Web(w) => ViewId::Body(w) == key,
+                Target::Term(w, _) => ViewId::Body(w) == key,
+                Target::Web(w) => w.view() == key,
             });
         let moved = self.scrolled_at.get(&key).copied();
         let (used, wait) = crate::lane::in_use(held, moved.map(|m| m.elapsed()));
@@ -6613,7 +6613,7 @@ impl Acme {
         if m.lasti >= 0 {
             if let Some(item) = m.items.get((m.lasti + m.off) as usize).cloned() {
                 self.menu_last = Some(item.clone());
-                self.execute(ExecCtx::Window(m.window), &item, cx);
+                self.execute(self.node.ctx_of(m.window), &item, cx);
             }
         }
     }
@@ -6658,7 +6658,7 @@ impl Acme {
     /// far as the pointer is down the bar, button 3 forward by as much
     /// (what is at the pointer comes to the top), button 2 to the part of
     /// the page as far down as the pointer is down the bar.
-    fn web_scrollbar_click(&mut self, w: WindowId, pos: Point<Pixels>, dir: i64) {
+    fn web_scrollbar_click(&mut self, w: FaceRef, pos: Point<Pixels>, dir: i64) {
         let Some(b) = self.web_bars.get(&w).copied() else { return };
         let down = f64::from(f32::from(pos.y - b.top()));
         // at least a line, as acme scrolls at least one
@@ -6712,9 +6712,11 @@ impl Acme {
         // a body under the trackpad (a device that says how far, in pixels):
         // scrolled as a native view is; a wheel that clicks by lines keeps
         // acme's steps
-        if let (Target::View(v @ ViewId::Body(_)), ScrollDelta::Pixels(p)) = (target, e.delta) {
-            self.smooth_scroll(v, -f32::from(p.y), e.touch_phase, cx);
-            return;
+        if let (Target::View(v), ScrollDelta::Pixels(p)) = (target, e.delta) {
+            if v.is_body() {
+                self.smooth_scroll(v, -f32::from(p.y), e.touch_phase, cx);
+                return;
+            }
         }
         let lh = match target {
             Target::Term(w, _) => self.term_layouts.get(&w).map(|l| l.line_height),
@@ -6927,7 +6929,7 @@ impl Acme {
                 // prompt (the outline's), ⌘⌥C the last command's output
                 // (⌘⇧C is `Addr`, here as everywhere, and is not taken)
                 if m.platform && !m.shift && (ks.key == "up" || ks.key == "down") {
-                    self.outline_jump(w, ks.key == "up");
+                    self.outline_jump(FaceRef::body(w), ks.key == "up");
                 } else if m.platform && m.alt && !m.shift && ks.key == "c" {
                     self.term_copy_last(t, cx);
                 } else if m.platform && ks.key == "v" {
@@ -6957,9 +6959,9 @@ impl Acme {
                 // escape in a body on what a look found (⌘G's, B3's): done
                 // looking, the selection a caret there -- not acme's cut of
                 // it, which every other selection still gets
-                if let ViewId::Body(w) = v {
-                    if ks.key == "escape" && !(m.platform || m.control || m.alt || m.shift) && self.look_found(w) {
-                        self.look_done(w);
+                if let Some(at) = v.face().filter(|_| v.is_body()) {
+                    if ks.key == "escape" && !(m.platform || m.control || m.alt || m.shift) && self.look_found(at) {
+                        self.look_done(at.window);
                         self.completion_follow(cx);
                         cx.notify();
                         return;
@@ -6970,7 +6972,7 @@ impl Acme {
                 // in a body: any look there is over
                 match v {
                     ViewId::Tag(w) => self.live_look(w),
-                    ViewId::Body(w) if self.looking.as_ref().is_some_and(|l| l.window == w) => self.looking = None,
+                    v if v.is_body() && self.looking.as_ref().is_some_and(|l| Some(l.window) == v.window()) => self.looking = None,
                     _ => {}
                 }
             }
@@ -7003,8 +7005,8 @@ impl Acme {
             return;
         }
         if let Some(strip) = run.strip {
-            if let Some(w) = self.strip_waiting(window, cx) {
-                self.execute(ExecCtx::Window(w), strip, cx);
+            if let Some(ctx) = self.strip_waiting(window, cx) {
+                self.execute(ctx, strip, cx);
                 cx.notify();
                 return;
             }
@@ -7024,9 +7026,10 @@ impl Acme {
         }
     }
 
-    /// The window whose input strip ⌘↩ sends: `View`'s key is `Send`
-    /// there -- the strip's text its tool's (DESIGN.md "Lenses").
-    fn strip_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<WindowId> {
+    /// The body whose input strip ⌘↩ sends, as where its word is run:
+    /// `View`'s key is `Send` there -- the strip's text its tool's
+    /// (DESIGN.md "Lenses").
+    fn strip_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<ExecCtx> {
         // where the caret is, which is where the keys go (`subject`): a
         // strip has them with the pointer anywhere on its window, not only
         // on the strip, and ⌘↩ typed there sends what was typed
@@ -7035,11 +7038,9 @@ impl Acme {
         // conversation is flipped back to its terminal, and the caret is
         // in the strip the whole time the pointer is on the window
         let s = self.subject(window, cx);
-        let typed = |a: &Self, w: WindowId| a.node.state.window(w).ok().and_then(|x| x.input).and_then(|b| a.node.state.buffer(b).ok()).is_some_and(|b| !b.text.to_string().trim().is_empty());
-        match s.view {
-            Some(ViewId::Input(w)) if s.on_strip().is_some() || typed(self, w) => Some(w),
-            _ => None,
-        }
+        let typed = |a: &Self, at: FaceRef| a.node.pane(at).and_then(|x| x.input).and_then(|b| a.node.state.buffer(b).ok()).is_some_and(|b| !b.text.to_string().trim().is_empty());
+        let at = s.view.filter(|v| v.is_input())?.face()?;
+        (s.on_strip().is_some() || typed(self, at)).then(|| at.ctx())
     }
 
     /// Session ▸ End Session…: the word `End`, asked first. The word
@@ -7087,11 +7088,12 @@ impl Acme {
         // Put writes to the name typed
         self.tag_edit_commit();
         let ctx = match s.window {
-            // ⌘W on a lens: the window it is on goes, and the lens with
-            // it -- the key closes what is there, all of it; Del in the
-            // lens's own tag takes the lens away and leaves the window
-            Some(w) if text == "Del" => ExecCtx::Window(first_base(&self.node, w)),
-            Some(w) => ExecCtx::Window(w),
+            // ⌘W: `Del` in the window itself, which closes it, all of it,
+            // whatever face it shows; Del in the tag while a face shows
+            // takes the face away and leaves the window
+            Some(w) if text == "Del" => ExecCtx::Window(w),
+            // any other word, in the body the window shows
+            Some(w) => self.node.ctx_of(w),
             // a word that needs no window (the table says which: New,
             // Back, Putall, Exit) is the session's then
             None if apex_core::words::word_of(text).is_some_and(|w| w.on == apex_core::words::On::Anywhere) => ExecCtx::Top,
@@ -7117,7 +7119,7 @@ impl Acme {
         let found = KeySubject {
             claimed: self.node.claimed(ctx, word),
             // a page nobody owns keeps its own history (`page_nav`)
-            own_page: matches!(ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none())),
+            own_page: ctx.at().and_then(|at| self.node.pane(at)).is_some_and(|x| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none()),
             back: l.nav_back.len(),
             fwd: l.nav_forward.len(),
         };
@@ -7207,7 +7209,7 @@ impl Acme {
         // the pointer over a page: the page's selection is what Copy
         // means, and Paste goes into its field
         if let Some(w) = s.window.filter(|_| s.page) {
-            if self.webs.edit(w, what) {
+            if self.webs.edit(self.node.shown(w), what) {
                 return;
             }
         }
@@ -7297,8 +7299,8 @@ impl Acme {
         let m = ks.modifiers;
         // ⌘↑ ⌘↓ in a body with an outline (win's commands, a file's
         // symbols): from entry to entry, before the other ⌘ keys
-        if let ViewId::Body(w) = v {
-            if m.platform && !m.shift && !m.control && (ks.key == "up" || ks.key == "down") && self.outline_jump(w, ks.key == "up") {
+        if let Some(at) = v.face().filter(|_| v.is_body()) {
+            if m.platform && !m.shift && !m.control && (ks.key == "up" || ks.key == "down") && self.outline_jump(at, ks.key == "up") {
                 cx.notify();
                 return;
             }
@@ -7346,12 +7348,12 @@ impl Acme {
         if ks.key == "enter" && matches!(v, ViewId::ColTag(_) | ViewId::Top) {
             return;
         }
-        // a window's input strip (an agent lens's prompt): Enter sends what
-        // is in it, as a chat's box does, and ⌘↩ still; shift-Enter is a new
-        // line in it
-        if let ViewId::Input(w) = v {
+        // an input strip (an agent's conversation's prompt): Enter sends
+        // what is in it, as a chat's box does, and ⌘↩ still; shift-Enter is
+        // a new line in it. `Send` is run in the strip's body
+        if let Some(at) = v.face().filter(|_| v.is_input()) {
             if ks.key == "enter" && !m.shift && !m.alt && !m.control && !m.platform {
-                self.execute(ExecCtx::Window(w), "Send", cx);
+                self.execute(at.ctx(), "Send", cx);
                 return;
             }
         }
@@ -7425,7 +7427,7 @@ impl Acme {
                 // habit of the hand (^K, ^D) is only damage, so there they
                 // are what that habit means, as the palettes' fields have
                 // them: ^K to the line's end, ^D the rune ahead, ^B back
-                k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() && matches!(v, ViewId::Body(w) if self.node.window_live(w)) => {
+                k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() && v.is_body() && v.face().is_some_and(|at| self.node.live_of(at)) => {
                     let c = (k.as_bytes()[0] - b'a' + 1) as char;
                     self.type_text(v, &c.to_string(), cx);
                 }
@@ -7460,7 +7462,7 @@ impl Acme {
                     // body of a window a process keeps, typed as DEL, so
                     // win interrupts what runs; elsewhere the Mac's forward
                     // delete, since DEL typed into a file is only a hazard
-                    if matches!(v, ViewId::Body(w) if self.node.window_live(w)) {
+                    if v.is_body() && v.face().is_some_and(|at| self.node.live_of(at)) {
                         self.type_text(v, "\u{7f}", cx);
                     } else {
                         self.snarf(v, Snarfed::Lost, cx);
@@ -7473,7 +7475,7 @@ impl Acme {
                     // starts with, up to dot
                     let auto = v.window().and_then(|w| self.node.state.window(w).ok()).is_some_and(|w| w.autoindent);
                     let indent: String = match v {
-                        ViewId::Body(_) if auto => {
+                        v if v.is_body() && auto => {
                             let start = t.line_start(t.line_of(q0.min(t.len())));
                             t.slice(start, q0).chars().take_while(|c| *c == ' ' || *c == '\t').collect()
                         }
@@ -7540,7 +7542,7 @@ impl Acme {
                     if shown_end.is_some_and(|e| iq1 > e) {
                         self.set_origin(v, t.line_start(t.line_of(iq1.saturating_sub(1))));
                     } else {
-                        let quarters = if v.window().is_some_and(|w| self.node.window_live(w)) { 3 } else { 1 };
+                        let quarters = if self.body_of(v).is_some_and(|at| self.node.live_of(at)) { 3 } else { 1 };
                         self.show_at.insert(v, (t.len(), quarters));
                     }
                     return;
@@ -7644,10 +7646,7 @@ impl Acme {
     }
 
     fn report(&mut self, ctx: ExecCtx, msg: &str) {
-        let dir = match ctx {
-            ExecCtx::Window(w) => self.node.error_dir(Some(w)),
-            _ => None,
-        };
+        let dir = ctx.at().and_then(|at| self.node.error_dir_of(Some(at)));
         let _ = self.node.errors(&mut self.log, dir.as_deref(), &format!("{msg}\n"));
     }
 
@@ -7663,8 +7662,8 @@ impl Acme {
         let word = text.trim().split_whitespace().next().unwrap_or("").to_string();
         // a word a page from a buffer says it answers (apex diff's Prev and
         // Next): run in the page, not as a command
-        if let ExecCtx::Window(w) = ctx {
-            if let Ok(Body::Page(apex_core::Source::Buffer(b))) = self.node.state.window(w).map(|x| x.body) {
+        if let Some(w) = ctx.at() {
+            if let Some(Body::Page(apex_core::Source::Buffer(b))) = self.node.pane(w).map(|x| x.body) {
                 // the head is at the top: no need of the rest of the page
                 let html = self.node.state.buffer(b).map(|b| b.text.slice(0, b.text.len().min(8192))).unwrap_or_default();
                 if crate::web::page_verbs(&html).iter().any(|v| *v == word) {
@@ -7721,10 +7720,9 @@ impl Acme {
     /// (`apex_core::words`) gives the client has an arm here, or this
     /// does not compile.
     fn client_word(&mut self, word: ClientWord, ctx: ExecCtx, text: &str, cx: &mut Context<Self>) -> bool {
-        let win = match ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        };
+        // the body the word is run in, and what it is
+        let win = ctx.at();
+        let body = win.and_then(|at| self.node.pane(at)).map(|x| x.body);
         match word {
             // End: the session ended (as apex end-session does), the window
             // closed -- as Del closes a window: a modified file warns first
@@ -7762,7 +7760,7 @@ impl Acme {
             ClientWord::Addr => {
                 match win {
                     Some(w) if self.addr(w) => {
-                        self.head_ran = Some((w, std::time::Instant::now()));
+                        self.head_ran = Some((w.window, std::time::Instant::now()));
                         self.ran_frames(cx);
                     }
                     _ => self.notice("Addr: no window here to name\n"),
@@ -7786,8 +7784,7 @@ impl Acme {
             // sends the snarf buffer. (In a window of text it is the
             // leader's, and in an input strip the tool's that claims it.)
             ClientWord::Send => {
-                let Some(w) = win else { return false };
-                let (Some(t), Some((sw, a, b))) = (self.term_of(w), self.term_sel) else { return false };
+                let (Some(w), Some(Body::Term(t)), Some((sw, a, b))) = (win.map(|at| at.window), body, self.term_sel) else { return false };
                 if sw != w || a == b {
                     return false;
                 }
@@ -7803,7 +7800,7 @@ impl Acme {
             }
             // Open in a page at an address: the page in the Mac's browser
             // (`webbar::outside`); anywhere else the word is whatever it is
-            ClientWord::Open => match win.filter(|w| self.node.is_url_page(*w)) {
+            ClientWord::Open => match win.filter(|_| body == Some(Body::Page(apex_core::Source::Url))) {
                 Some(w) => {
                     self.open_outside(w);
                     true
@@ -7811,7 +7808,7 @@ impl Acme {
                 None => false,
             },
             // Inspect in a page: WebKit's inspector on it (`Webs::inspect`)
-            ClientWord::Inspect => match win.filter(|w| self.node.is_url_page(*w) || self.node.is_buffer_page(*w)) {
+            ClientWord::Inspect => match win.filter(|_| matches!(body, Some(Body::Page(_)))) {
                 Some(w) => {
                     if let Err(e) = self.webs.inspect(w) {
                         self.notice(&format!("Inspect: {e}\n"));
@@ -7824,8 +7821,8 @@ impl Acme {
             // window. A page nobody owns keeps its history in the view; one
             // a tool owns (Web) has its words answered by that tool
             ClientWord::Back | ClientWord::Fwd | ClientWord::Get => {
-                let own_page = |x: &apex_core::state::Window| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none();
-                match win.filter(|w| self.node.state.window(*w).is_ok_and(own_page)) {
+                let own_page = |x: &apex_core::state::Pane| x.body == Body::Page(apex_core::Source::Url) && x.owner.is_none();
+                match win.filter(|w| self.node.pane(*w).is_some_and(own_page)) {
                     Some(w) => {
                         let nav = match word {
                             ClientWord::Back => Nav::Back,
@@ -7839,9 +7836,9 @@ impl Acme {
                 }
             }
             // Snarf in a terminal: what is swept on its screen
-            ClientWord::Snarf => match win.filter(|w| matches!(self.node.state.window(*w).map(|x| x.body), Ok(Body::Term(_)))) {
+            ClientWord::Snarf => match win.filter(|_| matches!(body, Some(Body::Term(_)))) {
                 Some(w) => {
-                    self.term_copy(w, cx);
+                    self.term_copy(w.window, cx);
                     true
                 }
                 None => false,
@@ -7877,18 +7874,19 @@ impl Acme {
         .detach();
     }
 
-    /// `Addr` in window `w`: a reference to what is selected there, as
-    /// `Edit =@` prints it, into the snarf buffer and onto the clipboard.
+    /// `Addr` in body `at` (the one its window shows, for the key): a
+    /// reference to what is selected there, as `Edit =@` prints it (a
+    /// face's by its name, `%12%conversation:3`), into the snarf buffer
+    /// and onto the clipboard.
     /// A text's, and a page's name, are read here (`Node::reference_of`).
     /// A terminal's is its host's to say, which has its text and its
     /// commands: it is asked, with the selection there is here, and what
     /// it answers is copied when it comes (`addr_answered`).
-    pub fn addr(&mut self, w: WindowId) -> bool {
-        if self.node.state.window(w).is_err() {
-            return false;
-        }
-        if self.term_of(w).is_none() {
-            return match self.node.reference_of(w) {
+    pub fn addr(&mut self, at: FaceRef) -> bool {
+        let Some(pane) = self.node.pane(at) else { return false };
+        let w = at.window;
+        if !matches!(pane.body, Body::Term(_)) {
+            return match self.node.reference_of(at) {
                 Some(r) => {
                     self.snarf_text(r);
                     true

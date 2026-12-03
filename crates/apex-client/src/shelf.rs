@@ -491,7 +491,8 @@ impl Acme {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.execute(apex_core::ExecCtx::Window(w), "Del", cx);
+                        // (as its tag's ×: Del in what it shows)
+                        this.execute(this.node.ctx_of(w), "Del", cx);
                         cx.stop_propagation();
                     }),
                 )
@@ -585,13 +586,14 @@ impl Acme {
         })
         .absolute()
         .size(px(0.));
-        let body = self.node.state.window(w).map(|x| x.body).ok();
+        // (what it shows: a face's body, where it has one on)
+        let body = self.node.state.window(w).map(|x| x.showing().body).ok();
         let content: AnyElement = match body {
             Some(Body::Text(_)) | Some(Body::Term(_)) => {
                 let tag = div().flex_none().w_full().h(px(tag_h - 1.)).child(crate::text_element::TextElement { acme: me.clone(), view: ViewId::Tag(w) });
                 let inner: AnyElement = match body {
                     Some(Body::Term(term)) => crate::term_element::TermElement { peek: false, acme: me.clone(), window: w, term }.into_any_element(),
-                    _ => crate::text_element::TextElement { acme: me.clone(), view: ViewId::Body(w) }.into_any_element(),
+                    _ => crate::text_element::TextElement { acme: me.clone(), view: self.node.body_view(w) }.into_any_element(),
                 };
                 div()
                     .size_full()

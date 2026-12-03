@@ -47,8 +47,8 @@ struct Queue(Vec<Note>);
 
 impl Global for Queue {}
 
-/// A place that wants the user: the tab it is in, its window (the top
-/// of its chain of lenses), how its work stands -- none for a tool's
+/// A place that wants the user: the tab it is in, its window, how its
+/// work stands (whichever of its bodies says so) -- none for a tool's
 /// bare notification -- and since when, in seconds since the epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
@@ -67,7 +67,7 @@ pub fn wanting(sessions: &[(TabId, &Node)], queue: &[Note]) -> Vec<Want> {
     for (tab, node) in sessions {
         for w in crate::activity::places(node) {
             if let Some(look) = crate::activity::look(node, w).filter(|l| l.wants()) {
-                set.push(Want { tab: *tab, window: w, look: Some(look), since: node.place_status(w).map_or(0, |s| s.since) });
+                set.push(Want { tab: *tab, window: w, look: Some(look), since: node.window_status(w).map_or(0, |s| s.since) });
             }
         }
     }
@@ -78,9 +78,8 @@ pub fn wanting(sessions: &[(TabId, &Node)], queue: &[Note]) -> Vec<Want> {
         if node.state.window(*w).is_err() {
             continue;
         }
-        let top = node.state.layout.top_of(*w);
-        if !set.iter().any(|x| x.tab == *tab && x.window == top) {
-            set.push(Want { tab: *tab, window: top, look: None, since: 0 });
+        if !set.iter().any(|x| x.tab == *tab && x.window == *w) {
+            set.push(Want { tab: *tab, window: *w, look: None, since: 0 });
         }
     }
     set
@@ -481,19 +480,24 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_under_a_lens_is_its_places_and_is_there_once() {
+    fn a_notification_of_a_window_showing_a_face_is_the_windows_and_is_there_once() {
         let a = tab(1);
         let (mut log, mut node, ws) = session(1);
         let by = node.attachment;
         let buf = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
-        let lens = node.lens_text(&mut log, ws[0], buf, by).unwrap();
-        // done under the lens: the place is the lens's, and the
-        // notification on the window under it is not a second one
+        let face = node.face_text(&mut log, ws[0], "conversation", buf, by).unwrap();
+        // done under the face: the window wants the user, and its
+        // notification is that one want, not a second
         say(&mut log, &mut node, ws[0], State::Done, 5);
-        assert_eq!(wanting(&[(a, &node)], &[(a, ws[0], 1)]), [Want { tab: a, window: lens, look: Some(Look::Done { read: false }), since: 5 }]);
-        // a bare one there is the place's too
+        assert_eq!(wanting(&[(a, &node)], &[(a, ws[0], 1)]), [Want { tab: a, window: ws[0], look: Some(Look::Done { read: false }), since: 5 }]);
+        assert_eq!(unseen(&node), [ws[0]]);
+        // said by the face instead: the same window, the same want
         node.set_window_status(&mut log, ws[0], None).unwrap();
-        assert_eq!(wanting(&[(a, &node)], &[(a, ws[0], 1)]), [Want { tab: a, window: lens, look: None, since: 0 }]);
+        node.set_window_status(&mut log, face, Some(WindowStatus { state: State::Done, kind: None, progress: None, msg: None, by: SERVER, since: 7 })).unwrap();
+        assert_eq!(wanting(&[(a, &node)], &[(a, ws[0], 1)]), [Want { tab: a, window: ws[0], look: Some(Look::Done { read: false }), since: 7 }]);
+        // a bare one, no body saying anything, is the window's too
+        node.set_window_status(&mut log, face, None).unwrap();
+        assert_eq!(wanting(&[(a, &node)], &[(a, ws[0], 1)]), [Want { tab: a, window: ws[0], look: None, since: 0 }]);
     }
 
     #[test]

@@ -426,7 +426,7 @@ impl Acme {
     /// pages under their own names, which this window has.
     fn session_sketch(&self, id: TabId, node: &apex_core::Node) -> crate::sketch::Sketch {
         let s = crate::sketch::sketch(node);
-        if id == self.tab { s.titled(|w| self.webs.title(w).map(str::to_string)) } else { s }
+        if id == self.tab { s.titled(|w| self.webs.title(self.node.shown(w)).map(str::to_string)) } else { s }
     }
 
     /// Every tick while cards are up (the walk's, the overview's): a

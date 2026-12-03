@@ -107,7 +107,12 @@ impl Acme {
     fn drop_remote(&mut self, target: Target, region: Region, files: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
         // only where the paths could go
         let w = match (target, region) {
-            (Target::Term(w, _), _) | (Target::View(ViewId::Body(w) | ViewId::Tag(w) | ViewId::Input(w)), Region::Text(_)) => w,
+            (Target::Term(w, _), _) => w,
+            // (a window's text: its tag, a body of it, a strip)
+            (Target::View(v), Region::Text(_)) => match v.window() {
+                Some(w) => w,
+                None => return false,
+            },
             _ => return false,
         };
         if self.held.contains_key(&w) {
@@ -122,12 +127,12 @@ impl Acme {
         let (transfer, rx) = crate::transfers::upload(link.io_plane(), files, &self.url.arg);
         let on = match target {
             Target::Term(..) => "a terminal",
-            Target::View(ViewId::Input(_)) => "an input strip",
+            Target::View(v) if v.is_input() => "an input strip",
             Target::View(ViewId::Tag(_)) => "a tag",
             _ => "a text",
         };
         crate::shell::log_line(&format!("drop {transfer}: on {on} of window {w}, held"));
-        let at = self.term_layouts.get(&w).map(|l| l.bounds).or_else(|| self.layouts.get(&ViewId::Body(w)).map(|l| l.bounds));
+        let at = self.term_layouts.get(&w).map(|l| l.bounds).or_else(|| self.layouts.get(&self.node.body_view(w)).map(|l| l.bounds));
         self.held.insert(w, Held { transfer, at });
         self.watch_held(w, target, region, rx, cx);
         cx.notify();
@@ -184,7 +189,7 @@ impl Acme {
         for (w, h) in &self.held {
             // a terminal's or a text's body as last drawn, or a page's (an
             // agent's)
-            let bounds = h.at.or_else(|| self.webs.bounds(*w));
+            let bounds = h.at.or_else(|| self.webs.bounds(self.node.shown(*w)));
             let (Some(b), Some(it)) = (bounds, crate::transfers::item(h.transfer)) else { continue };
             let id = h.transfer;
             let width = (f32::from(b.size.width) - 24.).clamp(160., 380.);
@@ -260,7 +265,7 @@ impl Acme {
     /// what it had).
     pub fn note_held_bounds(&mut self) {
         for (w, h) in self.held.iter_mut() {
-            if let Some(b) = self.term_layouts.get(w).map(|l| l.bounds).or_else(|| self.layouts.get(&ViewId::Body(*w)).map(|l| l.bounds)) {
+            if let Some(b) = self.term_layouts.get(w).map(|l| l.bounds).or_else(|| self.layouts.get(&self.node.body_view(*w)).map(|l| l.bounds)) {
                 h.at = Some(b);
             }
         }
@@ -296,7 +301,7 @@ impl Acme {
                 let Region::Text(at) = region else { return false };
                 // (the text may have changed while the files went)
                 let at = self.text_of(v).map_or(0, |t| at.min(t.len()));
-                let shell = matches!(v, ViewId::Input(_)) || v.window().is_some_and(|w| self.node.window_live(w));
+                let shell = v.is_input() || self.body_of(v).is_some_and(|at| self.node.live_of(at));
                 let text = words(paths, shell);
                 if self.node.select(&mut self.log, v, at, at).is_err() || self.node.replace_selection(&mut self.log, v, &text).is_err() {
                     return false;

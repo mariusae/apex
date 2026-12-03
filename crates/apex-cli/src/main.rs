@@ -133,6 +133,7 @@ const RULE_FLAGS: &[Flag] = &[
     flag("file", "the window's name must match this regexp"),
     flag("owner", "a tool of this name (a regexp) owns the window; empty for one no tool owns"),
     flag("win", "the rule is for the window with this id alone (ids are never reused)"),
+    flag("face", "with -win: for that face of the window alone, by its number there (as apex plumb rule ls prints it)"),
     flag("kind", "the window must be: file, dir, term or errors"),
     flag("isfile", "this (expanded, relative to the window's directory) must be a file"),
     flag("isdir", "... a directory"),
@@ -280,18 +281,24 @@ fields separated by tabs: its id, its kind (file, dir, term, errors,
 web, preview), its marks (* for unsaved text; > for a live window, a
 process behind it, a terminal's or a win's, which is neither clean nor
 dirty; + for a scratch window, which is never saved; - for none), its
-path, its label, and its status (its state, and its message). With
--names a seventh follows, its name as a reference writes it: its path
-when it is a saved file's, %ID otherwise. A lens is listed after the
-window it is on, and its name is that window's and then its face
+path, its label, and its status (its state, and its message). A
+window is listed once, as its own body is, whatever face shows on it
+(a terminal under its agent's conversation is a term), and its status
+is the most pressing of what its bodies say. With -names its name
+follows as a seventh field, as a reference writes it -- its path when
+it is a saved file's, %ID otherwise -- and after it the name of each
+face on it, in the order they were put on, the last the one showing
 (%12%conversation, /a/notes.md%preview). With -json, each line is
-instead a JSON object
-with the fields id, kind, path, label, status (state, kind, progress
-and msg, or null), scratch, live, dirty, name, and for a lens face and
-base (the id of the window it is on), null for any other.
+instead a JSON object with the fields id, kind, path, label, status
+(state, kind, progress and msg, or null), scratch, live, dirty, name,
+and faces: a list, empty for a window with none, of objects with face
+(its word: preview), name, kind, path, label and showing (true for
+the last). A face has no id of its own.
 
 Win del WIN deletes a window as Del would: a dirty window is warned
-once, and deleted the second time. Win rename WIN PATH moves the
+once, and deleted the second time. The window goes whole, its faces
+with it; WIN with a face (%12%preview) takes that face away and
+leaves the window. Win rename WIN PATH moves the
 window to another file (relative to the current directory); nothing is
 written until Put. Win label WIN TEXT sets the window's label, the
 words shown beside its path; no TEXT clears it. Win status WIN STATE
@@ -359,9 +366,12 @@ three). acme's show after addr=." },
     Cmd { name: "exec", usage: "apex exec [WIN] COMMAND", short: "run a command as B2 would", flags: &[], run: exec, long: "\
 Exec runs COMMAND as B2 on it would: in the context of window WIN, or of
 the top row when no window is given. Built-ins (Put, Del, Look, ...),
-rule verbs and shell commands alike:
+rule verbs and shell commands alike. WIN is the body the command is
+run in: a window's own, or with a face after it that face, so Del in
+%12 closes the window and Del in %12%preview takes the preview away:
 
 	apex exec main.go Put
+	apex exec notes.md%preview Del
 	apex exec 'Newterm'" },
     Cmd { name: "events", usage: "apex events [-shard=S]", short: "stream the session's entries", flags: &[flag("shard", "only shards whose name starts with S (buffer, window, layout, term, meta)")], run: events, long: "\
 Events prints every entry appended to the session, as it happens, one
@@ -478,10 +488,10 @@ FILE in the session (through the rules that open in the session, as B
 does, so an open window is shown and the pointer warped to it), waits
 until the file's window is deleted, and exits. Run in a window ($winid says
 which: a terminal, win's, a command run from a tag), it opens FILE over
-that window instead, as a lens on it, in its place -- a window of its
-own, on the file's text if it is open elsewhere too -- and that window
-comes back when the file's goes, or when editor does. While it waits the window
-is labelled $EDITOR for the program waiting on it (git, say: the first
+that window instead, as a face on it called editor (%12%editor) -- on
+the file's text if it is open elsewhere too -- and what the window
+showed comes back when the face is deleted, or when editor goes. While
+it waits the file's window, or the face, is labelled $EDITOR for the program waiting on it (git, say: the first
 of its callers that is not a shell), since closing that window is what
 the program waits for; interrupted, it puts the label back as it was.
 Terminals and commands
@@ -711,11 +721,11 @@ session's does.
 apex tool outline is the resident tool behind Outline, in every
 window's tools menu, started by the session's Outline rule: it makes
 the window's outline (what its scrollbar shows: a file's symbols, a
-terminal's commands, a page's headings) a text lens on it, an entry a
-line. B1 or B3 on a line goes there, the lens gone; the lens's input
-strip filters it, and Return there goes to the selected entry. Outline
-or cmd-Return on the lens takes it away. It exits when it has had no
-lens for a minute.
+terminal's commands, a page's headings) a text lens on it, the
+window's outline face, an entry a line. B1 or B3 on a line goes there,
+the lens gone; the lens's input strip filters it, and Return there
+goes to the selected entry. Outline or cmd-Return on the lens takes it
+away. It exits when it has had no lens for a minute.
 
 apex tool agent attaches as the tool named agent and serves the
 session's terminals that run coding agents (Claude Code, Codex, Muse,
@@ -853,7 +863,10 @@ Predicates (all given must hold):
 	              window no tool owns is owned by nobody, its name the
 	              empty one, so -owner='' means a real file
 	-win=ID       the window is the one with this id, whatever its name
-	              (ids are never reused: a tool's rules for its own window)
+	              (ids are never reused: a tool's rules for its own window),
+	              in its own body
+	-face=N       with -win: in that face of the window instead, by its
+	              number there (apex plumb rule ls prints it)
 	-kind=K       file, dir, term, errors, web or preview
 	-isfile=EXPR  EXPR, expanded, is a file (relative to the window's directory)
 	-isdir=EXPR   ... a directory
@@ -898,12 +911,16 @@ no other window's. A window that has a path is named by its path too,
 and the two are the same window.
 
 A lens -- an agent's conversation over its terminal, a file's preview
--- is a face of the window it is on, and is named by that window's
-name and then %word: %12%conversation, notes.md%preview. Faces chain
-(%12%conversation%outline). The faces are conversation (the agent
-tool's), preview (Preview's), outline (the Outline lens), editor (the
-file apex editor edits over a terminal), and lens for one whose tool
-gave it no name. A name with no face is the window's own body.
+-- is a face a tool puts on a window: another body of the same
+window, not a window, with no id of its own. The last put on is the
+one that shows, and when it is taken away what was under it shows
+again. A face is named by its window's name and then %word:
+%12%conversation, notes.md%preview. One put on over another is named
+from the window all the same (%12%outline; the longer
+%12%conversation%outline is still read). The faces are conversation
+(the agent tool's), preview (Preview's), outline (the Outline lens),
+editor (the file apex editor edits over the window it was run in),
+and lens for one whose tool gave it no name. A name with no face is the window's own body.
 
 A reference is a name and then, after a colon, an address in the Edit
 language, NAME[:ADDRESS]:
@@ -1195,7 +1212,7 @@ fn stop(ctx: &Ctx, _: &Parsed) -> R {
 /// how it is now (running, or how it ended).
 fn print_proc(pid: u32, name: &str, ctx: ExecCtx, started: u64, dir: &str, cmd: &str, status: Option<String>) {
     let from = match ctx {
-        ExecCtx::Window(w) => w.0.to_string(),
+        ExecCtx::Window(w) | ExecCtx::Face(w, _) => w.0.to_string(),
         ExecCtx::Column(c) => format!("col {c}"),
         ExecCtx::Top => "top".into(),
     };
@@ -1509,36 +1526,56 @@ fn bridge(socket: &Path) -> R {
 /// -- or in one of the ways there were before: an id, `session.N`, a
 /// path, a label, a kind with one window, a unique substring.
 fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
-    if let Ok(n) = spec.parse::<u64>() {
-        let w = WindowId(n);
-        return c.node.state.window(w).map(|_| w).map_err(|e| e.to_string());
+    find_body(c, spec).map(|at| at.window)
+}
+
+/// WIN as the body it names: a window's own, or a face of it
+/// (`%12%conversation`, `notes.md%preview`). A window is found by any
+/// of its bodies -- its own path and label, or those of a face on it (a
+/// conversation's label) -- and where a window's own body matches as a
+/// face of it does, it is the window's own that is meant.
+fn find_body(c: &Remote, spec: &str) -> Result<FaceRef, String> {
+    let n = &c.node;
+    if let Ok(id) = spec.parse::<u64>() {
+        let w = WindowId(id);
+        return n.state.window(w).map(|_| w.into()).map_err(|e| e.to_string());
     }
     if let Some(found) = named_window(c, spec) {
         return found;
     }
     // `session.N`: a window named anywhere; here, it must be this session's
-    if let Some((session, n)) = spec.rsplit_once('.') {
-        if let Ok(n) = n.parse::<u64>() {
-            let id = &c.node.state.meta.id;
-            if session == id || (session.len() >= 4 && id.starts_with(session)) || session == c.node.state.meta.label {
-                let w = WindowId(n);
-                return c.node.state.window(w).map(|_| w).map_err(|e| e.to_string());
+    if let Some((session, id)) = spec.rsplit_once('.') {
+        if let Ok(id) = id.parse::<u64>() {
+            let sid = &n.state.meta.id;
+            if session == sid || (session.len() >= 4 && sid.starts_with(session)) || session == n.state.meta.label {
+                let w = WindowId(id);
+                return n.state.window(w).map(|_| w.into()).map_err(|e| e.to_string());
             }
-            return Err(format!("{spec}: window {n} of another session; use -session={session}"));
+            return Err(format!("{spec}: window {id} of another session; use -session={session}"));
         }
     }
     // a path exactly first (notes.md, not its preview), then a label
-    // exactly, then a unique substring of either
-    let ws: Vec<WindowId> = c.node.state.windows.keys().copied().collect();
-    let exact: Vec<WindowId> = ws.iter().copied().filter(|w| c.node.window_path(*w) == spec).collect();
+    // exactly, then a unique substring of either. One body a window:
+    // the lowest of its that matches, its own before a face
+    let ws: Vec<FaceRef> = n.state.windows.values().flat_map(|w| w.bodies().map(|(at, _)| at)).collect();
+    let once = |hits: Vec<FaceRef>| -> Vec<FaceRef> {
+        let mut out: Vec<FaceRef> = Vec::new();
+        for at in hits {
+            if !out.iter().any(|x| x.window == at.window) {
+                out.push(at);
+            }
+        }
+        out
+    };
+    let exact = once(ws.iter().copied().filter(|w| n.path_of(*w) == spec).collect());
     if exact.len() > 1 {
-        let files: Vec<WindowId> = exact.iter().copied().filter(|w| c.node.window_kind(*w) == WinKind::File && !c.node.window_scratch(*w)).collect();
+        let files: Vec<FaceRef> = exact.iter().copied().filter(|w| n.kind_of(*w) == WinKind::File && !n.scratch_of(*w)).collect();
         if files.len() == 1 {
             return Ok(files[0]);
         }
-        // the file's own window, not a lens that shows the same text
-        // (its preview as a document: that is `PATH%preview`)
-        let own: Vec<WindowId> = files.iter().copied().filter(|w| c.node.state.layout.base_of(*w).is_none()).collect();
+        // the file's own window, not a face on another that shows the
+        // same text (the file `apex editor` shows over a terminal)
+        let own: Vec<FaceRef> = files.iter().copied().filter(|w| w.face.is_none()).collect();
         if own.len() == 1 {
             return Ok(own[0]);
         }
@@ -1546,22 +1583,19 @@ fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
     if exact.len() == 1 {
         return Ok(exact[0]);
     }
-    let labelled: Vec<WindowId> = ws.iter().copied().filter(|w| c.node.window_label(*w).as_deref() == Some(spec)).collect();
+    let labelled = once(ws.iter().copied().filter(|w| n.label_of(*w).as_deref() == Some(spec)).collect());
     if labelled.len() == 1 {
         return Ok(labelled[0]);
     }
     // a kind with one window of it: `errors`, the session's one errors
     // window, when there is one
     if let Some(k) = WinKind::parse(&spec.to_lowercase()) {
-        let kinds: Vec<WindowId> = ws.iter().copied().filter(|w| c.node.window_kind(*w) == k).collect();
+        let kinds = once(ws.iter().copied().filter(|w| n.kind_of(*w) == k).collect());
         if kinds.len() == 1 {
             return Ok(kinds[0]);
         }
     }
-    let hits: Vec<WindowId> = ws.iter().copied().filter(|w| c.node.window_path(*w).contains(spec) || c.node.window_label(*w).is_some_and(|l| l.contains(spec))).collect();
-    // (a lens that matches as the window it is on does is that window's
-    // face, not another window of the name)
-    let hits: Vec<WindowId> = hits.iter().copied().filter(|w| !c.node.state.layout.base_of(*w).is_some_and(|b| hits.contains(&b))).collect();
+    let hits = once(ws.iter().copied().filter(|w| n.path_of(*w).contains(spec) || n.label_of(*w).is_some_and(|l| l.contains(spec))).collect());
     match hits.len() {
         1 => Ok(hits[0]),
         0 => Err(format!("no window matches {spec:?}")),
@@ -1575,7 +1609,7 @@ fn find_window(c: &Remote, spec: &str) -> Result<WindowId, String> {
 /// no face is. The window a face is of is found in any of the ways a
 /// window is (`find_window`), so `notes.md%preview` needs no more of
 /// the path than `notes.md` does.
-fn named_window(c: &Remote, spec: &str) -> Option<Result<WindowId, String>> {
+fn named_window(c: &Remote, spec: &str) -> Option<Result<FaceRef, String>> {
     use apex_core::names::{parse, Base, Named, Reference};
     let r = parse(spec).ok().filter(|r| r.address.is_none() && r.is_window())?;
     if let Some(s) = r.session {
@@ -1588,7 +1622,7 @@ fn named_window(c: &Remote, spec: &str) -> Option<Result<WindowId, String>> {
         Base::Window(w) => *w,
         Base::Path(p) => {
             let whole = r.literal().unwrap_or_default();
-            if c.node.state.windows.keys().any(|w| c.node.window_path(*w) == whole || absolute(&whole).is_ok_and(|a| c.node.window_path(*w) == a)) {
+            if c.node.at_path(&whole).is_some() || absolute(&whole).is_ok_and(|a| c.node.at_path(&a).is_some()) {
                 return None;
             }
             match find_window(c, p) {
@@ -1605,12 +1639,12 @@ fn named_window(c: &Remote, spec: &str) -> Option<Result<WindowId, String>> {
     })
 }
 
-/// A whole reference as one argument, `NAME[:ADDRESS]`: the window, and
+/// A whole reference as one argument, `NAME[:ADDRESS]`: the body, and
 /// the address if it has one. A window called by all of it is that
 /// window (a label with a colon in it); else what follows the colon an
 /// address can follow is the address, if it reads as one.
-fn find_reference(c: &Remote, spec: &str) -> Result<(WindowId, Option<String>), String> {
-    let whole = match find_window(c, spec) {
+fn find_reference(c: &Remote, spec: &str) -> Result<(FaceRef, Option<String>), String> {
+    let whole = match find_body(c, spec) {
         Ok(w) => return Ok((w, None)),
         Err(e) => e,
     };
@@ -1623,7 +1657,7 @@ fn find_reference(c: &Remote, spec: &str) -> Result<(WindowId, Option<String>), 
         None => apex_core::names::split(spec),
     };
     match addr {
-        Some(a) if apex_core::names::is_address(a) => Ok((find_window(c, name)?, Some(a.to_string()))),
+        Some(a) if apex_core::names::is_address(a) => Ok((find_body(c, name)?, Some(a.to_string()))),
         _ => Err(whole),
     }
 }
@@ -1642,8 +1676,8 @@ fn absolute(p: &str) -> Result<String, String> {
     Ok(s)
 }
 
-fn body_text(c: &Remote, w: WindowId) -> Result<String, String> {
-    let b = c.node.view_buffer(ViewId::Body(w)).map_err(|e| e.to_string())?;
+fn body_text(c: &Remote, w: FaceRef) -> Result<String, String> {
+    let b = c.node.view_buffer(w.view()).map_err(|e| e.to_string())?;
     Ok(c.node.state.buffer(b).map_err(|e| e.to_string())?.text.to_string())
 }
 
@@ -1687,7 +1721,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
             text
         };
         // the window at the path again, else a new one
-        let open = c.node.state.windows.keys().copied().find(|w| c.node.window_path(*w) == path);
+        let open = c.node.state.windows.keys().copied().find(|w| c.node.path_of(*w) == path);
         let w = match open {
             Some(w) => w,
             None => {
@@ -1705,7 +1739,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         // -view: its View, where a rule makes one of it (Preview's: a
         // document for Markdown, a page for HTML) -- unless it is one
         // already (the window used again: View there would take it away)
-        if p.is("view") && c.node.state.layout.lens_of(w).is_none() {
+        if p.is("view") && c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()) {
             c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, TIMEOUT)?;
         }
         println!("{}", w.0);
@@ -1732,7 +1766,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
     }
     if let Some(l) = label {
         let path = absolute(&l)?;
-        c.propose(Proposal::SetPath { window: w, path }, TIMEOUT)?;
+        c.propose(Proposal::SetPath { window: w.into(), path }, TIMEOUT)?;
     }
     println!("{}", w.0);
     Ok(())
@@ -1756,8 +1790,8 @@ fn open(ctx: &Ctx, p: &Parsed) -> R {
     let _ = wait(&mut c, |r| r.node.state.windows.len() >= before + want);
     for f in &p.args {
         let path = cwd.join(f).to_string_lossy().to_string();
-        if let Ok(w) = find_window(&c, &path) {
-            println!("{}\t{}", w.0, c.node.window_path(w));
+        if let Ok(w) = find_body(&c, &path) {
+            println!("{}\t{}", w.window.0, c.node.path_of(w));
         }
     }
     Ok(())
@@ -1774,26 +1808,31 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
             // those whose column is gone at the end
             let order = (0..l.cols.len()).flat_map(|ci| apex_core::tiling::stash_order(l, ci)).map(|(w, _)| w);
             let orphans = l.stash.iter().filter(|s| l.column(s.col).is_none()).map(|s| s.slot.window);
-            // a window under a lens is in no column: it is listed where
-            // its chain is, the window first and each lens on it after,
-            // which is the order its names are made in (%12, then
-            // %12%conversation)
-            let all: Vec<WindowId> = order.chain(orphans).flat_map(|top| l.chain(top).into_iter().rev()).collect();
+            // a window once, as its own body is (a terminal is a
+            // terminal whatever it shows), with how its work stands;
+            // its faces after it, as they were put on, the last the one
+            // showing
+            let all: Vec<WindowId> = order.chain(orphans).collect();
             for w in all {
                 let n = &c.node;
-                let dirty = n.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| n.state.buffer(b).ok()).is_some_and(|b| b.dirty());
-                let (kind, path, label, scratch, live) = (n.window_kind(w), n.window_path(w), n.window_label(w), n.window_scratch(w), n.window_live(w));
+                // (unsaved in any of its bodies: a file `apex editor` shows over it)
+                let dirty = n.state.window(w).is_ok_and(|x| x.bodies().any(|(at, p)| at.face.is_some() && !n.scratch_of(at) && !n.live_of(at) && p.body_buffer().and_then(|b| n.state.buffer(b).ok()).is_some_and(|b| b.dirty())));
+                let own = n.state.window(w).ok().and_then(|x| x.body_buffer()).and_then(|b| n.state.buffer(b).ok()).is_some_and(|b| b.dirty());
+                let (kind, path, label, scratch, live) = (n.kind_of(w), n.path_of(w), n.label_of(w), n.scratch_of(w), n.live_of(w));
                 let status = n.window_status(w);
-                let dirty = dirty && !scratch && !live;
-                let (name, face, base) = (n.name_of(w), n.face_of(w), n.state.layout.base_of(w));
+                let dirty = dirty || (own && !scratch && !live);
+                let name = n.name_of(w);
+                let shown = n.shown(w);
+                let faces: Vec<FaceRef> = n.state.window(w).map(|x| x.faces.iter().map(|f| FaceRef::of(w, f.id)).collect()).unwrap_or_default();
                 if json {
-                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty, "name": name, "face": face, "base": base.map(|b| b.0)});
+                    let faces: Vec<serde_json::Value> = faces.iter().map(|f| serde_json::json!({"face": n.face_name(*f), "name": n.name_of(*f), "kind": n.kind_of(*f).name(), "path": n.path_of(*f), "label": n.label_of(*f), "showing": *f == shown})).collect();
+                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty, "name": name, "faces": faces});
                     println!("{v}");
                 } else {
                     let marks: String = [(dirty, '*'), (live, '>'), (scratch, '+')].iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect();
-                    // (the name only where it is asked for: a script may
-                    // take a line's last field for its status)
-                    let name = if names { format!("\t{name}") } else { String::new() };
+                    // (the names only where they are asked for: a script
+                    // may take a line's last field for its status)
+                    let name = if names { std::iter::once(name).chain(faces.iter().map(|f| n.name_of(*f))).map(|x| format!("\t{x}")).collect() } else { String::new() };
                     println!("{}\t{}\t{}\t{}\t{}\t{}{name}", w.0, kind.name(), if marks.is_empty() { "-" } else { &marks }, path, label.unwrap_or_default(), status.map(|s| format!("{} {}", s.state.name(), s.msg.unwrap_or_default()).trim_end().to_string()).unwrap_or_default());
                 }
             }
@@ -1801,7 +1840,7 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
         }
         Some("rename") => {
             let [_, spec, path] = p.args.as_slice() else { return Err("usage".into()) };
-            let w = find_window(&c, spec)?;
+            let w = find_body(&c, spec)?;
             c.propose(Proposal::SetPath { window: w, path: absolute(path)? }, TIMEOUT)?;
             Ok(())
         }
@@ -1811,13 +1850,13 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
                 [_, spec, rest @ ..] => (spec, Some(rest.join(" ")).filter(|l| !l.trim().is_empty())),
                 _ => return Err("usage".into()),
             };
-            let w = find_window(&c, spec)?;
+            let w = find_body(&c, spec)?;
             c.propose(Proposal::SetLabel { window: w, label }, TIMEOUT)?;
             Ok(())
         }
         Some("status") => {
             let [_, spec, rest @ ..] = p.args.as_slice() else { return Err("usage".into()) };
-            let w = find_window(&c, spec)?;
+            let w = find_body(&c, spec)?;
             let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             // the session's own word, not this command's: it stands when
             // the command is gone, until it is cleared
@@ -1831,8 +1870,9 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
                 [_, spec, rest @ ..] => (spec, Some(rest.join(" "))),
                 _ => return Err("usage".into()),
             };
-            let w = find_window(&c, spec)?;
-            let b = c.node.state.window(w).map_err(|e| e.to_string())?.tag;
+            // the tag's words while that body shows
+            let w = find_body(&c, spec)?;
+            let b = c.node.state.pane(w).map_err(|e| e.to_string())?.tag;
             let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
             match text {
                 None => println!("{}", buf.text.to_string().trim_end()),
@@ -1844,8 +1884,10 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
             Ok(())
         }
         Some("del") => {
-            let w = find_window(&c, p.args.get(1).ok_or("usage")?)?;
-            c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Del".into() }, TIMEOUT)?;
+            // a window, all of it; a face of one (`%12%preview`), the
+            // face alone
+            let w = find_body(&c, p.args.get(1).ok_or("usage")?)?;
+            c.propose(Proposal::Exec { ctx: w.ctx(), text: "Del".into() }, TIMEOUT)?;
             Ok(())
         }
         _ => Err("usage".into()),
@@ -1873,13 +1915,13 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
             // is read there, as a buffer's is here
             if is_term(&c, w) {
                 let program = format!("{} p", addr.as_deref().unwrap_or(","));
-                print!("{}", c.term_edit(w, &program, TIMEOUT)?);
+                print!("{}", c.term_edit(w.window, &program, TIMEOUT)?);
                 let _ = std::io::stdout().flush();
                 return Ok(());
             }
             // a page's text is not in the session: a section of it is
             // gone to, and not read
-            if let (Some(a), Ok(true)) = (&addr, c.node.state.window(w).map(|x| x.is_page())) {
+            if let (Some(a), Some(true)) = (&addr, c.node.pane(w).map(|x| x.is_page())) {
                 return Err(format!("{}:{a}: a page's text is not read; a section of it is gone to (apex show {}:@ID)", c.node.name_of(w), c.node.name_of(w)));
             }
             let text = body_text(&c, w)?;
@@ -1887,8 +1929,8 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
                 None => text,
                 Some(a) => {
                     let t = Text::new(&text);
-                    let (q0, q1) = c.node.selection(ViewId::Body(w)).unwrap_or((0, 0));
-                    let name = c.node.window_path(w);
+                    let (q0, q1) = c.node.selection(w.view()).unwrap_or((0, 0));
+                    let name = c.node.path_of(w);
                     // (the command set off from the address: a section's
                     // id runs as far as its runes do)
                     let outcome = apex_edit::Edit::new().run_over(&t, &c.node.sections(w), (q0, q1), Some(&name), &format!("{a} p"), &mut apex_edit::NoHost).map_err(|e| e.to_string())?;
@@ -1906,10 +1948,10 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
 fn edit(ctx: &Ctx, p: &Parsed) -> R {
     let [spec, program] = p.args.as_slice() else { return Err("usage".into()) };
     let mut c = tool(ctx)?;
-    let w = find_window(&c, spec)?;
+    let w = find_body(&c, spec)?;
     // a terminal's text is read where it is, and what is read printed here
     if is_term(&c, w) {
-        print!("{}", c.term_edit(w, program, TIMEOUT)?);
+        print!("{}", c.term_edit(w.window, program, TIMEOUT)?);
         let _ = std::io::stdout().flush();
         return Ok(());
     }
@@ -1918,7 +1960,7 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
     // terminal; the dot it leaves is the window's, as Edit leaves it
     let reads = apex_edit::commands(program).is_ok_and(|cs| cs.iter().all(|c| apex_server::TERM_READS.contains(c)) && cs.iter().any(|c| matches!(c, 'p' | '=')));
     if reads {
-        let v = ViewId::Body(w);
+        let v = w.view();
         let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;
         let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
         let name = Some(buf.name.as_str()).filter(|n| !n.is_empty());
@@ -1935,8 +1977,8 @@ fn edit(ctx: &Ctx, p: &Parsed) -> R {
     Ok(())
 }
 
-fn is_term(c: &Remote, w: WindowId) -> bool {
-    matches!(c.node.state.window(w).map(|x| x.body), Ok(Body::Term(_)))
+fn is_term(c: &Remote, w: FaceRef) -> bool {
+    matches!(c.node.pane(w).map(|x| x.body), Some(Body::Term(_)))
 }
 
 /// The range `addr` means in the text of terminal window `w`, as
@@ -1957,8 +1999,8 @@ fn term_range(c: &mut Remote, w: WindowId, addr: &str) -> Result<(usize, usize),
 }
 
 /// The range `addr` means in the body of window `w`, from its dot.
-fn address_range(c: &Remote, w: WindowId, addr: &str) -> Result<(usize, usize), String> {
-    let v = ViewId::Body(w);
+fn address_range(c: &Remote, w: FaceRef, addr: &str) -> Result<(usize, usize), String> {
+    let v = w.view();
     let b = c.node.view_buffer(v).map_err(|e| e.to_string())?;
     let text = &c.node.state.buffer(b).map_err(|e| e.to_string())?.text;
     apex_core::names::range(text, &c.node.sections(w), c.node.selection(v).unwrap_or((0, 0)), addr)
@@ -1969,7 +2011,7 @@ fn sel(ctx: &Ctx, p: &Parsed) -> R {
     let spec = p.args.first().ok_or("usage")?;
     match (p.args.get(1), p.args.get(2)) {
         (Some(q0), Some(q1)) => {
-            let v = ViewId::Body(find_window(&c, spec)?);
+            let v = find_body(&c, spec)?.view();
             let q0 = q0.parse().map_err(|_| "Q0 must be a number")?;
             let q1 = q1.parse().map_err(|_| "Q1 must be a number")?;
             c.propose(Proposal::Select { view: v, q0, q1 }, TIMEOUT)?;
@@ -1978,12 +2020,12 @@ fn sel(ctx: &Ctx, p: &Parsed) -> R {
         (None, None) => {
             // a whole reference selects what its address means
             let (w, addr) = find_reference(&c, spec)?;
-            let v = ViewId::Body(w);
+            let v = w.view();
             // a terminal's selection is each client's, not the session's:
             // with none to read, the place one is at in a terminal is its
             // end; what an address means there is said, and nothing set
             if is_term(&c, w) {
-                let (q0, q1) = term_range(&mut c, w, addr.as_deref().unwrap_or("$"))?;
+                let (q0, q1) = term_range(&mut c, w.window, addr.as_deref().unwrap_or("$"))?;
                 println!("{q0} {q1}");
                 return Ok(());
             }
@@ -2009,20 +2051,20 @@ fn show(ctx: &Ctx, p: &Parsed) -> R {
     // a whole reference shows where its address starts
     let (w, addr) = match p.args.get(1) {
         None => find_reference(&c, spec)?,
-        Some(_) => (find_window(&c, spec)?, None),
+        Some(_) => (find_body(&c, spec)?, None),
     };
     if is_term(&c, w) {
         return Err("show: a terminal is scrolled by its client; apex plumb its reference to go there".into());
     }
     // a page is shown at a section of its outline, which its client
     // scrolls it to: it has no text here for another place
-    if c.node.state.window(w).is_ok_and(|x| x.is_page()) {
+    if c.node.pane(w).is_some_and(|x| x.is_page()) {
         let a = addr.ok_or("show: a page is shown at a section of it: apex show %N:@ID")?;
         let i = c.node.page_entry(w, &a)?;
         c.propose(Proposal::PageScroll { window: w, scroll: Some(apex_core::Scroll::Outline(i)) }, TIMEOUT)?;
         return Ok(());
     }
-    let v = ViewId::Body(w);
+    let v = w.view();
     let at = match p.args.get(1) {
         None => match addr {
             Some(a) => address_range(&c, w, &a)?.0,
@@ -2044,7 +2086,8 @@ fn exec(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     let (ectx, text) = match p.args.as_slice() {
         [cmd] => (ExecCtx::Top, cmd.clone()),
-        [w, cmd] => (ExecCtx::Window(find_window(&c, w)?), cmd.clone()),
+        // in the body named: a window's own, or a face of it
+        [w, cmd] => (find_body(&c, w)?.ctx(), cmd.clone()),
         _ => return Err("usage".into()),
     };
     c.propose(Proposal::Exec { ctx: ectx, text }, TIMEOUT)?;
@@ -2157,7 +2200,7 @@ fn plumb(ctx: &Ctx, p: &Parsed) -> R {
     let dir = std::env::current_dir().ok().map(|d| d.display().to_string());
     let mut c = tool(ctx)?;
     let pctx = match p.get("win") {
-        Some(spec) => ExecCtx::Window(find_window(&c, spec)?),
+        Some(spec) => find_body(&c, spec)?.ctx(),
         None => ExecCtx::Top,
     };
     if dry {
@@ -2214,22 +2257,23 @@ fn editor(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     eprintln!("editor: editing {file}");
     // run in a window ($winid: a terminal, win's, a command's from a tag):
-    // the file a lens on it, in its place, that window back when the
-    // file's goes (or we do); else opened as B would
+    // the file a face on it, called `editor`, over whatever it shows, and
+    // what it showed again when the face goes (or we do); else opened as
+    // B would
     let term = std::env::var("winid").ok().and_then(|s| s.parse::<u64>().ok()).map(WindowId).filter(|w| c.node.state.window(*w).is_ok());
-    let w = match term {
+    let w: FaceRef = match term {
         Some(base) => {
-            c.send(&ClientMsg::EditLens { base, name: file.clone() });
-            // our lens in its chain on the file: this one, whatever other
+            c.send(&ClientMsg::EditFace { window: base, name: file.clone() });
+            // our face on it, on the file: this one, whatever other
             // windows the file has
             let me = c.attachment();
-            let over = |r: &Remote| r.node.state.layout.chain(base).into_iter().find(|w| *w != base && r.node.window_path(*w) == file && r.node.state.layout.lens(*w).is_some_and(|l| l.by == me));
+            let over = |r: &Remote| r.node.state.window(base).ok().and_then(|x| x.faces.iter().rev().find(|f| f.by == me).map(|f| FaceRef::of(base, f.id))).filter(|f| r.node.path_of(*f) == file);
             wait(&mut c, |r| over(r).is_some()).map_err(|_| format!("{file}: not opened"))?;
             over(&c).ok_or_else(|| format!("{file}: not opened"))?
         }
         None => {
             c.send(&ClientMsg::Plumb { ctx: ExecCtx::Top, text: file.clone(), dir: None, edit_only: true, dry: false, at: None, sel: None, alt: None, reverse: false, verb: None });
-            let window = |r: &Remote| r.node.state.windows.keys().copied().find(|w| r.node.window_path(*w) == file && r.node.window_kind(*w) == WinKind::File);
+            let window = |r: &Remote| r.node.body_at(&file, WinKind::File);
             wait(&mut c, |r| window(r).is_some()).map_err(|_| format!("{file}: not opened"))?;
             window(&c).ok_or_else(|| format!("{file}: not opened"))?
         }
@@ -2238,14 +2282,14 @@ fn editor(ctx: &Ctx, p: &Parsed) -> R {
     // program waits on ($EDITOR for git), not only a window gone. Put
     // back as it was if we are interrupted first.
     apex_server::catch_interrupts();
-    let was = c.node.window_label(w);
+    let was = c.node.label_of(w);
     let label = match apex_server::waiting_program() {
         Some(p) => format!("$EDITOR for {p}"),
         None => "$EDITOR".to_string(),
     };
     let _ = c.propose(Proposal::SetLabel { window: w, label: Some(label) }, TIMEOUT);
     loop {
-        if c.node.state.window(w).is_err() {
+        if c.node.pane(w).is_none() {
             return Ok(());
         }
         if apex_server::INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2366,7 +2410,15 @@ fn rule_of(f: &Parsed) -> Result<(PlumbRule, i32, bool), String> {
         text: f.get("text").map(String::from),
         file: f.get("file").map(String::from),
         win: match f.get("win") {
-            Some(v) => Some(WindowId(v.parse().map_err(|_| format!("-win={v}: not a window id"))?)),
+            Some(v) => {
+                let window = WindowId(v.parse().map_err(|_| format!("-win={v}: not a window id"))?);
+                let face = match f.get("face") {
+                    Some(n) => Some(apex_core::FaceId(n.parse().map_err(|_| format!("-face={n}: not a face's number"))?)),
+                    None => None,
+                };
+                Some(FaceRef { window, face })
+            }
+            None if f.get("face").is_some() => return Err("rule add: -face goes with -win".into()),
             None => None,
         },
         kind,
@@ -2407,7 +2459,7 @@ fn status_cmd(ctx: &Ctx, p: &Parsed) -> R {
     let win = p.get("win").map(str::to_string).or_else(|| std::env::var("winid").ok().filter(|w| !w.is_empty() && w != "0"));
     if let Some(spec) = win.filter(|_| id.is_empty()) {
         let mut c = tool(ctx)?;
-        let w = find_window(&c, &spec)?;
+        let w = find_body(&c, &spec)?;
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let status = said.map(|r| apex_core::WindowStatus { state: r.state, kind: r.kind, progress: r.progress, msg: r.msg, by: apex_core::SERVER, since });
         c.propose(Proposal::SetStatus { window: w, status }, TIMEOUT)?;

@@ -64,7 +64,7 @@ type Tool struct {
 	handlersMu sync.Mutex
 	handlers   map[RuleID]func(Plumb) bool
 	verbs      map[string]func(Plumb) bool
-	watchers   map[int]func(Edit)
+	watchers   map[[2]int]func(Edit)
 	onRename   func(*Window, string)
 	onRelabel  func(*Window, *string)
 	onDelete   func(*Window)
@@ -116,7 +116,7 @@ func Attach(name string, opts *Options) (*Tool, error) {
 		events:   newQueue(),
 		handlers: map[RuleID]func(Plumb) bool{},
 		verbs:    map[string]func(Plumb) bool{},
-		watchers: map[int]func(Edit){},
+		watchers: map[[2]int]func(Edit){},
 		done:     make(chan struct{}),
 	}
 	go t.read(out)
@@ -233,11 +233,35 @@ func unmarshalAll(m map[string]json.RawMessage, into any) error {
 
 // ---- windows -------------------------------------------------------------
 
-// A Window is a text window in the session, known by its id (ids are
-// never reused).
+// A Window is a window in the session, known by its id (ids are never
+// reused) -- or, with Face set, a face of that window: a lens a tool
+// put on it (Lens, LensText), another body of the same window, shown in
+// its place. A face is no window and has no id of its own; it is its
+// window's id and its number among that window's faces. Everything a
+// Window does it does to the body it names: the window's own (Face 0),
+// or that face.
 type Window struct {
 	ID int
-	t  *Tool
+	// The face of window ID this is, by its number there; 0 for the
+	// window's own body.
+	Face int
+	t    *Tool
+}
+
+// at is args with the body w names: its window, and its face if it is one.
+func (w *Window) at(args map[string]any) map[string]any {
+	args["window"] = w.ID
+	if w.Face != 0 {
+		args["face"] = w.Face
+	}
+	return args
+}
+
+// A FaceInfo is a face on a window, as Windows lists them: its number
+// there and its name ("conversation", "preview").
+type FaceInfo struct {
+	Face int    `json:"face"`
+	Name string `json:"name"`
 }
 
 // WindowInfo describes a window as Windows lists them.
@@ -261,6 +285,10 @@ type WindowInfo struct {
 	Dirty bool `json:"dirty"`
 	// Put away in the stash: open, and in no column.
 	Stashed bool `json:"stashed"`
+	// The faces on it, as they were put on: the last is the one
+	// showing. What is said above is the window's own body's, whatever
+	// shows.
+	Faces []FaceInfo `json:"faces"`
 }
 
 // Windows lists the session's windows.
@@ -278,12 +306,19 @@ func (t *Tool) Windows() ([]WindowInfo, error) {
 // elsewhere (a plumb, Windows).
 func (t *Tool) Window(id int) *Window { return &Window{ID: id, t: t} }
 
+// FaceOf is face number face of the window: for a tool that learned
+// the number elsewhere (Windows).
+func (w *Window) FaceOf(face int) *Window { return &Window{ID: w.ID, Face: face, t: w.t} }
+
+// body is the body an event says it happened in.
+func (t *Tool) body(id, face int) *Window { return &Window{ID: id, Face: face, t: t} }
+
 // Info describes the window now.
 func (w *Window) Info() (WindowInfo, error) {
 	var r struct {
 		Window WindowInfo `json:"window"`
 	}
-	err := w.t.call("window", map[string]any{"window": w.ID}, &r)
+	err := w.t.call("window", w.at(map[string]any{}), &r)
 	return r.Window, err
 }
 
@@ -441,39 +476,47 @@ func (w *Window) Read() (string, error) {
 	var r struct {
 		Text string `json:"text"`
 	}
-	if err := w.t.call("read", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("read", w.at(map[string]any{}), &r); err != nil {
 		return "", err
 	}
 	return r.Text, nil
 }
 
 // Lens makes a page of html a lens on the window (DESIGN.md "Lenses"):
-// in its place, the window under it, until the lens is deleted, the
-// window goes, or the tool does.
-func (w *Window) Lens(path, label, html string) (*Window, error) {
+// a face of it, shown in its place over whatever it showed, until the
+// face is taken away (Delete on it), the window goes, or the tool does.
+// face is what this way of seeing the window is called ("preview",
+// "conversation": lower case letters, digits and hyphens): the lens is
+// named by it after its window, %12%preview. "" is "lens". What comes
+// back is the face: a Window that names it, with no id of its own.
+func (w *Window) Lens(face, path, label, html string) (*Window, error) {
 	args := map[string]any{"base": w.ID, "path": path, "html": html}
+	if face != "" {
+		args["face"] = face
+	}
 	if label != "" {
 		args["label"] = label
 	}
 	var r struct {
 		Window int `json:"window"`
+		Face   int `json:"face"`
 	}
 	if err := w.t.call("lens", args, &r); err != nil {
 		return nil, err
 	}
-	return &Window{ID: r.Window, t: w.t}, nil
+	return &Window{ID: r.Window, Face: r.Face, t: w.t}, nil
 }
 
 // SetInput gives the window an input strip with text in it, the caret
 // at its end: text the user writes there and sends (Send, ⌘↩ in the
 // strip) for the tool to take.
 func (w *Window) SetInput(text string) error {
-	return w.t.call("input", map[string]any{"window": w.ID, "text": text}, nil)
+	return w.t.call("input", w.at(map[string]any{"text": text}), nil)
 }
 
 // NoInput takes the window's input strip away.
 func (w *Window) NoInput() error {
-	return w.t.call("input", map[string]any{"window": w.ID, "text": nil}, nil)
+	return w.t.call("input", w.at(map[string]any{"text": nil}), nil)
 }
 
 // An OutlineItem is one of a text's outline's items: how deep (1 the
@@ -500,20 +543,26 @@ func (w *Window) SetOutline(items []OutlineItem) error {
 	if items != nil {
 		v = items
 	}
-	return w.t.call("outline", map[string]any{"window": w.ID, "items": v}, nil)
+	return w.t.call("outline", w.at(map[string]any{"items": v}), nil)
 }
 
 // LensText makes text of the tool's, a scratch buffer at path, a lens on
-// the window: in its place until the lens is deleted, the window goes, or
-// the tool does. Replace rewrites it.
-func (w *Window) LensText(path, text string) (*Window, error) {
+// the window: a face of it called face (as Lens names one), shown in its
+// place until the face is taken away, the window goes, or the tool does.
+// Replace rewrites it.
+func (w *Window) LensText(face, path, text string) (*Window, error) {
+	args := map[string]any{"base": w.ID, "path": path, "text": text}
+	if face != "" {
+		args["face"] = face
+	}
 	var r struct {
 		Window int `json:"window"`
+		Face   int `json:"face"`
 	}
-	if err := w.t.call("lens_text", map[string]any{"base": w.ID, "path": path, "text": text}, &r); err != nil {
+	if err := w.t.call("lens_text", args, &r); err != nil {
 		return nil, err
 	}
-	return &Window{ID: r.Window, t: w.t}, nil
+	return &Window{ID: r.Window, Face: r.Face, t: w.t}, nil
 }
 
 // An OutlineAt is where an outline's entry is, in its window's terms:
@@ -546,7 +595,7 @@ func (w *Window) Outline() ([]OutlineEntry, int, error) {
 		Entries []OutlineEntry `json:"entries"`
 		Current *int           `json:"current"`
 	}
-	if err := w.t.call("outline_of", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("outline_of", w.at(map[string]any{}), &r); err != nil {
 		return nil, -1, err
 	}
 	cur := -1
@@ -559,7 +608,7 @@ func (w *Window) Outline() ([]OutlineEntry, int, error) {
 // Reveal shows the window at one of its outline's entries, on every
 // client.
 func (w *Window) Reveal(at OutlineAt) error {
-	return w.t.call("reveal", map[string]any{"window": w.ID, "at": at}, nil)
+	return w.t.call("reveal", w.at(map[string]any{"at": at}), nil)
 }
 
 // TakeInput takes the text in the window's input strip, leaving it empty.
@@ -567,7 +616,7 @@ func (w *Window) TakeInput() (string, error) {
 	var r struct {
 		Text string `json:"text"`
 	}
-	if err := w.t.call("take_input", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("take_input", w.at(map[string]any{}), &r); err != nil {
 		return "", err
 	}
 	return r.Text, nil
@@ -576,7 +625,7 @@ func (w *Window) TakeInput() (string, error) {
 // TermSend types text into the window's terminal as a paste; a final
 // newline is the Enter key.
 func (w *Window) TermSend(text string) error {
-	return w.t.call("term_send", map[string]any{"window": w.ID, "text": text}, nil)
+	return w.t.call("term_send", w.at(map[string]any{"text": text}), nil)
 }
 
 // A Change is one range of several replaced at once (Edits).
@@ -589,7 +638,7 @@ type Change struct {
 // Edits replaces several ranges at once, each in the text as it stands
 // now, in order and apart: one undo step, and all or nothing.
 func (w *Window) Edits(edits []Change) error {
-	return w.t.call("edits", map[string]any{"window": w.ID, "edits": edits}, nil)
+	return w.t.call("edits", w.at(map[string]any{"edits": edits}), nil)
 }
 
 // Selection returns the window's selection (dot) as character offsets.
@@ -598,7 +647,7 @@ func (w *Window) Selection() (q0, q1 int, err error) {
 		Q0 int `json:"q0"`
 		Q1 int `json:"q1"`
 	}
-	if err := w.t.call("selection", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("selection", w.at(map[string]any{}), &r); err != nil {
 		return 0, 0, err
 	}
 	return r.Q0, r.Q1, nil
@@ -607,7 +656,7 @@ func (w *Window) Selection() (q0, q1 int, err error) {
 // Replace replaces the characters [q0, q1) with text; End for either
 // means the end of the text, so Replace(End, End, s) appends.
 func (w *Window) Replace(q0, q1 int, text string) error {
-	return w.t.call("write", map[string]any{"window": w.ID, "q0": q0, "q1": q1, "text": text}, nil)
+	return w.t.call("write", w.at(map[string]any{"q0": q0, "q1": q1, "text": text}), nil)
 }
 
 // Append adds text at the end.
@@ -615,7 +664,7 @@ func (w *Window) Append(text string) error { return w.Replace(End, End, text) }
 
 // Select sets the window's selection.
 func (w *Window) Select(q0, q1 int) error {
-	return w.t.call("select", map[string]any{"window": w.ID, "q0": q0, "q1": q1}, nil)
+	return w.t.call("select", w.at(map[string]any{"q0": q0, "q1": q1}), nil)
 }
 
 // Show brings the text at character offset at into view: the window is
@@ -623,12 +672,12 @@ func (w *Window) Select(q0, q1 int) error {
 // selection, not the mouse, not the back stack. A tool keeping a line
 // it changed in sight wants this, where Open would jump the user there.
 func (w *Window) Show(at int) error {
-	return w.t.call("show", map[string]any{"window": w.ID, "at": at}, nil)
+	return w.t.call("show", w.at(map[string]any{"at": at}), nil)
 }
 
 // ShowLine is Show at the start of line n (1-based).
 func (w *Window) ShowLine(n int) error {
-	return w.t.call("show", map[string]any{"window": w.ID, "line": n}, nil)
+	return w.t.call("show", w.at(map[string]any{"line": n}), nil)
 }
 
 // Line returns the character range [q0, q1) of line n (1-based), the
@@ -638,7 +687,7 @@ func (w *Window) Line(n int) (q0, q1 int, err error) {
 		Q0 int `json:"q0"`
 		Q1 int `json:"q1"`
 	}
-	if err := w.t.call("line", map[string]any{"window": w.ID, "line": n}, &r); err != nil {
+	if err := w.t.call("line", w.at(map[string]any{"line": n}), &r); err != nil {
 		return 0, 0, err
 	}
 	return r.Q0, r.Q1, nil
@@ -647,12 +696,12 @@ func (w *Window) Line(n int) (q0, q1 int, err error) {
 // Rename puts the window somewhere else: a text window's file renamed
 // (nothing is written until Put), a terminal's directory.
 func (w *Window) Rename(path string) error {
-	return w.t.call("rename", map[string]any{"window": w.ID, "path": path}, nil)
+	return w.t.call("rename", w.at(map[string]any{"path": path}), nil)
 }
 
 // SetLabel gives the window words beside its path; "" takes them away.
 func (w *Window) SetLabel(label string) error {
-	args := map[string]any{"window": w.ID}
+	args := w.at(map[string]any{})
 	if label != "" {
 		args["label"] = label
 	}
@@ -666,7 +715,7 @@ func (w *Window) Tag() (string, error) {
 	var r struct {
 		Text string `json:"text"`
 	}
-	if err := w.t.call("tag", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("tag", w.at(map[string]any{}), &r); err != nil {
 		return "", err
 	}
 	return r.Text, nil
@@ -678,7 +727,7 @@ func (w *Window) Tag() (string, error) {
 // saying what it is for, and the place for a verb that wants to be
 // clicked without going by way of the tools menu.
 func (w *Window) SetTag(text string) error {
-	return w.t.call("settag", map[string]any{"window": w.ID, "text": text}, nil)
+	return w.t.call("settag", w.at(map[string]any{"text": text}), nil)
 }
 
 // Status is how the work behind a window stands, as a program says its
@@ -702,7 +751,7 @@ type Status struct {
 // in the sidebar, with how long it has stood. It holds while the tool is
 // attached.
 func (w *Window) SetStatus(s Status) error {
-	args := map[string]any{"window": w.ID, "state": s.State}
+	args := w.at(map[string]any{"state": s.State})
 	if s.Kind != "" {
 		args["kind"] = s.Kind
 	}
@@ -717,7 +766,7 @@ func (w *Window) SetStatus(s Status) error {
 
 // ClearStatus takes the window's status away: it says nothing.
 func (w *Window) ClearStatus() error {
-	return w.t.call("status", map[string]any{"window": w.ID}, nil)
+	return w.t.call("status", w.at(map[string]any{}), nil)
 }
 
 // Notify asks for the user's attention about the window: its handle shows
@@ -728,12 +777,12 @@ func (w *Window) ClearStatus() error {
 // takes it or uses the window, when the window goes, or when the tool
 // detaches.
 func (w *Window) Notify() error {
-	return w.t.call("notify", map[string]any{"window": w.ID}, nil)
+	return w.t.call("notify", w.at(map[string]any{}), nil)
 }
 
 // Unnotify retracts the window's notification, if this tool raised one.
 func (w *Window) Unnotify() error {
-	return w.t.call("unnotify", map[string]any{"window": w.ID}, nil)
+	return w.t.call("unnotify", w.at(map[string]any{}), nil)
 }
 
 // Notified reports whether the window is still notified: false once the
@@ -743,7 +792,7 @@ func (w *Window) Notified() (bool, error) {
 	var r struct {
 		On bool `json:"on"`
 	}
-	if err := w.t.call("notified", map[string]any{"window": w.ID}, &r); err != nil {
+	if err := w.t.call("notified", w.at(map[string]any{}), &r); err != nil {
 		return false, err
 	}
 	return r.On, nil
@@ -753,7 +802,7 @@ func (w *Window) Notified() (bool, error) {
 // shows so, and Del does not ask about unsaved text. The mark goes when
 // the tool detaches.
 func (w *Window) SetLive(on bool) error {
-	return w.t.call("live", map[string]any{"window": w.ID, "on": on}, nil)
+	return w.t.call("live", w.at(map[string]any{"on": on}), nil)
 }
 
 // SetOwner claims the window as this tool's: the tool made it and
@@ -766,7 +815,7 @@ func (w *Window) SetLive(on bool) error {
 // and go with the work: a window is owned for as long as its tool is
 // there.
 func (w *Window) SetOwner(on bool) error {
-	return w.t.call("own", map[string]any{"window": w.ID, "on": on}, nil)
+	return w.t.call("own", w.at(map[string]any{"on": on}), nil)
 }
 
 // SetClean says the window holds what it should hold: the handle stops
@@ -776,17 +825,18 @@ func (w *Window) SetOwner(on bool) error {
 // own. What the reader types afterwards makes it dirty again, which is
 // then worth saying: it is theirs, and has not been acted on.
 func (w *Window) SetClean() error {
-	return w.t.call("clean", map[string]any{"window": w.ID}, nil)
+	return w.t.call("clean", w.at(map[string]any{}), nil)
 }
 
-// Delete closes the window (Del there).
+// Delete closes the window (Del there), all of it, whatever face it
+// shows. On a face it takes the face away, and what was under it shows.
 func (w *Window) Delete() error {
-	return w.t.call("delete", map[string]any{"window": w.ID}, nil)
+	return w.t.call("delete", w.at(map[string]any{}), nil)
 }
 
 // Exec runs text as a command in the window, as B2 on it there would.
 func (w *Window) Exec(text string) error {
-	return w.t.call("exec", map[string]any{"window": w.ID, "text": text}, nil)
+	return w.t.call("exec", w.at(map[string]any{"text": text}), nil)
 }
 
 // An Edit is a change someone else made to a watched window's body.
@@ -802,17 +852,17 @@ type Edit struct {
 // Serve, in order.
 func (w *Window) Watch(fn func(Edit)) error {
 	w.t.handlersMu.Lock()
-	w.t.watchers[w.ID] = fn
+	w.t.watchers[[2]int{w.ID, w.Face}] = fn
 	w.t.handlersMu.Unlock()
-	return w.t.call("watch", map[string]any{"window": w.ID}, nil)
+	return w.t.call("watch", w.at(map[string]any{}), nil)
 }
 
 // Unwatch stops the reports.
 func (w *Window) Unwatch() error {
 	w.t.handlersMu.Lock()
-	delete(w.t.watchers, w.ID)
+	delete(w.t.watchers, [2]int{w.ID, w.Face})
 	w.t.handlersMu.Unlock()
-	return w.t.call("unwatch", map[string]any{"window": w.ID}, nil)
+	return w.t.call("unwatch", w.at(map[string]any{}), nil)
 }
 
 // OnRename is told, from Serve, when a window the tool made, opened or
@@ -825,7 +875,9 @@ func (t *Tool) OnRename(fn func(w *Window, path string)) { t.onRename = fn }
 // someone else's doing (a terminal's title); nil for none.
 func (t *Tool) OnRelabel(fn func(w *Window, label *string)) { t.onRelabel = fn }
 
-// OnDelete is told, from Serve, when such a window is deleted.
+// OnDelete is told, from Serve, when such a window is deleted, and
+// when a face the tool put on a window is gone (taken away, or its
+// window closed): w.Face says which.
 func (t *Tool) OnDelete(fn func(w *Window)) { t.onDelete = fn }
 
 // A Navigation is a link followed in a page the tool owns.
@@ -888,7 +940,7 @@ type Response struct {
 // Post says msg (anything that marshals to JSON) to the script of this
 // page, which the tool owns: its apex.onmessage is handed it.
 func (w *Window) Post(msg any) error {
-	return w.t.call("post", map[string]any{"window": w.ID, "message": msg}, nil)
+	return w.t.call("post", w.at(map[string]any{"message": msg}), nil)
 }
 
 // HandleRequests has the tool serve what its pages load, from Serve:
@@ -1058,7 +1110,7 @@ func (t *Tool) offer(r Rule, lasting bool) (RuleID, error) {
 		args["kind"] = r.Kind
 	}
 	if r.Window != nil {
-		args["window"] = r.Window.ID
+		r.Window.at(args)
 	}
 	if r.Priority != 0 {
 		args["priority"] = r.Priority
@@ -1125,6 +1177,7 @@ func (t *Tool) Serve(ctx context.Context) error {
 				Text   string   `json:"text"`
 				Dir    string   `json:"dir"`
 				Window *int     `json:"window"`
+				Face   int      `json:"face"`
 				Groups []string `json:"groups"`
 				At     *Span    `json:"at"`
 				Sel    *Span    `json:"sel"`
@@ -1141,7 +1194,7 @@ func (t *Tool) Serve(ctx context.Context) error {
 			if h != nil {
 				pl := Plumb{Rule: RuleID(p.Rule), Verb: p.Verb, Text: p.Text, Dir: p.Dir, Groups: p.Groups, At: p.At, Sel: p.Sel, Word: p.Word}
 				if p.Window != nil {
-					pl.Window = t.Window(*p.Window)
+					pl.Window = t.body(*p.Window, p.Face)
 				}
 				taken = h(pl)
 			}
@@ -1149,16 +1202,17 @@ func (t *Tool) Serve(ctx context.Context) error {
 		case "edit":
 			var e struct {
 				Window int    `json:"window"`
+				Face   int    `json:"face"`
 				Q0     int    `json:"q0"`
 				Nd     int    `json:"nd"`
 				Text   string `json:"text"`
 			}
 			_ = unmarshalAll(ev, &e)
 			t.handlersMu.Lock()
-			fn := t.watchers[e.Window]
+			fn := t.watchers[[2]int{e.Window, e.Face}]
 			t.handlersMu.Unlock()
 			if fn != nil {
-				fn(Edit{Window: t.Window(e.Window), Q0: e.Q0, Nd: e.Nd, Text: e.Text})
+				fn(Edit{Window: t.body(e.Window, e.Face), Q0: e.Q0, Nd: e.Nd, Text: e.Text})
 			}
 		case "renamed":
 			var r struct {
@@ -1182,12 +1236,13 @@ func (t *Tool) Serve(ctx context.Context) error {
 			var n struct {
 				Navigation int    `json:"navigation"`
 				Window     int    `json:"window"`
+				Face       int    `json:"face"`
 				URL        string `json:"url"`
 			}
 			_ = unmarshalAll(ev, &n)
 			answer := Default
 			if t.onNavigate != nil {
-				answer = t.onNavigate(Navigation{Window: t.Window(n.Window), URL: n.URL})
+				answer = t.onNavigate(Navigation{Window: t.body(n.Window, n.Face), URL: n.URL})
 			}
 			args := map[string]any{"navigation": n.Navigation, "answer": answer.kind}
 			if answer.url != "" {
@@ -1222,11 +1277,12 @@ func (t *Tool) Serve(ctx context.Context) error {
 		case "page":
 			var p struct {
 				Window int `json:"window"`
+				Face   int `json:"face"`
 				PageEvent
 			}
 			_ = unmarshalAll(ev, &p)
 			if t.onPage != nil {
-				t.onPage(t.Window(p.Window), p.PageEvent)
+				t.onPage(t.body(p.Window, p.Face), p.PageEvent)
 			}
 		case "deleted":
 			var d struct {
@@ -1234,10 +1290,23 @@ func (t *Tool) Serve(ctx context.Context) error {
 			}
 			_ = unmarshalAll(ev, &d)
 			t.handlersMu.Lock()
-			delete(t.watchers, d.Window)
+			delete(t.watchers, [2]int{d.Window, 0})
 			t.handlersMu.Unlock()
 			if t.onDelete != nil {
 				t.onDelete(t.Window(d.Window))
+			}
+		case "unfaced":
+			// a face of ours gone: taken away, or its window closed
+			var d struct {
+				Window int `json:"window"`
+				Face   int `json:"face"`
+			}
+			_ = unmarshalAll(ev, &d)
+			t.handlersMu.Lock()
+			delete(t.watchers, [2]int{d.Window, d.Face})
+			t.handlersMu.Unlock()
+			if t.onDelete != nil {
+				t.onDelete(t.body(d.Window, d.Face))
 			}
 		}
 	}

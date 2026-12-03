@@ -152,8 +152,8 @@ fn get_rule_overrides_filesystem_get_and_stays_scoped() {
     let (_, e) = log.install_rule(SERVER, 0, rule);
     node.state.apply(Shard::Meta, &e).unwrap();
 
-    assert_eq!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_live), node.window_kind(w_live), Some(w_live), None), vec!["Get"]);
-    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_file), node.window_kind(w_file), Some(w_file), None).is_empty());
+    assert_eq!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_live), node.window_kind(w_live), Some(w_live.into()), None), vec!["Get"]);
+    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_file), node.window_kind(w_file), Some(w_file.into()), None).is_empty());
 
     node.exec(&mut log, ExecCtx::Window(w_live), "Get").unwrap();
     assert_eq!(poll(&mut server, &mut log, &mut node), 0);
@@ -656,7 +656,7 @@ fn a_rules_verb_shows_in_the_tag_and_b2_runs_it() {
     let w = perform(&mut node, &mut log, vec![p]).expect("window");
     // the verb is offered in the window's tools menu (B4), not its tag
     // (Outline, every window's, aside)
-    let verbs = |n: &Node, w: WindowId| apex_core::plumb::verbs_for(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(w), None).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
+    let verbs = |n: &Node, w: WindowId| apex_core::plumb::verbs_for(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(w.into()), None).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
     assert_eq!(verbs(&node, w), vec!["Preview"]);
     assert!(!node.window_verbs(w).contains(&"Preview"), "{:?}", node.window_verbs(w));
     // a .txt window does not offer it
@@ -903,7 +903,7 @@ fn a_terminals_commands_are_its_sections() {
     assert_eq!(server.term(t).unwrap().body(), "$ true\n$ false\n$ echo hi\nhi\n$\n");
     // each command numbered as it was run; the prompt that waits is none
     assert_eq!(node.state.terms[&t].marks.iter().map(|m| (m.seq, m.cmd.as_deref())).collect::<Vec<_>>(), vec![(1, Some("true")), (2, Some("false")), (3, Some("echo hi")), (0, None)]);
-    let ids: Vec<Option<String>> = apex_server::outline::of(&node, w, 0).unwrap().into_iter().map(|e| e.id).collect();
+    let ids: Vec<Option<String>> = apex_server::outline::of(&node, w.into(), 0).unwrap().into_iter().map(|e| e.id).collect();
     assert_eq!(ids, vec![Some("1".to_string()), Some("2".into()), Some("3".into())]);
     let edit = |server: &mut Server, program: &str, dot| server.term_edit(&node, w, program, dot);
     // a command is its prompt's line through its output; the last, to the end
@@ -949,7 +949,7 @@ fn a_name_typed_into_the_tag_is_where_put_writes() {
     node.set_content(&mut log, b, "hello\n").unwrap();
     assert_eq!(node.window_path(w), "");
     // renamed (as the path's field does, on a double-click in it)
-    apex_server::perform(&mut node, &mut log, vec![Proposal::SetPath { window: w, path: "notes.txt".into() }]);
+    apex_server::perform(&mut node, &mut log, vec![Proposal::SetPath { window: w.into(), path: "notes.txt".into() }]);
     assert_eq!(node.window_path(w), "notes.txt");
     // Put writes it where the window is, and the name becomes absolute
     node.exec(&mut log, ExecCtx::Window(w), "Put").unwrap();
@@ -1146,7 +1146,7 @@ fn a_page_at_an_address_is_named_by_where_it_is() {
     assert_eq!(node.window_verbs(w), vec!["Del", "Snarf", "Back", "Fwd", "Get"]);
     // it goes somewhere: the name follows; its history is its tool's, so
     // the session's back stack has nothing of it
-    apex_server::perform(&mut node, &mut log, vec![apex_server::Proposal::Navigate { window: w, url: "https://example.com/two".into() }]);
+    apex_server::perform(&mut node, &mut log, vec![apex_server::Proposal::Navigate { window: w.into(), url: "https://example.com/two".into() }]);
     assert_eq!(node.window_path(w), "https://example.com/two");
     assert!(node.state.layout.nav_back.is_empty());
     assert!(apex_core::is_url("https://example.com/") && apex_core::is_url("apexfile:///a") && !apex_core::is_url("/a/b") && !apex_core::is_url("a://"));
@@ -1313,7 +1313,7 @@ fn clear_drops_a_terminals_scrollback_and_keeps_its_screen() {
     prompt(&mut log, &mut node, &mut server, &mut rx, t);
     let w = node.state.windows.values().find(|x| x.body == Body::Term(t)).map(|x| x.id).expect("its window");
     // the verb is offered in a terminal, by the server's rule
-    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w), node.window_kind(w), Some(w), None).contains(&"Clear".to_string()));
+    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w), node.window_kind(w), Some(w.into()), None).contains(&"Clear".to_string()));
     for c in "for i in $(seq 1 100); do echo line-$i; done\r".chars() {
         server.term_key(&mut log, t, &apex_server::TermKey { key: c.to_string(), text: Some(c.to_string()), shift: false, control: false, alt: false });
     }
@@ -1838,15 +1838,19 @@ fn a_lens_line_is_the_command_it_shows() {
     node.catch_up(&log).unwrap();
     let run = OutlineItem { level: 1, title: "make".into(), at: 0, started: Some(1), ended: Some(2), exit: Some(2), output: Some((7, Some(13))), ..Default::default() };
     node.set_outline(&mut log, b, by, Some(vec![run])).unwrap();
-    // the lens, a line for the command
+    // the Outline face, a line for the command
     let (lby, _) = log.attach(AttachmentKind::Tool, "outline");
     node.catch_up(&log).unwrap();
-    let lens = apex_server::perform(&mut node, &mut log, vec![Proposal::Lens { base: w, by: lby, body: apex_server::LensBody::Scratch { name: "/tmp/-win+Outline".into(), text: "✗ make\n".into() }, face: "outline".into() }]).unwrap();
-    let lb = node.state.window(lens).unwrap().body_buffer().unwrap();
+    let made = apex_server::perform(&mut node, &mut log, vec![Proposal::Face { window: w, by: lby, body: apex_server::FaceBody::Scratch { name: "/tmp/-win+Outline".into(), text: "✗ make\n".into() }, name: "outline".into() }]).unwrap();
+    assert_eq!(made, w, "the window it was put on: a face is no window");
+    let lens = node.shown(w);
+    let lb = node.pane(lens).unwrap().body_buffer().unwrap();
     node.set_outline(&mut log, lb, lby, Some(vec![OutlineItem { level: 1, title: "make".into(), at: 0, of: Some(0), ..Default::default() }])).unwrap();
-    assert_eq!(node.state.layout.base_of(lens), Some(w));
-    // no outline of its own: no stops, no sections, no lens of the lens
+    assert_eq!((node.under(lens), node.numbered_name(lens)), (Some(w.into()), format!("%{}%outline", w.0)));
+    // no outline of its own: no stops, no sections, no outline of the outline
     assert!(apex_server::outline::of(&node, lens, 3).is_none());
+    // and the window's own body has its outline still, under the face
+    assert_eq!(apex_server::outline::of(&node, w.into(), 3).map(|e| e.len()), Some(1));
     // the command, from its line: the window's, its output the window's
     let r = apex_server::outline::run_of(&node, lens, 0).unwrap();
     assert_eq!(r.cmd, "make");

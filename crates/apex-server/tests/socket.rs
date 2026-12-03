@@ -196,7 +196,7 @@ fn a_tool_works_on_a_headless_session_and_a_ui_takes_over() {
     assert!(wait(&mut tool, |r| named(r).is_some()));
     let w = named(&tool).unwrap();
     // an Edit program, then Put, both by proposal
-    let made = tool.propose(Proposal::Edit { window: w, program: ",x/a/ c/A/".into() }, ten).unwrap();
+    let made = tool.propose(Proposal::Edit { window: w.into(), program: ",x/a/ c/A/".into() }, ten).unwrap();
     assert_eq!(made, Some(w));
     assert!(wait(&mut tool, |r| body(r, w) == "b\nA\n"), "body: {:?}", body(&tool, w));
     tool.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Put".into() }, ten).unwrap();
@@ -595,10 +595,10 @@ fn a_pages_owner_is_asked_where_its_links_go_and_told_what_happened() {
     let col = owner.node.state.layout.cols[0].id;
     let w = owner.propose(Proposal::open_url(col, "https://example.com/"), Duration::from_secs(5)).unwrap().unwrap();
     let me = owner.link.attachment;
-    owner.propose(Proposal::Own { window: w, by: Some(me) }, Duration::from_secs(5)).unwrap();
+    owner.propose(Proposal::Own { window: w.into(), by: Some(me) }, Duration::from_secs(5)).unwrap();
     assert!(wait(&mut client, |c| c.node.state.window(w).is_ok_and(|x| x.owner == Some(me))));
     // not said it answers: the owner's link answers Default at once
-    let id = client.link.ask(Request::Navigate { window: w, url: "https://example.com/a".into() });
+    let id = client.link.ask(Request::Navigate { window: w.into(), url: "https://example.com/a".into() });
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && client.link.answered.is_empty() {
         let _ = owner.step(Duration::from_millis(10));
@@ -608,21 +608,21 @@ fn a_pages_owner_is_asked_where_its_links_go_and_told_what_happened() {
     // said it answers: it is asked, and its answer comes back
     owner.link.answers_navigation = true;
     owner.link.wants_window_events = true;
-    let id = client.link.ask(Request::Navigate { window: w, url: "https://example.com/b".into() });
+    let id = client.link.ask(Request::Navigate { window: w.into(), url: "https://example.com/b".into() });
     assert!(wait(&mut owner, |o| !o.link.asks.is_empty()));
     let (aid, request) = owner.link.asks.remove(0);
-    assert_eq!(request, Request::Navigate { window: w, url: "https://example.com/b".into() });
+    assert_eq!(request, Request::Navigate { window: w.into(), url: "https://example.com/b".into() });
     owner.answer(aid, Answer::Navigate(NavAnswer::Redirect("https://example.com/c".into())));
     assert!(wait(&mut client, |c| !c.link.answered.is_empty()));
     assert_eq!(client.link.answered.pop(), Some((id, Some(Answer::Navigate(NavAnswer::Redirect("https://example.com/c".into()))))));
     // an event in the page: to its owner
-    client.link.window_event(w, WindowEvent::Title { title: "Example".into() });
+    client.link.window_event(w.into(), WindowEvent::Title { title: "Example".into() });
     assert!(wait(&mut owner, |o| !o.link.window_events.is_empty()));
-    assert_eq!(owner.link.window_events.pop(), Some((w, WindowEvent::Title { title: "Example".into() })));
+    assert_eq!(owner.link.window_events.pop(), Some((w.into(), WindowEvent::Title { title: "Example".into() })));
     // a window nobody owns: nobody to ask
     let other = owner.propose(Proposal::open_url(col, "https://example.org/"), Duration::from_secs(5)).unwrap().unwrap();
     assert!(wait(&mut client, |c| c.node.state.window(other).is_ok()));
-    let id = client.link.ask(Request::Navigate { window: other, url: "https://example.org/x".into() });
+    let id = client.link.ask(Request::Navigate { window: other.into(), url: "https://example.org/x".into() });
     assert!(wait(&mut client, |c| !c.link.answered.is_empty()));
     assert_eq!(client.link.answered.pop(), Some((id, None)));
 }
@@ -640,13 +640,13 @@ fn a_pages_owner_posts_to_its_script_through_the_leading_client() {
     let col = owner.node.state.layout.cols[0].id;
     let w = owner.propose(Proposal::open_html(col, "/tmp/agent", "<p>hi</p>", None), Duration::from_secs(5)).unwrap().unwrap();
     let me = owner.link.attachment;
-    owner.propose(Proposal::Own { window: w, by: Some(me) }, Duration::from_secs(5)).unwrap();
+    owner.propose(Proposal::Own { window: w.into(), by: Some(me) }, Duration::from_secs(5)).unwrap();
     let mut ui = Remote::connect_as(&sock, "main", "ui", AttachmentKind::Ui).unwrap();
     assert!(wait(&mut ui, |u| u.node.state.window(w).is_ok_and(|x| x.owner == Some(me))));
-    other.send(&ClientMsg::PostToPage { window: w, json: "\"not yours\"".into() });
-    owner.send(&ClientMsg::PostToPage { window: w, json: "{\"hello\":1}".into() });
+    other.send(&ClientMsg::PostToPage { window: w.into(), json: "\"not yours\"".into() });
+    owner.send(&ClientMsg::PostToPage { window: w.into(), json: "{\"hello\":1}".into() });
     assert!(wait(&mut ui, |u| !u.link.page_posts.is_empty()));
-    assert_eq!(ui.link.page_posts, vec![(w, "{\"hello\":1}".to_string())]);
+    assert_eq!(ui.link.page_posts, vec![(w.into(), "{\"hello\":1}".to_string())]);
 }
 
 /// `end-session` without -f counts what would be lost: text with no

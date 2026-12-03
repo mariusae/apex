@@ -167,9 +167,11 @@ impl Element for TermElement {
             }
             let at = acme.node.state.terms.get(&term).map(|t| t.top)?;
             let scroller = acme.scroller(ViewId::Body(win), at);
-            let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(win);
-            let stops = acme.lane_marks(win, f32::from(bounds.size.height), window.scale_factor());
-            let chosen = acme.lane_chosen(win);
+            // (a terminal is its window's own body)
+            let body = apex_core::FaceRef::body(win);
+            let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(body);
+            let stops = acme.lane_marks(body, f32::from(bounds.size.height), window.scale_factor());
+            let chosen = acme.lane_chosen(body);
             let t = acme.node.state.terms.get(&term)?;
             let here = acme.term_hit.filter(|h| h.0 == win && acme.term_sel == Some(*h)).map(|h| h.1 .1 as f32 / t.total.max(1) as f32);
             let th = crate::theme::theme();

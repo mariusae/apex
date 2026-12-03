@@ -149,7 +149,8 @@ impl Entry {
 /// One of an open window's outline's entries: a section to go to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
-    pub window: WindowId,
+    /// The body whose outline it is of: what its window showed.
+    pub window: FaceRef,
     pub level: u8,
     pub title: String,
     /// A command's when and how long.
@@ -541,7 +542,7 @@ impl Finder {
             for e in self.entries.iter().filter(|e| e.window.is_some()) {
                 out.push(Pick::Entry(e.clone()));
                 if e.window == self.within && e.tab.as_ref().is_none_or(|(id, _)| Some(*id) == self.here) {
-                    out.extend(self.sections.iter().filter(|s| Some(s.window) == self.within).cloned().map(Pick::Section));
+                    out.extend(self.sections.iter().filter(|s| Some(s.window.window) == self.within).cloned().map(Pick::Section));
                 }
             }
             return out;
@@ -608,9 +609,9 @@ pub fn score(query: &str, path: &str) -> Option<f64> {
 // ---- the windows closed, per session, on this machine ----------------------
 
 /// A window closed, as it is remembered: what it was, and what of it is
-/// needed to open it again. Never a scratch window, an errors window or a
-/// lens: nothing is lost with those (a lens closing is its window shown
-/// plain again).
+/// needed to open it again. Never a scratch window or an errors window:
+/// nothing is lost with those. Nor a face, which is no window: one taken
+/// away is its window shown plain again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Closed {
     /// A file, and the line at the top of what it showed (1 the first; 0
@@ -812,14 +813,14 @@ fn unesc(s: &str) -> String {
 
 /// Window `w` of `node`'s session as it would be remembered were it
 /// closed now (`title`: what a page calls itself, which the window
-/// showing it knows); none for what is not remembered -- a lens, a
-/// scratch or an errors window, a tool's page, a file with no name.
+/// showing it knows); none for what is not remembered -- a scratch or
+/// an errors window, a tool's page, a file with no name. It is the
+/// window that is remembered, by its own body: a face on it is its
+/// tool's to put back (a conversation by its agent resumed), and one
+/// taken away is no window closed.
 pub fn closed_of(node: &Node, w: WindowId, title: Option<&str>) -> Option<Closed> {
     let win = node.state.window(w).ok()?;
-    if node.state.layout.base_of(w).is_some() {
-        return None;
-    }
-    let path = node.window_path(w);
+    let path = node.path_of(w);
     match win.body {
         Body::Term(t) => {
             let term = node.state.terms.get(&t);
@@ -921,9 +922,8 @@ fn session_entries(node: &Node, closed: Vec<Closed>, id: TabId, label: Option<St
     // after): going to one brings it back
     let order = (0..l.cols.len()).flat_map(|ci| apex_core::tiling::stash_order(l, ci)).map(|(w, _)| w);
     let orphans = l.stash.iter().filter(|s| l.column(s.col).is_none()).map(|s| s.slot.window);
-    // each with the windows under it after it (`Lens`): going to one
-    // shows their place
-    for w in order.chain(orphans).flat_map(|w| l.chain(w)) {
+    // (a window once, as what it shows)
+    for w in order.chain(orphans) {
         let (name, kind) = (node.window_path(w), node.window_kind(w));
         // the label its tag shows: its own, or what its kind says
         let label = node.window_label(w).or_else(|| match kind {
@@ -1004,9 +1004,10 @@ impl Acme {
         out
     }
 
-    /// Window `w`'s outline's entries as sections, and which of them it
-    /// is showing; none for a window with no outline.
+    /// The entries of the outline of what window `w` shows as sections,
+    /// and which of them it is showing; none for one with no outline.
     fn window_sections(&mut self, w: WindowId, file: &str) -> Option<(Vec<Rc<Section>>, Option<usize>)> {
+        let w = self.node.shown(w);
         let (heads, now_at) = self.sections_of(w)?;
         Some((heads.into_iter().enumerate().map(|(entry, (level, title, detail, failed, at))| Rc::new(Section { window: w, level, title, detail, failed, at, file: file.to_string(), entry })).collect(), now_at))
     }
@@ -1026,10 +1027,6 @@ impl Acme {
         let tab = self.tab;
         for e in entries.iter().filter(|e| e.tab.as_ref().is_none_or(|(id, _)| *id == tab)) {
             let Some(w) = e.window else { continue };
-            // one under a lens is not where its sections would show
-            if self.node.state.layout.lens_of(w).is_some() {
-                continue;
-            }
             let (name, _) = e.split();
             let file = e.label.clone().filter(|l| !l.is_empty() && name.is_empty()).unwrap_or(name);
             let Some((of, now_at)) = self.window_sections(w, &file) else { continue };
@@ -1063,16 +1060,13 @@ impl Acme {
         }
         let entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
         let (open, closed): (Vec<Entry>, Vec<Entry>) = entries.into_iter().partition(|e| e.window.is_some());
-        // the sections of the subject's window (one under a lens is not
-        // where its sections would show), named as its row names it
-        let within = self.subject.window.filter(|w| self.node.state.layout.lens_of(*w).is_none());
+        // the sections of the subject's window, named as its row names it
+        let within = self.subject.window;
         let named = within.and_then(|w| open.iter().find(|e| e.window == Some(w))).map(|e| {
             let (name, _) = e.split();
             e.label.clone().filter(|l| !l.is_empty() && name.is_empty()).unwrap_or(name)
         });
         let sections = within.zip(named).and_then(|(w, file)| self.window_sections(w, &file)).map(|(s, _)| s).unwrap_or_default();
-        // (a window under a lens is its lens's row)
-        let open: Vec<Entry> = open.into_iter().filter(|e| e.window.is_some_and(|w| self.node.state.layout.lens_of(w).is_none())).collect();
         let entries = by_recency(open, &self.win_recent).into_iter().chain(closed).collect();
         let mut f = Finder::menu(entries, self.menu_sessions(cx), sections, Menu::default());
         f.from = within;
@@ -1230,16 +1224,16 @@ impl Acme {
         cx.notify();
     }
 
-    /// Window `w`'s outline, as the finder lists it -- (level, title,
+    /// Body `w`'s outline, as the finder lists it -- (level, title,
     /// detail, failed, where) an entry -- and which entry it is showing:
     /// as the session says it (`apex_server::outline`), whatever the
-    /// window is. Which entry a page is at is its client's to know, the
+    /// body is. Which entry a page is at is its client's to know, the
     /// page being scrolled here.
     #[allow(clippy::type_complexity)]
-    fn sections_of(&mut self, w: WindowId) -> Option<(Vec<(u8, String, Option<String>, bool, apex_server::outline::At)>, Option<usize>)> {
+    fn sections_of(&mut self, w: FaceRef) -> Option<(Vec<(u8, String, Option<String>, bool, apex_server::outline::At)>, Option<usize>)> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let entries = apex_server::outline::of(&self.node, w, now)?;
-        let current = match self.node.state.window(w).ok()?.body {
+        let current = match self.node.pane(w)?.body {
             Body::Page(_) => self.webs.said(w).filter(|t| t.heads.len() == entries.len()).and_then(|t| t.current(self.webs.page_scroll(w))),
             _ => apex_server::outline::current(&self.node, w, &entries),
         };
@@ -1251,11 +1245,11 @@ impl Acme {
     /// there, a terminal scrolled to the command, a page to the entry.
     fn go_to_section(&mut self, s: &Section, cx: &mut Context<Self>) {
         use apex_server::outline::At;
-        let loc = Loc { session: None, name: s.window.0.to_string(), pos: Pos::Keep };
+        let loc = Loc { session: None, name: s.window.window.0.to_string(), pos: Pos::Keep };
         let _ = apex_server::proposal::apply(&mut self.node, &mut self.log, apex_server::Proposal::Goto { loc });
-        match (self.node.state.window(s.window).map(|x| x.body), s.at) {
-            (Ok(Body::Text(_)), At::Text(a)) => {
-                let v = ViewId::Body(s.window);
+        match (self.node.pane(s.window).map(|x| x.body), s.at) {
+            (Some(Body::Text(_)), At::Text(a)) => {
+                let v = s.window.view();
                 if let Some(t) = self.text_of(v) {
                     let a = a.min(t.len());
                     let start = t.line_start(t.line_of(a));
@@ -1263,11 +1257,11 @@ impl Acme {
                     let _ = self.node.select(&mut self.log, v, a, a);
                 }
             }
-            (Ok(Body::Term(t)), At::Term(line)) => {
+            (Some(Body::Term(t)), At::Term(line)) => {
                 let top = self.node.state.terms.get(&t).map(|x| x.top).unwrap_or(0);
                 self.term_scroll(t, line as isize - top as isize);
             }
-            (Ok(Body::Page(_)), At::Page(i)) => {
+            (Some(Body::Page(_)), At::Page(i)) => {
                 let _ = apex_server::proposal::apply(&mut self.node, &mut self.log, apex_server::Proposal::PageScroll { window: s.window, scroll: Some(Scroll::Outline(i)) });
             }
             _ => {}
@@ -1285,7 +1279,7 @@ impl Acme {
     /// has changed: this runs every frame.
     pub fn track_closed(&mut self) {
         // the window with the keys is the one used latest (the menu's order)
-        if let Some(w) = self.key_window().map(|w| self.node.state.layout.top_of(w)) {
+        if let Some(w) = self.key_window() {
             if self.win_recent.first() != Some(&w) {
                 self.win_recent.retain(|x| *x != w);
                 self.win_recent.insert(0, w);
@@ -1300,7 +1294,7 @@ impl Acme {
         if !switched && stamp == self.last_stamp {
             // (a page's name is this window's to know, and comes when it does)
             for (w, c) in self.last_windows.iter_mut() {
-                if let (Closed::Web { title, .. }, Some(t)) = (c, self.webs.title(*w)) {
+                if let (Closed::Web { title, .. }, Some(t)) = (c, self.webs.title(FaceRef::body(*w))) {
                     if title.as_deref() != Some(t) {
                         *title = Some(t.to_string());
                     }
@@ -1309,7 +1303,7 @@ impl Acme {
             return;
         }
         self.last_stamp = stamp;
-        let now: BTreeMap<WindowId, Closed> = self.node.state.windows.keys().filter_map(|w| Some((*w, closed_of(&self.node, *w, self.webs.title(*w))?))).collect();
+        let now: BTreeMap<WindowId, Closed> = self.node.state.windows.keys().filter_map(|w| Some((*w, closed_of(&self.node, *w, self.webs.title(FaceRef::body(*w)))?))).collect();
         if switched {
             self.last_windows = now;
             self.last_windows_of = Some(self.url.clone());
@@ -1562,7 +1556,7 @@ impl Acme {
             if menu {
                 let (icon, name, was, says) = match (&e.closed, e.window) {
                     (Some(c), None) => (c.icon(), c.title(), c.was(&cwd), c.hint()),
-                    (_, Some(w)) => (crate::card::kind(&self.node, w), crate::sidebar::title(&self.node, w, self.webs.title(w), 44), String::new(), None),
+                    (_, Some(w)) => (crate::card::kind(&self.node, w), crate::sidebar::title(&self.node, w, self.webs.title(self.node.shown(w)), 44), String::new(), None),
                     (None, None) => (crate::card::Kind::Text, e.split().0, e.split().1, None),
                 };
                 let ink = if picked { t.sweep(false).1 } else { t.panel_dim };
@@ -1757,7 +1751,7 @@ mod tests {
     }
 
     fn section(w: u64, level: u8, title: &str, at: usize, file: &str) -> Rc<Section> {
-        Rc::new(Section { window: WindowId(w), level, title: title.into(), detail: None, failed: false, at: apex_server::outline::At::Text(at), file: file.into(), entry: 0 })
+        Rc::new(Section { window: FaceRef::body(WindowId(w)), level, title: title.into(), detail: None, failed: false, at: apex_server::outline::At::Text(at), file: file.into(), entry: 0 })
     }
 
     #[test]
@@ -1814,7 +1808,7 @@ mod tests {
         typed(&mut f, "install");
         assert!(matches!(&f.picks()[0], Pick::Section(s) if s.title == "Install"), "{:?}", f.picks());
         typed(&mut f, "main parse");
-        assert!(matches!(&f.picks()[0], Pick::Section(s) if s.window == WindowId(3)), "{:?}", f.picks());
+        assert!(matches!(&f.picks()[0], Pick::Section(s) if s.window == FaceRef::body(WindowId(3))), "{:?}", f.picks());
         assert_eq!(f.cursor(), 0);
     }
 
@@ -1923,7 +1917,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scratch_window_an_errors_window_and_a_lens_are_not_remembered() {
+    fn a_scratch_window_and_an_errors_window_are_not_remembered_and_a_face_is_no_window() {
         let (mut log, mut node, col) = session();
         let errors = node.new_window_as(&mut log, col, "/tmp/proj/+Errors", "make: error\n", &apex_core::node::Spec { kind: WinKind::Errors, ..Default::default() }).unwrap();
         apex_server::perform(&mut node, &mut log, vec![apex_server::Proposal::NewWindow { col, name: "/tmp/proj/+notes".into(), label: None, scratch: true, diagnostic: false }]);
@@ -1932,20 +1926,25 @@ mod tests {
         for w in [errors, scratch, unnamed] {
             assert_eq!(closed_of(&node, w, None), None);
         }
-        // a lens closing is not a window closed; the chain closed (⌘W)
-        // is its base's closing
+        // a face is no window, and one taken away is no window closed:
+        // the window is remembered by its own body whatever it shows,
+        // and closed (⌘W) it is that which is closed
         let base = term(&mut log, &mut node, col, "claude", &["claude"], Some(resumes(&["claude", "--resume", "0b1c"], None)));
         let by = node.attachment;
         let b = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
-        let lens = node.lens_text(&mut log, base, b, by).unwrap();
-        assert_eq!(closed_of(&node, lens, None), None);
-        let foot = crate::app::first_base(&node, lens);
-        assert_eq!(closed_of(&node, foot, None).map(|c| c.reopen()), Some(Reopen::Resume { dir: "/tmp/proj/".into(), cmd: vec!["claude".into(), "--resume".into(), "0b1c".into()] }));
-        // a file opened as a lens (apex editor) is a lens all the same
+        let resumed = Some(Reopen::Resume { dir: "/tmp/proj/".into(), cmd: vec!["claude".into(), "--resume".into(), "0b1c".into()] });
+        let windows = node.state.windows.len();
+        let face = node.face_text(&mut log, base, "conversation", b, by).unwrap();
+        assert_eq!((face.window, node.state.windows.len()), (base, windows), "no window more");
+        assert_eq!(closed_of(&node, base, None).map(|c| c.reopen()), resumed);
+        node.take_face(&mut log, face).unwrap();
+        assert_eq!(closed_of(&node, base, None).map(|c| c.reopen()), resumed);
+        // a file put on as a face (apex editor) is a face all the same:
+        // its window is the shell it is on
         let fb = node.create_buffer_as(&mut log, "/tmp/proj/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
         let shell = term(&mut log, &mut node, col, "zsh", &[], None);
-        let edit = node.lens_text(&mut log, shell, fb, by).unwrap();
-        assert_eq!(closed_of(&node, edit, None), None);
+        node.face_text(&mut log, shell, "editor", fb, by).unwrap();
+        assert_eq!(closed_of(&node, shell, None).map(|c| c.reopen()), Some(Reopen::Shell { dir: "/tmp/proj/".into() }));
     }
 
     #[test]
@@ -2123,7 +2122,7 @@ mod tests {
         typed(&mut f, "lib tree");
         assert_eq!(rows(&f), ["§struct Tree"]);
         // picked, it is a section still (⌘C on a command's copies it)
-        assert!(matches!(&f.picks()[f.cursor()], Pick::Section(s) if s.window == WindowId(2)));
+        assert!(matches!(&f.picks()[f.cursor()], Pick::Section(s) if s.window == FaceRef::body(WindowId(2))));
     }
 
     /// The sessions changed under the menu: its rows of them anew, and

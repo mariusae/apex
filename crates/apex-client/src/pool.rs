@@ -734,8 +734,8 @@ impl Pool {
         let mut any = false;
         for (_, p) in pool.current().filter(|(id, _)| *id != shown) {
             for w in crate::attention::unseen(&p.node) {
-                for x in p.node.state.layout.chain(w).into_iter().filter(|x| p.node.window_notified(*x)) {
-                    p.link.send(&apex_server::proto::ClientMsg::Unnotify { window: x });
+                if p.node.window_notified(w) {
+                    p.link.send(&apex_server::proto::ClientMsg::Unnotify { window: w });
                     any = true;
                 }
             }

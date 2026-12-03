@@ -43,7 +43,7 @@ use apex_core::state::ExecStatus;
 use apex_core::plumb::{expand, Bindings};
 use apex_core::*;
 
-pub use proposal::{LensBody, Proposal};
+pub use proposal::{FaceBody, Proposal};
 pub use term::{TermEvent, TermHost, TermKey};
 pub use proto::Script;
 
@@ -88,7 +88,7 @@ pub enum ShellMode {
 pub struct EditRun {
     ctx: ExecCtx,
     exec: Seq,
-    window: WindowId,
+    window: FaceRef,
     buffer: BufferId,
     /// The body's version the program ran over.
     version: Version,
@@ -399,8 +399,8 @@ impl Server {
 
     /// Directory a window works in: its file's directory, or the cwd.
     pub fn dir_of(&self, leader: &Node, ctx: ExecCtx) -> PathBuf {
-        if let ExecCtx::Window(w) = ctx {
-            if let Ok(win) = leader.state.window(w) {
+        if let Some(w) = ctx.at() {
+            if let Some(win) = leader.pane(w) {
                 if let Body::Term(t) = win.body {
                     if let Some(h) = self.terms.get(&t) {
                         return h.dir.clone();
@@ -410,12 +410,12 @@ impl Server {
                     return self.cwd.clone(); // a page has no directory here
                 }
             }
-            let name = leader.window_path(w);
+            let name = leader.path_of(w);
             let p = Path::new(&name);
             // a path with its slash is a directory, and the window's own:
             // a directory's, an errors window's, and a scratch window's
             // at one (win's shell, a tool's pane), whatever its kind
-            if (name.ends_with('/') || matches!(leader.window_kind(w), WinKind::Dir | WinKind::Errors)) && p.is_dir() {
+            if (name.ends_with('/') || matches!(leader.kind_of(w), WinKind::Dir | WinKind::Errors)) && p.is_dir() {
                 return p.to_path_buf();
             }
             if let Some(parent) = p.parent() {
@@ -477,8 +477,8 @@ impl Server {
         Ok(Proposal::OpenWindow { col, from, name: display, kind, text, hash, select_line })
     }
 
-    fn put(&mut self, view: &Node, w: WindowId, arg: Option<&str>) -> Result<Vec<Proposal>, String> {
-        let b = view.state.window(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Put: not a text window")?;
+    fn put(&mut self, view: &Node, w: FaceRef, arg: Option<&str>) -> Result<Vec<Proposal>, String> {
+        let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Put: not a text window")?;
         let buf = view.state.buffer(b).map_err(|e| e.to_string())?;
         let (buf_name, text, version) = (buf.name.clone(), buf.text.to_string(), buf.version);
         // a scratch window (errors, a preview, a transcript) or a
@@ -486,7 +486,7 @@ impl Server {
         if arg.is_none() && (buf.scratch || buf.kind != WinKind::File) {
             return Err("Put: no file name".into());
         }
-        let dir = self.dir_of(view, ExecCtx::Window(w));
+        let dir = self.dir_of(view, w.ctx());
         // a name given (or renamed to) may be relative: it is resolved
         // where the window is, and the buffer takes the absolute name
         let name = match arg {
@@ -503,7 +503,7 @@ impl Server {
         // the ends of lines, so Put in an autoindent window writes the
         // text without them, and the buffer loses them too, as an undo
         // step of its own
-        let autoindent = view.state.window(w).map(|x| x.autoindent).unwrap_or(false);
+        let autoindent = view.state.window(w.window).map(|x| x.autoindent).unwrap_or(false);
         let (text, runs) = if autoindent { apex_core::text::trim_trailing_blanks(&text) } else { (text, Vec::new()) };
         let hash = Text::new(&text).content_hash();
         // the file as it is this moment, not as the watcher last said: a
@@ -535,8 +535,8 @@ impl Server {
         Ok(out)
     }
 
-    fn get(&self, view: &Node, w: WindowId) -> Result<Proposal, String> {
-        let b = view.state.window(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Get: not a text window")?;
+    fn get(&self, view: &Node, w: FaceRef) -> Result<Proposal, String> {
+        let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Get: not a text window")?;
         let name = view.state.buffer(b).map(|b| b.name.clone()).map_err(|e| e.to_string())?;
         let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
         let hash = Text::new(&text).content_hash();
@@ -1173,10 +1173,10 @@ impl Server {
                 if now != was {
                     if let Some(w) = view.state.windows.values().find(|w| w.body == Body::Term(id)).map(|w| w.id) {
                         if now.0 != was.0 {
-                            props.push(Proposal::SetPath { window: w, path: now.0 });
+                            props.push(Proposal::SetPath { window: w.into(), path: now.0 });
                         }
                         if now.1 != was.1 {
-                            props.push(Proposal::SetLabel { window: w, label: Some(now.1) });
+                            props.push(Proposal::SetLabel { window: w.into(), label: Some(now.1) });
                         }
                     }
                 }
@@ -1510,8 +1510,10 @@ impl Server {
         let mut todo: Vec<(ExecCtx, Seq, String, ExecAt, Option<Span>)> = Vec::new();
         for (w, win) in &view.state.windows {
             for (seq, e) in &win.execs {
-                if e.handler == Handler::Server && e.status == ExecStatus::Pending && !self.performed.contains(&(ExecCtx::Window(*w), *seq)) {
-                    todo.push((ExecCtx::Window(*w), *seq, e.text.clone(), e.at, e.from));
+                // run in the window, in the body it says
+                let ctx = FaceRef { window: *w, face: e.face }.ctx();
+                if e.handler == Handler::Server && e.status == ExecStatus::Pending && !self.performed.contains(&(ctx, *seq)) {
+                    todo.push((ctx, *seq, e.text.clone(), e.at, e.from));
                 }
             }
         }
@@ -1551,10 +1553,9 @@ impl Server {
         let dir = self.dir_of(view, ctx);
         let col = column_of(view, ctx)?;
         let errdir = Some(dir.to_string_lossy().to_string());
-        let win = match ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        };
+        // the window it was run in, and which of its bodies
+        let win = ctx.window();
+        let body = ctx.at();
         // pipes
         if let Some(rest) = text.strip_prefix('|').or_else(|| text.strip_prefix('<')).or_else(|| text.strip_prefix('>')) {
             let kind = text.as_bytes()[0];
@@ -1597,11 +1598,11 @@ impl Server {
         match W::of(cmd) {
             Some(W::Edit) => {
                 // one with file or shell commands (`Node::edit_is_servers`)
-                let w = win.ok_or("Edit needs a window")?;
+                let w = body.ok_or("Edit needs a window")?;
                 // or one in a terminal, whose text is here: read, and what
                 // it prints shown as any Edit's is
-                if matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(_))) {
-                    let out = self.term_edit(view, w, text[cmd.len()..].trim(), None)?;
+                if matches!(view.pane(w).map(|x| x.body), Some(Body::Term(_))) {
+                    let out = self.term_edit(view, w.window, text[cmd.len()..].trim(), None)?;
                     if !out.is_empty() {
                         props.push(Proposal::Errors { dir: errdir, text: out });
                     }
@@ -1611,21 +1612,25 @@ impl Server {
                 return Ok(None);
             }
             Some(W::Put) => {
-                let w = win.ok_or("Put needs a window")?;
+                let w = body.ok_or("Put needs a window")?;
                 props.append(&mut self.put(view, w, arg)?);
             }
             Some(W::Putall) => {
                 let mut failures = Vec::new();
-                for (w, x) in &view.state.windows {
+                // every body that is a file's, each file once (a preview
+                // of a file is its text under another view)
+                let mut seen = BTreeSet::new();
+                for (w, x) in view.state.windows.values().flat_map(|x| x.bodies()) {
                     let dirty = x
                         .body_buffer()
+                        .filter(|b| seen.insert(*b))
                         .and_then(|b| view.state.buffer(b).ok())
                         .is_some_and(|b| b.dirty() && !b.name.is_empty() && b.kind == WinKind::File && !b.scratch);
                     // every one tried: a file that cannot be written is
                     // no reason to leave the others unwritten, nor to
                     // forget the ones that were
                     if dirty {
-                        match self.put(view, *w, None) {
+                        match self.put(view, w, None) {
                             Ok(mut p) => props.append(&mut p),
                             Err(e) => failures.push(e),
                         }
@@ -1637,7 +1642,7 @@ impl Server {
                 }
             }
             Some(W::Get) => {
-                let w = win.ok_or("Get needs a window")?;
+                let w = body.ok_or("Get needs a window")?;
                 props.push(self.get(view, w)?);
             }
             Some(W::New) => {
@@ -1692,8 +1697,8 @@ impl Server {
             Some(W::Send) => {
                 // acme's sendx for a terminal: the snarf buffer, with a
                 // newline, typed into the shell
-                let w = win.ok_or("Send needs a window")?;
-                let Some(Body::Term(t)) = view.state.window(w).ok().map(|x| x.body) else { return Err("Send: not a terminal".into()) };
+                let w = body.ok_or("Send needs a window")?;
+                let Some(Body::Term(t)) = view.pane(w).map(|x| x.body) else { return Err("Send: not a terminal".into()) };
                 let mut text = view.state.layout.snarf.clone();
                 if !text.ends_with('\n') {
                     text.push('\n');
@@ -1711,7 +1716,7 @@ impl Server {
                 // program there, as win does with B2 on an old command
                 // line: the window already has a shell, and running a
                 // second one beside it is never what was meant
-                if let Some(Body::Term(t)) = win.and_then(|w| view.state.window(w).ok()).map(|x| x.body) {
+                if let Some(Body::Term(t)) = body.and_then(|w| view.pane(w)).map(|x| x.body) {
                     let mut text = text.trim_end_matches('\n').to_string();
                     text.push('\n');
                     self.term_type(log, t, &text);
@@ -1731,16 +1736,16 @@ impl Server {
     /// the program reaches them (`EditHost`), so they happen in its order,
     /// as in acme, and its changes all come back at the end, to be made
     /// only if the body is still the text the program ran over.
-    fn run_edit(&mut self, view: &Node, w: WindowId, seq: Seq, program: &str, dir: PathBuf) -> Result<(), String> {
+    fn run_edit(&mut self, view: &Node, w: FaceRef, seq: Seq, program: &str, dir: PathBuf) -> Result<(), String> {
         let cmds = apex_edit::commands(program).map_err(|e| e.0)?;
         // u acts on the leader's history at once, and that is not here
         if cmds.contains(&'u') {
             return Err("Edit: u cannot be used with file and shell commands".into());
         }
-        let ctx = ExecCtx::Window(w);
-        let b = view.state.window(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Edit: not a text window")?;
+        let ctx = w.ctx();
+        let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Edit: not a text window")?;
         let buf = view.state.buffer(b).map_err(|e| e.to_string())?;
-        let v = buf.view(ViewId::Body(w));
+        let v = buf.view(w.view());
         let own = match buf.name.as_str() {
             "" => None,
             n if n.starts_with('/') => Some(n.to_string()),
@@ -1820,7 +1825,7 @@ impl Server {
         let changes: Vec<(usize, usize, String)> = out.changes.iter().map(|c| (c.q0, c.nd, c.text.iter().collect())).collect();
         if changes.is_empty() && clean.is_none() && !mark {
             // nothing to hold to the text it ran over: dot, wherever it is
-            props.push(Proposal::Select { view: ViewId::Body(w), q0: out.dot.0, q1: out.dot.1 });
+            props.push(Proposal::Select { view: w.view(), q0: out.dot.0, q1: out.dot.1 });
         } else {
             props.push(Proposal::EditDone { window: w, version, changes, dot: out.dot, clean, mark });
         }
@@ -1833,7 +1838,7 @@ impl Server {
                 apex_edit::Intent::Open { names } => {
                     let col = column_of(view, ctx).ok().or_else(|| view.state.layout.cols.last().map(|c| c.id));
                     for name in names {
-                        match col.ok_or_else(|| "no column".to_string()).and_then(|col| self.open_file(col, Some(w), path, &name, None)) {
+                        match col.ok_or_else(|| "no column".to_string()).and_then(|col| self.open_file(col, Some(w.window), path, &name, None)) {
                             Ok(p) => props.push(p),
                             Err(e) => props.push(Proposal::Errors { dir: errdir.clone(), text: format!("{e}\n") }),
                         }
@@ -1843,7 +1848,7 @@ impl Server {
                 apex_edit::Intent::Delete { names } => {
                     // acme's D1 on each window on the file: Del's rule
                     for name in names {
-                        let wins: Vec<WindowId> = view.state.windows.keys().copied().filter(|x| view.window_path(*x) == name).collect();
+                        let wins: Vec<WindowId> = view.state.windows.keys().copied().filter(|x| view.path_of(*x) == name).collect();
                         if wins.is_empty() {
                             props.push(Proposal::Errors { dir: errdir.clone(), text: format!("no such file \"{name}\"\n") });
                         }
@@ -2089,13 +2094,9 @@ impl Server {
     pub fn plumb_start(&mut self, view: &Node, req: PlumbReq) -> (u64, PlumbStep) {
         let id = self.next_plumb;
         self.next_plumb += 1;
-        let win = match req.ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        };
         let dir = req.dir.clone().unwrap_or_else(|| self.dir_of(view, req.ctx));
-        let (name, kind) = match win {
-            Some(w) => (view.window_path(w), view.window_kind(w)),
+        let (name, kind) = match req.ctx.at() {
+            Some(w) => (view.path_of(w), view.kind_of(w)),
             None => (String::new(), WinKind::File),
         };
         // acme's expand, here where the files are: from the pointer (a
@@ -2111,7 +2112,7 @@ impl Server {
         let mut nothing = false;
         // a name is a file when a window is called it, or there is one
         // on disk from here; `~/` is the home directory (`resolve`)
-        let is_file = |n: &str| n.is_empty() || view.state.windows.keys().any(|w| view.window_path(*w) == n) || resolve(&dir, n).exists();
+        let is_file = |n: &str| n.is_empty() || view.at_path(n).is_some() || resolve(&dir, n).exists();
         if let Some(at) = req.at.filter(|_| req.verb == "plumb") {
             if let Ok(buf) = view.state.buffer(at.buffer) {
                 let (q0, q1) = req.sel.map(|s| (s.q0, s.q1)).unwrap_or((at.q0, at.q0));
@@ -2189,7 +2190,7 @@ impl Server {
             groups: Vec::new(),
             file: name.clone(),
             dir: dir.display().to_string(),
-            win: win.map(|w| w.0.to_string()).unwrap_or_default(),
+            win: req.ctx.window().map(|w| w.0.to_string()).unwrap_or_default(),
             line: String::new(),
             sel,
         };
@@ -2217,23 +2218,26 @@ impl Server {
             let dry = req.dry;
             let step = match found {
                 Ok((w, addr)) => {
+                    // by its window's number, and its face's name where
+                    // it is one: what reads back as this body
+                    let place = view.numbered_name(w);
                     let to = match &addr {
-                        Some(a) => format!("%{}:{a}", w.0),
-                        None => format!("%{}", w.0),
+                        Some(a) => format!("{place}:{a}"),
+                        None => place.clone(),
                     };
                     let said = view.said_of(w);
                     trace.push(if said.is_empty() { format!("apex: would go to {to}") } else { format!("apex: would go to {to} ({said})") });
-                    let loc = Loc { session: None, name: format!("%{}", w.0), pos: addr.as_deref().map(address_pos).unwrap_or(Pos::Keep) };
+                    let loc = Loc { session: None, name: place, pos: addr.as_deref().map(address_pos).unwrap_or(Pos::Keep) };
                     // in a terminal the place is shown by its host, which
                     // has its text: scrolled to, where the address is one
                     // it has (what is not found is said, and not gone to)
-                    let hosted = matches!(view.state.window(w).map(|x| x.body), Ok(Body::Term(t)) if self.terms.contains_key(&t));
+                    let hosted = matches!(view.pane(w).map(|x| x.body), Some(Body::Term(t)) if self.terms.contains_key(&t));
                     let shown = match &addr {
-                        Some(a) if hosted && !dry => self.term_show(view, w, a),
+                        Some(a) if hosted && !dry => self.term_show(view, w.window, a),
                         // a page is gone to by a section of its outline
                         // (`%N:@id`), which its client scrolls it to;
                         // it has no text here for another address
-                        Some(a) if !dry && view.state.window(w).is_ok_and(|x| x.is_page()) => view.page_entry(w, a).map(|_| ()),
+                        Some(a) if !dry && view.pane(w).is_some_and(|x| x.is_page()) => view.page_entry(w, a).map(|_| ()),
                         _ => Ok(()),
                     };
                     self.plumbs.insert(id, Plumb { req, dir, name, kind, base, remaining: Vec::new(), file: None, trace, failed: false, swept });
@@ -2333,11 +2337,8 @@ impl Server {
             }
             let owner = if rule.attachment == SERVER { "session".to_string() } else { view.state.meta.attachments.get(&rule.attachment).map(|a| a.name.clone()).unwrap_or_else(|| rule.attachment.to_string()) };
             let who = format!("{rid} ({owner}, p{})", rule.priority);
-            let pw = match p.req.ctx {
-                ExecCtx::Window(w) => Some(w),
-                _ => None,
-            };
-            if !r.applies_to(&p.name, p.kind, pw, pw.and_then(|w| view.window_owner(w))) {
+            let pw = p.req.ctx.at();
+            if !r.applies_to(&p.name, p.kind, pw, pw.and_then(|w| view.owner_of(w))) {
                 p.trace.push(format!("{who}: not this window"));
                 continue;
             }
@@ -2469,7 +2470,7 @@ impl Server {
             let from_grid = p.req.at.is_none()
                 && p.req.sel.is_none()
                 && view.found_by_client(ctx).is_none()
-                && matches!(ctx, ExecCtx::Window(w) if view.state.window(w).ok().is_some_and(|x| !matches!(x.body, Body::Text(_))));
+                && ctx.at().and_then(|w| view.pane(w)).is_some_and(|x| !matches!(x.body, Body::Text(_)));
             if from_grid {
                 self.plumbs.remove(&id);
                 return PlumbStep::Refused { props: Vec::new(), why: format!("no rule takes {text:?}") };
@@ -2513,15 +2514,12 @@ impl Server {
     fn verb_request(&self, view: &Node, ctx: ExecCtx, seq: Seq, text: &str, from: Option<Span>) -> Option<PlumbReq> {
         let mut words = text.split_whitespace();
         let verb = words.next()?;
-        let (name, kind) = match ctx {
-            ExecCtx::Window(w) => (view.window_path(w), view.window_kind(w)),
-            _ => (String::new(), WinKind::File),
+        let cw = ctx.at();
+        let (name, kind) = match cw {
+            Some(w) => (view.path_of(w), view.kind_of(w)),
+            None => (String::new(), WinKind::File),
         };
-        let cw = match ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        };
-        let owner = cw.and_then(|w| view.window_owner(w));
+        let owner = cw.and_then(|w| view.owner_of(w));
         let offered = apex_core::plumb::offers_verb(&view.state.meta.rules, verb, &name, kind, cw, owner);
         // no rule offers the word: a rule for every command here (win's
         // exec) takes the whole line
@@ -2533,15 +2531,9 @@ impl Server {
             return None;
         };
         // a verb acts on the window's dot
-        let at = match ctx {
-            ExecCtx::Window(w) => view.view_buffer(ViewId::Body(w)).ok().and_then(|b| view.selection(ViewId::Body(w)).ok().map(|(q0, q1)| Span { buffer: b, q0, q1 })),
-            _ => None,
-        };
+        let at = cw.and_then(|w| view.view_buffer(w.view()).ok().and_then(|b| view.selection(w.view()).ok().map(|(q0, q1)| Span { buffer: b, q0, q1 })));
         // and where the word was, in the window's text
-        let word = match ctx {
-            ExecCtx::Window(w) => from.filter(|s| view.view_buffer(ViewId::Body(w)).is_ok_and(|b| b == s.buffer)),
-            _ => None,
-        };
+        let word = cw.and_then(|w| from.filter(|s| view.view_buffer(w.view()).is_ok_and(|b| b == s.buffer)));
         Some(PlumbReq { ctx, text: rest, dir: None, verb: verb.to_string(), edit_only: false, dry: false, exec: Some(seq), at, sel: None, alt: None, reverse: false, word })
     }
 
@@ -2595,12 +2587,12 @@ fn address_pos(addr: &str) -> Pos {
 /// `text` read as a reference that only apex can follow -- a window by
 /// its number, `%12`, or a face of a window, `%12%conversation`,
 /// `notes.md%preview`, with the address after it -- written in `dir`:
-/// the window it names and its address, or what was not found. None for
+/// the body it names and its address, or what was not found. None for
 /// anything else: a path (the rules' to take, and then a file to open),
 /// a path whose own name ends in `%word` (it is a window's name, or a
 /// file's on disk), and a `%word` after what is neither a window nor a
 /// file (prose: `100%sure`).
-fn reference(view: &Node, text: &str, dir: &Path) -> Option<Result<(WindowId, Option<String>), String>> {
+fn reference(view: &Node, text: &str, dir: &Path) -> Option<Result<(FaceRef, Option<String>), String>> {
     use apex_core::names::{parse, Base, Named};
     let r = parse(text).ok().filter(|r| r.session.is_none() && r.is_window())?.rooted(|p| resolve(dir, p).display().to_string());
     if let Some(l) = r.literal() {
@@ -2952,7 +2944,7 @@ fn mode_dir(m: &ShellMode) -> Option<String> {
 
 pub fn column_of(leader: &Node, ctx: ExecCtx) -> Result<ColumnId, String> {
     match ctx {
-        ExecCtx::Window(w) => leader.column_of(w).map_err(|e| e.to_string()),
+        ExecCtx::Window(w) | ExecCtx::Face(w, _) => leader.column_of(w).map_err(|e| e.to_string()),
         ExecCtx::Column(c) => Ok(c),
         ExecCtx::Top => leader.state.layout.cols.first().map(|c| c.id).ok_or_else(|| "no column".to_string()),
     }
@@ -2984,7 +2976,7 @@ fn status_marks(node: &mut Node, log: &mut Log, id: TermId, h: &mut term::TermHo
     if said != h.status_said {
         if let Some(w) = w {
             let status = said.clone().map(|(state, kind, progress, msg)| term_status(state, kind, progress, msg));
-            props.push(Proposal::SetStatus { window: w, status });
+            props.push(Proposal::SetStatus { window: w.into(), status });
         }
         h.status_said = said;
     }
@@ -2999,10 +2991,10 @@ fn term_status(state: apex_core::status::State, kind: Option<apex_core::status::
 /// A terminal's window's status set to `status` -- or, none, taken away
 /// when it was the terminal's to take (a tool's is the tool's).
 fn terms_status(view: &Node, w: WindowId, status: Option<apex_core::WindowStatus>) -> Option<Proposal> {
-    if status.is_none() && !view.window_status(w).is_some_and(|s| s.by == SERVER) {
+    if status.is_none() && !view.status_of(w).is_some_and(|s| s.by == SERVER) {
         return None;
     }
-    Some(Proposal::SetStatus { window: w, status })
+    Some(Proposal::SetStatus { window: w.into(), status })
 }
 
 /// At work, and how far along, by a terminal's records' summary.
@@ -3233,13 +3225,13 @@ impl Server {
 
 pub fn command_env(view: &Node, ctx: ExecCtx) -> Vec<(String, String)> {
     let mut env = Vec::new();
-    let w = match ctx {
-        ExecCtx::Window(w) => Some(w),
-        _ => view.seltext.and_then(|v| v.window()),
-    };
-    env.push(("winid".into(), w.map(|w| w.0.to_string()).unwrap_or_else(|| "0".into())));
+    // the body it was run in; with none, the one last selected in
+    let w = ctx.at().or_else(|| view.seltext.and_then(|v| v.face().or_else(|| v.window().map(|w| view.shown(w)))));
+    // (a face has no id: `$winid` in one is its window's, and a command
+    // that opens a file there -- `apex editor` -- puts it over the face)
+    env.push(("winid".into(), w.map(|w| w.window.0.to_string()).unwrap_or_else(|| "0".into())));
     if let Some(w) = w {
-        let name = view.window_path(w);
+        let name = view.path_of(w);
         if !name.is_empty() {
             env.push(("%".into(), name.clone()));
             env.push(("samfile".into(), name));

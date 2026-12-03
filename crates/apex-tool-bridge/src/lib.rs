@@ -68,6 +68,21 @@
 //!   and a word apex knows does not fall through after one
 //! - `watch {window}` / `unwatch {window}`: `edit` events for its body
 //! - `set {key, value}` / `setting {key}` → `value`
+//! - `lens {base, face?, path, html, label?}` and `lens_text {base,
+//!   face?, path, text}` → `window, face`: a lens on window `base`
+//!   (DESIGN.md "Lenses"), a face of it shown in its place -- a page of
+//!   HTML, or text in a scratch buffer at `path` -- called `face` after
+//!   it (`%12%conversation`; `lens` with none). It is no window: what
+//!   comes back is the window it is on and the face's number there.
+//!
+//! **A face is said beside its window.** Wherever a command takes
+//! `window`, `"face"` beside it means that face of the window and not
+//! the window's own body: its number, as `lens` answered and events
+//! say it, or its name (`"face": "conversation"`, the topmost of that
+//! name). `delete {window, face}` takes the face away, and what was
+//! under it shows; `delete {window}` closes the window, all of it.
+//! `windows` lists a window once, with `faces: [{face, name}]`, the
+//! last the one showing; what else it says is of the window's own body.
 //!
 //! **Events** go out as `{"event": "...", ...}`: `hello {attachment,
 //! session}` first; `plumb {plumb, rule, verb, text, dir, window?,
@@ -75,8 +90,11 @@
 //! `at` and `sel` are `{q0, q1}` in the window's body); `edit {window,
 //! q0, nd, text}` for a watched window, edits by others only; `renamed
 //! {window, path}`, `relabeled {window, label}` and `deleted {window}`
-//! for windows we made, opened or watched; `bye` when the session or the link ends, after which the
-//! bridge exits. Offsets count characters, as apex does throughout.
+//! for windows we made, opened or watched; `unfaced {window, face}` for
+//! a face of ours gone (taken away, or its window closed). A `plumb`,
+//! an `edit`, a `navigate` or a `page` event in a face has `face`
+//! beside its `window`. `bye` when the session or the link ends, after
+//! which the bridge exits. Offsets count characters, as apex does throughout.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -85,7 +103,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use apex_tool::{Event, Plumb, Rule, RuleId, Tool, WinKind, WindowId, END};
+use apex_tool::{Event, FaceId, FaceRef, Plumb, Rule, RuleId, Tool, WinKind, WindowId, END};
 
 /// Run the bridge for the session at `socket`, as the tool `name`,
 /// until stdin closes or the link ends.
@@ -160,11 +178,13 @@ impl Bridge {
     fn event(&mut self, ev: Event) {
         let v = match ev {
             Event::Plumb(p) => plumb_json(&p),
-            Event::Edit(e) => json!({ "event": "edit", "window": e.window.0, "q0": e.q0, "nd": e.nd, "text": e.text }),
+            Event::Edit(e) => faced(json!({ "event": "edit", "window": e.window.0, "q0": e.q0, "nd": e.nd, "text": e.text }), e.face),
             Event::Renamed { window, path } => json!({ "event": "renamed", "window": window.0, "path": path }),
             Event::Relabeled { window, label } => json!({ "event": "relabeled", "window": window.0, "label": label }),
             Event::Deleted { window } => json!({ "event": "deleted", "window": window.0 }),
-            Event::Navigate(n) => json!({ "event": "navigate", "navigation": n.id, "window": n.window.0, "url": n.url }),
+            // a face of the tool's gone: taken away, or its window closed
+            Event::Unfaced { face } => faced(json!({ "event": "unfaced", "window": face.window.0 }), face.face),
+            Event::Navigate(n) => faced(json!({ "event": "navigate", "navigation": n.id, "window": n.window.window.0, "url": n.url }), n.window.face),
             // a request for what the tool serves: its body as text when it
             // is UTF-8, else as base64 ("body64")
             Event::Request(r) => {
@@ -185,8 +205,8 @@ impl Bridge {
                     apex_tool::PageEvent::Scrolled { line, end } => json!({ "what": "scrolled", "line": line, "end": end }),
                 };
                 v["event"] = json!("page");
-                v["window"] = json!(window.0);
-                v
+                v["window"] = json!(window.window.0);
+                faced(v, window.face)
             }
         };
         self.emit(v);
@@ -207,8 +227,22 @@ impl Bridge {
         }
     }
 
+    /// The body a command is about: `"window"`, a window's id, is its
+    /// own body; with `"face"` beside it, that face of it -- by its
+    /// number (what `lens` answered, and what an event says) or by its
+    /// name (`"conversation"`: the topmost of that name).
+    fn body(&self, v: &Value) -> Result<FaceRef, String> {
+        let window = v["window"].as_u64().map(WindowId).ok_or("window: a window id")?;
+        let faces = || self.tool.window(window).map(|w| w.faces).unwrap_or_default();
+        match &v["face"] {
+            Value::Null => Ok(window.into()),
+            Value::Number(n) => n.as_u64().map(|f| FaceRef::of(window, FaceId(f))).ok_or_else(|| "face: its number, or its name".into()),
+            Value::String(name) => faces().into_iter().rev().find(|(_, n)| n == name).map(|(at, _)| at).ok_or_else(|| format!("window {} has no {name} face", window.0)),
+            _ => Err("face: its number, or its name".into()),
+        }
+    }
+
     fn run_command(&mut self, cmd: &str, v: &Value) -> Result<Value, String> {
-        let window = |v: &Value| -> Result<WindowId, String> { v["window"].as_u64().map(WindowId).ok_or_else(|| "window: a window id".into()) };
         let e = |e: apex_tool::Error| e.to_string();
         match cmd {
             "windows" => {
@@ -217,7 +251,7 @@ impl Bridge {
             }
             "window" => {
                 // under its own key: the reply's id is the command's
-                let w = self.tool.window(window(v)?).ok_or("no such window")?;
+                let w = self.tool.window(self.body(v)?).ok_or("no such window")?;
                 Ok(json!({ "window": window_json(&w) }))
             }
             "new" => {
@@ -237,22 +271,27 @@ impl Bridge {
                 Ok(json!({ "window": self.tool.new_page(path, v["label"].as_str(), html).map_err(e)?.0 }))
             }
             "lens" => {
-                // a page that is a lens on window `base`, called "face"
-                // after it (`%12%face`); `lens` when it says none
+                // a page that is a lens on window `base`: a face of it,
+                // called "face" after it (`%12%face`; `lens` when it says
+                // none). What comes back is the face: the window it is
+                // on, and its number there, which later commands about it
+                // say beside the window ("window": N, "face": F)
                 let base = v["base"].as_u64().map(WindowId).ok_or("base: a window id")?;
                 let path = v["path"].as_str().ok_or("path")?;
                 let html = v["html"].as_str().unwrap_or("");
-                Ok(json!({ "window": self.tool.lens_page(base, v["face"].as_str().unwrap_or(""), path, v["label"].as_str(), html).map_err(e)?.0 }))
+                let at = self.tool.lens_page(base, v["face"].as_str().unwrap_or(""), path, v["label"].as_str(), html).map_err(e)?;
+                Ok(faced(json!({ "window": at.window.0 }), at.face))
             }
             "lens_text" => {
                 // a scratch text, at "path", that is a lens on window `base`
                 let base = v["base"].as_u64().map(WindowId).ok_or("base: a window id")?;
                 let path = v["path"].as_str().ok_or("path")?;
-                Ok(json!({ "window": self.tool.lens_text(base, v["face"].as_str().unwrap_or(""), path, v["text"].as_str().unwrap_or("")).map_err(e)?.0 }))
+                let at = self.tool.lens_text(base, v["face"].as_str().unwrap_or(""), path, v["text"].as_str().unwrap_or("")).map_err(e)?;
+                Ok(faced(json!({ "window": at.window.0 }), at.face))
             }
             "outline_of" => {
                 // the window's outline, whatever its body: {entries, current}
-                let w = window(v)?;
+                let w = self.body(v)?;
                 let Some(entries) = self.tool.outline(w) else { return Ok(json!({ "entries": null })) };
                 let current = self.tool.outline_current(w, &entries);
                 let entries: Vec<Value> = entries.iter().map(|x| json!({ "level": x.level, "title": x.title, "detail": x.detail, "failed": x.failed, "at": at_json(x.at), "id": x.id })).collect();
@@ -270,12 +309,12 @@ impl Bridge {
                 } else {
                     return Err("at: {text|term|page: n}".into());
                 };
-                self.tool.reveal(window(v)?, at).map_err(e)?;
+                self.tool.reveal(self.body(v)?, at).map_err(e)?;
                 Ok(json!({}))
             }
             "input" => {
                 // the strip made with "text" in it, or taken away (null)
-                self.tool.set_input(window(v)?, v["text"].as_str()).map_err(e)?;
+                self.tool.set_input(self.body(v)?, v["text"].as_str()).map_err(e)?;
                 Ok(json!({}))
             }
             "outline" => {
@@ -289,16 +328,16 @@ impl Bridge {
                     Value::Array(a) => Some(a.iter().map(|x| apex_tool::OutlineItem { level: x["level"].as_u64().unwrap_or(1) as u8, title: x["title"].as_str().unwrap_or("").to_string(), at: x["at"].as_u64().unwrap_or(0) as usize, id: x["id"].as_str().map(str::to_string).or_else(|| x["id"].as_u64().map(|n| n.to_string())), end: x["end"].as_u64().map(|n| n as usize), ..Default::default() }).collect()),
                     _ => return Err("items: a list".into()),
                 };
-                self.tool.set_outline(window(v)?, items).map_err(e)?;
+                self.tool.set_outline(self.body(v)?, items).map_err(e)?;
                 Ok(json!({}))
             }
-            "take_input" => Ok(json!({ "text": self.tool.take_input(window(v)?).map_err(e)? })),
+            "take_input" => Ok(json!({ "text": self.tool.take_input(self.body(v)?).map_err(e)? })),
             "term_send" => {
-                self.tool.term_send(window(v)?, v["text"].as_str().ok_or("text")?).map_err(e)?;
+                self.tool.term_send(self.body(v)?.window, v["text"].as_str().ok_or("text")?).map_err(e)?;
                 Ok(json!({}))
             }
             "term_key" => {
-                self.tool.term_key(window(v)?, v["key"].as_str().ok_or("key")?, v["text"].as_str()).map_err(e)?;
+                self.tool.term_key(self.body(v)?.window, v["key"].as_str().ok_or("key")?, v["text"].as_str()).map_err(e)?;
                 Ok(json!({}))
             }
             "diff" => {
@@ -311,9 +350,9 @@ impl Bridge {
                 let line = v["line"].as_u64().map(|l| l as usize);
                 Ok(json!({ "window": self.tool.open(name, line).map_err(e)?.0 }))
             }
-            "read" => Ok(json!({ "text": self.tool.read(window(v)?).map_err(e)? })),
+            "read" => Ok(json!({ "text": self.tool.read(self.body(v)?).map_err(e)? })),
             "selection" => {
-                let r = self.tool.selection(window(v)?).map_err(e)?;
+                let r = self.tool.selection(self.body(v)?).map_err(e)?;
                 Ok(json!({ "q0": r.q0, "q1": r.q1 }))
             }
             "write" => {
@@ -323,7 +362,7 @@ impl Bridge {
                         _ => END,
                     }
                 };
-                self.tool.replace(window(v)?, at(&v["q0"]), at(&v["q1"]), v["text"].as_str().unwrap_or("")).map_err(e)?;
+                self.tool.replace(self.body(v)?, at(&v["q0"]), at(&v["q1"]), v["text"].as_str().unwrap_or("")).map_err(e)?;
                 Ok(json!({}))
             }
             "edits" => {
@@ -334,16 +373,16 @@ impl Bridge {
                     }
                 };
                 let edits: Vec<(usize, usize, String)> = v["edits"].as_array().ok_or("edits")?.iter().map(|x| (at(&x["q0"]), at(&x["q1"]), x["text"].as_str().unwrap_or("").to_string())).collect();
-                self.tool.edit(window(v)?, &edits).map_err(e)?;
+                self.tool.edit(self.body(v)?, &edits).map_err(e)?;
                 Ok(json!({}))
             }
             "select" => {
                 let (q0, q1) = (v["q0"].as_u64().ok_or("q0")? as usize, v["q1"].as_u64().ok_or("q1")? as usize);
-                self.tool.select(window(v)?, q0, q1).map_err(e)?;
+                self.tool.select(self.body(v)?, q0, q1).map_err(e)?;
                 Ok(json!({}))
             }
             "show" => {
-                let w = window(v)?;
+                let w = self.body(v)?;
                 match (v["at"].as_u64(), v["line"].as_u64()) {
                     (Some(at), _) => self.tool.show(w, at as usize).map_err(e)?,
                     (None, Some(n)) => self.tool.show_line(w, n as usize).map_err(e)?,
@@ -352,15 +391,15 @@ impl Bridge {
                 Ok(json!({}))
             }
             "line" => {
-                let r = self.tool.line(window(v)?, v["line"].as_u64().ok_or("line")? as usize).map_err(e)?;
+                let r = self.tool.line(self.body(v)?, v["line"].as_u64().ok_or("line")? as usize).map_err(e)?;
                 Ok(json!({ "q0": r.q0, "q1": r.q1 }))
             }
             "rename" => {
-                self.tool.rename(window(v)?, v["path"].as_str().ok_or("path")?).map_err(e)?;
+                self.tool.rename(self.body(v)?, v["path"].as_str().ok_or("path")?).map_err(e)?;
                 Ok(json!({}))
             }
             "label" => {
-                self.tool.set_label(window(v)?, v["label"].as_str()).map_err(e)?;
+                self.tool.set_label(self.body(v)?, v["label"].as_str()).map_err(e)?;
                 Ok(json!({}))
             }
             "status" => {
@@ -374,35 +413,35 @@ impl Bridge {
                         Some(apex_tool::Status { state, kind, progress, msg: v["msg"].as_str().map(str::to_string) })
                     }
                 };
-                self.tool.set_status(window(v)?, status).map_err(e)?;
+                self.tool.set_status(self.body(v)?, status).map_err(e)?;
                 Ok(json!({}))
             }
-            "tag" => Ok(json!({ "text": self.tool.tag(window(v)?).map_err(e)? })),
+            "tag" => Ok(json!({ "text": self.tool.tag(self.body(v)?).map_err(e)? })),
             "settag" => {
-                self.tool.set_tag(window(v)?, v["text"].as_str().ok_or("text")?).map_err(e)?;
+                self.tool.set_tag(self.body(v)?, v["text"].as_str().ok_or("text")?).map_err(e)?;
                 Ok(json!({}))
             }
             "notify" => {
-                self.tool.notify(window(v)?).map_err(e)?;
+                self.tool.notify(self.body(v)?).map_err(e)?;
                 Ok(json!({}))
             }
             "unnotify" => {
-                self.tool.unnotify(window(v)?).map_err(e)?;
+                self.tool.unnotify(self.body(v)?).map_err(e)?;
                 Ok(json!({}))
             }
-            "notified" => Ok(json!({ "on": self.tool.notified(window(v)?) })),
+            "notified" => Ok(json!({ "on": self.tool.notified(self.body(v)?) })),
             "live" => {
-                self.tool.set_live(window(v)?, v["on"].as_bool().unwrap_or(true)).map_err(e)?;
+                self.tool.set_live(self.body(v)?, v["on"].as_bool().unwrap_or(true)).map_err(e)?;
                 Ok(json!({}))
             }
             "delete" => {
-                self.tool.delete(window(v)?).map_err(e)?;
+                self.tool.delete(self.body(v)?).map_err(e)?;
                 Ok(json!({}))
             }
             "exec" => {
                 let text = v["text"].as_str().ok_or("text")?;
-                let w = if v["window"].is_null() { None } else { Some(window(v)?) };
-                self.tool.exec_in(w, text).map_err(e)?;
+                let w = if v["window"].is_null() { None } else { Some(self.body(v)?) };
+                self.tool.exec_at(w, text).map_err(e)?;
                 Ok(json!({}))
             }
             "snarf" => {
@@ -436,8 +475,8 @@ impl Bridge {
                 if let Some(k) = v["kind"].as_str() {
                     r = r.kind(WinKind::parse(k).ok_or_else(|| format!("kind {k}: file, dir, term, errors or page"))?);
                 }
-                if let Some(w) = v["window"].as_u64() {
-                    r = r.window(WindowId(w));
+                if v["window"].as_u64().is_some() {
+                    r = r.window(self.body(v)?);
                 }
                 if let Some(p) = v["priority"].as_i64() {
                     r = r.priority(p as i32);
@@ -461,24 +500,24 @@ impl Bridge {
             "ack" => {
                 // the plumb by id alone: enough to answer it
                 let id = v["plumb"].as_u64().ok_or("plumb")?;
-                let p = Plumb { id, rule: RuleId(0), verb: String::new(), text: String::new(), dir: String::new(), window: None, groups: Vec::new(), at: None, sel: None, swept: false, word: None };
+                let p = Plumb { id, rule: RuleId(0), verb: String::new(), text: String::new(), dir: String::new(), window: None, face: None, groups: Vec::new(), at: None, sel: None, swept: false, word: None };
                 self.tool.answer(&p, v["ok"].as_bool().unwrap_or(true)).map_err(e)?;
                 Ok(json!({}))
             }
             "own" => {
-                self.tool.set_owner(window(v)?, v["on"].as_bool().unwrap_or(true)).map_err(e)?;
+                self.tool.set_owner(self.body(v)?, v["on"].as_bool().unwrap_or(true)).map_err(e)?;
                 Ok(json!({}))
             }
             "clean" => {
-                self.tool.set_clean(window(v)?).map_err(e)?;
+                self.tool.set_clean(self.body(v)?).map_err(e)?;
                 Ok(json!({}))
             }
             "watch" => {
-                self.tool.watch(window(v)?).map_err(e)?;
+                self.tool.watch(self.body(v)?).map_err(e)?;
                 Ok(json!({}))
             }
             "unwatch" => {
-                self.tool.unwatch(window(v)?);
+                self.tool.unwatch(self.body(v)?);
                 Ok(json!({}))
             }
             "set" => {
@@ -505,7 +544,7 @@ impl Bridge {
             // any JSON), handed to its apex.onmessage
             "post" => {
                 let json = serde_json::to_string(&v["message"]).map_err(|e| e.to_string())?;
-                self.tool.post_to_page(window(v)?, &json).map_err(e)?;
+                self.tool.post_to_page(self.body(v)?, &json).map_err(e)?;
                 Ok(json!({}))
             }
             // the pages the tool owns: their links and events come to it
@@ -516,7 +555,7 @@ impl Bridge {
             // a followed link's answer: "allow", "redirect" (with "url"),
             // "handled", or "default"
             "navigation" => {
-                let n = apex_tool::Navigation { id: v["navigation"].as_u64().ok_or("navigation: its id")?, window: v["window"].as_u64().map(WindowId).unwrap_or(WindowId(0)), url: String::new() };
+                let n = apex_tool::Navigation { id: v["navigation"].as_u64().ok_or("navigation: its id")?, window: v["window"].as_u64().map(WindowId).unwrap_or(WindowId(0)).into(), url: String::new() };
                 let answer = match v["answer"].as_str().unwrap_or("default") {
                     "allow" => apex_tool::NavAnswer::Allow,
                     "redirect" => apex_tool::NavAnswer::Redirect(v["url"].as_str().ok_or("url")?.to_string()),
@@ -534,16 +573,29 @@ impl Bridge {
 
 fn plumb_json(p: &Plumb) -> Value {
     let range = |r: Option<apex_tool::Range>| r.map(|r| json!({ "q0": r.q0, "q1": r.q1 }));
-    json!({
+    let v = json!({
         "event": "plumb", "plumb": p.id, "rule": p.rule.0, "verb": p.verb, "text": p.text, "dir": p.dir,
         "window": p.window.map(|w| w.0), "groups": p.groups, "at": range(p.at), "sel": range(p.sel), "swept": p.swept, "word": range(p.word),
-    })
+    });
+    faced(v, p.face)
 }
 
 /// A window as the bridge speaks of it: its id, path, label, kind, and
 /// whether it is scratch and live.
 fn window_json(w: &apex_tool::WindowInfo) -> Value {
-    json!({ "id": w.id.0, "path": w.path, "label": w.label, "status": w.status.as_ref().map(|s| json!({ "state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg })), "kind": w.kind.name(), "scratch": w.scratch, "live": w.live, "dirty": w.dirty, "stashed": w.stashed })
+    // its faces as they were put on, the last the one showing: each its
+    // number on the window and its name
+    let faces: Vec<Value> = w.faces.iter().map(|(at, name)| json!({ "face": at.face.map(|f| f.0), "name": name })).collect();
+    json!({ "id": w.id.0, "path": w.path, "label": w.label, "status": w.status.as_ref().map(|s| json!({ "state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg })), "kind": w.kind.name(), "scratch": w.scratch, "live": w.live, "dirty": w.dirty, "stashed": w.stashed, "faces": faces })
+}
+
+/// `v` with `"face"`, the face's number on its window, when what it is
+/// about is a face and not the window's own body.
+fn faced(mut v: Value, face: Option<FaceId>) -> Value {
+    if let Some(f) = face {
+        v["face"] = json!(f.0);
+    }
+    v
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

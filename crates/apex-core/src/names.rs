@@ -5,19 +5,20 @@
 //! address in that body. `apex://SESSION/` in front says whose session.
 //!
 //! This is the one reader of a name. `parse` is pure, text to its
-//! parts; `Node::resolve_name` finds the window meant, or says which
-//! part was not found; `Node::name_of` writes a window's name. What
+//! parts; `Node::resolve_name` finds the body meant -- a window's own,
+//! or a face of it (`FaceRef`) -- or says which part was not found;
+//! `Node::name_of` writes a body's name. What
 //! takes a window by name -- the CLI, B3, `Goto`, an address of
 //! another session -- goes through them.
 
 use crate::entry::WinKind;
-use crate::ids::WindowId;
+use crate::ids::{FaceRef, WindowId};
 use crate::node::Node;
 
 /// The scheme of a reference to a place in a session by its id.
 pub const SCHEME: &str = "apex://";
 
-/// The face of a lens whose maker gave it none.
+/// The name of a face whose maker gave it none.
 pub const LENS: &str = "lens";
 
 /// What a name starts from.
@@ -45,8 +46,8 @@ pub struct Reference<'a> {
 /// What a name resolves to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
-    /// A window: the body's, or the face's.
-    Window(WindowId),
+    /// A window: its own body, or a face of it.
+    Window(FaceRef),
     /// A path no window shows: a file to open.
     File(String),
 }
@@ -311,130 +312,151 @@ fn token_at(line: &[char], at: usize) -> Option<(usize, usize)> {
 }
 
 impl Node {
-    /// The window showing `path`: the file's (or directory's) own, not
-    /// a lens on it, its errors window or its preview. A path only a
-    /// page is at names no window (the file is to be opened), though a
-    /// name that is no path (a page's address) finds its page.
-    pub fn window_at(&self, path: &str) -> Option<WindowId> {
-        let at: Vec<WindowId> = self.state.windows.keys().copied().filter(|w| self.window_path(*w) == path).collect();
-        let l = &self.state.layout;
-        let own = |w: &WindowId| !matches!(self.window_kind(*w), WinKind::Errors | WinKind::Page);
+    /// The body showing `path`: the file's (or directory's) own
+    /// window before a face on another (the file `apex editor` shows
+    /// over a terminal), and not its errors window or its preview. A
+    /// path only a page is at names nothing (the file is to be opened),
+    /// though a name that is no path (a page's address) finds its page.
+    pub fn at_path(&self, path: &str) -> Option<FaceRef> {
+        let all = || self.state.windows.values().flat_map(|w| w.bodies().map(|(at, _)| at)).filter(|at| self.path_of(*at) == path);
+        let own = |at: &FaceRef| !matches!(self.kind_of(*at), WinKind::Errors | WinKind::Page);
         let rooted = path.starts_with('/');
-        at.iter().copied().find(|w| own(w) && l.base_of(*w).is_none()).or(at.iter().copied().find(own)).or(at.iter().copied().find(|w| !rooted || self.window_kind(*w) != WinKind::Page))
+        all().find(|at| own(at) && at.face.is_none()).or_else(|| all().find(own)).or_else(|| all().find(|at| !rooted || self.kind_of(*at) != WinKind::Page))
     }
 
-    /// The reference of what is selected in window `w`: what `Edit =@`
+    /// The window showing `path` (`at_path`), whichever of its bodies.
+    pub fn window_at(&self, path: &str) -> Option<WindowId> {
+        self.at_path(path).map(|at| at.window)
+    }
+
+    /// The reference of what is selected in body `w`: what `Edit =@`
     /// prints there (DESIGN.md "Names"), with no newline -- the section
     /// a caret is in or that is exactly what is selected, `NAME:@ID`;
     /// else the range, as lines or as runes. A page has no text to
     /// address and is its name alone. None for a terminal, whose text
     /// and sections are its host's to say (`Server::term_edit`), and
-    /// for a window that is not there.
-    pub fn reference_of(&self, w: WindowId) -> Option<String> {
-        let win = self.state.window(w).ok()?;
+    /// for a body that is not there.
+    pub fn reference_of(&self, w: impl Into<FaceRef>) -> Option<String> {
+        let w = w.into();
+        let win = self.pane(w)?;
         match win.body {
             crate::entry::Body::Term(_) => None,
             crate::entry::Body::Page(_) => Some(self.name_of(w)),
             crate::entry::Body::Text(b) => {
                 let text = &self.state.buffer(b).ok()?.text;
-                let dot = self.selection(crate::ids::ViewId::Body(w)).unwrap_or((0, 0));
+                let dot = self.selection(w.view()).unwrap_or((0, 0));
                 let out = apex_edit::Edit::new().run_over(text, &self.sections(w), dot, None, "=@", &mut apex_edit::NoHost).ok()?;
                 Some(out.output_string().trim_end().to_string())
             }
         }
     }
 
-    /// The reference of the `i`th entry of window `w`'s outline, as
-    /// its sections count them: `NAME:@ID`. None where the entry is no
-    /// section (`ids` gives each entry's id, as `outline::of` has them).
-    pub fn reference_to(&self, w: WindowId, id: Option<&str>) -> Option<String> {
+    /// The reference of the entry called `id` of body `w`'s outline:
+    /// `NAME:@ID`. None where the entry is no section.
+    pub fn reference_to(&self, w: impl Into<FaceRef>, id: Option<&str>) -> Option<String> {
         Some(format!("{}:@{}", self.name_of(w), id?))
     }
 
-    /// The face of lens `w`: what its maker called it, or `lens`. None
-    /// for a window that is no lens.
-    pub fn face_of(&self, w: WindowId) -> Option<&str> {
-        let l = self.state.layout.lens(w)?;
-        Some(if is_face(&l.face) { l.face.as_str() } else { LENS })
+    /// The name of face `at`: what its maker called it, or `lens`.
+    /// None for a window's own body.
+    pub fn face_name(&self, at: FaceRef) -> Option<&str> {
+        let f = self.face(at)?;
+        Some(if is_face(&f.name) { f.name.as_str() } else { LENS })
     }
 
-    /// The window a reference names -- its body's, or the face's -- or
-    /// the path of a file no window shows; or which part of the name
+    /// The body a reference names -- a window's own, or the face's --
+    /// or the path of a file no window shows; or which part of the name
     /// was not found. A path is as written: whoever knows where it was
     /// written makes it absolute first (`Reference::rooted`). A window
     /// called by the whole name, `%word`s and all, is that window.
+    ///
+    /// `X%face` is the topmost face of that name on X. A second face
+    /// (`%12%conversation%outline`) is looked for over the first: the
+    /// faces of a window are one stack, and a name may say the order it
+    /// expects of them.
     pub fn resolve_name(&self, r: &Reference) -> Result<Named, String> {
-        let (mut w, mut said) = match &r.base {
+        let (at, mut said) = match &r.base {
             Base::Window(w) => {
                 if self.state.window(*w).is_err() {
                     return Err(format!("no window %{}", w.0));
                 }
-                (*w, format!("%{}", w.0))
+                (FaceRef::body(*w), format!("%{}", w.0))
             }
             Base::Path(p) => {
-                if let Some(w) = r.literal().and_then(|l| self.window_at(&l)) {
+                if let Some(w) = r.literal().and_then(|l| self.at_path(&l)) {
                     return Ok(Named::Window(w));
                 }
-                match self.window_at(p) {
+                match self.at_path(p) {
                     Some(w) => (w, p.clone()),
                     None if r.faces.is_empty() => return Ok(Named::File(p.clone())),
                     None => return Err(format!("no window {p}")),
                 }
             }
         };
-        let l = &self.state.layout;
+        let win = self.state.window(at.window).map_err(|_| format!("no window {said}"))?;
+        // from the body named, up the stack
+        let mut from = at.face.and_then(|f| win.faces.iter().position(|x| x.id == f)).map_or(0, |i| i + 1);
+        let mut at = at;
         for face in &r.faces {
-            // the nearest lens of that face over it, in its chain
-            let mut at = w;
-            let found = loop {
-                match l.lens_of(at) {
-                    Some(o) if self.face_of(o) == Some(face.as_str()) => break Some(o),
-                    Some(o) if o != w => at = o,
-                    _ => break None,
+            let name = |i: usize| if is_face(&win.faces[i].name) { win.faces[i].name.as_str() } else { LENS };
+            match (from..win.faces.len()).rev().find(|&i| name(i) == face) {
+                Some(i) => {
+                    at = FaceRef::of(win.id, win.faces[i].id);
+                    from = i + 1;
                 }
-            };
-            match found {
-                Some(o) => w = o,
                 None => return Err(format!("{said} has no {face} face")),
             }
             said.push('%');
             said.push_str(face);
         }
-        Ok(Named::Window(w))
+        Ok(Named::Window(at))
     }
 
-    /// The name of window `w`, as a reference writes it: a lens its
-    /// base's and then its face; a saved file's or a directory's
+    /// The name of body `w`, as a reference writes it: a face its
+    /// window's and then its own; a saved file's or a directory's
     /// window its path, when the path reads back as this window; any
-    /// other `%N`.
-    pub fn name_of(&self, w: WindowId) -> String {
-        if let (Some(base), Some(face)) = (self.state.layout.base_of(w), self.face_of(w)) {
-            return format!("{}%{face}", self.name_of(base));
+    /// other `%N`. A `WindowId` is the window's own body.
+    pub fn name_of(&self, w: impl Into<FaceRef>) -> String {
+        let w = w.into();
+        if let Some(face) = self.face_name(w) {
+            return format!("{}%{face}", self.name_of(w.window));
         }
-        let path = self.window_path(w);
-        let file = path.starts_with('/') && matches!(self.window_kind(w), WinKind::File | WinKind::Dir) && !self.window_scratch(w);
+        let path = self.path_of(w);
+        let file = path.starts_with('/') && matches!(self.kind_of(w), WinKind::File | WinKind::Dir) && !self.scratch_of(w);
         // (a path with a blank in it is no word, and one that reads as
         // another thing -- a colon an address could follow, a `%word`
         // at its end -- would not come back here)
         let reads = || !path.contains(char::is_whitespace) && parse(&path).is_ok_and(|r| r.address.is_none() && r.faces.is_empty() && r.base == Base::Path(path.clone())) && !path.ends_with(':');
-        if file && reads() && self.window_at(&path) == Some(w) {
+        if file && reads() && self.at_path(&path) == Some(w) {
             path
         } else {
-            format!("%{}", w.0)
+            format!("%{}", w.window.0)
         }
     }
 
-    /// What a reader would call window `w`, for a hint: its label, or
-    /// its path's last name; a lens as its face of its base ("the
-    /// conversation of zsh"). Empty when it has neither.
-    pub fn said_of(&self, w: WindowId) -> String {
-        if let (Some(base), Some(face)) = (self.state.layout.base_of(w), self.face_of(w)) {
-            let of = self.said_of(base);
-            return if of.is_empty() { format!("the {face} of %{}", base.0) } else { format!("the {face} of {of}") };
+    /// Body `w`'s name by its window's number, whatever its path: `%12`,
+    /// `%12%conversation`. What is written where the name must not
+    /// depend on where it is read (a place to go, said in a line).
+    pub fn numbered_name(&self, w: impl Into<FaceRef>) -> String {
+        let w = w.into();
+        match self.face_name(w) {
+            Some(face) => format!("%{}%{face}", w.window.0),
+            None => format!("%{}", w.window.0),
         }
-        match self.window_label(w).filter(|l| !l.trim().is_empty()) {
+    }
+
+    /// What a reader would call body `w`, for a hint: its label, or
+    /// its path's last name; a face as itself of its window ("the
+    /// conversation of zsh"). Empty when it has neither.
+    pub fn said_of(&self, w: impl Into<FaceRef>) -> String {
+        let w = w.into();
+        if let Some(face) = self.face_name(w) {
+            let of = self.said_of(w.window);
+            return if of.is_empty() { format!("the {face} of %{}", w.window.0) } else { format!("the {face} of {of}") };
+        }
+        match self.label_of(w).filter(|l| !l.trim().is_empty()) {
             Some(l) => l.trim().to_string(),
-            None => self.window_path(w).trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
+            None => self.path_of(w).trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
         }
     }
 
@@ -455,7 +477,7 @@ impl Node {
         match parse(text) {
             Ok(r) if r.session.is_none() => match r.base {
                 Base::Window(_) => true,
-                Base::Path(_) => !r.faces.is_empty() && matches!(self.resolve_name(&r.rooted(root)), Ok(Named::Window(w)) if self.state.layout.base_of(w).is_some()),
+                Base::Path(_) => !r.faces.is_empty() && matches!(self.resolve_name(&r.rooted(root)), Ok(Named::Window(w)) if w.face.is_some()),
             },
             _ => false,
         }

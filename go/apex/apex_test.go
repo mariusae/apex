@@ -80,6 +80,30 @@ func TestAgainstASession(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the verb never arrived")
 	}
+	// a lens on it: a face of the same window, with no id of its own,
+	// written while it shows and taken away without the window going
+	l, err := w.LensText("notes", "/tmp/gotest-window+notes", "a\n")
+	if err != nil || l.ID != w.ID || l.Face == 0 {
+		t.Fatalf("lens: %+v, %v", l, err)
+	}
+	if err := l.Append("b\n"); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := l.Read(); err != nil || text != "a\nb\n" {
+		t.Fatalf("the face's text: %q, %v", text, err)
+	}
+	if text, err := w.Read(); err != nil || text != "one\n" {
+		t.Fatalf("the window's own text under it: %q, %v", text, err)
+	}
+	if info, err := w.Info(); err != nil || len(info.Faces) != 1 || info.Faces[0].Name != "notes" || info.Faces[0].Face != l.Face {
+		t.Fatalf("faces: %+v, %v", info, err)
+	}
+	if err := l.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := w.Info(); err != nil || len(info.Faces) != 0 {
+		t.Fatalf("the face taken away: %+v, %v", info, err)
+	}
 	if err := w.Delete(); err != nil {
 		t.Fatal(err)
 	}

@@ -20,30 +20,36 @@ pub enum Proposal {
         hash: String,
         select_line: Option<usize>,
     },
-    /// A lens on `base`, made by `by` (`state::Lens`): a window standing
-    /// in for it, in its place, until the lens is deleted, `base` goes, or
-    /// `by` does. `face` is what the lens is called after its base's name
-    /// (`%12%conversation`; `state::Lens::face`), empty for `lens`.
-    Lens {
-        base: WindowId,
+    /// A face put on `window` by `by` (`state::Face`): another body of
+    /// the window, shown in its place until the face is taken away, the
+    /// window goes, or `by` does. `name` is what the face is called
+    /// after its window's name (`%12%conversation`), empty for `lens`.
+    Face {
+        window: WindowId,
         by: AttachmentId,
-        body: LensBody,
+        body: FaceBody,
         #[serde(default)]
-        face: String,
+        name: String,
     },
-    /// The lenses `by` made gone with it (it detached).
-    LensesGone { by: AttachmentId },
+    /// A face taken away, and those put on over it: what was under it
+    /// shows. Not asked about, as `Del` in it would be: its tool's doing.
+    Unface { face: FaceRef },
+    /// The faces `by` put on gone with it (it detached).
+    FacesGone { by: AttachmentId },
     /// Buffer `buffer`'s outline, `by`'s (`Buffer::outline`): its items, or
     /// none.
     Outline { buffer: BufferId, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
-    /// Page `window`'s outline, `by`'s (`Window::outline`): what the
+    /// Page `window`'s outline, `by`'s (`Pane::outline`): what the
     /// page says its headings are, passed on by the client showing it,
     /// each item's `at` its place among them; or none. Written only
     /// when it is another than the one there.
-    PageOutline { window: WindowId, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
-    /// Window `window`'s input strip made, with `text` in it, or taken
+    ///
+    /// Here and below a `window` that is a `FaceRef` is a body: a
+    /// window's own (what a `WindowId` reads as), or a face of it.
+    PageOutline { window: FaceRef, by: AttachmentId, items: Option<Vec<apex_core::OutlineItem>> },
+    /// Body `window`'s input strip made, with `text` in it, or taken
     /// away (`None`): text the user writes there, for its tool.
-    Input { window: WindowId, text: Option<String> },
+    Input { window: FaceRef, text: Option<String> },
     /// A window on a new, empty buffer at this path (`New path`): a
     /// file's, or scratch (a tool's window, a transcript), with a label
     /// beside the path.
@@ -67,11 +73,11 @@ pub enum Proposal {
     Switch { session: String, window: Option<WindowId> },
     /// A page at an address went somewhere (its client says, or its tool
     /// sends it): the window's path follows.
-    Navigate { window: WindowId, url: String },
+    Navigate { window: FaceRef, url: String },
     /// A page loaded again: every client showing it fetches anew.
-    Reload { window: WindowId },
+    Reload { window: FaceRef },
     /// A buffer page scrolled (a preview following its file's caret).
-    PageScroll { window: WindowId, scroll: Option<apex_core::Scroll> },
+    PageScroll { window: FaceRef, scroll: Option<apex_core::Scroll> },
     /// Replace a buffer's content: unconditionally (`Get`), or only if the
     /// buffer is still at `version` (a watched file changed) — a buffer
     /// edited meanwhile is flagged stale instead.
@@ -82,15 +88,15 @@ pub enum Proposal {
     Clean { buffer: BufferId, version: Version, hash: Option<String> },
     /// Where a window is, set: a text window renamed (`Put newname`, a
     /// rename in its tag, a tool's), a terminal's directory changed.
-    SetPath { window: WindowId, path: String },
+    SetPath { window: FaceRef, path: String },
     /// A window's label, set (a terminal's title, a tool's window's name;
     /// none to take it away).
-    SetLabel { window: WindowId, label: Option<String> },
+    SetLabel { window: FaceRef, label: Option<String> },
     /// How the work behind a window stands (a tool's word, a terminal
     /// program's), as OSC 7501 says a program's: at work, its handle
     /// turning; done, blocked or failed; its message beside the label.
     /// None to take it away.
-    SetStatus { window: WindowId, status: Option<apex_core::WindowStatus> },
+    SetStatus { window: FaceRef, status: Option<apex_core::WindowStatus> },
     /// A range replaced, valid at `version`: pipe output (`select`, as
     /// acme's `|` leaves the output selected), or a tool's write, which
     /// leaves dot alone as a write to acme's `data` file does.
@@ -108,7 +114,7 @@ pub enum Proposal {
     /// at `version`, and its dot. The buffer is then clean with `clean` on
     /// disk (`e`, `w` of all of it), or marked changed (`mark`: part of it
     /// written to its file).
-    EditDone { window: WindowId, version: Version, changes: Vec<(usize, usize, String)>, dot: (usize, usize), clean: Option<String>, mark: bool },
+    EditDone { window: FaceRef, version: Version, changes: Vec<(usize, usize, String)>, dot: (usize, usize), clean: Option<String>, mark: bool },
     /// Text for `dir`'s errors window (acme's errorwin), or the session's.
     Errors { dir: Option<String>, text: String },
     /// The outcome of an exec.
@@ -131,7 +137,7 @@ pub enum Proposal {
     /// does not lead the window says where its B2 was.
     ExecFrom { ctx: ExecCtx, text: String, from: Span },
     /// Run an Edit program on a window's body.
-    Edit { window: WindowId, program: String },
+    Edit { window: FaceRef, program: String },
     Select { view: ViewId, q0: usize, q1: usize },
     /// Bring the text at `at` on screen (acme's `show`, on a program's
     /// `addr`): the window grown if it shows no lines, the view scrolled
@@ -140,12 +146,12 @@ pub enum Proposal {
     /// `Goto`.
     Show { view: ViewId, at: usize },
     /// The text at `at` the first a view shows (its origin, acme's
-    /// `org`): where a tool puts a window back as its lens was showing it.
+    /// `org`): where a tool puts a window back as its face was showing it.
     Origin { view: ViewId, at: usize },
     /// A tool owns this window (`by` its attachment), or no longer does
     /// (`None`): it made it and writes it, so it is no file. Which tool
     /// that is, by name, is the attachment's, said where it is applied.
-    Own { window: WindowId, by: Option<AttachmentId> },
+    Own { window: FaceRef, by: Option<AttachmentId> },
     /// The owning tool's note on the window (`WindowOp::Note`).
     Note { window: WindowId, note: Option<String> },
     /// How the owning tool is started to serve the window again, as a
@@ -153,10 +159,10 @@ pub enum Proposal {
     Start { window: WindowId, start: Option<String> },
     /// A tool's process is behind this window (`by` its attachment), or
     /// no longer is (`None`).
-    Live { window: WindowId, by: Option<AttachmentId> },
+    Live { window: FaceRef, by: Option<AttachmentId> },
     /// The window is a draft, the user's text (`WindowOp::Draft`), or
     /// no longer is.
-    Draft { window: WindowId, on: bool },
+    Draft { window: FaceRef, on: bool },
     /// Put in an autoindent window (acme's `trimspaces`): the file on
     /// disk is the buffer at `version` without the blanks at the ends of
     /// its lines. The leader deletes those `runs` (from the end backwards)
@@ -194,7 +200,7 @@ pub enum Proposal {
     Notice { window: WindowId },
     /// The window's body drawn as a document (`WindowOp::Doc`), or as
     /// its text again.
-    Doc { window: WindowId, on: bool },
+    Doc { window: FaceRef, on: bool },
     /// Text for the session's `+Recovered` window (`Node::recovered`):
     /// what a client had typed and its link dropped before the daemon
     /// had it, sent by that client once it is attached again.
@@ -228,11 +234,11 @@ fn goto_from(node: &mut Node, log: &mut Log, loc: Loc, from: Option<Loc>) -> Res
     Ok(w)
 }
 
-/// What a lens shows.
+/// What a face shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum LensBody {
+pub enum FaceBody {
     /// A file, as `OpenWindow` opens one (`apex editor` run in a window,
-    /// `ClientMsg::EditLens`): a window of its own, on the file's buffer if
+    /// `ClientMsg::EditFace`): a view of its own, on the file's buffer if
     /// it is open already.
     File { name: String, kind: WinKind, text: String, hash: String, select_line: Option<usize> },
     /// A page (a preview, a conversation), as `OpenPage` opens one.
@@ -247,44 +253,50 @@ pub enum LensBody {
 pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<WindowId>, CoreError> {
     match p {
         Proposal::OpenWindow { col, from, name, kind, text, hash, select_line } => {
-            if let Some(w) = node.window_of(&name, kind) {
+            if let Some(at) = node.body_at(&name, kind) {
                 // acme's openfile: show it (a window with no lines grows a
                 // few), and jump the mouse to the selection
-                node.reveal(log, w)?;
-                select(node, log, w, select_line)?;
-                node.seltext = Some(ViewId::Body(w));
-                node.warp = Some(Warp::Sel(ViewId::Body(w)));
-                return Ok(Some(w));
+                node.reveal(log, at.window)?;
+                select(node, log, at, select_line)?;
+                node.seltext = Some(at.view());
+                node.warp = Some(Warp::Sel(at.view()));
+                return Ok(Some(at.window));
             }
             let b = node.create_buffer_as(log, &name, &text, Some(hash), kind, false)?;
             let w = node.make_window(log, from, col, b)?;
-            select(node, log, w, select_line)?;
+            select(node, log, w.into(), select_line)?;
             node.seltext = Some(ViewId::Body(w));
             Ok(Some(w))
         }
-        Proposal::Lens { base, by, body, face } => {
+        Proposal::Face { window, by, body, name } => {
             node.catch_up(log)?;
-            let w = match body {
-                // a window of its own in its place, on the buffer open
-                // already (as Zerox makes one) or a new one
-                LensBody::File { name, kind, text, hash, select_line } => {
-                    let b = match node.window_of(&name, kind).and_then(|w| node.state.window(w).ok()).and_then(|w| w.body_buffer()) {
+            match body {
+                // a view of its own on the buffer open already (as Zerox
+                // makes one) or a new one
+                FaceBody::File { name: file, kind, text, hash, select_line } => {
+                    let b = match node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer()) {
                         Some(b) => b,
-                        None => node.create_buffer_as(log, &name, &text, Some(hash), kind, false)?,
+                        None => node.create_buffer_as(log, &file, &text, Some(hash), kind, false)?,
                     };
-                    let w = node.lens_text(log, base, b, by)?;
-                    select(node, log, w, select_line)?;
-                    node.seltext = Some(ViewId::Body(w));
-                    w
+                    let at = node.face_text(log, window, &name, b, by)?;
+                    select(node, log, at, select_line)?;
+                    node.seltext = Some(at.view());
                 }
-                LensBody::Page(page) => node.lens_page(log, base, page, by)?,
-                LensBody::Scratch { name, text } => {
-                    let b = node.create_buffer_as(log, &name, &text, None, WinKind::File, true)?;
-                    node.lens_text(log, base, b, by)?
+                FaceBody::Page(page) => {
+                    node.face_page(log, window, &name, page, by)?;
+                }
+                FaceBody::Scratch { name: file, text } => {
+                    let b = node.create_buffer_as(log, &file, &text, None, WinKind::File, true)?;
+                    node.face_text(log, window, &name, b, by)?;
                 }
             };
-            node.name_face(log, w, &face)?;
-            Ok(Some(w))
+            // (the window: the face it shows now is the one put on)
+            Ok(Some(window))
+        }
+        Proposal::Unface { face } => {
+            node.catch_up(log)?;
+            node.take_face(log, face)?;
+            Ok(None)
         }
         Proposal::Outline { buffer, by, items } => {
             node.catch_up(log)?;
@@ -299,11 +311,11 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         Proposal::Input { window, text } => {
             node.catch_up(log)?;
             node.set_input(log, window, text.as_deref())?;
-            Ok(Some(window))
+            Ok(Some(window.window))
         }
-        Proposal::LensesGone { by } => {
+        Proposal::FacesGone { by } => {
             node.catch_up(log)?;
-            node.drop_lenses_of(log, by)?;
+            node.drop_faces_of(log, by)?;
             Ok(None)
         }
         Proposal::NewWindow { col, name, label, scratch, diagnostic } => {
@@ -372,7 +384,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 // is on this buffer (where the command ran, a Zerox's twin
                 // or not); else a body on it -- not whichever comes first
                 let views: Vec<ViewId> = node.state.buffer(buffer)?.views.keys().copied().collect();
-                let view = node.seltext.filter(|v| views.contains(v)).or_else(|| views.iter().copied().find(|v| matches!(v, ViewId::Body(_)))).or_else(|| views.first().copied());
+                let view = node.seltext.filter(|v| views.contains(v)).or_else(|| views.iter().copied().find(|v| v.is_body())).or_else(|| views.first().copied());
                 match (select, view) {
                     (true, Some(v)) => {
                         node.select(log, v, q0, q1)?;
@@ -421,10 +433,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Status { ctx, exec, status } => {
             // the window may be gone (Del); the metalog is the record then
-            let alive = match ctx {
-                ExecCtx::Window(w) => node.state.window(w).is_ok(),
-                _ => true,
-            };
+            let alive = ctx.window().is_none_or(|w| node.state.window(w).is_ok());
             if alive {
                 node.append_status(log, ctx, exec, status)?;
             }
@@ -474,8 +483,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             Ok(None)
         }
         Proposal::Own { window, by } => {
-            let name = by.and_then(|a| node.state.meta.attachments.get(&a)).map(|a| a.name.clone());
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Own { by, name }))?;
+            node.set_owner(log, window, by)?;
             Ok(None)
         }
         Proposal::Note { window, note } => {
@@ -487,15 +495,15 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             Ok(None)
         }
         Proposal::Live { window, by } => {
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Live { by }))?;
+            node.set_live(log, window, by)?;
             Ok(None)
         }
         Proposal::Draft { window, on } => {
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Draft { on }))?;
+            node.set_draft(log, window, on)?;
             Ok(None)
         }
         Proposal::Doc { window, on } => {
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Doc { on }))?;
+            node.set_doc(log, window, on)?;
             Ok(None)
         }
         Proposal::Look { ctx, text, reverse } => {
@@ -513,7 +521,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             // top row, a column's tag) acme has nowhere to look; the text
             // last selected is somewhere
             let view = match ctx {
-                ExecCtx::Window(w) => Some(ViewId::Body(w)),
+                ExecCtx::Window(_) | ExecCtx::Face(..) => ctx.at().map(|at| at.view()),
                 ExecCtx::Column(c) => node.seltext.filter(|v| node.view_buffer(*v).is_ok()).or(Some(ViewId::ColTag(c))),
                 ExecCtx::Top => node.seltext.filter(|v| node.view_buffer(*v).is_ok()).or(Some(ViewId::Top)),
             };
@@ -522,14 +530,14 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                     // textshow grows a window with no lines; a stashed one
                     // B3 was in is being looked at in the stash's preview,
                     // and stays stashed
-                    let peeked = matches!(ctx, ExecCtx::Window(w) if node.state.layout.is_stashed(w));
+                    let peeked = ctx.window().is_some_and(|w| node.state.layout.is_stashed(w));
                     if let Some(w) = v.window().filter(|_| !peeked) {
                         node.reveal(log, w)?;
                     }
                     node.warp = Some(Warp::Sel(v)); // acme moves the mouse to what it found
                     // what was looked for in a window is its Look's word
                     // now: marked where else it is, ⌘G to the next
-                    if let (ExecCtx::Window(w), Some(vw)) = (ctx, v.window()) {
+                    if let (Some(w), Some(vw)) = (ctx.window(), v.window()) {
                         if w == vw {
                             node.set_look_arg(log, w, &text)?;
                         }
@@ -548,9 +556,9 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         // the Edit command's, whatever asked: its output and its warnings
         // to the errors window, a file or pipe command refused -- one
         // meaning, however it arrives
-        Proposal::Edit { window, program } => match node.exec(log, ExecCtx::Window(window), &format!("Edit {program}"))? {
+        Proposal::Edit { window, program } => match node.exec(log, window.ctx(), &format!("Edit {program}"))? {
             Executed::Failed(_, reason) => Err(CoreError::Missing(reason)),
-            _ => Ok(Some(window)),
+            _ => Ok(Some(window.window)),
         },
         Proposal::Select { view, q0, q1 } => {
             // a program moving dot (win's, after its output) is not a
@@ -585,12 +593,12 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
     }
 }
 
-fn select(node: &mut Node, log: &mut Log, w: WindowId, line: Option<usize>) -> Result<(), CoreError> {
+fn select(node: &mut Node, log: &mut Log, w: FaceRef, line: Option<usize>) -> Result<(), CoreError> {
     if let Some(n) = line {
-        let b = node.view_buffer(ViewId::Body(w))?;
+        let b = node.view_buffer(w.view())?;
         if let Some((s, e)) = node.state.buffer(b)?.text.line_range(n.saturating_sub(1)) {
             let len = node.state.buffer(b)?.text.len();
-            node.select(log, ViewId::Body(w), s, (e + 1).min(len))?;
+            node.select(log, w.view(), s, (e + 1).min(len))?;
         }
     }
     Ok(())
@@ -603,10 +611,7 @@ fn exec(node: &mut Node, log: &mut Log, ctx: ExecCtx, text: &str, from: Option<S
         Executed::Failed(_, reason) => Err(CoreError::Missing(reason)),
         // not a stashed window: one the command put away (`Stash`),
         // or one worked in in the stash's preview
-        _ if matches!(ctx, ExecCtx::Window(w) if node.state.layout.is_stashed(w)) => Ok(None),
-        _ => Ok(match ctx {
-            ExecCtx::Window(w) => Some(w),
-            _ => None,
-        }),
+        _ if ctx.window().is_some_and(|w| node.state.layout.is_stashed(w)) => Ok(None),
+        _ => Ok(ctx.window()),
     }
 }

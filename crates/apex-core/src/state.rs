@@ -37,68 +37,56 @@ pub struct ExecRecord {
     /// Where B2 took the text from (`ExecOp::from`).
     #[serde(default)]
     pub from: Option<Span>,
+    /// The face it was run in (`ExecOp::face`); none, the window's own
+    /// body, or no window.
+    #[serde(default)]
+    pub face: Option<FaceId>,
     pub status: ExecStatus,
 }
 
 impl ExecRecord {
     fn new(x: &ExecOp) -> ExecRecord {
-        ExecRecord { text: x.text.clone(), handler: x.handler.clone(), at: x.at, from: x.from, status: ExecStatus::Pending }
+        ExecRecord { text: x.text.clone(), handler: x.handler.clone(), at: x.at, from: x.from, face: x.face, status: ExecStatus::Pending }
     }
 }
 
+/// A body of a window, and what goes with a body: the window's own, or
+/// a face's (`Face`). A window is one thing in one place; what it shows
+/// there is one of its panes (DESIGN.md "Names", "Faces, in the model").
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Window {
-    pub id: WindowId,
+pub struct Pane {
+    /// The tag's words while this body shows: the user's, and what its
+    /// tool wrote there. The tag is the window's (`ViewId::Tag`); the
+    /// text behind it is the showing pane's.
     pub tag: BufferId,
     pub body: Body,
-    pub mono: bool,
-    /// acme's `tabstop` (default 4) and `autoindent`, which is on unless
-    /// `Indent off` says otherwise (acme's `-a`, always): Enter copies the
-    /// line's leading blanks, and Put trims the trailing ones.
-    pub tabstop: u32,
-    pub autoindent: bool,
-    /// acme's `tagexpand`: false after Up in the tag, true after Down.
-    pub tagexpand: bool,
-    pub execs: BTreeMap<Seq, ExecRecord>,
-    /// The attachment of the tool that owns this window
+    /// The attachment of the tool that owns this body
     /// (`WindowOp::Own`): it made it and writes it.
     pub owner: Option<AttachmentId>,
     /// Which tool that is, by name: kept when the attachment goes, so
     /// the window waits for a tool of that name to take it back.
-    #[serde(default)]
     pub owner_name: Option<String>,
-    /// The owning tool's note on the window (`WindowOp::Note`).
-    #[serde(default)]
-    pub note: Option<String>,
-    /// How the owning tool is started again (`WindowOp::Start`).
-    #[serde(default)]
-    pub start: Option<String>,
-    /// The attachment whose process is behind this window (`WindowOp::Live`).
+    /// The attachment whose process is behind this body (`WindowOp::Live`).
     pub live: Option<AttachmentId>,
-    /// A diagnostic window (`WindowOp::Diagnostic`): made stashed, its
-    /// news said in toasts, as an +Errors window's are.
-    pub diagnostic: bool,
     /// A draft (`WindowOp::Draft`): the user's text, unsaved while
     /// dirty, though it is scratch or a tool's.
-    #[serde(default)]
     pub draft: bool,
     /// Drawn as a document (`WindowOp::Doc`, DESIGN.md "Documents"):
     /// the body's text is markdown, and a UI shows what it says --
     /// headings, lists, tables, code -- in the text's place. The text is
     /// still the text: what is selected, looked for, addressed and
-    /// copied is the source. Read only in this window (`Node::read_only`);
-    /// another window on the same buffer edits it.
-    #[serde(default)]
+    /// copied is the source. Read only here (`Node::read_only`); another
+    /// view of the same buffer edits it.
     pub doc: bool,
-    /// Where a window with no text of its own is: a terminal's
-    /// directory, a page's address. (A text window's is its buffer's
-    /// name.)
+    /// Where a body with no text of its own is: a terminal's
+    /// directory, a page's address. (A text's is its buffer's name.)
     pub path: String,
-    /// A name beside the path: a terminal's title, a tool's window's.
+    /// A name beside the path: a terminal's title, a tool's window's, a
+    /// conversation's.
     pub label: Option<String>,
-    /// How the work behind the window stands (`WindowOp::ProgramStatus`):
-    /// a tool's word, or a terminal program's (OSC 7501's).
-    #[serde(default)]
+    /// How the work behind this body stands (`WindowOp::ProgramStatus`):
+    /// a tool's word, or a terminal program's (OSC 7501's). The window's
+    /// status is the most pressing of its panes' (`Node::window_status`).
     pub status: Option<WindowStatus>,
     /// A page's: how it fetches what it loads, and where its relative
     /// addresses resolve (ARCHITECTURE.md §5).
@@ -111,20 +99,134 @@ pub struct Window {
     /// How many times a buffer page was scrolled (`WindowOp::PageScroll`):
     /// a client scrolls it again when this moves, though `scroll` is
     /// what it was (an outline's entry revealed twice).
-    #[serde(default)]
     pub scrolls: u64,
     /// An input strip (`WindowOp::Input`): a buffer of text the user
-    /// writes and the window's tool takes when it is sent -- a prompt, a
+    /// writes and the body's tool takes when it is sent -- a prompt, a
     /// line for a REPL -- drawn under the body. Replicated, as any text
     /// is: a draft is in every UI.
-    #[serde(default)]
     pub input: Option<BufferId>,
     /// The outline of a body that is no text (`WindowOp::Outline`): a
     /// page's headings, which only a client showing the page can read,
     /// and which that client says here as a tool says a text's
     /// (`Buffer::outline`). Read through `Node::outline`.
-    #[serde(default)]
     pub outline: Option<crate::buffer::Outline>,
+}
+
+impl Pane {
+    fn new(tag: BufferId, body: Body, path: String, label: Option<String>, via: Via, base: String) -> Pane {
+        Pane { tag, body, owner: None, owner_name: None, live: None, draft: false, doc: false, path, label, status: None, via, base, reload: 0, scroll: None, scrolls: 0, input: None, outline: None }
+    }
+
+    pub fn body_buffer(&self) -> Option<BufferId> {
+        match self.body {
+            Body::Text(b) | Body::Page(Source::Buffer(b)) => Some(b),
+            Body::Term(_) | Body::Page(Source::Url) => None,
+        }
+    }
+
+    /// A page, of either source.
+    pub fn is_page(&self) -> bool {
+        matches!(self.body, Body::Page(_))
+    }
+
+    /// An op that is a pane's, applied to this one; false for one that
+    /// is the window's.
+    fn apply(&mut self, op: &WindowOp) -> bool {
+        match op {
+            WindowOp::Path { path } => {
+                self.path = path.clone();
+                // a page at an address gone elsewhere is another
+                // document: the entry of the last one it was scrolled
+                // to (`Scroll::Outline`) is not this one's
+                if matches!(self.body, Body::Page(Source::Url)) {
+                    self.scroll = None;
+                }
+            }
+            WindowOp::Reload => self.reload += 1,
+            WindowOp::PageScroll { scroll } => {
+                self.scroll = *scroll;
+                self.scrolls += 1;
+            }
+            WindowOp::Label { label } => self.label = label.clone(),
+            WindowOp::ProgramStatus { status } => self.status = status.clone(),
+            WindowOp::Own { by, name } => {
+                self.owner = *by;
+                self.owner_name = name.clone();
+            }
+            WindowOp::Live { by } => self.live = *by,
+            WindowOp::Draft { on } => self.draft = *on,
+            WindowOp::Doc { on } => self.doc = *on,
+            WindowOp::Input { buffer } => self.input = *buffer,
+            WindowOp::Outline { outline } => self.outline = outline.clone(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A face: a body a tool has put on a window, another way to see it --
+/// a file's preview, an agent's conversation where its terminal is, the
+/// file `apex editor` edits where the terminal it ran in is. It is no
+/// window: it has no place of its own and no id but its number among
+/// its window's faces. It is put on and taken away, nothing else; it
+/// goes with its window, and with `by`, the attachment that put it on.
+/// Its `name` is what its maker calls this way of seeing the window
+/// (`conversation`, `preview`): the face is named by it, after its
+/// window's name (`%12%conversation`; DESIGN.md "Names"). Empty when
+/// the maker said nothing, which reads as `lens`.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Face {
+    pub id: FaceId,
+    pub name: String,
+    pub by: AttachmentId,
+    pub pane: Pane,
+}
+
+impl std::ops::Deref for Face {
+    type Target = Pane;
+    fn deref(&self) -> &Pane {
+        &self.pane
+    }
+}
+
+/// A window: one thing in one place, with one or more bodies -- its own
+/// (`pane`, which the window reads as: `w.body` is its own body), and
+/// the faces tools have put on it, in the order they were. The last
+/// face shows; with none, its own body does.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Window {
+    pub id: WindowId,
+    /// Its own body, and what goes with it.
+    pub pane: Pane,
+    /// The faces on it, the first put on first: the last is the one
+    /// showing.
+    pub faces: Vec<Face>,
+    /// How many faces it has ever had: the next one's id.
+    pub faces_made: u64,
+    pub mono: bool,
+    /// acme's `tabstop` (default 4) and `autoindent`, which is on unless
+    /// `Indent off` says otherwise (acme's `-a`, always): Enter copies the
+    /// line's leading blanks, and Put trims the trailing ones.
+    pub tabstop: u32,
+    pub autoindent: bool,
+    /// acme's `tagexpand`: false after Up in the tag, true after Down.
+    pub tagexpand: bool,
+    pub execs: BTreeMap<Seq, ExecRecord>,
+    /// The owning tool's note on the window (`WindowOp::Note`).
+    pub note: Option<String>,
+    /// How the owning tool is started again (`WindowOp::Start`).
+    #[serde(default)]
+    pub start: Option<String>,
+    /// A diagnostic window (`WindowOp::Diagnostic`): made stashed, its
+    /// news said in toasts, as an +Errors window's are.
+    pub diagnostic: bool,
+}
+
+impl std::ops::Deref for Window {
+    type Target = Pane;
+    fn deref(&self) -> &Pane {
+        &self.pane
+    }
 }
 
 /// A window's status (`WindowOp::ProgramStatus`), as the Program Status
@@ -152,16 +254,46 @@ impl WindowStatus {
 }
 
 impl Window {
-    pub fn body_buffer(&self) -> Option<BufferId> {
-        match self.body {
-            Body::Text(b) | Body::Page(Source::Buffer(b)) => Some(b),
-            Body::Term(_) | Body::Page(Source::Url) => None,
+    /// The face showing: the last put on. None while the window's own
+    /// body shows.
+    pub fn top(&self) -> Option<&Face> {
+        self.faces.last()
+    }
+
+    /// The body showing, as a reference names it.
+    pub fn shown(&self) -> FaceRef {
+        FaceRef { window: self.id, face: self.top().map(|f| f.id) }
+    }
+
+    /// The pane showing: the top face's, else the window's own.
+    pub fn showing(&self) -> &Pane {
+        self.top().map_or(&self.pane, |f| &f.pane)
+    }
+
+    pub fn face(&self, id: FaceId) -> Option<&Face> {
+        self.faces.iter().find(|f| f.id == id)
+    }
+
+    /// The pane of its own body (`None`) or of a face.
+    pub fn pane_of(&self, face: Option<FaceId>) -> Option<&Pane> {
+        match face {
+            None => Some(&self.pane),
+            Some(f) => self.face(f).map(|f| &f.pane),
         }
     }
 
-    /// A page, of either source.
-    pub fn is_page(&self) -> bool {
-        matches!(self.body, Body::Page(_))
+    /// The body under `face` in the stack: the face put on before it,
+    /// or the window's own. None for the window's own body, which has
+    /// nothing under it, and for a face it has not.
+    pub fn under(&self, face: Option<FaceId>) -> Option<FaceRef> {
+        let i = self.faces.iter().position(|f| Some(f.id) == face)?;
+        Some(FaceRef { window: self.id, face: i.checked_sub(1).map(|j| self.faces[j].id) })
+    }
+
+    /// Every body it has, its own first and then its faces as they were
+    /// put on.
+    pub fn bodies(&self) -> impl Iterator<Item = (FaceRef, &Pane)> {
+        std::iter::once((FaceRef::body(self.id), &self.pane)).chain(self.faces.iter().map(|f| (FaceRef::of(self.id, f.id), &f.pane)))
     }
 }
 
@@ -204,26 +336,6 @@ pub struct Slot {
     /// Zero otherwise.
     #[serde(default)]
     pub premax: i32,
-}
-
-/// A lens: a window standing in for another, its base, in the base's
-/// place -- a file's preview, an agent's conversation over its terminal,
-/// the file `apex editor` edits over the terminal it ran in. The base is
-/// out of the tiling while it is, and back in its place when the lens
-/// goes. Lenses chain: a lens on a window that has one goes on the top,
-/// its base the lens under it. A lens is only made and removed; it goes
-/// with its base, and with `by`, the attachment that made it. Its
-/// `face` is what its maker calls this way of seeing the base
-/// (`conversation`, `preview`): the lens is named by it, after its
-/// base's name (`%12%conversation`; DESIGN.md "Names"). Empty when the
-/// maker said nothing, which reads as `lens`.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct Lens {
-    pub lens: WindowId,
-    pub base: WindowId,
-    pub by: AttachmentId,
-    #[serde(default)]
-    pub face: String,
 }
 
 /// A window put away in the session's stash (⌘M, `Stash`): out of the
@@ -321,9 +433,6 @@ pub struct Layout {
     /// The windows put away (⌘M, `Stash`), in the order they went.
     #[serde(default)]
     pub stash: Vec<Stashed>,
-    /// The lenses (`Lens`): each base once.
-    #[serde(default)]
-    pub lenses: Vec<Lens>,
 }
 
 impl Layout {
@@ -356,41 +465,6 @@ impl Layout {
     pub fn is_stashed(&self, w: WindowId) -> bool {
         self.stashed_of(w).is_some()
     }
-    /// The window `w` is a lens on, when it is one.
-    pub fn base_of(&self, w: WindowId) -> Option<WindowId> {
-        self.lenses.iter().find(|c| c.lens == w).map(|c| c.base)
-    }
-    /// The lens on `w`, when it has one.
-    pub fn lens_of(&self, w: WindowId) -> Option<WindowId> {
-        self.lenses.iter().find(|c| c.base == w).map(|c| c.lens)
-    }
-    /// The lens record whose lens is `w`.
-    pub fn lens(&self, w: WindowId) -> Option<&Lens> {
-        self.lenses.iter().find(|c| c.lens == w)
-    }
-    /// The top of the chain `w` is in (`w` itself, when it has no lens):
-    /// the window in the tiling in their place.
-    pub fn top_of(&self, w: WindowId) -> WindowId {
-        let mut t = w;
-        for _ in 0..=self.lenses.len() {
-            match self.lens_of(t) {
-                Some(o) => t = o,
-                None => break,
-            }
-        }
-        t
-    }
-    /// The chain `w` is in, its top first and its first base last.
-    pub fn chain(&self, w: WindowId) -> Vec<WindowId> {
-        let mut out = vec![self.top_of(w)];
-        while let Some(u) = self.base_of(*out.last().unwrap()) {
-            if out.contains(&u) {
-                break;
-            }
-            out.push(u);
-        }
-        out
-    }
     pub fn column(&self, id: ColumnId) -> Option<&Column> {
         self.cols.iter().find(|c| c.id == id)
     }
@@ -409,14 +483,6 @@ impl Layout {
             c.wins.retain(|s| s.window != w);
         }
         self.stash.retain(|s| s.slot.window != w);
-        // a window gone from a chain: the lens over it is on the window
-        // under it (the leader takes the lenses over a window away first;
-        // a replica keeps the chain whole)
-        let (over, under) = (self.lenses.iter().find(|c| c.base == w).cloned(), self.base_of(w));
-        self.lenses.retain(|c| c.lens != w && c.base != w);
-        if let (Some(o), Some(u)) = (over, under) {
-            self.lenses.push(Lens { base: u, ..o });
-        }
     }
 }
 
@@ -620,6 +686,11 @@ impl State {
         self.windows.get_mut(&id).ok_or_else(|| ApplyError::Missing(format!("window {id}")))
     }
 
+    /// The pane of a body: a window's own, or a face's.
+    pub fn pane(&self, at: FaceRef) -> Result<&Pane, ApplyError> {
+        self.window(at.window)?.pane_of(at.face).ok_or_else(|| ApplyError::Missing(format!("face {at}")))
+    }
+
     pub fn applied(&self, shard: Shard) -> Seq {
         self.applied.get(&shard).copied().unwrap_or(0)
     }
@@ -737,46 +808,45 @@ impl State {
                 if self.windows.contains_key(&id) {
                     return Err(ApplyError::Exists(format!("window {id}")));
                 }
-                self.windows.insert(
-                    id,
-                    Window { id, tag: *tag, body: *body, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), owner: None, owner_name: None, note: None, start: None, live: None, diagnostic: false, draft: false, doc: false, path: path.clone(), label: label.clone(), status: None, via: via.clone(), base: base.clone(), reload: 0, scroll: None, scrolls: 0, input: None, outline: None },
-                );
+                let pane = Pane::new(*tag, *body, path.clone(), label.clone(), via.clone(), base.clone());
+                self.windows.insert(id, Window { id, pane, faces: Vec::new(), faces_made: 0, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), note: None, start: None, diagnostic: false });
             }
-            WindowOp::Path { path } => {
-                let win = self.window_mut(id)?;
-                win.path = path.clone();
-                // a page at an address gone elsewhere is another
-                // document: the entry of the last one it was scrolled
-                // to (`Scroll::Outline`) is not this one's
-                if matches!(win.body, Body::Page(Source::Url)) {
-                    win.scroll = None;
+            WindowOp::Face { id: face, name, by, tag, body, path, label, via, base } => {
+                let w = self.window_mut(id)?;
+                if w.face(*face).is_some() {
+                    return Err(ApplyError::Exists(format!("face {face} of window {id}")));
+                }
+                w.faces_made = w.faces_made.max(face.0);
+                w.faces.push(Face { id: *face, name: name.clone(), by: *by, pane: Pane::new(*tag, *body, path.clone(), label.clone(), via.clone(), base.clone()) });
+            }
+            WindowOp::Unface { face } => {
+                // it, and those put on over it
+                let w = self.window_mut(id)?;
+                let i = w.faces.iter().position(|f| f.id == *face).ok_or_else(|| ApplyError::Missing(format!("face {face} of window {id}")))?;
+                w.faces.truncate(i);
+            }
+            WindowOp::FaceBy { face, by } => {
+                let w = self.window_mut(id)?;
+                let f = w.faces.iter_mut().find(|f| f.id == *face).ok_or_else(|| ApplyError::Missing(format!("face {face} of window {id}")))?;
+                f.by = *by;
+            }
+            WindowOp::In { face, op } => {
+                let w = self.window_mut(id)?;
+                let f = w.faces.iter_mut().find(|f| f.id == *face).ok_or_else(|| ApplyError::Missing(format!("face {face} of window {id}")))?;
+                if !f.pane.apply(op) {
+                    return Err(ApplyError::WrongShard { shard: Shard::Window(id), op: format!("{op:?} in a face") });
                 }
             }
-            WindowOp::Reload => self.window_mut(id)?.reload += 1,
-            WindowOp::PageScroll { scroll } => {
-                let win = self.window_mut(id)?;
-                win.scroll = *scroll;
-                win.scrolls += 1;
+            WindowOp::Path { .. } | WindowOp::Reload | WindowOp::PageScroll { .. } | WindowOp::Label { .. } | WindowOp::ProgramStatus { .. } | WindowOp::Own { .. } | WindowOp::Live { .. } | WindowOp::Draft { .. } | WindowOp::Doc { .. } | WindowOp::Input { .. } | WindowOp::Outline { .. } => {
+                self.window_mut(id)?.pane.apply(op);
             }
-            WindowOp::Label { label } => self.window_mut(id)?.label = label.clone(),
-            WindowOp::ProgramStatus { status } => self.window_mut(id)?.status = status.clone(),
             WindowOp::Font { mono } => self.window_mut(id)?.mono = *mono,
             WindowOp::Tab { n } => self.window_mut(id)?.tabstop = (*n).max(1),
             WindowOp::Indent { on } => self.window_mut(id)?.autoindent = *on,
             WindowOp::TagExpand { on } => self.window_mut(id)?.tagexpand = *on,
-            WindowOp::Own { by, name } => {
-                let w = self.window_mut(id)?;
-                w.owner = *by;
-                w.owner_name = name.clone();
-            }
             WindowOp::Note { note } => self.window_mut(id)?.note = note.clone(),
             WindowOp::Start { start } => self.window_mut(id)?.start = start.clone(),
-            WindowOp::Live { by } => self.window_mut(id)?.live = *by,
             WindowOp::Diagnostic { on } => self.window_mut(id)?.diagnostic = *on,
-            WindowOp::Draft { on } => self.window_mut(id)?.draft = *on,
-            WindowOp::Doc { on } => self.window_mut(id)?.doc = *on,
-            WindowOp::Input { buffer } => self.window_mut(id)?.input = *buffer,
-            WindowOp::Outline { outline } => self.window_mut(id)?.outline = outline.clone(),
             WindowOp::Exec(x) => {
                 self.window_mut(id)?.execs.insert(seq, ExecRecord::new(x));
             }
@@ -807,11 +877,10 @@ impl State {
                 l.top = Some(*top);
                 l.r = *r;
             }
-            LayoutOp::Arrange { r, cols, full, stash, lenses } => {
-                // a window may sit in one place only (under a lens is a
-                // place)
+            LayoutOp::Arrange { r, cols, full, stash } => {
+                // a window may sit in one place only
                 let mut seen = std::collections::BTreeSet::new();
-                for w in cols.iter().flat_map(|c| c.wins.iter().map(|s| s.window)).chain(stash.iter().map(|s| s.slot.window)).chain(lenses.iter().map(|c| c.base)) {
+                for w in cols.iter().flat_map(|c| c.wins.iter().map(|s| s.window)).chain(stash.iter().map(|s| s.slot.window)) {
                     if !seen.insert(w) {
                         return Err(ApplyError::Exists(format!("window {w} placed twice")));
                     }
@@ -819,7 +888,6 @@ impl State {
                 l.r = *r;
                 l.cols = cols.clone();
                 l.stash = stash.clone();
-                l.lenses = lenses.clone();
                 l.full = full.filter(|f| cols.iter().any(|c| c.id == *f));
             }
             LayoutOp::Snarf { text } => l.snarf = text.clone(),
@@ -1066,6 +1134,8 @@ impl State {
             // replicated, so compared (its status above)
             h.update(&postcard::to_stdvec(&(w.owner, w.live, w.diagnostic, w.draft)).unwrap_or_default());
             h.update(&postcard::to_stdvec(&(&w.owner_name, &w.note, w.input)).unwrap_or_default());
+            // its faces, whole: their order is which shows
+            h.update(&postcard::to_stdvec(&(&w.faces, w.faces_made)).unwrap_or_default());
             for (seq, e) in &w.execs {
                 h.update(&seq.to_le_bytes());
                 h.update(e.text.as_bytes());
@@ -1088,8 +1158,6 @@ impl State {
         for s in &self.layout.stash {
             h.update(&postcard::to_stdvec(s).unwrap_or_default());
         }
-        h.update(b"lenses");
-        h.update(&postcard::to_stdvec(&self.layout.lenses).unwrap_or_default());
         h.update(b"nav");
         h.update(&postcard::to_stdvec(&(&self.layout.nav_back, &self.layout.nav_forward)).unwrap_or_default());
         h.update(self.layout.snarf.as_bytes());

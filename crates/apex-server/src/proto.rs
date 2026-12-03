@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 79;
+pub const PROTOCOL: u32 = 80;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -139,11 +139,11 @@ pub enum ClientMsg {
     TermAgain { col: ColumnId, dir: String, resume: Option<apex_core::dump::DumpResume> },
     /// `Win` in `dir` again, for a transcript the client closed there.
     WinAgain { dir: String },
-    /// Open a file (relative to the window's directory) as a lens on
-    /// window `base` (`apex editor` run in it): a window of its own, on
-    /// the file's buffer if it is open already, in `base`'s place until it
-    /// goes, the sender's (`state::Lens`).
-    EditLens { base: WindowId, name: String },
+    /// Open a file (relative to the window's directory) as a face
+    /// called `editor` on window `window` (`apex editor`): the file
+    /// where the window is, the window as it was when the face goes;
+    /// the sender's (`state::Face`).
+    EditFace { window: WindowId, name: String },
     /// B3, or `apex plumb`: the rule table decides. `dir` stands in for
     /// the context's directory (a terminal's cwd); `edit_only` is plan 9's
     /// `B` (only rules that open in the session, else the text as a path);
@@ -161,12 +161,13 @@ pub enum ClientMsg {
     /// A question for a window's owner, from the client that leads (where
     /// a link in the page goes): `Answered{id}` comes back.
     Ask { id: u64, request: Request },
-    /// What happened in a window, for its owner (a page navigated, loaded,
-    /// titled, or its script said something): from the client that leads.
-    WindowEvent { window: WindowId, event: WindowEvent },
+    /// What happened in a body of a window (its own, or a face), for
+    /// that body's owner (a page navigated, loaded, titled, or its
+    /// script said something): from the client that leads.
+    WindowEvent { window: FaceRef, event: WindowEvent },
     /// A message for the script of a page this owner's (`apex.onmessage`):
     /// to the client that leads, which shows it. JSON; not logged.
-    PostToPage { window: WindowId, json: String },
+    PostToPage { window: FaceRef, json: String },
     /// Install a plumbing rule: owned by this attachment when `mine`
     /// (gone when it detaches), else by the session. Answered by
     /// `RuleAdded`.
@@ -362,9 +363,9 @@ pub enum ServerMsg {
     /// (or no one owns the window).
     Answered { id: u64, answer: Option<Answer> },
     /// What happened in a window of ours (`ClientMsg::WindowEvent`).
-    WindowEvent { window: WindowId, event: WindowEvent },
+    WindowEvent { window: FaceRef, event: WindowEvent },
     /// A message from a page's owner for its script (`PostToPage`).
-    PostToPage { window: WindowId, json: String },
+    PostToPage { window: FaceRef, json: String },
     RuleAdded { id: RuleId },
     TermLines { term: TermId, text: String },
     /// What a `TermEdit` printed, or why it was refused.
@@ -457,7 +458,7 @@ pub enum Request {
     /// `swept`: what B3 took was swept or selected, not a click's.
     Plumb { rule: RuleId, ctx: ExecCtx, verb: String, text: String, dir: String, groups: Vec<String>, at: Option<Span>, sel: Option<Span>, swept: bool, word: Option<Span> },
     /// A link in a page of ours was followed: where does it go?
-    Navigate { window: WindowId, url: String },
+    Navigate { window: FaceRef, url: String },
 }
 
 /// An answer to a `Request`.
@@ -497,7 +498,7 @@ pub enum WindowEvent {
     /// A buffer page scrolled: the source line of the last mark at or
     /// above its top (a converter's `data-line`), and whether it is at
     /// its end, as they change. What a preview puts its file at as its
-    /// lens goes; where a conversation's lens is, for the next time.
+    /// face goes; where a conversation is, for the next time.
     Scrolled { line: u32, end: bool },
 }
 

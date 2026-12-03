@@ -14,11 +14,12 @@
 //! Fwd in a preview walk that stack, from page to page. Source plumbs
 //! the file a preview shows.
 //!
-//! `View` (⌘↩) in a file's window is its preview a lens on that window,
-//! and `View` in the lens takes it away, the file left where the lens
-//! was showing. A markdown file's is no page: the lens is a second
-//! window on the file's own buffer, drawn as a document (DESIGN.md
-//! "Documents"), with no converter run and nothing to keep up. Markdown
+//! `View` (⌘↩) in a file's window is its preview a lens on that window:
+//! a face of it called `preview` (DESIGN.md "Faces, in the model"), and
+//! `View` in the face takes it away, the file left where the face was
+//! showing. A markdown file's is no page: the face is a second view of
+//! the file's own buffer, drawn as a document (DESIGN.md "Documents"),
+//! with no converter run and nothing to keep up. Markdown
 //! a document cannot draw (a mermaid fence it does not read, a block of
 //! HTML with more in it than the little a document draws, display
 //! mathematics) or that a setting gives a converter of its own is a
@@ -47,7 +48,7 @@ use std::time::{Duration, Instant};
 use apex_core::*;
 use apex_server::proto::{Answer, ClientMsg, NavAnswer, Request, ServerMsg};
 use apex_server::remote::Remote;
-use apex_server::{LensBody, Proposal};
+use apex_server::{FaceBody, Proposal};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the source must be quiet before a render.
@@ -76,16 +77,24 @@ pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via
     run_with(socket, session, file, line, via, None, via.is_some())
 }
 
-/// ⌘↩ (`View`) on window `base`, on the file: the file's preview a lens
-/// on that window (DESIGN.md "Lenses"), showing where it shows, until
-/// `View` on the lens takes it away again -- the window then put at the
-/// lens's top. Markdown is its own text drawn as a document (`run_doc`);
-/// anything else, and markdown that needs one, a page.
-pub fn run_lens(socket: &Path, session: &str, file: &str, base: WindowId) -> Result<(), String> {
-    run_with(socket, session, file, None, None, Some(base), false)
+/// ⌘↩ (`View`) in body `base`, on the file (a window's own body, as a
+/// `WindowId` reads; or a face showing the file): the file's preview a
+/// lens on it (DESIGN.md "Lenses"), a face of its window called
+/// `preview`, showing where the body shows, until `View` in the face
+/// takes it away again -- the body then put at the face's top. Markdown
+/// is its own text drawn as a document (`run_doc`); anything else, and
+/// markdown that needs one, a page.
+pub fn run_lens(socket: &Path, session: &str, file: &str, base: impl Into<FaceRef>) -> Result<(), String> {
+    run_with(socket, session, file, None, None, Some(base.into()), false)
 }
 
-fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<WindowId>, alone: bool) -> Result<(), String> {
+/// The face `me` put on `window` last: the one a `Face` proposal of ours
+/// has just made (the proposal answers the window).
+fn face_by(node: &Node, window: WindowId, me: AttachmentId) -> Option<FaceRef> {
+    node.state.window(window).ok()?.faces.iter().rev().find(|f| f.by == me).map(|f| FaceRef::of(window, f.id))
+}
+
+fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<FaceRef>, alone: bool) -> Result<(), String> {
     let file = std::path::absolute(file).map_err(|e| format!("{file}: {e}"))?.display().to_string();
     if debug() {
         eprintln!("preview: {file}");
@@ -98,11 +107,18 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
     let Some(converter) = converters::converter(&remote.node.state.meta, &ext) else {
         return Err(format!("Preview: no converter for .{ext} files: apex set Preview.{ext} CMD (a command reading the file on stdin, writing HTML)"));
     };
+    // View asked in the file's own body while its preview is up over it
+    // (`apex exec FILE View`): the preview is there, and stays as it is
+    if let Some(base) = lens {
+        if remote.node.state.window(base.window).is_ok_and(|w| w.faces.iter().any(|f| f.name == "preview")) {
+            return Ok(());
+        }
+    }
     // markdown as apex reads it, in its own window: a document, if what
     // it says now is all a document draws (decided once, as View is asked)
     if let Some(base) = lens.filter(|_| converters::markdown(&remote.node.state.meta, &ext)) {
         let node = &remote.node;
-        let text = node.state.window(base).ok().and_then(|w| w.body_buffer()).and_then(|b| node.state.buffer(b).ok()).map(|b| b.text.to_string());
+        let text = node.pane(base).and_then(|w| w.body_buffer()).and_then(|b| node.state.buffer(b).ok()).map(|b| b.text.to_string());
         if text.is_some_and(|t| !markdown::needs_page(&t)) {
             return run_doc(remote, base);
         }
@@ -117,57 +133,59 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
     r
 }
 
-/// `View` on a markdown file's window `base`: a lens on it that is a
-/// second window on the same buffer, drawn as a document, showing from
-/// where `base` shows. Nothing is converted or kept up -- it is the
-/// file's text -- so all there is to do is stay attached (a lens goes
-/// with its maker) and wait: for `View` in the lens, which puts `base`
-/// where the lens was showing and takes the lens away, or for either
-/// window to go.
-fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
+/// `View` on a markdown file's body `base`: a lens on it that is a face
+/// of its window, a second view of the same buffer, drawn as a
+/// document, showing from where `base` shows. Nothing is converted or
+/// kept up -- it is the file's text -- so all there is to do is stay
+/// attached (a face goes with its maker) and wait: for `View` in the
+/// face, which puts `base` where the face was showing and takes the
+/// face away, or for the face or its window to go.
+fn run_doc(mut remote: Remote, base: FaceRef) -> Result<(), String> {
     let me = remote.attachment();
     let node = &remote.node;
-    let buf = node.state.window(base).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
-    // the buffer's own name and kind: what `Lens` finds its window by, so
-    // the lens is on this buffer and no file is read (text and hash unused)
-    let (name, kind) = (node.window_path(base), node.window_kind(base));
-    let origin = |r: &Remote, w: WindowId| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin));
+    let buf = node.pane(base).ok_or_else(|| format!("no window {base}"))?.body_buffer().ok_or("not a text window")?;
+    // the buffer's own name and kind: what `Face` finds its body by, so
+    // the face is on this buffer and no file is read (text and hash unused)
+    let (name, kind) = (node.path_of(base), node.kind_of(base));
+    let origin = |r: &Remote, at: FaceRef| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&at.view()).map(|v| v.origin));
     let showing = origin(&remote, base);
     // the document's outline, its headings: ours to give while it is
     // previewed, and to keep as the text changes (DESIGN.md "Names").
-    // Given before the lens is made: the outline is the buffer's, so
+    // Given before the face is put on: the outline is the buffer's, so
     // there is no state with the document in it and its stops not
     let mut outlined = None;
     keep_outline(&mut remote, buf, me, &mut outlined);
-    let body = LensBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
-    let lens = remote.propose(Proposal::Lens { base, by: me, body, face: "preview".into() }, TIMEOUT)?.ok_or("no lens")?;
-    if remote.node.state.window(lens).ok().and_then(|w| w.body_buffer()) != Some(buf) {
+    let body = FaceBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
+    remote.propose(Proposal::Face { window: base.window, by: me, body, name: "preview".into() }, TIMEOUT)?;
+    let face = face_by(&remote.node, base.window, me).ok_or("no lens")?;
+    if remote.node.pane(face).and_then(|w| w.body_buffer()) != Some(buf) {
         // another buffer of the name (it should not be): not the file's
         // text, so no document of it
-        let _ = remote.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Delete".into() }, TIMEOUT);
+        let _ = remote.propose(Proposal::Unface { face }, TIMEOUT);
         return Err("the lens is not on the file's buffer".into());
     }
-    remote.propose(Proposal::Doc { window: lens, on: true }, TIMEOUT)?;
-    // where the window was showing. The lens's dot is put there too, an
-    // empty one at its first line: a UI brings a window just made to its
-    // dot, which at the text's start would take the lens back to its top
-    // after it was put here (nothing shows of an empty dot in a document)
+    remote.propose(Proposal::Doc { window: face, on: true }, TIMEOUT)?;
+    // where the body was showing. The face's dot is put there too, an
+    // empty one at its first line: a UI brings a body just made to its
+    // dot, which at the text's start would take the face back to its top
+    // after it was put here (nothing shows of an empty dot in a document).
+    // Its own: the face's view and the file's are two of one buffer
     if let Some(at) = showing {
-        let _ = remote.propose(Proposal::Origin { view: ViewId::Body(lens), at }, TIMEOUT);
-        let _ = remote.propose(Proposal::Select { view: ViewId::Body(lens), q0: at, q1: at }, TIMEOUT);
-        let _ = remote.propose(Proposal::Origin { view: ViewId::Body(lens), at }, TIMEOUT);
+        let _ = remote.propose(Proposal::Origin { view: face.view(), at }, TIMEOUT);
+        let _ = remote.propose(Proposal::Select { view: face.view(), q0: at, q1: at }, TIMEOUT);
+        let _ = remote.propose(Proposal::Origin { view: face.view(), at }, TIMEOUT);
     }
-    // View in the lens ours (over the session's rule, which the lens,
-    // a window on the file, matches too). No Source, Back or Fwd: those
-    // are a page's, and the source is this
-    let rule = PlumbRule { start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(lens), to: None };
+    // View in the face ours (over the session's rule, which the face,
+    // a body on the file, matches too), and only while it shows. No
+    // Source, Back or Fwd: those are a page's, and the source is this
+    let rule = PlumbRule { start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(face), to: None };
     let _ = remote.rule_add(rule, 0, true, TIMEOUT);
     if debug() {
-        eprintln!("preview: document lens {lens} on {base}");
+        eprintln!("preview: document face {face} on {base}");
     }
-    // where the lens is showing, as last seen: a lens deleted (Del, its
-    // ×) is not there to ask when it is found gone
-    let mut last = origin(&remote, lens);
+    // where the face is showing, as last seen: a face taken away (Del,
+    // its ×) is not there to ask when it is found gone
+    let mut last = origin(&remote, face);
     loop {
         // nothing to do till something is said: no tick
         let Ok(m) = remote.link.rx.recv() else { return Ok(()) };
@@ -175,27 +193,29 @@ fn run_doc(mut remote: Remote, base: WindowId) -> Result<(), String> {
             return Ok(());
         }
         keep_outline(&mut remote, buf, me, &mut outlined);
-        last = origin(&remote, lens).or(last);
+        last = origin(&remote, face).or(last);
         for p in std::mem::take(&mut remote.link.plumbs) {
-            let ok = p.verb == "View" && p.ctx == ExecCtx::Window(lens);
+            let ok = p.verb == "View" && p.ctx == face.ctx();
             if ok {
-                // the same buffer: the lens's origin is the window's
-                if let Some(at) = origin(&remote, lens) {
-                    let _ = remote.propose(Proposal::Origin { view: ViewId::Body(base), at }, TIMEOUT);
+                // the same buffer: the face's origin is the body's
+                if let Some(at) = origin(&remote, face) {
+                    let _ = remote.propose(Proposal::Origin { view: base.view(), at }, TIMEOUT);
                 }
-                if let Err(e) = remote.propose(Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Delete".into() }, TIMEOUT) {
+                // taken away, not deleted: a Del would ask about text of
+                // the file's not put, which is the file's window's to say
+                if let Err(e) = remote.propose(Proposal::Unface { face }, TIMEOUT) {
                     let _ = remote.propose(Proposal::Errors { dir: Some(p.dir.clone()), text: format!("View: {e}\n") }, TIMEOUT);
                 }
             }
             remote.plumb_ack(p.id, ok);
         }
-        // the lens went (View, Del, its window's going): so do we, the
-        // window under it left showing what the lens showed, however the
-        // lens went (View put it there already; a Del says nothing first)
-        if remote.node.state.window(lens).is_err() || remote.node.state.window(base).is_err() {
-            if let (Some(at), true) = (last, remote.node.state.window(base).is_ok()) {
+        // the face went (View, Del, its window's going): so do we, the
+        // body under it left showing what the face showed, however the
+        // face went (View put it there already; a Del says nothing first)
+        if remote.node.face(face).is_none() {
+            if let (Some(at), true) = (last, remote.node.pane(base).is_some()) {
                 if origin(&remote, base) != Some(at) {
-                    let _ = remote.propose(Proposal::Origin { view: ViewId::Body(base), at }, TIMEOUT);
+                    let _ = remote.propose(Proposal::Origin { view: base.view(), at }, TIMEOUT);
                 }
             }
             return Ok(());
@@ -324,15 +344,17 @@ struct Tool {
     /// window, which is not opened for it.
     alone: bool,
     converter: String,
-    /// The source window and its buffer, while there is one.
-    source: Option<(WindowId, BufferId)>,
+    /// The source, the body the file's text is in (its window's own, or
+    /// a face showing the file), and its buffer, while there is one.
+    source: Option<(FaceRef, BufferId)>,
     /// The preview goes with its source window: it was made from it.
     tied: bool,
     /// With no source window: the file's time as last read, and when it
     /// was last looked at.
     disk: Option<(std::time::SystemTime, Instant)>,
-    /// The preview window and its buffer.
-    page: Option<(WindowId, BufferId)>,
+    /// The preview and its buffer: a window's own body, or the face this
+    /// preview put on the file's window (`View`).
+    page: Option<(FaceRef, BufferId)>,
     dirty: bool,
     last_edit: Instant,
     /// The HTML last written, to diff the next against.
@@ -341,21 +363,24 @@ struct Tool {
     followed: Option<u32>,
     /// The previews the page's links opened, on threads of their own.
     linked: Vec<std::thread::JoinHandle<()>>,
-    /// The window the page is a lens on, when it is one (`View`).
-    lens: Option<WindowId>,
+    /// The body the page is a lens on, when it is one (`View`): the page
+    /// a face of that body's window.
+    lens: Option<FaceRef>,
     /// The source line at the page's top, as the client last said.
     top: Option<u32>,
 }
 
 impl Tool {
-    /// The file's own window at `path` (not its preview).
-    fn window_named(&self, path: &str) -> Option<WindowId> {
-        self.remote.node.window_named(path).filter(|w| self.remote.node.window_kind(*w) != WinKind::Page)
+    /// The body the file at `path` is in (not its preview): a window's
+    /// own before a face showing the file.
+    fn window_named(&self, path: &str) -> Option<FaceRef> {
+        self.remote.node.at_path(path).filter(|at| self.remote.node.kind_of(*at) != WinKind::Page)
     }
 
-    /// The file's preview, if it has one.
-    fn preview_window(&self) -> Option<WindowId> {
-        self.remote.node.window_of(&self.file, WinKind::Page)
+    /// The file's preview, if it has one: a window of its own before a
+    /// face on the file's.
+    fn preview_window(&self) -> Option<FaceRef> {
+        self.remote.node.body_at(&self.file, WinKind::Page)
     }
 
     /// One message, through `before` first; false when the link ended.
@@ -387,8 +412,8 @@ impl Tool {
         }
     }
 
-    /// Wait for a window by name, up to `timeout`.
-    fn await_window(&mut self, name: &str, timeout: Duration) -> Result<WindowId, String> {
+    /// Wait for a file's window by name, up to `timeout`.
+    fn await_window(&mut self, name: &str, timeout: Duration) -> Result<FaceRef, String> {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(w) = self.window_named(name) {
@@ -407,10 +432,10 @@ impl Tool {
     /// first render.
     fn start(&mut self) -> Result<(), String> {
         // a preview someone else keeps: show it and be done (a lens is a
-        // preview of its own, on its window)
-        if let Some(w) = self.preview_window().filter(|_| self.lens.is_none()) {
-            if self.remote.node.window_live(w) {
-                let loc = Loc { session: None, name: w.0.to_string(), pos: Pos::Keep };
+        // preview of its own, on its window). Its window, shown as it is
+        if let Some(at) = self.preview_window().filter(|_| self.lens.is_none()) {
+            if self.remote.node.live_of(at) {
+                let loc = Loc { session: None, name: at.window.0.to_string(), pos: Pos::Keep };
                 let _ = self.propose(self.goto(loc), TIMEOUT);
                 return Err("shown".into());
             }
@@ -442,28 +467,29 @@ impl Tool {
         // where: beside the source (the next column, else its own); a
         // link's, in the column of the page it was in
         let cols = &self.remote.node.state.layout.cols;
-        let near = self.source.map(|(w, _)| w).or(self.via);
+        let near = self.source.map(|(at, _)| at.window).or(self.via);
         let ci = near.and_then(|w| self.remote.node.column_of(w).ok()).and_then(|c| cols.iter().position(|x| x.id == c)).unwrap_or(0);
         let col = if self.source.is_some() { cols.get(ci + 1).or(cols.get(ci)) } else { cols.get(ci) };
         let col = col.map(|c| c.id).ok_or("no column")?;
         let me = self.remote.attachment();
         let page = match self.preview_window().filter(|_| self.lens.is_none()) {
-            Some(w) => w,
+            Some(at) => at,
             None if self.lens.is_some() => {
                 let base = self.lens.unwrap();
                 let page = NewPage { content: NewContent::Html { name: self.file.clone(), text: String::new() }, via: Via::Client, base: String::new(), label: None };
-                self.propose(Proposal::Lens { base, by: me, body: LensBody::Page(page), face: "preview".into() }, TIMEOUT)?.ok_or("no preview window")?
+                self.propose(Proposal::Face { window: base.window, by: me, body: FaceBody::Page(page), name: "preview".into() }, TIMEOUT)?;
+                face_by(&self.remote.node, base.window, me).ok_or("no preview face")?
             }
             // the client's: what the page fetches on the web, the client
             // fetches; the file's directory, and file:// links, the host's
             None => {
                 let page = NewPage { content: NewContent::Html { name: self.file.clone(), text: String::new() }, via: Via::Client, base: String::new(), label: None };
-                self.propose(Proposal::OpenPage { col, page }, TIMEOUT)?.ok_or("no preview window")?
+                self.propose(Proposal::OpenPage { col, page }, TIMEOUT)?.ok_or("no preview window")?.into()
             }
         };
-        let page_buf = self.remote.node.state.window(page).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
+        let page_buf = self.remote.node.pane(page).ok_or_else(|| format!("no window {page}"))?.body_buffer().ok_or("not a text window")?;
         if debug() {
-            eprintln!("preview: page window {page}");
+            eprintln!("preview: page {page}");
         }
         self.page = Some((page, page_buf));
         self.rendered = self.remote.node.state.buffer(page_buf).map(|b| b.text.to_string()).unwrap_or_default();
@@ -474,8 +500,8 @@ impl Tool {
         // in a dump: there is nothing to start)
         let alone = if self.alone { "-alone " } else { "" };
         let start = format!("apex tool preview {alone}{}", apex_server::shell_quote(&self.file));
-        if self.lens.is_none() && self.remote.node.window_start(page) != Some(start.as_str()) {
-            let _ = self.propose(Proposal::Start { window: page, start: Some(start) }, TIMEOUT);
+        if self.lens.is_none() && self.remote.node.window_start(page.window) != Some(start.as_str()) {
+            let _ = self.propose(Proposal::Start { window: page.window, start: Some(start) }, TIMEOUT);
         }
         // the page ours, and where its links go ours to say
         let _ = self.propose(Proposal::Own { window: page, by: Some(me) }, TIMEOUT);
@@ -483,8 +509,9 @@ impl Tool {
         // where the page is scrolled to, said as it changes
         self.remote.link.wants_window_events = true;
         // Source in its tag, first, unless it is there already (a page
-        // taken up again, a tag the user has written)
-        if let Ok(tag) = self.remote.node.state.window(page).map(|x| x.tag) {
+        // taken up again, a tag the user has written): the tag's words
+        // while the page shows
+        if let Some(tag) = self.remote.node.pane(page).map(|x| x.tag) {
             let text = self.remote.node.state.buffer(tag).map(|b| b.text.to_string()).unwrap_or_default();
             if !text.split_whitespace().any(|w| w == "Source") {
                 if let Some(version) = self.remote.node.state.buffer(tag).ok().map(|b| b.version) {
@@ -510,7 +537,8 @@ impl Tool {
         }
         if let Some(from) = self.via {
             // the jump, from the page the link was in to this one, shown
-            let loc = Loc { session: None, name: page.0.to_string(), pos: Pos::Keep };
+            // (a link's preview is a window of its own: no face)
+            let loc = Loc { session: None, name: page.window.0.to_string(), pos: Pos::Keep };
             let _ = self.propose(Proposal::Follow { loc, from }, TIMEOUT);
             // at the link's place in the file; the caret, if a window has
             // one, taken as where it is, not where to go
@@ -522,42 +550,43 @@ impl Tool {
         Ok(())
     }
 
-    /// Window `src` the source: its buffer what the page is made from.
-    fn take_source(&mut self, src: WindowId) -> Result<(), String> {
-        let buf = self.remote.node.state.window(src).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
+    /// Body `src` the source: its buffer what the page is made from.
+    fn take_source(&mut self, src: FaceRef) -> Result<(), String> {
+        let buf = self.remote.node.pane(src).ok_or_else(|| format!("no window {src}"))?.body_buffer().ok_or("not a text window")?;
         self.source = Some((src, buf));
         self.disk = None;
         self.dirty = true;
         Ok(())
     }
 
-    /// The line at the top of the source window (1-based).
+    /// The line at the top of the source (1-based).
     fn origin_line(&self) -> Option<u32> {
         let (src, src_buf) = self.source?;
         let b = self.remote.node.state.buffer(src_buf).ok()?;
-        let origin = b.views.get(&ViewId::Body(src))?.origin;
+        let origin = b.views.get(&src.view())?.origin;
         Some(b.text.line_of(origin.min(b.text.len())) as u32 + 1)
     }
 
-    /// `View` on the page this preview's lens is: the window under it put
-    /// at the page's top (else the caret's line), and the lens taken away.
+    /// `View` on the page this preview's lens is: the body under it put
+    /// at the page's top (else the caret's line), and the face taken
+    /// away (`Unface`: ours to take, with nothing to ask).
     fn unlens(&mut self) -> Result<(), String> {
         let (Some(base), Some((page, _))) = (self.lens, self.page) else { return Err("not a lens".into()) };
         if let Some((src, src_buf)) = self.source.filter(|(w, _)| *w == base) {
             if let Some(line) = self.top.or(self.followed) {
                 let at = self.remote.node.state.buffer(src_buf).map(|b| b.text.line_start((line as usize).saturating_sub(1).min(b.text.line_count().saturating_sub(1)))).unwrap_or(0);
-                self.propose(Proposal::Origin { view: ViewId::Body(src), at }, TIMEOUT)?;
+                self.propose(Proposal::Origin { view: src.view(), at }, TIMEOUT)?;
             }
         }
-        self.propose(Proposal::Exec { ctx: ExecCtx::Window(page), text: "Delete".into() }, TIMEOUT)?;
+        self.propose(Proposal::Unface { face: page }, TIMEOUT)?;
         Ok(())
     }
 
-    /// The line the source window's caret is on.
+    /// The line the source's caret is on.
     fn caret_line(&self) -> Option<u32> {
         let (src, src_buf) = self.source?;
         let node = &self.remote.node;
-        node.selection(ViewId::Body(src)).ok().and_then(|(q0, _)| node.state.buffer(src_buf).ok().map(|b| b.text.line_of(q0.min(b.text.len())) as u32 + 1))
+        node.selection(src.view()).ok().and_then(|(q0, _)| node.state.buffer(src_buf).ok().map(|b| b.text.line_of(q0.min(b.text.len())) as u32 + 1))
     }
 
     /// Go to `loc` (a preview someone else keeps): for a link's, a jump
@@ -574,15 +603,13 @@ impl Tool {
     /// stack, from the page they were asked in; the page's file, plumbed.
     fn answer_verbs(&mut self) {
         for p in std::mem::take(&mut self.remote.link.plumbs) {
-            let from = match p.ctx {
-                ExecCtx::Window(w) => Some(w),
-                _ => None,
-            };
+            // the body it was asked in: a window's own, or a face
+            let at = p.ctx.at();
             if p.verb == "Source" {
                 // the file the page it was asked in shows (by its name: any
                 // preview may be asked), plumbed
-                let page = from.filter(|w| self.remote.node.state.window(*w).is_ok_and(|x| x.is_page()));
-                let file = page.map(|w| self.remote.node.window_path(w)).unwrap_or_default();
+                let page = at.filter(|at| self.remote.node.pane(*at).is_some_and(|x| x.is_page()));
+                let file = page.map(|at| self.remote.node.path_of(at)).unwrap_or_default();
                 if file.is_empty() {
                     self.remote.plumb_ack(p.id, false);
                     continue;
@@ -594,7 +621,7 @@ impl Tool {
             }
             if p.verb == "View" {
                 // ours: the lens this preview is (its rule is on our page)
-                let ok = self.page.is_some_and(|(page, _)| from == Some(page));
+                let ok = self.page.is_some_and(|(page, _)| at == Some(page));
                 if ok {
                     if let Err(e) = self.unlens() {
                         let _ = self.propose(Proposal::Errors { dir: Some(p.dir.clone()), text: format!("View: {e}\n") }, TIMEOUT);
@@ -607,7 +634,8 @@ impl Tool {
                 self.remote.plumb_ack(p.id, false);
                 continue;
             }
-            if let Err(e) = self.propose(Proposal::Nav { back: p.verb == "Back", from }, TIMEOUT) {
+            // (from the window: the page is what it shows)
+            if let Err(e) = self.propose(Proposal::Nav { back: p.verb == "Back", from: at.map(|at| at.window) }, TIMEOUT) {
                 let _ = self.propose(Proposal::Errors { dir: Some(p.dir.clone()), text: format!("{}: {e}\n", p.verb) }, TIMEOUT);
             }
             self.remote.plumb_ack(p.id, true);
@@ -628,7 +656,7 @@ impl Tool {
                     if converters::converter(&self.remote.node.state.meta, &ext).is_some() {
                         let (socket, session) = (self.socket.clone(), self.session.clone());
                         self.linked.push(std::thread::spawn(move || {
-                            if let Err(e) = run_at(&socket, &session, &path, line, Some(page)) {
+                            if let Err(e) = run_at(&socket, &session, &path, line, Some(page.window)) {
                                 if e != "shown" {
                                     eprintln!("preview: {path}: {e}");
                                 }
@@ -640,7 +668,7 @@ impl Tool {
                             None => path,
                         };
                         let dir = Path::new(&self.file).parent().map(|d| d.display().to_string());
-                        self.remote.send(&ClientMsg::Plumb { ctx: ExecCtx::Window(page), text, dir, edit_only: false, dry: false, at: None, sel: None, alt: None, reverse: false, verb: None });
+                        self.remote.send(&ClientMsg::Plumb { ctx: page.ctx(), text, dir, edit_only: false, dry: false, at: None, sel: None, alt: None, reverse: false, verb: None });
                     }
                     NavAnswer::Handled
                 }
@@ -662,11 +690,12 @@ impl Tool {
                 }
             }
             let Some((page, _)) = self.page else { return Ok(()) };
-            let src_gone = self.source.is_some_and(|(src, _)| self.remote.node.state.window(src).is_err());
-            if self.remote.node.state.window(page).is_err() || (src_gone && self.tied) {
-                // the page went, or the window it was made from: so do we
-                // (the page's live mark with us)
-                if self.remote.node.state.window(page).is_ok() {
+            let src_gone = self.source.is_some_and(|(src, _)| self.remote.node.pane(src).is_none());
+            if self.remote.node.pane(page).is_none() || (src_gone && self.tied) {
+                // the page went (its window, or the face it is), or the
+                // body it was made from: so do we (the page's live mark
+                // with us)
+                if self.remote.node.pane(page).is_some() {
                     let _ = self.propose(Proposal::Live { window: page, by: None }, TIMEOUT);
                 }
                 return Ok(());
@@ -835,7 +864,9 @@ pub fn run_resident(socket: &Path, session: &str) -> Result<(), String> {
         lasting_rules(&mut t, &mut offered);
         match t.next_event(Some(Duration::from_millis(500))) {
             Ok(Some(Event::Plumb(p))) => {
-                let file = p.window.and_then(|w| t.window(w)).map(|w| w.path).unwrap_or_default();
+                // the body it was asked in: the file's window's own, or
+                // a face showing a file
+                let file = p.body().and_then(|at| t.window(at)).map(|w| w.path).unwrap_or_default();
                 let ext = Path::new(&file).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
                 if file.is_empty() || converters::converter(t.meta(), &ext).is_none() {
                     let _ = t.answer(&p, false);
@@ -843,8 +874,8 @@ pub fn run_resident(socket: &Path, session: &str) -> Result<(), String> {
                 }
                 let _ = t.answer(&p, true);
                 let (socket, session, open) = (socket.to_path_buf(), session.to_string(), open.clone());
-                // ⌘↩: the preview a lens on the window it was asked in
-                let lens = p.window.filter(|_| p.verb == "View");
+                // ⌘↩: the preview a lens on the body it was asked in
+                let lens = p.body().filter(|_| p.verb == "View");
                 open.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
                     let r = match lens {

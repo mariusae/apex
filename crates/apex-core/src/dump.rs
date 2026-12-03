@@ -20,7 +20,7 @@ use crate::entry::*;
 use crate::ids::*;
 use crate::log::Log;
 use crate::node::{CoreError, Node, COL_TAG, TOP_TAG};
-use crate::state::{Column, Full, Layout, Stashed, State};
+use crate::state::{Column, Full, Stashed, State};
 use crate::text::Text;
 use crate::tiling::{self, Rect};
 
@@ -183,9 +183,9 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
     d.top = state.layout.top.map(text).unwrap_or_default();
     d.columns = state.layout.cols.iter().map(|c| DumpColumn { id: c.id.0, tag: text(c.tag) }).collect();
     let mut shown = std::collections::BTreeSet::new();
-    // a lens is not written down: its tool's to make again, or gone with
-    // its process (`apex editor`'s); its first base is in its place
-    for w in state.windows.values().filter(|w| state.layout.base_of(w.id).is_none()) {
+    // a face is not written down: its tool's to put back, or gone with
+    // its process (`apex editor`'s). A window is written as its own body
+    for w in state.windows.values() {
         let body = match w.body {
             Body::Text(b) => {
                 shown.insert(b);
@@ -232,37 +232,9 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
         let on_disk = matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty();
         d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked });
     }
-    let l = unlensed(&state.layout);
-    d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols, full: l.full, stash: l.stash }).ok();
+    let l = &state.layout;
+    d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
     d
-}
-
-/// The tiling with each chain's first base in its top's place, and no
-/// lenses.
-fn unlensed(l: &Layout) -> Layout {
-    let mut l = l.clone();
-    for top in l.lenses.iter().map(|c| c.lens).filter(|&w| l.lens_of(w).is_none()).collect::<Vec<_>>() {
-        let first = *l.chain(top).last().unwrap();
-        let swap = |w: &mut WindowId| {
-            if *w == top {
-                *w = first;
-            }
-        };
-        for c in &mut l.cols {
-            c.wins.iter_mut().for_each(|s| swap(&mut s.window));
-            if let Some(f) = c.full.as_mut() {
-                swap(&mut f.window);
-            }
-        }
-        for s in &mut l.stash {
-            swap(&mut s.slot.window);
-            if let Some(a) = s.above.as_mut() {
-                swap(a);
-            }
-        }
-    }
-    l.lenses.clear();
-    l
 }
 
 /// What loading a dump needs of the host: the files, and terminals.

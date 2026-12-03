@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{anchored, deferred, div, point, px, rgb, AnyElement, Context, MouseButton, Pixels, Point};
 
-use apex_core::{ExecCtx, WindowId};
+use apex_core::{FaceRef, WindowId};
 
 use crate::app::Acme;
 use crate::field::{Edited, LineEdit};
@@ -305,7 +305,7 @@ impl Acme {
                 let Some(e) = self.url_edit.take() else { return };
                 let url = address(&e.field);
                 if !url.is_empty() {
-                    let _ = self.node.web_navigate(&mut self.log, e.window, &url);
+                    let _ = self.node.web_navigate(&mut self.log, self.node.shown(e.window), &url);
                     self.after();
                 }
             }
@@ -326,7 +326,9 @@ impl Acme {
     pub fn web_header(&self, w: WindowId, h: f32, wide: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
         let bg = t.tag_bg;
-        let d = crate::text_element::dot(&t, false, false, true, self.webs.loading(w), self.note_age(w)).squared(self.hides_others(w));
+        // the page is the body the window shows: its own, or a face's
+        let at = self.node.shown(w);
+        let d = crate::text_element::dot(&t, false, false, true, self.webs.loading(at), self.note_age(w)).squared(self.hides_others(w));
         let lane = crate::text_element::SCROLLWID;
         let handle = div()
             .id(("web-handle", w.0))
@@ -360,7 +362,7 @@ impl Acme {
             icon(id, name).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.page_nav(w, nav);
+                    this.page_nav(at, nav);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -369,14 +371,14 @@ impl Acme {
         let editing = self.url_edit.as_ref().filter(|e| e.window == w);
         let picking = self.web_picker.as_ref().filter(|p| p.window == w);
         let name = self.node.window_path(w);
-        let (back, fwd) = self.webs.can_go(w);
+        let (back, fwd) = self.webs.can_go(at);
         // as a tag's path is set: in the text's face and size, on the
         // tag's own paper, no box round it until it is being typed
         let face = crate::text_element::font_for(false);
         // the room the address may take, in runes of the face (about):
         // the header less its handle, its icons and a little air
         // Open only where the Mac's browser could reach the page
-        let out = self.outside_of(w).is_ok();
+        let out = self.outside_of(at).is_ok();
         let icons = 1 + usize::from(back) + usize::from(fwd) + usize::from(out);
         let room = ((wide - lane - icons as f32 * (ICON + 2.) - 24.) / (f32::from(face.size) * 0.52)).max(8.) as usize;
         // a part of it: one click brings down where the page has been
@@ -398,7 +400,7 @@ impl Acme {
                         cx.stop_propagation();
                         if crate::app::laptop_button(e) == MouseButton::Right {
                             this.web_picker = None;
-                            let _ = this.node.web_navigate(&mut this.log, w, &to);
+                            let _ = this.node.web_navigate(&mut this.log, at, &to);
                             this.after();
                         } else if e.click_count >= 2 {
                             this.web_picker = None;
@@ -414,7 +416,7 @@ impl Acme {
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.web_picker = None;
-                        let _ = this.node.web_navigate(&mut this.log, w, &to);
+                        let _ = this.node.web_navigate(&mut this.log, at, &to);
                         this.after();
                         cx.notify();
                     })
@@ -465,7 +467,7 @@ impl Acme {
             (None, Some(p)) => Some(div().flex_none().min_w(px(40.)).pl(px(6.)).text_color(rgb(t.text)).child(crate::field::field_view(&p.filter, crate::tagedit::caret_on(p.caret_since), "", true)).into_any_element()),
             // (on a chip, as a window's label is in its tag: the same
             // tint, ink, height and room, after the same gap)
-            (None, None) => self.webs.title(w).filter(|title| !title.trim().is_empty()).map(|title| {
+            (None, None) => self.webs.title(at).filter(|title| !title.trim().is_empty()).map(|title| {
                 let (tall, space) = crate::text_element::label_chip(cx.text_system(), &face, 2.);
                 let chip = div()
                     .flex_shrink(1.)
@@ -501,13 +503,14 @@ impl Acme {
             .child(address)
             // its zoom, just changed (⌘+ ⌘− ⌘0 over the page): said dim
             // for a moment, where the eye is
-            .children(self.webs.zoom_said(w).map(|pct| div().flex_none().pl(px(8.)).text_color(rgb(t.text_dim)).child(format!("{pct}%"))))
+            .children(self.webs.zoom_said(at).map(|pct| div().flex_none().pl(px(8.)).text_color(rgb(t.text_dim)).child(format!("{pct}%"))))
             .children(after);
-        // Del, as any tag's × after its name (a lens's saying what it goes
+        // Del, as any tag's × after its name (a face's saying what it goes
         // back to, a terminal or a page of text, as `tag_head` has it): B1
-        // or B2 on it closes the window
+        // or B2 on it is Del in what the window shows -- the face taken
+        // away, or the window closed
         let me = cx.entity();
-        let under = self.node.state.layout.base_of(w).and_then(|b| self.node.state.window(b).ok()).map(|b| matches!(b.body, apex_core::Body::Term(_)));
+        let under = self.node.under(at).and_then(|u| self.node.pane(u)).map(|u| matches!(u.body, apex_core::Body::Term(_)));
         let close = icon(
             "web-del",
             match under {
@@ -520,7 +523,7 @@ impl Acme {
             d.on_mouse_down(
                 b,
                 cx.listener(move |this, _, _, cx| {
-                    this.execute(ExecCtx::Window(w), "Del", cx);
+                    this.execute(this.node.ctx_of(w), "Del", cx);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -549,7 +552,7 @@ impl Acme {
                 d.child(icon("web-open", crate::text_element::OPEN_OUT).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.execute(ExecCtx::Window(w), "Open", cx);
+                        this.execute(this.node.ctx_of(w), "Open", cx);
                         cx.stop_propagation();
                         cx.notify();
                     }),
@@ -561,15 +564,15 @@ impl Acme {
             .into_any_element()
     }
 
-    /// Window `w`'s page asked for a window of its own on `url` (a link
+    /// Page `w` asked for a window of its own on `url` (a link
     /// with `target=_blank`, `window.open`): a web window beside it, in
     /// its column, fetched as the page is -- the proposal a plumbed
     /// address opens one by. Another program's address goes to the Mac.
     /// What is not done is said in +Errors: a window nobody pressed for,
     /// and a blank one for the page to write into, which apex has not.
-    pub fn page_wants(&mut self, w: WindowId, url: &str, pressed: bool) {
+    pub fn page_wants(&mut self, w: FaceRef, url: &str, pressed: bool) {
         use crate::web::Asked;
-        let from = self.node.window_path(w);
+        let from = self.node.path_of(w);
         let asked = crate::web::asked(url);
         if !pressed {
             self.notice(&format!("{from}: asked for a window on {url} by itself; not opened\n"));
@@ -578,15 +581,15 @@ impl Acme {
         match asked {
             Asked::Window(to) => {
                 let l = &self.node.state.layout;
-                let col = l.cols.iter().find(|c| c.wins.iter().any(|s| s.window == w)).or(l.cols.first()).map(|c| c.id);
-                let via = self.node.state.window(w).map(|x| x.via.clone()).unwrap_or(apex_core::Via::Host);
+                let col = l.cols.iter().find(|c| c.wins.iter().any(|s| s.window == w.window)).or(l.cols.first()).map(|c| c.id);
+                let via = self.node.pane(w).map(|x| x.via.clone()).unwrap_or(apex_core::Via::Host);
                 // (a tool's page's link out is no tool's page)
                 let via = if matches!(via, apex_core::Via::Tool(_)) && !to.starts_with("tool://") { apex_core::Via::Host } else { via };
                 let Some(col) = col else { return };
                 crate::shell::log_line(&format!("{from}: a window on {to}"));
                 let page = apex_core::NewPage { content: apex_core::NewContent::Url(to), via, base: String::new(), label: None };
                 if let Some(new) = apex_server::perform(&mut self.node, &mut self.log, vec![apex_server::Proposal::OpenPage { col, page }]) {
-                    self.want_visible.insert(apex_core::ViewId::Body(new));
+                    self.want_visible.insert(self.node.body_view(new));
                 }
                 self.after();
             }
@@ -595,11 +598,11 @@ impl Acme {
         }
     }
 
-    /// Window `w`'s page went for an address no view loads (`mailto:`,
+    /// Page `w` went for an address no view loads (`mailto:`,
     /// an app's scheme): the Mac's to open, as a plumbed address of that
     /// scheme is -- when a press in the page asked for it.
-    pub fn page_outside(&mut self, w: WindowId, url: &str, pressed: bool) {
-        let from = self.node.window_path(w);
+    pub fn page_outside(&mut self, w: FaceRef, url: &str, pressed: bool) {
+        let from = self.node.path_of(w);
         if !pressed {
             self.notice(&format!("{from}: went for {url} by itself; not opened\n"));
             return;
@@ -615,18 +618,18 @@ impl Acme {
     /// Get to ask again -- B1 or B2 on it, as on the word anywhere.
     /// Drawn by apex over the view's place, not a page of WebKit's: it
     /// is the window's to say, and it is not in the page's history.
-    pub fn web_failure(&self, w: WindowId, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn web_failure(&self, w: FaceRef, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = self.webs.failure(w)?;
         let t = crate::theme::theme();
-        let said = if f.url.is_empty() { self.node.window_path(w) } else { f.url.clone() };
+        let said = if f.url.is_empty() { self.node.path_of(w) } else { f.url.clone() };
         let said = parts(&shown(&said).1).into_iter().map(|p| p.text).collect::<String>();
         let get = [MouseButton::Left, MouseButton::Middle].into_iter().fold(
-            div().id(("web-failure-get", w.0)).h(px(26.)).px(px(12.)).rounded(px(6.)).flex().items_center().border_1().border_color(rgb(t.body_border)).text_color(rgb(t.text)).cursor_default().hover(|s| s.bg(rgb(crate::theme::step(t.column, 1)))).child("Get"),
+            div().id(("web-failure-get", w.window.0)).h(px(26.)).px(px(12.)).rounded(px(6.)).flex().items_center().border_1().border_color(rgb(t.body_border)).text_color(rgb(t.text)).cursor_default().hover(|s| s.bg(rgb(crate::theme::step(t.column, 1)))).child("Get"),
             |d, b| {
                 d.on_mouse_down(
                     b,
                     cx.listener(move |this, _, _, cx| {
-                        this.execute(ExecCtx::Window(w), "Get", cx);
+                        this.execute(w.ctx(), "Get", cx);
                         cx.stop_propagation();
                         cx.notify();
                     }),
@@ -651,17 +654,17 @@ impl Acme {
         )
     }
 
-    /// What `Open` would hand the Mac for window `w`'s page (`outside`).
-    fn outside_of(&self, w: WindowId) -> Result<String, String> {
-        let client = self.node.state.window(w).is_ok_and(|x| x.via == apex_core::Via::Client);
+    /// What `Open` would hand the Mac for page `w` (`outside`).
+    fn outside_of(&self, w: FaceRef) -> Result<String, String> {
+        let client = self.node.pane(w).is_some_and(|x| x.via == apex_core::Via::Client);
         let local = matches!(self.backend, crate::app::Backend::Local(_)) || self.url.is_local();
-        outside(&self.node.window_path(w), client, local)
+        outside(&self.node.path_of(w), client, local)
     }
 
     /// `Open` in a web window: its page in the Mac's browser, by the way
     /// a plumbed address goes there (`client_do`). One the browser could
     /// not reach is said in +Errors instead.
-    pub fn open_outside(&mut self, w: WindowId) {
+    pub fn open_outside(&mut self, w: FaceRef) {
         match self.outside_of(w).and_then(|url| crate::app::client_do("open", &url).map(|_| url)) {
             Ok(url) => crate::shell::log_line(&format!("Open {url}: the system's browser")),
             Err(e) => self.notice(&format!("{e}\n")),
@@ -694,7 +697,7 @@ impl Acme {
         self.cwd_picker = None;
         self.tag_edit_commit();
         let url = self.node.window_path(w);
-        let past = self.webs.history(w);
+        let past = self.webs.history(self.node.shown(w));
         let top = self.web_heads.get(&w).map_or(at.y + px(12.), |b| b.bottom() + px(2.));
         let p = WebPicker { window: w, filter: LineEdit::new(), cursor: 0, at: point(at.x - px(13.), top), caret_since: Instant::now(), up: way_up(&url), past };
         let cursor = p.picks().iter().position(|x| matches!(x, Pick::Past(h) if h.rel == 0)).unwrap_or(0);
@@ -746,9 +749,9 @@ impl Acme {
         match pick {
             // a page of its history: there, by the view's own going (the
             // window's name follows, as for Back and Forward)
-            Pick::Past(h) => self.webs.go_rel(p.window, h.rel),
+            Pick::Past(h) => self.webs.go_rel(self.node.shown(p.window), h.rel),
             Pick::Up(_, url) | Pick::Typed(url) => {
-                let _ = self.node.web_navigate(&mut self.log, p.window, &url);
+                let _ = self.node.web_navigate(&mut self.log, self.node.shown(p.window), &url);
                 self.after();
             }
         }

@@ -311,7 +311,7 @@ impl Acme {
             // its tag's words, the user's, then apex's verbs for it -- Del
             // among them, which is not what a list should begin with
             if let Ok(win) = self.node.state.window(w) {
-                if let Ok(tag) = self.node.state.buffer(win.tag) {
+                if let Ok(tag) = self.node.state.buffer(win.showing().tag) {
                     // its commands of several words whole, then its words
                     let tag = tag.text.to_string();
                     for whole in tag_commands(&tag) {
@@ -322,7 +322,7 @@ impl Acme {
                     }
                 }
             }
-            for v in apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(w), self.node.window_owner(w)) {
+            for v in apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(self.node.shown(w)), self.node.window_owner(w)) {
                 add(&mut items, &v, Origin::Tool);
             }
             for v in self.node.window_verbs(w) {
@@ -352,7 +352,7 @@ impl Acme {
         items
             .iter()
             .filter(|(_, from)| *from == Origin::Tool)
-            .filter_map(|(verb, _)| apex_core::plumb::rule_of(&self.node.state.meta.rules, verb, &path, kind, Some(w), owner).map(|r| (verb.clone(), apex_core::plumb::says(r))))
+            .filter_map(|(verb, _)| apex_core::plumb::rule_of(&self.node.state.meta.rules, verb, &path, kind, Some(self.node.shown(w)), owner).map(|r| (verb.clone(), apex_core::plumb::says(r))))
             .collect()
     }
 
@@ -363,7 +363,8 @@ impl Acme {
             return;
         }
         let w = self.subject.window;
-        let ctx = w.map(ExecCtx::Window).unwrap_or(ExecCtx::Top);
+        // (a word chosen is run in the body the window shows)
+        let ctx = w.map(|w| self.node.ctx_of(w)).unwrap_or(ExecCtx::Top);
         let target = w.map(|w| crate::sidebar::names(&self.node, w).0).unwrap_or_else(|| "the session".into());
         let items = self.rows_for(w);
         let said = self.rules_say(w, &items);
@@ -409,7 +410,7 @@ impl Acme {
         // Addr chosen where there is no window to name: the palette's key
         // found nothing to do, and beeps (the word typed and run there
         // says so in +Errors)
-        if text.trim() == "Addr" && !matches!(c.ctx, ExecCtx::Window(w) if self.node.state.window(w).is_ok()) {
+        if text.trim() == "Addr" && !c.ctx.at().is_some_and(|at| self.node.pane(at).is_some()) {
             crate::attention::beep();
         } else if !text.is_empty() {
             self.execute(c.ctx, &text, cx);

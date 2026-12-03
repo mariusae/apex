@@ -224,7 +224,7 @@ fn win_rules(window: WindowId, name: &str) -> Vec<PlumbRule> {
             text: None,
             file: None,
             kind: None,
-            win: Some(window),
+            win: Some(window.into()),
             isfile: None,
             isdir: None,
             action: RuleAction::Tool(name.to_string()),
@@ -259,7 +259,7 @@ pub fn run(socket: &Path, session: &str, dir: &Path, cmd: &[String]) -> Result<(
     // ours: the shell's transcript, not a file, and a rule naming the
     // owner (`-owner='^win'`) is about win's windows and no others
     let by = Some(remote.attachment());
-    let _ = remote.propose(Proposal::Own { window, by }, TIMEOUT);
+    let _ = remote.propose(Proposal::Own { window: window.into(), by }, TIMEOUT);
     let buffer = remote.node.state.window(window).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
     // the shell, $acmeshell (rc) -i unless a command was given
     let argv: Vec<String> = if cmd.is_empty() { vec![apex_server::command_shell(), "-i".into()] } else { cmd.to_vec() };
@@ -274,10 +274,10 @@ pub fn run(socket: &Path, session: &str, dir: &Path, cmd: &[String]) -> Result<(
     let me = remote.attachment();
     let mut w = Win { remote, window, buffer, shell, p: 0, typing: String::new(), breaks: 0, echo: VecDeque::new(), ours: VecDeque::new(), carry: Vec::new(), rx, cook: false, to_remove: Vec::new(), cwd: None, title: None, initial_dir: dir.to_path_buf(), label, prompt_at: None, cmds: Vec::new(), ran: 0, shown: 0 };
     // live while the shell is: the handle says so, Del does not ask
-    let _ = w.propose(Proposal::Live { window, by: Some(me) }, TIMEOUT);
+    let _ = w.propose(Proposal::Live { window: window.into(), by: Some(me) }, TIMEOUT);
     let r = w.main_loop();
     if w.remote.node.state.window(window).is_ok() {
-        let _ = w.propose(Proposal::Live { window, by: None }, TIMEOUT);
+        let _ = w.propose(Proposal::Live { window: window.into(), by: None }, TIMEOUT);
     }
     r
 }
@@ -561,10 +561,10 @@ impl Win {
         if let Some(was) = was {
             let now = self.window_place();
             if now.0 != was.0 {
-                let _ = self.propose(Proposal::SetPath { window: self.window, path: now.0.clone() }, TIMEOUT);
+                let _ = self.propose(Proposal::SetPath { window: self.window.into(), path: now.0.clone() }, TIMEOUT);
             }
             if now.1 != was.1 {
-                let _ = self.propose(Proposal::SetLabel { window: self.window, label: Some(now.1) }, TIMEOUT);
+                let _ = self.propose(Proposal::SetLabel { window: self.window.into(), label: Some(now.1) }, TIMEOUT);
             }
         }
     }

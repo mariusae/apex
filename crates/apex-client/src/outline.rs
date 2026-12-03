@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{anchored, deferred, div, point, px, rgb, AnyElement, Bounds, Context, MouseButton, Pixels, Point};
 
-use apex_core::WindowId;
+use apex_core::FaceRef;
 
 use crate::app::Acme;
 use crate::web::{Toc, TocHead};
@@ -242,7 +242,7 @@ pub struct Kept {
 /// the whole outline (pinned), and where each was drawn.
 #[derive(Default)]
 pub struct Outline {
-    pub open: Option<WindowId>,
+    pub open: Option<FaceRef>,
     /// The chosen stop: the one nearest the pointer in the lane, the
     /// row under it on the scrub list, the row chosen in the whole list.
     pub near: Option<usize>,
@@ -408,7 +408,7 @@ pub enum Recall {
 /// whose whole outline is out now. A picker's own key again closes it,
 /// as the pickers' keys do (`list::closes`); another window's outline
 /// out gives way to this one's.
-pub fn recall(subject: Option<WindowId>, outlined: bool, pinned: Option<WindowId>) -> Recall {
+pub fn recall(subject: Option<FaceRef>, outlined: bool, pinned: Option<FaceRef>) -> Recall {
     match subject {
         Some(w) if pinned == Some(w) => Recall::Close,
         Some(_) if outlined => Recall::Open,
@@ -420,12 +420,12 @@ pub fn recall(subject: Option<WindowId>, outlined: bool, pinned: Option<WindowId
 /// here in the client while the window is, for the next time its
 /// outline is brought out, by B1 on the scrub list or by ⌘K.
 #[derive(Default, Debug, PartialEq)]
-pub struct Remembered(std::collections::HashMap<WindowId, String>);
+pub struct Remembered(std::collections::HashMap<FaceRef, String>);
 
 impl Remembered {
-    /// Window `w`'s field holds `text` now: remembered, or, emptied (by
+    /// Body `w`'s field holds `text` now: remembered, or, emptied (by
     /// its ×, by a key, by a cut), forgotten.
-    pub fn note(&mut self, w: WindowId, text: &str) {
+    pub fn note(&mut self, w: FaceRef, text: &str) {
         if text.is_empty() {
             self.0.remove(&w);
         } else {
@@ -433,12 +433,12 @@ impl Remembered {
         }
     }
 
-    pub fn of(&self, w: WindowId) -> Option<&str> {
+    pub fn of(&self, w: FaceRef) -> Option<&str> {
         self.0.get(&w).map(String::as_str)
     }
 
     /// Those of windows that are no more, dropped.
-    pub fn keep(&mut self, mut is: impl FnMut(WindowId) -> bool) {
+    pub fn keep(&mut self, mut is: impl FnMut(FaceRef) -> bool) {
         self.0.retain(|w, _| is(*w));
     }
 }
@@ -535,7 +535,7 @@ fn title(h: &TocHead) -> String {
 }
 
 impl Acme {
-    /// Window `w`'s outline, as its lane and its lists show it: the
+    /// Body `w`'s outline, as its lane and its lists show it: the
     /// outline the session has for it (`apex_server::outline::of`, over
     /// `Node::outline`: whoever said it, a tool, the daemon or a page),
     /// each entry where it is down the window -- a text's at its line,
@@ -543,14 +543,14 @@ impl Acme {
     /// the page says it is; with where the view is (top, height, how
     /// much shows: a page's pixels, a text's lines) and the entry it is
     /// in. A terminal's and a page's when there are two or more.
-    pub fn outline_of(&self, w: WindowId) -> Option<(Toc, Option<(f64, f64, f64)>, Option<usize>)> {
+    pub fn outline_of(&self, w: FaceRef) -> Option<(Toc, Option<(f64, f64, f64)>, Option<usize>)> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let entries = apex_server::outline::of(&self.node, w, now)?;
         // a page: where its headings are is the page's own to say, and
         // this client's to know (`Webs::said`); a page not shown here,
         // or one that has said another outline than the session has
         // yet, has no lane
-        if self.node.state.window(w).ok()?.is_page() {
+        if self.node.pane(w)?.is_page() {
             let said = self.webs.said(w).filter(|t| t.heads.len() == entries.len() && entries.len() >= 2)?;
             let heads = entries.into_iter().zip(&said.heads).map(|(e, h)| TocHead { level: e.level, title: e.title, top: h.top, path: h.path, detail: e.detail, failed: e.failed, send: h.send.clone(), id: e.id }).collect();
             let toc = Toc { height: said.height, heads };
@@ -559,7 +559,7 @@ impl Acme {
             return Some((toc, scroll, current));
         }
         let scroll = self.outline_scroll(w)?;
-        let (heads, height): (Vec<TocHead>, f64) = match self.node.state.window(w).ok()?.body {
+        let (heads, height): (Vec<TocHead>, f64) = match self.node.pane(w)?.body {
             apex_core::Body::Term(_) => {
                 if entries.len() < 2 {
                     return None;
@@ -581,11 +581,11 @@ impl Acme {
         Some((toc, Some(scroll), current))
     }
 
-    /// Where window `w`'s view is, as its outline reckons it: its top,
+    /// Where body `w`'s view is, as its outline reckons it: its top,
     /// how long the whole is, and how much of it shows -- a page's
     /// pixels, a terminal's rows of history, a text's lines.
-    fn outline_scroll(&self, w: WindowId) -> Option<(f64, f64, f64)> {
-        match self.node.state.window(w).ok()?.body {
+    fn outline_scroll(&self, w: FaceRef) -> Option<(f64, f64, f64)> {
+        match self.node.pane(w)?.body {
             apex_core::Body::Page(_) => self.webs.page_scroll(w),
             apex_core::Body::Term(t) => {
                 let term = self.node.state.terms.get(&t)?;
@@ -593,10 +593,10 @@ impl Acme {
             }
             apex_core::Body::Text(b) => {
                 let buf = self.node.state.buffer(b).ok()?;
-                Some(match self.layouts.get(&apex_core::ViewId::Body(w)) {
+                Some(match self.layouts.get(&w.view()) {
                     Some(l) => (l.first_line as f64, l.total_lines.max(1) as f64, l.lines.len() as f64),
                     None => {
-                        let origin = buf.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin).unwrap_or(0);
+                        let origin = buf.views.get(&w.view()).map(|v| v.origin).unwrap_or(0);
                         (buf.text.line_of(origin.min(buf.text.len())) as f64, buf.text.line_count().max(1) as f64, 1.)
                     }
                 })
@@ -604,16 +604,16 @@ impl Acme {
         }
     }
 
-    /// What window `w`'s outline is made from, as one number that is
+    /// What body `w`'s outline is made from, as one number that is
     /// another when the outline shown would be: its entries, as the
     /// session has them (`Node::outline_stamp`), and what places them:
     /// a text's version, where a page says its headings are. None where there is none to make.
     /// It is asked at every frame, and the outline shown (its titles,
     /// its words on how a command ran) made when it changes.
-    fn outline_what(&self, w: WindowId) -> Option<u64> {
+    fn outline_what(&self, w: FaceRef) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        let win = self.node.state.window(w).ok()?;
+        let win = self.node.pane(w)?;
         let (stamp, n) = self.node.outline_stamp(w)?;
         stamp.hash(&mut h);
         match win.body {
@@ -632,11 +632,11 @@ impl Acme {
         Some(h.finish())
     }
 
-    /// Window `w`'s outline as its lane, `height` high, draws it
+    /// Body `w`'s outline as its lane, `height` high, draws it
     /// (`lane::marks`): made when the outline changes, the view comes to
     /// another stop or the lane is another, and kept between -- at rest
     /// a frame asks what it is made from and no more.
-    pub fn lane_marks(&mut self, w: WindowId, height: f32, scale: f32) -> Option<Rc<crate::lane::Marks>> {
+    pub fn lane_marks(&mut self, w: FaceRef, height: f32, scale: f32) -> Option<Rc<crate::lane::Marks>> {
         let Some(what) = self.outline_what(w) else {
             self.outline_kept.remove(&w);
             return None;
@@ -656,13 +656,13 @@ impl Acme {
         Some(kept.last.clone())
     }
 
-    /// The stop chosen from window `w`'s outline, while its lists are
+    /// The stop chosen from body `w`'s outline, while its lists are
     /// out: its mark shows in the lane, though it was folded into a run.
-    pub fn lane_chosen(&self, w: WindowId) -> Option<usize> {
+    pub fn lane_chosen(&self, w: FaceRef) -> Option<usize> {
         self.outline.near.filter(|_| self.outline.open == Some(w))
     }
 
-    /// ⌘↑ ⌘↓ in window `w`: to the outline's entry before or after the
+    /// ⌘↑ ⌘↓ in body `w`: to the outline's entry before or after the
     /// line at the top -- ⌘↑ to the start of the entry the view is in when
     /// that is scrolled past -- and past the first, the top; past the
     /// last, the end (a terminal's screen, a text's end as End shows it).
@@ -670,8 +670,8 @@ impl Acme {
     /// tool gave it: win's commands, scrolled to, the typing left where it
     /// is; a file's symbols, scrolled to and dot put there. Whether `w`
     /// has an outline to go by (else the keys are what they were).
-    pub fn outline_jump(&mut self, w: WindowId, up: bool) -> bool {
-        let Ok(body) = self.node.state.window(w).map(|x| x.body) else { return false };
+    pub fn outline_jump(&mut self, w: FaceRef, up: bool) -> bool {
+        let Some(body) = self.node.pane(w).map(|x| x.body) else { return false };
         match body {
             apex_core::Body::Term(t) => {
                 let Some(term) = self.node.state.terms.get(&t) else { return false };
@@ -692,7 +692,7 @@ impl Acme {
             apex_core::Body::Text(_) => {
                 let Some(entries) = self.node.outline(w) else { return false };
                 let commands = entries.iter().any(|it| it.started.is_some() || it.output.is_some());
-                let v = apex_core::ViewId::Body(w);
+                let v = w.view();
                 let Some(t) = self.text_of(v) else { return false };
                 let origin = self.node.view_buffer(v).ok().and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.view(v).origin).unwrap_or(0).min(t.len());
                 let top = t.line_of(origin);
@@ -713,7 +713,7 @@ impl Acme {
                     // the end, as End shows it: a live window's with room
                     // under it for what comes
                     None => {
-                        let quarters = if self.node.window_live(w) { 3 } else { 1 };
+                        let quarters = if self.node.live_of(w) { 3 } else { 1 };
                         self.show_at.insert(v, (t.len(), quarters));
                     }
                 }
@@ -724,16 +724,16 @@ impl Acme {
         }
     }
 
-    /// Window `w` at its outline's item `i`: a page scrolled to the
+    /// Body `w` at its outline's item `i`: a page scrolled to the
     /// heading; a text with the item's line at its top, dot there.
-    pub fn outline_go(&mut self, w: WindowId, i: usize) {
+    pub fn outline_go(&mut self, w: FaceRef, i: usize) {
         // a page: scrolled to the entry by its place, here where it is shown
-        if self.node.state.window(w).is_ok_and(|x| x.is_page()) {
+        if self.node.pane(w).is_some_and(|x| x.is_page()) {
             self.webs.toc_go(w, i);
             return;
         }
         // a terminal: its view to the command's prompt
-        if let Some(apex_core::Body::Term(t)) = self.node.state.window(w).ok().map(|x| x.body) {
+        if let Some(apex_core::Body::Term(t)) = self.node.pane(w).map(|x| x.body) {
             let Some((toc, _, _)) = self.outline_of(w) else { return };
             let (Some(head), Some(term)) = (toc.heads.get(i), self.node.state.terms.get(&t)) else { return };
             let delta = head.top as isize - term.top as isize;
@@ -744,17 +744,17 @@ impl Acme {
         // tool's item, or a document's heading, which no tool gave it
         let entry = apex_server::outline::of(&self.node, w, 0).and_then(|es| es.get(i).map(|e| e.at));
         let Some(apex_server::outline::At::Text(at)) = entry else { return };
-        let v = apex_core::ViewId::Body(w);
+        let v = w.view();
         let Some(start) = self.text_of(v).map(|t| t.line_start(t.line_of(at.min(t.len())))) else { return };
         let _ = self.node.set_origin(&mut self.log, v, start);
         let _ = self.node.select(&mut self.log, v, at, at);
         self.after();
     }
 
-    /// Whether entry `i` of window `w`'s outline has something B2 sends:
-    /// a command (a terminal's, win's, a lens's line for one), or an
+    /// Whether entry `i` of body `w`'s outline has something B2 sends:
+    /// a command (a terminal's, win's, a face's line for one), or an
     /// agent's turn (what was asked).
-    pub fn outline_sendable(&self, w: WindowId, i: usize) -> bool {
+    pub fn outline_sendable(&self, w: FaceRef, i: usize) -> bool {
         if self.page_sends(w, i).is_some() {
             return true;
         }
@@ -764,37 +764,37 @@ impl Acme {
     /// What B2 on entry `i` of page `w`'s outline sends, where the page
     /// says its entries send something (`data-apex-send`): the page's
     /// own to say, and not in the session's outline of it.
-    fn page_sends(&self, w: WindowId, i: usize) -> Option<String> {
+    fn page_sends(&self, w: FaceRef, i: usize) -> Option<String> {
         self.webs.said(w)?.heads.get(i)?.send.clone()
     }
 
-    /// What was asked at entry `i` of window `w`'s outline, when `w` is a
+    /// What was asked at entry `i` of body `w`'s outline, when `w` is a
     /// document and the entry is in a prompt of it (a conversation's
     /// turn): the prompt's text, as the user wrote it (`asked_at`).
-    fn outline_asked(&self, w: WindowId, i: usize) -> Option<String> {
-        if !self.node.window_doc(w) {
+    fn outline_asked(&self, w: FaceRef, i: usize) -> Option<String> {
+        if !self.node.pane(w).is_some_and(|x| x.doc) {
             return None;
         }
         let entry = apex_server::outline::of(&self.node, w, 0)?.get(i)?.at;
         let apex_server::outline::At::Text(at) = entry else { return None };
-        let text = self.text_of(apex_core::ViewId::Body(w))?.to_string();
+        let text = self.text_of(w.view())?.to_string();
         asked_at(&text, at)
     }
 
-    /// B2 on entry `i` of window `w`'s outline, let go: Send, as B2 means
+    /// B2 on entry `i` of body `w`'s outline, let go: Send, as B2 means
     /// everywhere -- a command run again, typed to its shell (`run_again`:
     /// a terminal's typed, win's sent as its Send does); an agent's turn,
-    /// what was asked, sent to the agent again (`Send TEXT` in its lens,
+    /// what was asked, sent to the agent again (`Send TEXT` in its face,
     /// the strip's draft left). Then the window at its end, where it goes
     /// on, and the row blinking before the outline goes.
-    pub fn outline_send(&mut self, w: WindowId, i: usize, cx: &mut Context<Self>) {
+    pub fn outline_send(&mut self, w: FaceRef, i: usize, cx: &mut Context<Self>) {
         let send = self.page_sends(w, i).or_else(|| self.outline_asked(w, i));
         match send {
-            // (the lens scrolls its page to the end itself)
-            Some(text) => self.execute(apex_core::ExecCtx::Window(w), &format!("Send {text}"), cx),
+            // (the conversation scrolls its page to the end itself)
+            Some(text) => self.execute(w.ctx(), &format!("Send {text}"), cx),
             None => {
                 self.run_again(w, i, cx);
-                // a lens's line: the window under it is where it runs
+                // a face's line: the body under it is where it runs
                 let at = self.run_home(w, i).map_or(w, |(base, _)| base);
                 self.outline_to_end(at);
             }
@@ -803,15 +803,15 @@ impl Acme {
         cx.notify();
     }
 
-    /// A button down on entry `i`'s row in window `w`'s outline, the
-    /// pointer at `y` (`press`). B3 goes there, as the lens has it -- or,
+    /// A button down on entry `i`'s row in body `w`'s outline, the
+    /// pointer at `y` (`press`). B3 goes there, as the Outline face has it -- or,
     /// with B2 down, takes B2 back, as acme's B2 B3 does; B2 is Send, as
     /// everywhere: down here, sent when let go here (`outline_row_up`).
     /// B1 is the list's own: on the scrub list it opens the whole
     /// outline, pinned, this row under the pointer and chosen; there it
     /// chooses a row and does nothing more (and, held, B2 with it
     /// copies a command and its output, as on its dot).
-    fn outline_row_down(&mut self, w: WindowId, i: usize, b: MouseButton, y: Pixels, cx: &mut Context<Self>) {
+    fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
@@ -860,17 +860,17 @@ impl Acme {
         self.outline_blink(cx);
     }
 
-    /// The lane of window `w`, if it has an outline in it (one its lane
+    /// The lane of body `w`, if it has an outline in it (one its lane
     /// has drawn): what its lists stand beside, the pointer there or not.
-    fn outline_bar_of(&self, w: WindowId) -> Option<Bounds<Pixels>> {
+    fn outline_bar_of(&self, w: FaceRef) -> Option<Bounds<Pixels>> {
         self.outline_kept.get(&w)?.toc.as_ref()?;
         if let Some(b) = self.web_bars.get(&w) {
             return Some(*b);
         }
-        if let Some(l) = self.term_layouts.get(&w) {
+        if let Some(l) = self.term_layouts.get(&w.window).filter(|_| w.face.is_none()) {
             return Some(Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)));
         }
-        let l = self.layouts.get(&apex_core::ViewId::Body(w))?;
+        let l = self.layouts.get(&w.view())?;
         Some(Bounds::new(l.bounds.origin, gpui::size(px(crate::text_element::LANE), l.bounds.size.height)))
     }
 
@@ -881,7 +881,7 @@ impl Acme {
     /// is, nor moved. Again, it is put away. No window, or one with no
     /// outline: a beep.
     pub fn outline_recall(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let subject = self.subject(window, cx).window;
+        let subject = self.subject(window, cx).window.map(|w| self.node.shown(w));
         let bar = subject.and_then(|w| self.outline_bar_of(w));
         match (recall(subject, bar.is_some(), self.outline.open.filter(|_| self.outline.whole)), subject.zip(bar)) {
             (Recall::Open, Some((w, bar))) => {
@@ -1046,7 +1046,7 @@ impl Acme {
     }
 
     /// A button let go on entry `i`'s row: B2 down on it, sent.
-    fn outline_row_up(&mut self, w: WindowId, i: usize, cx: &mut Context<Self>) {
+    fn outline_row_up(&mut self, w: FaceRef, i: usize, cx: &mut Context<Self>) {
         if self.outline.b2 == Some(i) {
             cx.stop_propagation();
             self.outline.b2 = None;
@@ -1055,10 +1055,10 @@ impl Acme {
         cx.notify();
     }
 
-    /// Window `w` at its end, as End shows it: a terminal's screen, a
+    /// Body `w` at its end, as End shows it: a terminal's screen, a
     /// text's end with room under it for what comes.
-    fn outline_to_end(&mut self, w: WindowId) {
-        let Ok(body) = self.node.state.window(w).map(|x| x.body) else { return };
+    fn outline_to_end(&mut self, w: FaceRef) {
+        let Some(body) = self.node.pane(w).map(|x| x.body) else { return };
         match body {
             apex_core::Body::Term(t) => {
                 let Some(term) = self.node.state.terms.get(&t) else { return };
@@ -1068,9 +1068,9 @@ impl Acme {
                 }
             }
             apex_core::Body::Text(_) => {
-                let v = apex_core::ViewId::Body(w);
+                let v = w.view();
                 if let Some(n) = self.text_of(v).map(|t| t.len()) {
-                    let quarters = if self.node.window_live(w) { 3 } else { 1 };
+                    let quarters = if self.node.live_of(w) { 3 } else { 1 };
                     self.show_at.insert(v, (n, quarters));
                 }
                 self.after();
@@ -1083,12 +1083,16 @@ impl Acme {
     /// with it; drawn again until then. And an outline whose window has
     /// gone goes too.
     pub fn outline_settle(&mut self, window: &mut gpui::Window) {
-        if self.outline.open.is_some_and(|w| self.node.state.window(w).is_err()) {
+        // (its body gone, or no longer the one drawn in its window's
+        // place: another face put on over it, or the one looked under
+        // let go)
+        let drawn = |w: FaceRef| self.node.shown(w.window) == w || self.peeked().is_some_and(|(_, under)| under == w);
+        if self.outline.open.is_some_and(|w| self.node.pane(w).is_none() || !drawn(w)) {
             self.outline_close();
         }
         // what was typed in a window that has gone, gone with it
         let node = &self.node;
-        self.outline.remembered.keep(|w| node.state.window(w).is_ok());
+        self.outline.remembered.keep(|w| node.pane(w).is_some());
         // an outline that is no more (its tool gone) takes its lists
         if self.outline.open.is_some() && self.outline_toc().is_none() {
             self.outline_close();
@@ -1109,18 +1113,18 @@ impl Acme {
     /// The scrollbar a pointer at `pos` is in, of a window with an
     /// outline (one its lane has drawn: `lane_marks`): a page's, a
     /// text's, a terminal's. The lane for the body's whole height.
-    fn outline_bar_at(&self, pos: Point<Pixels>) -> Option<(WindowId, Bounds<Pixels>)> {
-        let has = |w: &WindowId| self.outline_kept.get(w).is_some_and(|k| k.toc.is_some());
+    fn outline_bar_at(&self, pos: Point<Pixels>) -> Option<(FaceRef, Bounds<Pixels>)> {
+        let has = |w: &FaceRef| self.outline_kept.get(w).is_some_and(|k| k.toc.is_some());
         if let Some((w, b)) = self.web_bars.iter().find(|(w, b)| b.contains(&pos) && has(w)) {
             return Some((*w, *b));
         }
         if let Some(found) = self.layouts.iter().find_map(|(v, l)| match (v, l.scrollbar) {
-            (apex_core::ViewId::Body(w), Some(bar)) if bar.contains(&pos) && has(w) => Some((*w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
+            (v, Some(bar)) if v.is_body() && bar.contains(&pos) => v.face().filter(has).map(|w| (w, Bounds::new(bar.origin, gpui::size(bar.size.width, l.bounds.size.height)))),
             _ => None,
         }) {
             return Some(found);
         }
-        self.term_layouts.iter().find_map(|(w, l)| (l.scrollbar.contains(&pos) && has(w)).then(|| (*w, Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)))))
+        self.term_layouts.iter().map(|(w, l)| (FaceRef::body(*w), l)).find_map(|(w, l)| (l.scrollbar.contains(&pos) && has(&w)).then(|| (w, Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)))))
     }
 
     /// The pointer moved to `pos`. In the lane of a window with an
@@ -1333,7 +1337,7 @@ impl Acme {
     /// what it is: a failed command its diamond, as in the lane, and
     /// the failed tone; a stop of the top level over deeper ones (a
     /// prompt over its tool calls) the accent's §; a command its dot.
-    fn outline_scrub(&self, w: WindowId, bar: Bounds<Pixels>, toc: &Toc, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn outline_scrub(&self, w: FaceRef, bar: Bounds<Pixels>, toc: &Toc, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = crate::theme::theme();
         let at = self.outline.panel_at.clone();
         let top = toc.heads.iter().map(|h| h.level).min()?;
@@ -1402,7 +1406,7 @@ impl Acme {
     /// colours: the chosen one B3's, going there being B3's; B2 down on
     /// it, or just sent (blinking off a moment, as B2's run text does),
     /// B2's.
-    fn outline_row(&self, row: gpui::Stateful<gpui::Div>, w: WindowId, i: usize, high: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn outline_row(&self, row: gpui::Stateful<gpui::Div>, w: FaceRef, i: usize, high: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let exec = self.outline.b2 == Some(i) || self.outline.sent.is_some_and(|(j, at)| j == i && crate::app::ran_fade(at.elapsed()).is_some_and(|f| f > 0.));
         let row = row
             .on_mouse_down(MouseButton::Left, cx.listener(move |acme, e: &gpui::MouseDownEvent, _, cx| acme.outline_row_down(w, i, crate::app::laptop_button(e), e.position.y, cx)))
@@ -1483,9 +1487,9 @@ pub fn asked_at(text: &str, at: usize) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The reference of the `i`th entry of window `w`'s outline, as the
+/// The reference of the `i`th entry of body `w`'s outline, as the
 /// lists show them (`outline::of`): `NAME:@ID`, where it is a section.
-pub fn row_reference(node: &apex_core::Node, w: WindowId, i: usize) -> Option<String> {
+pub fn row_reference(node: &apex_core::Node, w: FaceRef, i: usize) -> Option<String> {
     let entries = apex_server::outline::of(node, w, 0)?;
     node.reference_to(w, entries.get(i)?.id.as_deref())
 }
@@ -1493,6 +1497,7 @@ pub fn row_reference(node: &apex_core::Node, w: WindowId, i: usize) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apex_core::WindowId;
 
     #[test]
     fn the_outline_goes_where_it_fits_the_right_first() {
@@ -1807,7 +1812,7 @@ mod tests {
 
     #[test]
     fn the_key_brings_the_subjects_whole_outline_and_again_puts_it_away() {
-        let (w, other) = (WindowId(7), WindowId(3));
+        let (w, other) = (FaceRef::body(WindowId(7)), FaceRef::body(WindowId(3)));
         // the window the keys are in has an outline: out it comes
         assert_eq!(recall(Some(w), true, None), Recall::Open);
         // it is that window's that is out: the key again puts it away,
@@ -1825,7 +1830,7 @@ mod tests {
 
     #[test]
     fn what_was_typed_is_remembered_a_windows_own_until_it_is_emptied_or_the_window_goes() {
-        let (w, other) = (WindowId(7), WindowId(3));
+        let (w, other) = (FaceRef::body(WindowId(7)), FaceRef::body(WindowId(3)));
         let mut r = Remembered::default();
         assert_eq!(r.of(w), None);
         // typed, a letter at a time: the last of it is what is kept
@@ -1878,9 +1883,16 @@ mod tests {
         let mut gone = field.clone();
         gone.key("backspace", None, &plain);
         let mut r = Remembered::default();
-        r.note(WindowId(7), "cargo");
-        r.note(WindowId(7), &gone);
-        assert_eq!(r.of(WindowId(7)), None);
+        let w = FaceRef::body(WindowId(7));
+        r.note(w, "cargo");
+        r.note(w, &gone);
+        assert_eq!(r.of(w), None);
+        // a face's is its own, apart from its window's own body's
+        let face = FaceRef::of(WindowId(7), apex_core::FaceId(1));
+        r.note(face, "turn");
+        assert_eq!((r.of(face), r.of(w)), (Some("turn"), None));
+        r.keep(|at| at != face);
+        assert_eq!(r.of(face), None);
     }
 
     #[test]

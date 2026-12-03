@@ -85,13 +85,13 @@ fn a_pages_history_is_the_tools_back_and_fwd_answered_there() {
     assert!(until(&mut c, |c| pages(c).iter().any(|(w, _)| web_owned(c, *w))));
     let (w, _) = pages(&c)[0].clone();
     // the page goes to b (a link followed: the client says so, the log follows)
-    c.link.window_event(w, WindowEvent::Navigated { url: "https://example.com/b".into() });
-    c.propose(Proposal::Navigate { window: w, url: "https://example.com/b".into() }, Duration::from_secs(5)).unwrap();
+    c.link.window_event(w.into(), WindowEvent::Navigated { url: "https://example.com/b".into() });
+    c.propose(Proposal::Navigate { window: w.into(), url: "https://example.com/b".into() }, Duration::from_secs(5)).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     // Back in its tag: the tool's word, the page back at a
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Back".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |c| c.node.window_path(w) == "https://example.com/a"), "{}", c.node.window_path(w));
-    c.link.window_event(w, WindowEvent::Navigated { url: "https://example.com/a".into() });
+    c.link.window_event(w.into(), WindowEvent::Navigated { url: "https://example.com/a".into() });
     std::thread::sleep(Duration::from_millis(200));
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Fwd".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |c| c.node.window_path(w) == "https://example.com/b"), "{}", c.node.window_path(w));

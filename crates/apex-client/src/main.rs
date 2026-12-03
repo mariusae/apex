@@ -415,8 +415,8 @@ impl Render for Acme {
         let ground = text_element::ground(&t);
         let key_window = self.key_window();
         let mut rings = Vec::new();
-        // a lens looked under (⌃⌥ held): the window under it drawn in its
-        // place, for as long
+        // a face looked under (⌃⌥ held): the body under it drawn in its
+        // window's place, for as long
         let peeked = self.peeked();
         for (ci, col) in l.cols.iter().enumerate() {
             // hidden behind a column grown to the whole row (B3 on its box)
@@ -453,9 +453,14 @@ impl Render for Acme {
                 if col.hides(s.window) {
                     continue; // behind the window grown to the whole column
                 }
-                let peeking = peeked.filter(|(top, _)| *top == s.window).map(|(_, base)| base);
-                let w = peeking.unwrap_or(s.window);
+                // one window, drawn as the body it shows: its tag the
+                // window's, its body, strip and lane that body's (`shows`;
+                // looked under, the body under what shows)
+                let w = s.window;
+                let peeking = peeked.filter(|(top, _)| top.window == w).map(|(_, under)| under);
                 let Ok(win) = self.node.state.window(w) else { continue };
+                let shows = peeking.unwrap_or_else(|| win.shown());
+                let Some(pane) = win.pane_of(shows.face) else { continue };
                 let tag_h = if s.body.dy() > 0 { s.body.y0 - s.r.y0 } else { s.r.dy() };
                 // a card inset in the window's space, the ground round it:
                 // the tag its top (and all of it when folded), the body
@@ -472,7 +477,7 @@ impl Render for Acme {
                 // cannot scroll past its last row, and a page, a native
                 // view apex draws nothing over, stop above it, the box in
                 // a band of its own at the foot.
-                let float = match win.input.filter(|_| s.body.dy() > 0 && !strip) {
+                let float = match pane.input.filter(|_| s.body.dy() > 0 && !strip) {
                     Some(ib) => {
                         let text = self.node.state.buffer(ib).map(|b| b.text.to_string()).unwrap_or_default();
                         let lh = self.node.tiling.body_font_height(w).max(1);
@@ -500,7 +505,7 @@ impl Render for Acme {
                 if foot > 0 {
                     self.strip_room.insert(w, foot as f32);
                 }
-                let banded = matches!(win.body, Body::Term(_) | Body::Page(_));
+                let banded = matches!(pane.body, Body::Term(_) | Body::Page(_));
                 let float_el = float.map(|(h, lh, vpad)| {
                     let x = bx + text_element::LANE as i32 + STRIP_MARGIN;
                     let wd = bw - text_element::LANE as i32 - 2 * STRIP_MARGIN;
@@ -508,7 +513,7 @@ impl Render for Acme {
                     // the send button: what ⌘↩ in the box does, at its
                     // right, its middle level with its last line's; quiet
                     // while there is nothing to send
-                    let empty = win.input.and_then(|b| self.node.state.buffer(b).ok()).is_none_or(|b| b.text.to_string().trim().is_empty());
+                    let empty = pane.input.and_then(|b| self.node.state.buffer(b).ok()).is_none_or(|b| b.text.to_string().trim().is_empty());
                     let send = div()
                         .id(("send", w.0))
                         .flex_none()
@@ -524,7 +529,7 @@ impl Render for Acme {
                             gpui::MouseButton::Left,
                             cx.listener(move |acme, _, _, cx| {
                                 cx.stop_propagation();
-                                acme.execute(apex_core::ExecCtx::Window(w), "Send", cx);
+                                acme.execute(shows.ctx(), "Send", cx);
                                 cx.notify();
                             }),
                         );
@@ -532,7 +537,7 @@ impl Render for Acme {
                     // lines in the middle, the button by the last)
                     let inset = (vpad - 1) as f32;
                     let send_bottom = inset + lh as f32 / 2. - SEND / 2.;
-                    let active = self.caret_view == Some(ViewId::Input(w));
+                    let active = self.caret_view == Some(shows.input());
                     let boxed = div()
                         .size_full()
                         .relative()
@@ -548,7 +553,7 @@ impl Render for Acme {
                                 .bottom(px(inset))
                                 .left(px(STRIP_PAD as f32 - 1.))
                                 .right(px(STRIP_PAD as f32 + SEND))
-                                .child(TextElement { acme: me.clone(), view: ViewId::Input(w) }.into_any_element()),
+                                .child(TextElement { acme: me.clone(), view: shows.input() }.into_any_element()),
                         )
                         .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send))
                         // the keys are this box's (the pointer on its
@@ -562,7 +567,9 @@ impl Render for Acme {
                     at(x, y, wd, h, boxed.into_any_element()).cursor(hold(CursorStyle::Arrow))
                 });
                 let bh = if banded { bh - foot } else { bh };
-                if win.body == Body::Page(apex_core::Source::Url) && !strip {
+                // (the tag is the window's, and says what it shows: looked
+                // under, it is as it was)
+                if win.showing().body == Body::Page(apex_core::Source::Url) && !strip {
                     // a page's header: its handle, back and forward, and
                     // its address, in the tag's place
                     area = area.child(at(tx, ty, tw, th, self.web_header(w, th as f32, tw as f32, cx)));
@@ -571,7 +578,7 @@ impl Render for Acme {
                 }
                 // the window the keys go to: a soft ring round its card,
                 // drawn over it once every window is
-                // (dashed while what shows is the window under a lens,
+                // (dashed while what is drawn is the body under a face,
                 // which the keys would not go to)
                 if key_window == Some(w) || peeking.is_some() {
                     // (strong enough to be seen at the edge of the eye, which
@@ -584,13 +591,13 @@ impl Render for Acme {
                 if s.body.dy() > 0 && strip {
                     area = area.child(at(bx, s.body.y0, bw, bh, div().size_full().bg(gpui::rgb(t.body_bg)).into_any_element()));
                 } else if s.body.dy() > 0 {
-                    let body = match win.body {
-                        Body::Text(_) => TextElement { acme: me.clone(), view: ViewId::Body(w) }.into_any_element(),
+                    let body = match pane.body {
+                        Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
                         Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
                         // a tool's page with its tool gone: a placeholder
                         // saying so (no view; the page comes back with it)
-                        Body::Page(_) if self.page_orphaned(w).is_some() => {
-                            let tool = self.page_orphaned(w).unwrap_or_default();
+                        Body::Page(_) if self.page_orphaned(shows).is_some() => {
+                            let tool = self.page_orphaned(shows).unwrap_or_default();
                             div()
                                 .size_full()
                                 .flex()
@@ -607,30 +614,32 @@ impl Render for Acme {
                         // a page that did not come: what was asked for and
                         // why, in the view's place (the view, hidden, still
                         // follows the window's name and its Get)
-                        Body::Page(apex_core::Source::Url) if self.webs.failure(w).is_some() => {
+                        Body::Page(apex_core::Source::Url) if self.webs.failure(shows).is_some() => {
                             let me2 = me.clone();
                             let follow = canvas(
                                 move |bounds, window, cx| {
-                                    me2.update(cx, |acme, _| acme.web_place(w, bounds, window));
+                                    me2.update(cx, |acme, _| acme.web_place(shows, bounds, window));
                                 },
                                 |_, _, _, _| {},
                             )
                             .absolute()
                             .size_full();
-                            div().size_full().relative().bg(gpui::rgb(t.column)).child(follow).children(self.web_failure(w, cx)).into_any_element()
+                            div().size_full().relative().bg(gpui::rgb(t.column)).child(follow).children(self.web_failure(shows, cx)).into_any_element()
                         }
                         Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_)) => {
                             // the native view goes where this canvas lands;
                             // over it the pointer is the page's own (a style
                             // whose cursor sets nothing, the innermost hitbox's
                             // style winning), so links get the hand
-                            webs_shown.insert(w);
+                            // (a page that is a face has a view of its own,
+                            // apart from its window's own body's)
+                            webs_shown.insert(shows);
                             let me2 = me.clone();
                             // the paper under the view: what shows while an
                             // overlay (the picker, the finder, the tools
                             // menu) has the native view hidden, else the
                             // root's black would
-                            let paper = if matches!(win.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { t.column };
+                            let paper = if matches!(pane.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { t.column };
                             // acme's scrollbar in a lane down the page's
                             // left, under the handle, as a text's is down
                             // its text's (WEB.md §2.2): the outline's stops
@@ -639,15 +648,15 @@ impl Render for Acme {
                             let bar = canvas(
                                 move |bounds, window, cx| {
                                     me_bar.update(cx, |acme, _| {
-                                        acme.web_bars.insert(w, bounds);
-                                        let (t0, t1) = acme.webs.thumb(w);
-                                        let (used, again) = acme.scroller(ViewId::Body(w), (t0 * 1e6) as u64);
-                                        let open = acme.lane_open(ViewId::Body(w)) || acme.outline.open == Some(w);
+                                        acme.web_bars.insert(shows, bounds);
+                                        let (t0, t1) = acme.webs.thumb(shows);
+                                        let (used, again) = acme.scroller(shows.view(), (t0 * 1e6) as u64);
+                                        let open = acme.lane_open(shows.view()) || acme.outline.open == Some(shows);
                                         // the outline's marks, kept between its changes
-                                        let stops = acme.lane_marks(w, f32::from(bounds.size.height), window.scale_factor());
-                                        let chosen = acme.lane_chosen(w);
+                                        let stops = acme.lane_marks(shows, f32::from(bounds.size.height), window.scale_factor());
+                                        let chosen = acme.lane_chosen(shows);
                                         // the places its Look's word is, as it said them
-                                        let (ticks, here) = acme.webs.look_ticks(w, f32::from(bounds.size.height), window.scale_factor());
+                                        let (ticks, here) = acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor());
                                         (t0, t1, used || open, open, again, stops, chosen, ticks, here)
                                     })
                                 },
@@ -674,7 +683,7 @@ impl Render for Acme {
                                         canvas(
                                             move |bounds, window, cx| {
                                                 me2.update(cx, |acme, _| {
-                                                    acme.web_place(w, bounds, window);
+                                                    acme.web_place(shows, bounds, window);
                                                 });
                                             },
                                             |_, _, _, _| {},
@@ -687,9 +696,9 @@ impl Render for Acme {
                     };
                     // the arrow over text and terminals, and down the
                     // scrollbar; a page keeps its own pointer
-                    let body = if matches!(win.body, Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_))) {
+                    let body = if matches!(pane.body, Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_))) {
                         at(bx, s.body.y0, bw, bh, body).child(lane(None, hold(CursorStyle::Arrow)))
-                    } else if matches!(win.body, Body::Term(_)) {
+                    } else if matches!(pane.body, Body::Term(_)) {
                         at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow))
                     } else {
                         at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow)).child(lane(None, hold(CursorStyle::Arrow)))
@@ -700,14 +709,14 @@ impl Render for Acme {
                     // corners its own
                     if banded && foot > 0 {
                         // the paper of what is over it: a page from the web's own
-                        let paper = if win.body == Body::Page(apex_core::Source::Url) { t.column } else { t.body_bg };
+                        let paper = if pane.body == Body::Page(apex_core::Source::Url) { t.column } else { t.body_bg };
                         let band = div().size_full().bg(gpui::rgb(paper)).rounded_bl(px(text_element::CARD_RADIUS)).rounded_br(px(text_element::CARD_RADIUS));
                         area = area.child(at(bx, s.body.y0 + bh, bw, foot, band.into_any_element()));
                     }
                     // a conversation scrolled up from its end: the pill back to
                     // it, in the middle over its foot (over the strip, where
                     // there is one), on top of the text and under nothing
-                    if let Some(pill) = self.end_pill(w, cx) {
+                    if let Some(pill) = self.end_pill(shows, cx) {
                         const PILL: i32 = 30;
                         let y = s.body.y0 + bh - if banded { 0 } else { foot } - PILL - 10;
                         // (its row a little taller than it: room for its shadow
@@ -785,7 +794,7 @@ impl Render for Acme {
             area = area.child(toast);
         }
         // a blank page just made: its address to be typed, at once
-        let blank = self.node.state.windows.iter().find(|(w, win)| win.body == Body::Page(apex_core::Source::Url) && !self.url_asked.contains(*w) && self.node.window_path(**w).is_empty()).map(|(w, _)| *w);
+        let blank = self.node.state.windows.iter().find(|(w, win)| win.showing().body == Body::Page(apex_core::Source::Url) && !self.url_asked.contains(*w) && self.node.window_path(**w).is_empty()).map(|(w, _)| *w);
         if let Some(w) = blank {
             self.url_asked.insert(w);
             self.url_edit_start(w, cx);
@@ -812,8 +821,10 @@ impl Render for Acme {
                 area = area.child(menu_element(m, gpui::div().into_any_element(), opacity, blink_off));
             }
         }
-        let alive: std::collections::HashSet<apex_core::WindowId> = self.node.state.windows.keys().copied().collect();
-        self.webs.settle(&webs_shown, |w| alive.contains(&w));
+        // (a page's view lives while its body does: a face's hidden under
+        // another, and there, as it was left, when it shows again)
+        let node = &self.node;
+        self.webs.settle(&webs_shown, |at| node.pane(at).is_some());
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
         // what a click with ⌘ or ⌥ held would do, by its pill
@@ -893,7 +904,7 @@ impl Render for Acme {
                         // held while a drop goes, by itself
                         let dialog = acme.selector.is_some() || acme.finder.is_some() || acme.commands.is_some();
                         let held = acme.held_veils();
-                        acme.webs.set_veils(|w| if dialog { Some(shell::veil()) } else { held.get(&w).copied() });
+                        acme.webs.set_veils(|at| if dialog { Some(shell::veil()) } else { held.get(&at.window).copied() });
                     });
                 },
                 |_, _, _, _| {},

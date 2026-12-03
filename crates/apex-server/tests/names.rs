@@ -11,7 +11,7 @@ struct Made {
     server: Server,
     notes: WindowId,
     term: WindowId,
-    conversation: WindowId,
+    conversation: FaceRef,
     dir: std::path::PathBuf,
 }
 
@@ -30,8 +30,7 @@ fn made(tag: &str) -> Made {
     let notes = node.new_window(&mut log, col, &dir.join("notes").display().to_string(), "").unwrap();
     let term = node.new_window(&mut log, col, "", "one\ntwo\nthree\nfour\n").unwrap();
     let cb = node.create_buffer_as(&mut log, &format!("{}/", dir.display()), "alpha\nbeta\ngamma\n", None, WinKind::File, true).unwrap();
-    let conversation = node.lens_text(&mut log, term, cb, AttachmentId(7)).unwrap();
-    node.name_face(&mut log, conversation, "conversation").unwrap();
+    let conversation = node.face_text(&mut log, term, "conversation", cb, AttachmentId(7)).unwrap();
     node.set_window_label(&mut log, term, Some("zsh".into())).unwrap();
     Made { log, node, server, notes, term, conversation, dir }
 }
@@ -62,17 +61,19 @@ impl Made {
 #[test]
 fn a_windows_name_is_gone_to_with_its_address_selected() {
     let mut m = made("goto");
-    let (t, c) = (m.term.0, m.conversation.0);
+    let t = m.term.0;
     // the window by its number, at lines: landed on, the lines selected
     let loc = m.goes(&format!("%{t}:2,3")).unwrap();
     assert_eq!(loc, Loc { session: None, name: format!("%{t}"), pos: Pos::Addr("2,3".into()) });
     apex_server::perform(&mut m.node, &mut m.log, vec![Proposal::Goto { loc }]).unwrap();
     assert_eq!(m.node.selection(ViewId::Body(m.term)).unwrap(), (4, 14));
-    // its face, at a pattern: the lens, and the match selected in it
+    // its face, at a pattern: the face, by the window's number and its
+    // own name (it has no number), and the match selected in it
     let loc = m.goes(&format!("%{t}%conversation:/gam/")).unwrap();
-    assert_eq!(loc.name, format!("%{c}"));
+    assert_eq!(loc.name, format!("%{t}%conversation"));
     apex_server::perform(&mut m.node, &mut m.log, vec![Proposal::Goto { loc }]).unwrap();
-    assert_eq!(m.node.selection(ViewId::Body(m.conversation)).unwrap(), (11, 14));
+    assert_eq!(m.node.selection(m.conversation.view()).unwrap(), (11, 14));
+    assert_eq!(m.node.selection(ViewId::Body(m.term)).unwrap(), (4, 14), "the terminal's own dot is where it was");
     // a line alone and a character are the positions they always were
     assert_eq!(m.goes(&format!("%{t}:3")).unwrap().pos, Pos::Line(3));
     assert_eq!(m.goes(&format!("%{t}:#5")).unwrap().pos, Pos::Chars(5, 5));
@@ -83,9 +84,9 @@ fn a_windows_name_is_gone_to_with_its_address_selected() {
 #[test]
 fn a_dry_run_says_which_window_and_what_is_not_found() {
     let mut m = made("dry");
-    let (t, c) = (m.term.0, m.conversation.0);
+    let t = m.term.0;
     assert_eq!(m.would(&format!("%{t}:2,3")), format!("apex: would go to %{t}:2,3 (zsh)"));
-    assert_eq!(m.would(&format!("%{t}%conversation")), format!("apex: would go to %{c} (the conversation of zsh)"));
+    assert_eq!(m.would(&format!("%{t}%conversation")), format!("apex: would go to %{t}%conversation (the conversation of zsh)"));
     assert_eq!(m.would("%9999"), "apex: no window %9999");
     assert_eq!(m.would(&format!("%{t}%preview:3")), format!("apex: %{t} has no preview face"));
     // and plumbed in earnest, it is refused with the same words
@@ -106,7 +107,7 @@ fn a_click_on_a_name_takes_all_of_it() {
         let at = Span { buffer: b, q0: q, q1: q };
         let req = PlumbReq { ctx: ExecCtx::Window(w), at: Some(at), ..m.req("", true) };
         match m.server.plumb_start(&m.node, req).1 {
-            PlumbStep::Trace(lines) => assert_eq!(lines.last().map(String::as_str), Some(&*format!("apex: would go to %{}:2 (the conversation of zsh)", m.conversation.0)), "at {q}: {lines:?}"),
+            PlumbStep::Trace(lines) => assert_eq!(lines.last().map(String::as_str), Some(&*format!("apex: would go to %{t}%conversation:2 (the conversation of zsh)")), "at {q}: {lines:?}"),
             other => panic!("{other:?}"),
         }
     }
@@ -126,11 +127,11 @@ fn a_path_with_a_face_is_its_face_unless_a_file_is_called_that() {
     let notes = m.dir.join("notes").display().to_string();
     std::fs::write(&notes, "n\n").unwrap();
     let nb = m.node.state.window(m.notes).unwrap().body_buffer().unwrap();
-    let preview = m.node.lens_text(&mut m.log, m.notes, nb, AttachmentId(7)).unwrap();
-    m.node.name_face(&mut m.log, preview, "preview").unwrap();
+    let preview = m.node.face_text(&mut m.log, m.notes, "preview", nb, AttachmentId(7)).unwrap();
     // by its path, relative to where it is written, and whole
-    assert_eq!(m.goes("notes%preview:1").unwrap(), Loc { session: None, name: format!("%{}", preview.0), pos: Pos::Line(1) });
-    assert_eq!(m.goes(&format!("{notes}%preview")).unwrap().name, format!("%{}", preview.0));
+    assert_eq!(m.goes("notes%preview:1").unwrap(), Loc { session: None, name: format!("%{}%preview", m.notes.0), pos: Pos::Line(1) });
+    assert_eq!(m.goes(&format!("{notes}%preview")).unwrap().name, format!("%{}%preview", m.notes.0));
+    assert_eq!(m.node.named(&format!("%{}%preview", m.notes.0)), Some(preview));
     assert_eq!(m.goes("notes%outline"), Err(format!("{notes} has no outline face")));
     // a file of that very name: the file, by the rules, as any path is
     std::fs::write(format!("{notes}%preview"), "odd\n").unwrap();

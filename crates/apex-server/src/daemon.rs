@@ -20,7 +20,7 @@ use std::thread;
 use apex_core::*;
 
 use crate::proto::{SessionInfo, file_url_path, Answer, FileFrame, IoFrame, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script};
-use crate::{PlumbReq, PlumbStep, proposal, proposal::LensBody, Proposal, Server, ServerEvent};
+use crate::{PlumbReq, PlumbStep, proposal, proposal::FaceBody, Proposal, Server, ServerEvent};
 
 /// Start a daemon on `socket` from the `apex` binary at `exe`, detached
 /// from whoever asked: its own session, so that the end of an ssh
@@ -751,8 +751,8 @@ impl Daemon {
             let files = unsaved.len();
             // text with no file to its name is the user's all the same,
             // and nowhere else: Del's rule for it (`Node::window_unsaved`)
-            for (w, x) in &s.view.state.windows {
-                let Some(b) = x.body_buffer().filter(|_| s.view.window_unsaved(*w)).and_then(|b| s.view.state.buffer(b).ok()) else { continue };
+            for (w, x) in s.view.state.windows.values().flat_map(|x| x.bodies()) {
+                let Some(b) = x.body_buffer().filter(|_| s.view.unsaved_of(w)).and_then(|b| s.view.state.buffer(b).ok()) else { continue };
                 if !b.name.starts_with('/') && !b.text.is_empty() {
                     unsaved.insert(b.id);
                 }
@@ -895,8 +895,8 @@ impl Daemon {
             let _ = s.view.catch_up(&s.log);
         }
         self.pending.retain(|_, p| !matches!(p, Pending::Tool { conn, .. } if *conn == id));
-        // its lenses go with it, and what was under them shows again
-        let gone = if s.view.state.layout.lenses.iter().any(|c| c.by == a) { vec![Proposal::LensesGone { by: a }] } else { Vec::new() };
+        // its faces go with it, and what was under them shows again
+        let gone = if s.view.state.windows.values().any(|w| w.faces.iter().any(|f| f.by == a)) { vec![Proposal::FacesGone { by: a }] } else { Vec::new() };
         self.after(&name, gone);
     }
 
@@ -1102,10 +1102,7 @@ impl Daemon {
             }
             ClientMsg::OpenFile { col, ctx, name: file } => {
                 let dir = s.server.dir_of(&s.view, ctx);
-                let from = match ctx {
-                    ExecCtx::Window(w) => Some(w),
-                    _ => None,
-                };
+                let from = ctx.window();
                 props.push(match s.server.open_file(col, from, &dir, &file, None) {
                     Ok(p) => p,
                     Err(e) => Proposal::Errors { dir: Some(dir.to_string_lossy().to_string()), text: format!("{e}\n") },
@@ -1118,14 +1115,16 @@ impl Daemon {
                 });
             }
             ClientMsg::WinAgain { dir } => s.server.win_again(&s.view, &dir),
-            ClientMsg::EditLens { base, name: file } => {
+            ClientMsg::EditFace { window: base, name: file } => {
+                // a name is read where the command that gave it ran: in
+                // the window's own body, the terminal (`$winid` is a
+                // window's, and a face has none)
                 let ctx = ExecCtx::Window(base);
                 let dir = s.server.dir_of(&s.view, ctx);
-                let top = s.view.state.layout.top_of(base);
-                let col = s.view.state.layout.column_of(top).or_else(|| s.view.state.layout.cols.last().map(|c| c.id));
+                let col = s.view.state.layout.column_of(base).or_else(|| s.view.state.layout.cols.last().map(|c| c.id));
                 let (Some(col), Some(by)) = (col, self.conns.get(&id).and_then(|c| c.attachment)) else { return };
                 props.push(match s.server.open_file(col, Some(base), &dir, &file, None) {
-                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, .. }) => Proposal::Lens { base, by, body: LensBody::File { name, kind, text, hash, select_line }, face: "editor".into() },
+                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, .. }) => Proposal::Face { window: base, by, body: FaceBody::File { name, kind, text, hash, select_line }, name: "editor".into() },
                     Ok(p) => p,
                     Err(e) => Proposal::Errors { dir: Some(dir.to_string_lossy().to_string()), text: format!("{e}\n") },
                 });
@@ -1153,7 +1152,7 @@ impl Daemon {
                     Request::Navigate { window, .. } => Some(*window),
                     Request::Plumb { .. } => None,
                 };
-                let (sid, owner) = (s.id, window.and_then(|w| s.view.state.window(w).ok()).and_then(|w| w.owner));
+                let (sid, owner) = (s.id, window.and_then(|w| s.view.pane(w)).and_then(|w| w.owner));
                 let to = owner.and_then(|a| self.conns.iter().find(|(_, c)| c.session == Some(sid) && c.attachment == Some(a)).map(|(cid, _)| *cid));
                 match to {
                     Some(cid) => {
@@ -1173,7 +1172,7 @@ impl Daemon {
             }
             ClientMsg::PostToPage { window, json } => {
                 // from the page's owner only, to the client that leads
-                let owner = s.view.state.window(window).ok().and_then(|w| w.owner);
+                let owner = s.view.pane(window).and_then(|w| w.owner);
                 let mine = owner.is_some() && self.conns.get(&id).and_then(|c| c.attachment) == owner;
                 if let (true, Some(leader)) = (mine, s.leader) {
                     self.send(leader, ServerMsg::PostToPage { window, json });
@@ -1182,7 +1181,7 @@ impl Daemon {
             }
             ClientMsg::WindowEvent { window, event } => {
                 // to the window's owner, if it is here
-                let (sid, owner) = (s.id, s.view.state.window(window).ok().and_then(|w| w.owner));
+                let (sid, owner) = (s.id, s.view.pane(window).and_then(|w| w.owner));
                 let to: Vec<u64> = self.conns.iter().filter(|(_, c)| c.session == Some(sid) && owner.is_some() && c.attachment == owner).map(|(cid, _)| *cid).collect();
                 for cid in to {
                     self.send(cid, ServerMsg::WindowEvent { window, event: event.clone() });

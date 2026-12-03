@@ -12,7 +12,7 @@
 //! place in the text, which moves with the edits; a history line of
 //! the terminal; the page's nth entry.
 
-use apex_core::{Body, Node, ViewId, WindowId};
+use apex_core::{Body, FaceRef, Node};
 
 /// Where an outline's entry is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -47,8 +47,8 @@ pub struct Entry {
 /// (milliseconds since the epoch, for a command's "18m ago"); `None`
 /// when it has none. Its entries are the outline's, one for one and in
 /// its order.
-pub fn of(node: &Node, w: WindowId, now_ms: u64) -> Option<Vec<Entry>> {
-    let win = node.state.window(w).ok()?;
+pub fn of(node: &Node, w: FaceRef, now_ms: u64) -> Option<Vec<Entry>> {
+    let win = node.pane(w)?;
     let items = node.outline(w)?;
     let len = match win.body {
         Body::Text(b) => node.state.buffer(b).ok()?.text.len(),
@@ -91,14 +91,15 @@ pub enum RunOutput {
     None,
 }
 
-/// The `i`th of window `w`'s outline's entries (as `of` lists them), if
+/// The `i`th of body `w`'s outline's entries (as `of` lists them), if
 /// it is a command: a terminal's, or a text's item with a run. Its output runs to its end, or, still running, to where the
 /// output stands now.
-pub fn run_of(node: &Node, w: WindowId, i: usize) -> Option<Run> {
-    let win = node.state.window(w).ok()?;
-    // a lens's line: the entry under it it stands for
-    if let (Some(j), Some(base)) = (node.window_outline(w).and_then(|o| o.items.get(i)).and_then(|it| it.of), node.state.layout.base_of(w)) {
-        return run_of(node, base, j);
+pub fn run_of(node: &Node, w: FaceRef, i: usize) -> Option<Run> {
+    let win = node.pane(w)?;
+    // the Outline face's line: the entry it stands for, of the body
+    // under it in the same window
+    if let (Some(j), Some(under)) = (node.said_outline(w).and_then(|o| o.items.get(i)).and_then(|it| it.of), node.under(w)) {
+        return run_of(node, under, j);
     }
     let it = node.outline(w)?.into_iter().nth(i)?;
     match win.body {
@@ -147,15 +148,15 @@ pub fn transcript(cmd: &str, output: &str) -> String {
     }
 }
 
-/// Which of window `w`'s `entries` it is showing, as best the state
+/// Which of body `w`'s `entries` it is showing, as best the state
 /// says: the last at or before the top of a text's or terminal's view.
 /// A page's scroll is the client's alone, so `None` for a page.
-pub fn current(node: &Node, w: WindowId, entries: &[Entry]) -> Option<usize> {
-    let win = node.state.window(w).ok()?;
+pub fn current(node: &Node, w: FaceRef, entries: &[Entry]) -> Option<usize> {
+    let win = node.pane(w)?;
     match win.body {
         Body::Text(b) => {
             let buf = node.state.buffer(b).ok()?;
-            let origin = buf.views.get(&ViewId::Body(w)).map(|v| v.origin).unwrap_or(0).min(buf.text.len());
+            let origin = buf.views.get(&w.view()).map(|v| v.origin).unwrap_or(0).min(buf.text.len());
             let top = buf.text.line_of(origin);
             // the first entry on the line at the top counts as shown
             let first = entries.iter().position(|e| matches!(e.at, At::Text(a) if buf.text.line_of(a.min(buf.text.len())) >= top));

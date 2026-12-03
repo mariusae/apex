@@ -8,7 +8,7 @@
 //! shell's prompt was. A terminal's output is in its history, which only
 //! the host has: read back first (`TermRead`), as Snarfout reads it.
 
-use apex_core::{Body, ExecCtx, Op, LayoutOp, Shard, TermId, WindowId};
+use apex_core::{Body, FaceRef, Op, LayoutOp, Shard, TermId, WindowId};
 use apex_server::outline::{run_of, transcript, RunOutput};
 use apex_server::proto::ClientMsg;
 use apex_server::Proposal;
@@ -30,15 +30,16 @@ pub enum RunAct {
 pub struct RunRead {
     pub seq: u64,
     pub term: TermId,
-    pub window: WindowId,
+    /// The body the command is in.
+    pub window: FaceRef,
     pub cmd: String,
     pub act: RunAct,
 }
 
 impl Acme {
-    /// The `i`th entry of window `w`'s outline, if it is a command: its
+    /// The `i`th entry of body `w`'s outline, if it is a command: its
     /// command and output, copied or opened.
-    pub fn run_act(&mut self, w: WindowId, i: usize, act: RunAct, cx: &mut Context<Self>) {
+    pub fn run_act(&mut self, w: FaceRef, i: usize, act: RunAct, cx: &mut Context<Self>) {
         self.run_act_now(w, i, act);
         self.settle_snarf(cx);
         cx.notify();
@@ -46,8 +47,8 @@ impl Acme {
 
     /// `run_act` where no context is at hand (a rule's ask): the
     /// clipboard follows the snarf buffer in the poll (`settle_snarf`).
-    pub fn run_act_now(&mut self, w: WindowId, i: usize, act: RunAct) {
-        // a lens's line: the command it stands for, in the window under it
+    pub fn run_act_now(&mut self, w: FaceRef, i: usize, act: RunAct) {
+        // a face's line: the command it stands for, in the body under it
         if let Some((base, j)) = self.run_home(w, i) {
             return self.run_act_now(base, j, act);
         }
@@ -69,10 +70,10 @@ impl Acme {
         }
     }
 
-    /// The `i`th entry of window `w`'s outline run again: typed to its
+    /// The `i`th entry of body `w`'s outline run again: typed to its
     /// shell, a terminal's with a return after it; win's as B2 on an old
     /// command line types it (its rule takes the window's commands).
-    pub fn run_again(&mut self, w: WindowId, i: usize, cx: &mut Context<Self>) {
+    pub fn run_again(&mut self, w: FaceRef, i: usize, cx: &mut Context<Self>) {
         if let Some((base, j)) = self.run_home(w, i) {
             return self.run_again(base, j, cx);
         }
@@ -80,10 +81,10 @@ impl Acme {
         if run.cmd.trim().is_empty() {
             return;
         }
-        match self.node.state.window(w).map(|x| x.body) {
-            Ok(Body::Term(t)) => self.term_type(t, format!("{}\r", run.cmd)),
-            Ok(_) => self.execute(ExecCtx::Window(w), &run.cmd, cx),
-            Err(_) => {}
+        match self.node.pane(w).map(|x| x.body) {
+            Some(Body::Term(t)) => self.term_type(t, format!("{}\r", run.cmd)),
+            Some(_) => self.execute(w.ctx(), &run.cmd, cx),
+            None => {}
         }
         cx.notify();
     }
@@ -99,7 +100,7 @@ impl Acme {
     }
 
     /// The command and its output, had: copied, or a window of their own.
-    fn run_done(&mut self, w: WindowId, cmd: &str, output: &str, act: RunAct) {
+    fn run_done(&mut self, w: FaceRef, cmd: &str, output: &str, act: RunAct) {
         let text = transcript(cmd, output);
         match act {
             RunAct::Copy => {
@@ -113,13 +114,13 @@ impl Acme {
                 // a scratch window in the column it ran in, named as acme
                 // names what a command made (`dir/+name`), the command its
                 // label
-                let path = self.node.window_path(w);
+                let path = self.node.path_of(w);
                 let dir = match path.rfind('/') {
                     Some(k) => path[..=k].to_string(),
                     None => String::new(),
                 };
                 let word = cmd.split_whitespace().next().unwrap_or("Output").rsplit('/').next().unwrap_or("Output").to_string();
-                let Some(col) = self.node.state.layout.column_of(w).or(self.node.activecol).or_else(|| self.node.state.layout.cols.last().map(|c| c.id)) else { return };
+                let Some(col) = self.node.state.layout.column_of(w.window).or(self.node.activecol).or_else(|| self.node.state.layout.cols.last().map(|c| c.id)) else { return };
                 let made = apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::NewWindow { col, name: format!("{dir}+{word}"), label: Some(cmd.to_string()), scratch: true, diagnostic: false }]);
                 if let Some(nw) = made {
                     if let Some(b) = self.node.state.window(nw).ok().and_then(|x| x.body_buffer()) {
@@ -140,8 +141,9 @@ impl Acme {
 /// B1+B2 copies a sweep); B2 runs it again; B3 opens its output.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RunDot {
-    pub window: WindowId,
-    /// Its entry in the window's outline (`outline::of`'s order).
+    /// The body it is drawn in.
+    pub window: FaceRef,
+    /// Its entry in that body's outline (`outline::of`'s order).
     pub entry: usize,
     pub center: gpui::Point<gpui::Pixels>,
     pub failed: bool,
@@ -207,17 +209,17 @@ impl Acme {
             let term = self.node.state.terms.get(&t)?;
             let (_, r) = l.cell_at(pos);
             let line = term.top + r as u64;
-            let (entry, m) = self.node.outline(*w)?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
+            let (entry, m) = self.node.outline(FaceRef::body(*w))?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
             let right = (l.text_origin.x + l.cell_w * l.cols as f32).min(l.bounds.right());
             let center = gpui::point(right - px(DOT_IN), l.text_origin.y + l.line_height * (r as f32 + 0.5));
-            return Some(RunDot { window: *w, entry, center, failed: m.exit.is_some_and(|x| x != 0), running: m.started.is_some() && m.ended.is_none() });
+            return Some(RunDot { window: FaceRef::body(*w), entry, center, failed: m.exit.is_some_and(|x| x != 0), running: m.started.is_some() && m.ended.is_none() });
         }
         for (v, l) in &self.layouts {
-            let apex_core::ViewId::Body(w) = *v else { continue };
+            let Some(w) = v.face().filter(|_| v.is_body()) else { continue };
             if !l.bounds.contains(&pos) || l.scrollbar.is_some_and(|b| b.contains(&pos)) {
                 continue;
             }
-            // a win's commands, or a lens's lines standing for commands
+            // a win's commands, or a face's lines standing for commands
             for (entry, it) in self.run_lines(w)?.iter().enumerate() {
                 let Some(at) = l.point_of(it.at) else { continue };
                 if pos.y >= at.y && pos.y < at.y + l.line_height {
@@ -275,20 +277,20 @@ impl Acme {
         self.dot_button(d.window, d.entry, button, false, cx)
     }
 
-    /// A button on command `i`'s dot in window `w`, wherever the dot is
+    /// A button on command `i`'s dot in body `w`, wherever the dot is
     /// drawn (its prompt's row, a list's row): B1 selects the command and
     /// its output, B2 with B1 held from it copies them, B2 runs it again,
     /// B3 opens it. A dot in a list (`listed`: the outline's, the finder's) is
     /// away from its command: B1 there goes to it too, and the finder goes, as
     /// choosing in it does. True when the button means something there.
-    pub fn dot_button(&mut self, w: WindowId, i: usize, button: gpui::MouseButton, listed: bool, cx: &mut Context<Self>) -> bool {
+    pub fn dot_button(&mut self, w: FaceRef, i: usize, button: gpui::MouseButton, listed: bool, cx: &mut Context<Self>) -> bool {
         use gpui::MouseButton;
-        // a lens's line: its entry in the window under it, the lens a list
+        // a face's line: its entry in the body under it, the face a list
         // of them, gone when B1 goes there (as B1 on the line goes)
         let (w, i, lens) = match self.run_home(w, i) {
             Some((base, j)) => {
                 if button == MouseButton::Left {
-                    self.execute(ExecCtx::Window(w), "Outline", cx);
+                    self.execute(w.ctx(), "Outline", cx);
                 }
                 (base, j, true)
             }
@@ -321,36 +323,37 @@ impl Acme {
         true
     }
 
-    /// Where entry `i` of lens `w`'s outline stands for an entry of the
-    /// window under it (`OutlineItem::of`): that window and entry.
-    pub fn run_home(&self, w: WindowId, i: usize) -> Option<(WindowId, usize)> {
-        let j = self.node.window_outline(w)?.items.get(i)?.of?;
-        Some((self.node.state.layout.base_of(w)?, j))
+    /// Where entry `i` of face `w`'s outline stands for an entry of the
+    /// body under it (`OutlineItem::of`), in the same window: that body
+    /// and entry.
+    pub fn run_home(&self, w: FaceRef, i: usize) -> Option<(FaceRef, usize)> {
+        let j = self.node.said_outline(w)?.items.get(i)?.of?;
+        Some((self.node.under(w)?, j))
     }
 
-    /// How command `i` of window `w` stands, for its dot: failed, running.
-    pub fn run_state(&self, w: WindowId, i: usize) -> Option<(bool, bool)> {
+    /// How command `i` of body `w` stands, for its dot: failed, running.
+    pub fn run_state(&self, w: FaceRef, i: usize) -> Option<(bool, bool)> {
         if let Some((base, j)) = self.run_home(w, i) {
             return self.run_state(base, j);
         }
         // (every entry of a terminal's outline is a command; a text's
         // is one when it says when it began)
-        let term = matches!(self.node.state.window(w).ok()?.body, Body::Term(_));
+        let term = matches!(self.node.pane(w)?.body, Body::Term(_));
         let it = self.node.outline(w)?.into_iter().nth(i).filter(|it| term || it.started.is_some())?;
         Some((it.exit.is_some_and(|x| x != 0), it.started.is_some() && it.ended.is_none()))
     }
 
-    /// The lines of window `w` a command may be at: its outline's
-    /// entries (`Node::outline`), or, in a lens whose lines stand for
-    /// the entries of the window under it, those lines (which are no
+    /// The lines of body `w` a command may be at: its outline's
+    /// entries (`Node::outline`), or, in a face whose lines stand for
+    /// the entries of the body under it, those lines (which are no
     /// outline of its own: `OutlineItem::of`).
-    fn run_lines(&self, w: WindowId) -> Option<Vec<apex_core::OutlineItem>> {
-        self.node.outline(w).or_else(|| self.node.window_outline(w).map(|o| o.items.clone()))
+    fn run_lines(&self, w: FaceRef) -> Option<Vec<apex_core::OutlineItem>> {
+        self.node.outline(w).or_else(|| self.node.said_outline(w).map(|o| o.items.clone()))
     }
 
     /// Command `i`'s dot as an element of a list (the outline's by the
     /// scrollbar, the finder's): always shown, its buttons the dot's anywhere.
-    pub fn dot_view(&self, w: WindowId, i: usize, cx: &Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+    pub fn dot_view(&self, w: FaceRef, i: usize, cx: &Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         use gpui::{div, prelude::*, px, rgb, MouseButton};
         let (failed, running) = self.run_state(w, i)?;
         let t = crate::theme::theme();
@@ -383,9 +386,9 @@ impl Acme {
     /// A command and its output selected: a text's span, from its prompt
     /// to its output's end; a terminal's rows. (A double-click on its
     /// prompt selects so too, as one by a bracket selects to its match.)
-    pub fn run_select(&mut self, w: WindowId, i: usize) {
-        match self.node.state.window(w).map(|x| x.body) {
-            Ok(Body::Term(t)) => {
+    pub fn run_select(&mut self, w: FaceRef, i: usize) {
+        match self.node.pane(w).map(|x| x.body) {
+            Some(Body::Term(t)) => {
                 let Some(term) = self.node.state.terms.get(&t) else { return };
                 let Some(it) = self.node.outline(w).and_then(|o| o.into_iter().nth(i)) else { return };
                 let prompt = it.at as u64;
@@ -393,30 +396,30 @@ impl Acme {
                     Some(e) => (e as u64).saturating_sub(1).max(prompt),
                     None => term.total.saturating_sub(1).max(prompt),
                 };
-                self.term_sel = Some((w, (0, prompt), (term.cols as usize, last)));
+                self.term_sel = Some((w.window, (0, prompt), (term.cols as usize, last)));
             }
-            Ok(_) => {
+            Some(_) => {
                 let Some(it) = self.run_lines(w).and_then(|o| o.into_iter().nth(i)) else { return };
-                let len = self.text_of(apex_core::ViewId::Body(w)).map_or(0, |t| t.len());
+                let len = self.text_of(w.view()).map_or(0, |t| t.len());
                 let end = match it.output {
                     Some((_, Some(z))) => z,
                     _ => len,
                 };
-                let _ = self.node.select(&mut self.log, apex_core::ViewId::Body(w), it.at.min(len), end.min(len));
-                self.node.seltext = Some(apex_core::ViewId::Body(w));
+                let _ = self.node.select(&mut self.log, w.view(), it.at.min(len), end.min(len));
+                self.node.seltext = Some(w.view());
                 self.sync();
             }
-            Err(_) => {}
+            None => {}
         }
     }
 }
 
 impl Acme {
-    /// The command whose prompt a double-click at `off` in window `w`'s
+    /// The command whose prompt a double-click at `off` in body `w`'s
     /// text is on (its characters, or the start of its line): the
     /// command and its output are the delimited thing there.
-    pub fn run_at_prompt_text(&self, w: WindowId, off: usize) -> Option<usize> {
-        let text = self.text_of(apex_core::ViewId::Body(w))?;
+    pub fn run_at_prompt_text(&self, w: FaceRef, off: usize) -> Option<usize> {
+        let text = self.text_of(w.view())?;
         let o = self.run_lines(w)?;
         o.iter().enumerate().filter(|(_, it)| it.started.is_some()).find_map(|(i, it)| {
             let line_end = (it.at..text.len()).find(|&q| text.char_at(q) == '\n').unwrap_or(text.len());
@@ -429,30 +432,31 @@ impl Acme {
     /// The command whose prompt a double-click at column `col` of
     /// terminal row `row` (of the view) is on.
     pub fn run_at_prompt_term(&self, w: WindowId, col: usize, row: usize) -> Option<usize> {
+        // (a terminal is its window's own body)
         let Ok(Body::Term(t)) = self.node.state.window(w).map(|x| x.body) else { return None };
         let term = self.node.state.terms.get(&t)?;
         let line = term.top + row as u64;
-        let (i, it) = self.node.outline(w)?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
+        let (i, it) = self.node.outline(FaceRef::body(w))?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
         let text = self.term_layouts.get(&w).and_then(|l| l.rows.get(row)).cloned().unwrap_or_default();
         let end = prompt_end(&text, &it.title);
         (col <= end).then_some(i)
     }
 
-    /// The command the pointer is in, in window `w`: from its prompt to
+    /// The command the pointer is in, in body `w`: from its prompt to
     /// where its output ends (or the next prompt); else the last.
-    fn run_under(&self, w: WindowId, pos: gpui::Point<gpui::Pixels>) -> Option<usize> {
-        match self.node.state.window(w).ok()?.body {
+    fn run_under(&self, w: FaceRef, pos: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        match self.node.pane(w)?.body {
             Body::Term(t) => {
                 let term = self.node.state.terms.get(&t)?;
                 let cmds = self.node.outline(w)?;
-                let line = self.term_layouts.get(&w).filter(|l| l.bounds.contains(&pos)).map(|l| term.top + l.cell_at(pos).1 as u64);
+                let line = self.term_layouts.get(&w.window).filter(|l| l.bounds.contains(&pos)).map(|l| term.top + l.cell_at(pos).1 as u64);
                 let here = line.and_then(|line| cmds.iter().rposition(|it| it.at as u64 <= line));
                 here.or(cmds.len().checked_sub(1))
             }
             _ => {
                 let o = self.run_lines(w)?;
                 let runs: Vec<usize> = o.iter().enumerate().filter(|(_, it)| it.started.is_some()).map(|(i, _)| i).collect();
-                let off = self.layouts.get(&apex_core::ViewId::Body(w)).filter(|l| l.bounds.contains(&pos)).map(|l| l.offset_at(pos));
+                let off = self.layouts.get(&w.view()).filter(|l| l.bounds.contains(&pos)).map(|l| l.offset_at(pos));
                 let here = off.and_then(|off| runs.iter().rev().find(|&&i| o[i].at <= off).copied());
                 here.or(runs.last().copied())
             }
@@ -460,9 +464,10 @@ impl Acme {
     }
 
     /// `Snarfcmd` (B4, a rule's): the command the pointer is in (else the
-    /// window's last) and its output, copied as `$ ` and the command, then
+    /// last of what window `w` shows) and its output, copied as `$ ` and the command, then
     /// the output -- what its dot copies.
     pub fn snarfcmd(&mut self, id: u64, w: WindowId) {
+        let w = self.node.shown(w);
         let result = match self.run_under(w, self.last_mouse) {
             Some(i) => {
                 self.run_act_now(w, i, RunAct::Copy);

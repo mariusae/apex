@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use gpui::{Bounds, Pixels, Point, Window};
 
-use apex_core::WindowId;
+use apex_core::FaceRef;
 use apex_server::plane::{alias_loopback_url, host_file, mime_for, start_connect_proxy, unalias_url, IoPlane};
 use apex_server::proto::{file_url_path, FileFrame, IoFrame};
 use apex_server::remote::{file_url, Wake};
@@ -1229,9 +1229,9 @@ fn wear(_view: &wry::WebView, c: Canvas) {
 }
 
 pub struct Webs {
-    hosts: HashMap<WindowId, WebHost>,
-    tx: Sender<(WindowId, WebEvent)>,
-    rx: Receiver<(WindowId, WebEvent)>,
+    hosts: HashMap<FaceRef, WebHost>,
+    tx: Sender<(FaceRef, WebEvent)>,
+    rx: Receiver<(FaceRef, WebEvent)>,
     /// The session's I/O plane, and the proxy's port on it.
     plane: Option<IoPlane>,
     proxy: Option<u16>,
@@ -1239,11 +1239,11 @@ pub struct Webs {
     wake: Option<Wake>,
     /// What pages have said of their canvases (`CANVAS_SCRIPT`) since
     /// the last `drain`, which sets their views by it.
-    said: Arc<Mutex<Vec<(WindowId, String)>>>,
+    said: Arc<Mutex<Vec<(FaceRef, String)>>>,
     /// The page the keyboard was given to, the pointer being over it.
-    focused: Option<WindowId>,
+    focused: Option<FaceRef>,
     /// The cursor each page last asked for.
-    cursors: HashMap<WindowId, gpui::CursorStyle>,
+    cursors: HashMap<FaceRef, gpui::CursorStyle>,
     /// The overlays over the pages this frame (the window's coordinates):
     /// the pointer there is not on a page.
     cut: Vec<Bounds<Pixels>>,
@@ -1291,7 +1291,7 @@ impl Webs {
     }
 
     /// The shown page under `pos`, if any.
-    pub fn window_at(&self, pos: Point<Pixels>) -> Option<WindowId> {
+    pub fn window_at(&self, pos: Point<Pixels>) -> Option<FaceRef> {
         // an overlay over a page (a toast, a menu) is not the page
         if self.cut.iter().any(|b| b.contains(&pos)) {
             return None;
@@ -1303,7 +1303,7 @@ impl Webs {
     /// the page in window `w`: WebKit does it on the page's selection,
     /// as the menu would were it its own. False when the page cannot.
     #[cfg(target_os = "macos")]
-    pub fn edit(&self, w: WindowId, what: &str) -> bool {
+    pub fn edit(&self, w: FaceRef, what: &str) -> bool {
         use objc::runtime::{Object, Sel};
         use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -1331,7 +1331,7 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn edit(&self, _w: WindowId, _what: &str) -> bool {
+    pub fn edit(&self, _w: FaceRef, _what: &str) -> bool {
         false
     }
 
@@ -1448,7 +1448,7 @@ impl Webs {
     /// by its window (a window held while a drop goes to the host has its
     /// own); `None` takes it away.
     #[cfg(target_os = "macos")]
-    pub fn set_veils(&mut self, want: impl Fn(WindowId) -> Option<u32>) {
+    pub fn set_veils(&mut self, want: impl Fn(FaceRef) -> Option<u32>) {
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -1504,10 +1504,10 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn set_veils(&mut self, _want: impl Fn(WindowId) -> Option<u32>) {}
+    pub fn set_veils(&mut self, _want: impl Fn(FaceRef) -> Option<u32>) {}
 
     /// Where window `w`'s page is shown (the window's coordinates).
-    pub fn bounds(&self, w: WindowId) -> Option<Bounds<Pixels>> {
+    pub fn bounds(&self, w: FaceRef) -> Option<Bounds<Pixels>> {
         self.hosts.get(&w).filter(|h| h.shown).and_then(|h| h.bounds)
     }
 
@@ -1525,7 +1525,7 @@ impl Webs {
     }
 
     /// The page's history and reload: Back, Fwd, Get in its tag.
-    pub fn go(&mut self, w: WindowId, nav: Nav) {
+    pub fn go(&mut self, w: FaceRef, nav: Nav) {
         let Some(h) = self.hosts.get_mut(&w) else { return };
         // from a page that did not come: Back is the page its link was
         // on, still in the view; Get asks for it again (the view has
@@ -1601,7 +1601,7 @@ impl Webs {
 
     /// Put window `w`'s view at `bounds`, building it on `url` the first
     /// time; shown or not.
-    pub fn place(&mut self, w: WindowId, url: &str, client: bool, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
+    pub fn place(&mut self, w: FaceRef, url: &str, client: bool, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
         if !self.hosts.contains_key(&w) {
             self.build(w, Page::Url { url, client }, bounds, window, visible);
             return;
@@ -1621,7 +1621,7 @@ impl Webs {
     /// Show a buffer's HTML (`version`) as window `w`'s page, relative
     /// links resolving in `dir` on the host: the page is patched in place
     /// when the version moves, so scroll and state in it survive.
-    pub fn place_html(&mut self, w: WindowId, html: &str, version: u64, dir: &str, client: bool, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
+    pub fn place_html(&mut self, w: FaceRef, html: &str, version: u64, dir: &str, client: bool, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
         if !self.hosts.contains_key(&w) {
             self.build(w, Page::Html { html, version, dir, client }, bounds, window, visible);
             return;
@@ -1648,7 +1648,7 @@ impl Webs {
         h.settle_view(rect, bounds, visible);
     }
 
-    fn build(&mut self, w: WindowId, page: Page, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
+    fn build(&mut self, w: FaceRef, page: Page, bounds: Bounds<Pixels>, window: &Window, visible: bool) {
         let rect = Self::rect(bounds);
         // the pointer's moves looked at from the first page on: its
         // coming onto one and leaving it are told as they happen
@@ -1893,7 +1893,7 @@ impl Webs {
     /// views of windows that are gone. A view that had the keyboard
     /// hands it back to the window's own view first: keys must not be
     /// left with a hidden or vanished responder.
-    pub fn settle(&mut self, shown: &HashSet<WindowId>, alive: impl Fn(WindowId) -> bool) {
+    pub fn settle(&mut self, shown: &HashSet<FaceRef>, alive: impl Fn(FaceRef) -> bool) {
         for (w, h) in self.hosts.iter() {
             if !alive(*w) {
                 let _ = h.view.focus_parent();
@@ -1921,11 +1921,11 @@ impl Webs {
     }
 
     /// What window `w`'s page calls itself, if it has said.
-    pub fn title(&self, w: WindowId) -> Option<&str> {
+    pub fn title(&self, w: FaceRef) -> Option<&str> {
         self.hosts.get(&w).and_then(|h| h.title.as_deref()).filter(|t| !t.trim().is_empty())
     }
 
-    pub fn set_title(&mut self, w: WindowId, title: &str) {
+    pub fn set_title(&mut self, w: FaceRef, title: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.title = Some(title.to_string());
         }
@@ -1937,7 +1937,7 @@ impl Webs {
     /// with what it called itself and its address. The view's own: gone
     /// with the view.
     #[cfg(target_os = "macos")]
-    pub fn history(&self, w: WindowId) -> Vec<Past> {
+    pub fn history(&self, w: FaceRef) -> Vec<Past> {
         use objc::runtime::Object;
         use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -1985,14 +1985,14 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn history(&self, _w: WindowId) -> Vec<Past> {
+    pub fn history(&self, _w: FaceRef) -> Vec<Past> {
         Vec::new()
     }
 
     /// Window `w`'s page gone to the one `rel` steps on in its history
     /// (back, when negative), as its Back and Forward go one.
     #[cfg(target_os = "macos")]
-    pub fn go_rel(&self, w: WindowId, rel: i64) {
+    pub fn go_rel(&self, w: FaceRef, rel: i64) {
         use objc::runtime::Object;
         use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -2016,11 +2016,11 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn go_rel(&self, _w: WindowId, _rel: i64) {}
+    pub fn go_rel(&self, _w: FaceRef, _rel: i64) {}
 
     /// Whether window `w`'s page has one to go back to, and one ahead.
     #[cfg(target_os = "macos")]
-    pub fn can_go(&self, w: WindowId) -> (bool, bool) {
+    pub fn can_go(&self, w: FaceRef) -> (bool, bool) {
         use objc::runtime::Object;
         use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -2037,7 +2037,7 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn can_go(&self, _w: WindowId) -> (bool, bool) {
+    pub fn can_go(&self, _w: FaceRef) -> (bool, bool) {
         (false, false)
     }
 
@@ -2053,7 +2053,7 @@ impl Webs {
     /// a WebKit without them says so. Detached: docked, the inspector
     /// would take its room out of the view where apex has put it.
     #[cfg(target_os = "macos")]
-    pub fn inspect(&self, w: WindowId) -> Result<(), String> {
+    pub fn inspect(&self, w: FaceRef) -> Result<(), String> {
         use objc::runtime::{Object, YES};
         use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
@@ -2102,12 +2102,12 @@ impl Webs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn inspect(&self, _w: WindowId) -> Result<(), String> {
+    pub fn inspect(&self, _w: FaceRef) -> Result<(), String> {
         Err("no inspector here".into())
     }
 
     /// Why window `w`'s page did not come, while that is what it shows.
-    pub fn failure(&self, w: WindowId) -> Option<&Failure> {
+    pub fn failure(&self, w: FaceRef) -> Option<&Failure> {
         self.hosts.get(&w).and_then(|h| h.failed.as_ref())
     }
 
@@ -2118,7 +2118,7 @@ impl Webs {
 
     /// Window `w`'s page did not come: no longer loading, and the window
     /// says why where the page would be.
-    pub fn set_failed(&mut self, w: WindowId, f: Failure) {
+    pub fn set_failed(&mut self, w: FaceRef, f: Failure) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.loading = None;
             h.failed = Some(f);
@@ -2128,7 +2128,7 @@ impl Webs {
     /// Is window `w`'s page loading? Not after half a minute without a
     /// word from WebKit: a load that fails says so (`fail`), but one may
     /// hang with nothing said either way.
-    pub fn loading(&self, w: WindowId) -> bool {
+    pub fn loading(&self, w: FaceRef) -> bool {
         self.hosts.get(&w).is_some_and(|h| h.loading.is_some_and(|t| t.elapsed() < Duration::from_secs(30)))
     }
 
@@ -2139,7 +2139,7 @@ impl Webs {
     /// WebKit's word: content started arriving (already pulsing, mostly),
     /// or the page is done.
     /// A page said what cursor it wants: the system one for the CSS name.
-    pub fn set_cursor(&mut self, w: WindowId, css: &str) {
+    pub fn set_cursor(&mut self, w: FaceRef, css: &str) {
         use gpui::CursorStyle::*;
         let style = match css {
             "pointer" => PointingHand,
@@ -2156,7 +2156,7 @@ impl Webs {
     }
 
     /// The cursor a page last asked for (the arrow until it says).
-    pub fn cursor(&self, w: WindowId) -> gpui::CursorStyle {
+    pub fn cursor(&self, w: FaceRef) -> gpui::CursorStyle {
         self.cursors.get(&w).copied().unwrap_or(gpui::CursorStyle::Arrow)
     }
 
@@ -2169,23 +2169,23 @@ impl Webs {
     /// selection's colour, until a click or a key in the page.
     /// A word the page says it answers (`page_verbs`), run in the page:
     /// its `apexVerb`.
-    pub fn verb(&self, w: WindowId, word: &str) {
+    pub fn verb(&self, w: FaceRef, word: &str) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("window.apexVerb && window.apexVerb({})", js_string(word)));
         }
     }
 
-    pub fn find(&self, w: WindowId, text: &str, reverse: bool) {
+    pub fn find(&self, w: FaceRef, text: &str, reverse: bool) {
         self.find_as(w, text, reverse, false);
     }
 
     /// `find` for a look being typed (`Look/…` in the tag, ⌘F): from
     /// where the place last found begins, and an empty text no find.
-    pub fn find_typed(&self, w: WindowId, text: &str) {
+    pub fn find_typed(&self, w: FaceRef, text: &str) {
         self.find_as(w, text, false, true);
     }
 
-    fn find_as(&self, w: WindowId, text: &str, reverse: bool, typed: bool) {
+    fn find_as(&self, w: FaceRef, text: &str, reverse: bool, typed: bool) {
         if let Some(h) = self.hosts.get(&w) {
             // the other places the selection's tint, the place found that
             // tint deepened a quarter of the way to the ink: told apart by
@@ -2205,7 +2205,7 @@ impl Webs {
     }
 
     /// A page asked for mermaid: given, and its diagrams drawn.
-    pub fn give_mermaid(&self, w: WindowId) {
+    pub fn give_mermaid(&self, w: FaceRef) {
         let js = mermaid_js();
         if js.is_empty() {
             return;
@@ -2216,21 +2216,21 @@ impl Webs {
     }
 
     /// The page said where it is scrolled.
-    pub fn set_scroll(&mut self, w: WindowId, top: f64, height: f64, view: f64) {
+    pub fn set_scroll(&mut self, w: FaceRef, top: f64, height: f64, view: f64) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.scroll = Some((top, height, view));
         }
     }
 
     /// Where the page is scrolled, as it last said: top, length, view.
-    pub fn page_scroll(&self, w: WindowId) -> Option<(f64, f64, f64)> {
+    pub fn page_scroll(&self, w: FaceRef) -> Option<(f64, f64, f64)> {
         self.hosts.get(&w).and_then(|h| h.scroll)
     }
 
     /// Page `w` loaded anew, its document new: the scroll the log has
     /// for it is to be said again (one said before the document was there
     /// went nowhere).
-    pub fn loaded(&mut self, w: WindowId) {
+    pub fn loaded(&mut self, w: FaceRef) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.followed = None;
         }
@@ -2239,14 +2239,14 @@ impl Webs {
     /// The page's outline, as it said it (`TOC_SCRIPT`): kept, and
     /// returned as the session is to have it (`Toc::items`; none for a
     /// page with no headings). None for a page not shown here.
-    pub fn set_toc(&mut self, w: WindowId, text: &str) -> Option<Option<Vec<apex_core::OutlineItem>>> {
+    pub fn set_toc(&mut self, w: FaceRef, text: &str) -> Option<Option<Vec<apex_core::OutlineItem>>> {
         let h = self.hosts.get_mut(&w)?;
         h.toc = Toc::parse(text);
         Some(h.toc.as_ref().map(Toc::items).filter(|items| !items.is_empty()))
     }
 
     /// Where the page's Look's word is, as it said (`Looks`).
-    pub fn set_looks(&mut self, w: WindowId, text: &str) {
+    pub fn set_looks(&mut self, w: FaceRef, text: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
             let (at, here) = Looks::parse(text);
             h.looks = Looks { at, here, said: h.looks.said + 1 };
@@ -2256,7 +2256,7 @@ impl Webs {
     /// Those places as ticks down its scrollbar's lane, `height` high,
     /// and where the one found is: made when the page says them anew,
     /// kept between.
-    pub fn look_ticks(&mut self, w: WindowId, height: f32, scale: f32) -> (std::rc::Rc<Vec<(f32, f32)>>, Option<f32>) {
+    pub fn look_ticks(&mut self, w: FaceRef, height: f32, scale: f32) -> (std::rc::Rc<Vec<(f32, f32)>>, Option<f32>) {
         let Some(h) = self.hosts.get_mut(&w) else { return Default::default() };
         let key = crate::lane::TickKey::new("", h.looks.said, height, scale);
         let at = &h.looks.at;
@@ -2268,12 +2268,12 @@ impl Webs {
     /// carry (what B2 on one sends, that it is a path). What its
     /// outline *is* is the session's to say (`Node::outline`), this
     /// client having passed it on.
-    pub fn said(&self, w: WindowId) -> Option<&Toc> {
+    pub fn said(&self, w: FaceRef) -> Option<&Toc> {
         self.hosts.get(&w)?.toc.as_ref()
     }
 
     /// The page scrolled to its heading `i`.
-    pub fn toc_go(&self, w: WindowId, i: usize) {
+    pub fn toc_go(&self, w: FaceRef, i: usize) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("window.__apexTocGo && window.__apexTocGo({i});"));
         }
@@ -2282,12 +2282,12 @@ impl Webs {
     /// Where the page is scrolled, as a thumb: the part of the scrollbar
     /// (0 to 1, top and bottom) the view covers. All of it before the
     /// page has said, or when it is no longer than the view.
-    pub fn thumb(&self, w: WindowId) -> (f32, f32) {
+    pub fn thumb(&self, w: FaceRef) -> (f32, f32) {
         thumb_of(self.hosts.get(&w).and_then(|h| h.scroll))
     }
 
     /// The page scrolled by `dy` CSS pixels (down when positive).
-    pub fn scroll_by(&self, w: WindowId, dy: f64) {
+    pub fn scroll_by(&self, w: FaceRef, dy: f64) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("window.__apexUser && __apexUser(); (document.scrollingElement || document.documentElement).scrollBy(0, {dy});"));
         }
@@ -2295,13 +2295,13 @@ impl Webs {
 
     /// The page scrolled so that `frac` (0 to 1) of the way down it is at
     /// the top: acme's B2 in a scrollbar.
-    pub fn scroll_to_fraction(&self, w: WindowId, frac: f64) {
+    pub fn scroll_to_fraction(&self, w: FaceRef, frac: f64) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("(function(){{if(window.__apexUser){{__apexUser();}}const e = document.scrollingElement || document.documentElement; e.scrollTo(0, {frac} * e.scrollHeight);}})();"));
         }
     }
 
-    pub fn set_loading(&mut self, w: WindowId, on: bool) {
+    pub fn set_loading(&mut self, w: FaceRef, on: bool) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.loading = if on { h.loading.or_else(|| Some(std::time::Instant::now())) } else { None };
             // something of a page has come: whatever failed before is past
@@ -2317,7 +2317,7 @@ impl Webs {
     /// starts and again when it ends, after the word that it has ended,
     /// and a page taken for loading on that second telling pulsed on for
     /// half a minute after it had come.)
-    pub fn navigated(&mut self, w: WindowId, url: &str) {
+    pub fn navigated(&mut self, w: FaceRef, url: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
             // gone to another site: at the size that site was left at. A
             // view keeps its zoom from page to page, so it is set either
@@ -2341,7 +2341,7 @@ impl Webs {
     /// of its site here with it, the site kept at that (`zoom`). The size
     /// it is at now; none for a page from a buffer, which is set in the
     /// editor's own faces and follows the text's size.
-    pub fn zoom(&mut self, w: WindowId, by: i8) -> Option<f64> {
+    pub fn zoom(&mut self, w: FaceRef, by: i8) -> Option<f64> {
         let h = self.hosts.get_mut(&w).filter(|h| h.html.is_none())?;
         let zoom = crate::zoom::step(h.zoom, by);
         h.zoomed = Some(std::time::Instant::now());
@@ -2361,14 +2361,14 @@ impl Webs {
 
     /// Window `w`'s page's zoom as a percentage, for the moment after it
     /// was changed (`ZOOM_SAID`): what its header says then.
-    pub fn zoom_said(&self, w: WindowId) -> Option<u32> {
+    pub fn zoom_said(&self, w: FaceRef) -> Option<u32> {
         let h = self.hosts.get(&w)?;
         h.zoomed.filter(|at| at.elapsed() < ZOOM_SAID).map(|_| crate::zoom::percent(h.zoom))
     }
 
     /// A message from the page's owner, handed to its script's
     /// `apex.onmessage` (when it has one).
-    pub fn post(&self, w: WindowId, json: &str) {
+    pub fn post(&self, w: FaceRef, json: &str) {
         if let Some(h) = self.hosts.get(&w) {
             let _ = h.view.evaluate_script(&format!("(function(){{var a=window.apex;if(a&&typeof a.onmessage==='function'){{a.onmessage({json});}}}})();"));
         }
@@ -2377,7 +2377,7 @@ impl Webs {
     /// Whether a tool owns window `w`'s page, said to the page (its links
     /// are asked of the owner, `NAV_SCRIPT`): when it changes, and again
     /// for each new document.
-    pub fn set_owned(&mut self, w: WindowId, owned: bool) {
+    pub fn set_owned(&mut self, w: FaceRef, owned: bool) {
         let Some(h) = self.hosts.get_mut(&w) else { return };
         if h.owned != Some(owned) {
             h.owned = Some(owned);
@@ -2386,7 +2386,7 @@ impl Webs {
     }
 
     /// Load `url` in window `w`'s page (a loopback link, under the alias).
-    pub fn load(&mut self, w: WindowId, url: &str) {
+    pub fn load(&mut self, w: FaceRef, url: &str) {
         if let Some(h) = self.hosts.get_mut(&w) {
             h.failed = None;
             h.url = url.to_string();
@@ -2422,7 +2422,7 @@ if (best) {{
     /// a source line's marker, a fraction of the way down, an outline's
     /// entry; once each time it says somewhere new, or is scrolled again
     /// (`count`, `Window::scrolls`).
-    pub fn follow(&mut self, w: WindowId, scroll: apex_core::Scroll, count: u64) {
+    pub fn follow(&mut self, w: FaceRef, scroll: apex_core::Scroll, count: u64) {
         let Some(h) = self.hosts.get_mut(&w) else { return };
         if h.followed == Some((scroll, count)) {
             return;
@@ -2445,7 +2445,7 @@ if (best) {{
 
     /// Window `w`'s reload count as the log has it: moved since the page
     /// was loaded, it is loaded again (on every client showing it).
-    pub fn reloads(&mut self, w: WindowId, count: u64) {
+    pub fn reloads(&mut self, w: FaceRef, count: u64) {
         let Some(h) = self.hosts.get_mut(&w) else { return };
         match h.reloads {
             Some(c) if c == count => {}
@@ -2459,7 +2459,7 @@ if (best) {{
 
     /// Load the page again (a host file it uses changed). A page from a
     /// buffer is loaded from its text again at the next placement.
-    pub fn reload(&mut self, w: WindowId) {
+    pub fn reload(&mut self, w: FaceRef) {
         if let Some(h) = self.hosts.get_mut(&w) {
             match &mut h.html {
                 Some((version, _)) => *version = u64::MAX, // stale: the next place() morphs it in
@@ -2479,10 +2479,10 @@ if (best) {{
     }
 
     /// What the pages reported since the last call.
-    pub fn drain(&mut self) -> Vec<(WindowId, WebEvent)> {
+    pub fn drain(&mut self) -> Vec<(FaceRef, WebEvent)> {
         // what pages said of their canvases is acted on here and goes no
         // further: each view set for the page it now has
-        let said: Vec<(WindowId, String)> = self.said.lock().unwrap().drain(..).collect();
+        let said: Vec<(FaceRef, String)> = self.said.lock().unwrap().drain(..).collect();
         for (w, text) in said {
             if let (Some(h), Some(says)) = (self.hosts.get_mut(&w), Says::parse(&text)) {
                 wear(&h.view, canvas(paper_behind(h.html.is_some()), Some(&says)));
@@ -2513,9 +2513,9 @@ if (best) {{
 struct Fetcher {
     plane: Option<IoPlane>,
     watches: Arc<Mutex<HashMap<String, u32>>>,
-    events: Sender<(WindowId, WebEvent)>,
+    events: Sender<(FaceRef, WebEvent)>,
     wake: Option<Wake>,
-    window: WindowId,
+    window: FaceRef,
 }
 
 impl Fetcher {
@@ -3486,14 +3486,14 @@ mod fail {
     use objc::{msg_send, sel, sel_impl};
 
     use super::{Failure, WebEvent, Wake};
-    use apex_core::WindowId;
+    use apex_core::FaceRef;
 
     /// Whom to tell of each view's failures, by the view.
-    type Told = (WindowId, Sender<(WindowId, WebEvent)>, Option<Wake>);
+    type Told = (FaceRef, Sender<(FaceRef, WebEvent)>, Option<Wake>);
     static HEARD: Mutex<Option<HashMap<usize, Told>>> = Mutex::new(None);
 
     /// Failures of `view`'s loads are told to window `w` from now on.
-    pub fn hear(view: *mut Object, w: WindowId, tx: Sender<(WindowId, WebEvent)>, wake: Option<Wake>) {
+    pub fn hear(view: *mut Object, w: FaceRef, tx: Sender<(FaceRef, WebEvent)>, wake: Option<Wake>) {
         // SAFETY: the WKWebView just made, on the main thread; its
         // delegate is wry's, alive while the view is. The methods have
         // the delegate protocol's own signature (three objects, nothing

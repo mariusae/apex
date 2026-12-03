@@ -148,7 +148,7 @@ pub fn words(node: &Node, w: WindowId, session: &str, host: Option<&str>) -> Wor
             Some(h) => format!("{session} on {h}"),
             None => session.to_string(),
         },
-        body: node.place_status(w).and_then(|s| s.text()).map(|t| crate::card::one_line(&t, BODY)).unwrap_or_default(),
+        body: node.window_status(w).and_then(|s| s.text()).map(|t| crate::card::one_line(&t, BODY)).unwrap_or_default(),
     }
 }
 
@@ -204,7 +204,7 @@ pub fn tick(cx: &mut App, set: &[Want]) {
             if fenced {
                 return None;
             }
-            let unseen = node.state.layout.chain(w.window).iter().any(|x| node.window_notified(*x));
+            let unseen = node.window_notified(w.window);
             Some(Place { key: (w.tab, w.window), tone, since: w.since, unseen, in_sight: front && (in_tiling(node, w.window) || peek == Some(w.window)) })
         };
         (open, held, set.iter().filter_map(place).collect::<Vec<Place>>())
@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(words(&node, w, "work", Some("devbox")).subtitle, "work on devbox");
         // a status with no message: its state's word, as its row says it
         node.set_window_status(&mut log, other, Some(WindowStatus { state: State::Error, kind: None, progress: None, msg: None, by: SERVER, since: 6 })).unwrap();
-        assert_eq!(Some(words(&node, other, "work", None).body), node.place_status(other).and_then(|s| s.text()));
+        assert_eq!(Some(words(&node, other, "work", None).body), node.window_status(other).and_then(|s| s.text()));
         // in sight: in the tiling, not stashed
         assert!(in_tiling(&node, w) && in_tiling(&node, other));
         node.stash_window(&mut log, w).unwrap();

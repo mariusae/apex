@@ -14,7 +14,7 @@
 //! there -- those in the tiling in its order, column by column, a little
 //! more room where a column ends; then, fainter under a hairline, those
 //! out of it: hidden behind a window grown to its column or the row, and
-//! stashed. A window under a lens is its lens's row. The glyph is the
+//! stashed. A window is one row, named for what it shows. The glyph is the
 //! window's kind, unless the window has something to say: how its work
 //! stands (`activity`, the one rule every surface asks) -- three dots, a
 //! light going along them, while it works; a dot when it wants the user,
@@ -196,11 +196,10 @@ pub fn glyph(node: &Node, w: WindowId) -> Glyph {
 /// by column and down each; then those out of it -- hidden behind a
 /// window grown to its column or the row, then the stashed, the latest
 /// put away first. `ringed` is the window with the keys (`Acme::
-/// key_window`), whose place's row is the chosen one; `page` what a
+/// key_window`), whose row is the chosen one; `page` what a
 /// page calls itself, where the window showing it knows.
 pub fn rows(node: &Node, ringed: Option<WindowId>, page: impl Fn(WindowId) -> Option<String>) -> Vec<WinRow> {
     let l = &node.state.layout;
-    let ringed = ringed.map(|w| l.top_of(w));
     let row = |w: WindowId, away: bool, stashed: bool, column: bool| WinRow { chosen: ringed == Some(w), away, stashed, column, ..row_of(node, w, page(w).as_deref()) };
     let mut out = Vec::new();
     let mut hidden = Vec::new();
@@ -676,7 +675,7 @@ impl Acme {
         let hairline = || div().flex_none().h(px(crate::shell::HAIRLINE)).ml(px(INDENT + 8.)).mr(px(8.)).my(px(6.)).bg(rgb(t.border));
         let now = now_secs();
         let mut away = false;
-        for r in rows(&self.node, self.key_window(), |w| self.webs.title(w).map(str::to_string)) {
+        for r in rows(&self.node, self.key_window(), |w| self.webs.title(self.node.shown(w)).map(str::to_string)) {
             if r.away && !away {
                 list = list.child(hairline());
                 away = true;
@@ -756,7 +755,8 @@ impl Acme {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.win_hover = None;
-                        this.execute(apex_core::ExecCtx::Window(w), "Del", cx);
+                        // (as its tag's ×: Del in what it shows)
+                        this.execute(this.node.ctx_of(w), "Del", cx);
                         cx.stop_propagation();
                     }),
                 )
@@ -849,7 +849,7 @@ impl Acme {
         let stamp = self.node.state.applied.values().sum::<u64>();
         let kept = self.row_card.borrow().as_ref().filter(|(of, s, _)| *of == w && *s == stamp).map(|(_, _, k)| k.clone());
         let sketch = kept.unwrap_or_else(|| {
-            let k = std::rc::Rc::new(card_sketch(&self.node, w, self.webs.title(w)));
+            let k = std::rc::Rc::new(card_sketch(&self.node, w, self.webs.title(self.node.shown(w))));
             *self.row_card.borrow_mut() = Some((w, stamp, k.clone()));
             k
         });
@@ -911,7 +911,7 @@ fn card_sketch(node: &Node, w: WindowId, page: Option<&str>) -> crate::sketch::S
     if let Some(t) = page.filter(|_| node.is_url_page(w)) {
         summary.title = crate::card::one_line(t, crate::card::TITLE);
     }
-    // a lens says what it is over, which its place's directory says less
+    // a face says what it is over, which its place's directory says less
     if let Some(o) = over(node, w) {
         summary.place = Some(crate::card::one_line(&o, crate::card::PLACE));
     }
@@ -922,20 +922,17 @@ fn card_sketch(node: &Node, w: WindowId, page: Option<&str>) -> crate::sketch::S
     crate::sketch::Sketch { aspect: CARD_W / h, tiles: vec![tile], stashed: 0 }
 }
 
-/// What a lens is over, said on its row's card where its directory would
-/// be: "over terminal", "over notes.md over terminal" -- the windows
-/// under it in its place, the nearest first. None for a window that is
-/// no lens.
+/// What the face a window shows is over, said on its row's card where
+/// its directory would be: "over terminal", "over notes.md over
+/// terminal" -- the window's bodies under it, the nearest first. None
+/// for a window showing its own body.
 pub(crate) fn over(node: &Node, w: WindowId) -> Option<String> {
-    let chain = node.state.layout.chain(w);
-    if chain.first() != Some(&w) || chain.len() < 2 {
-        return None;
-    }
-    let name = |x: &WindowId| match node.state.window(*x).map(|win| win.body) {
-        Ok(apex_core::Body::Term(_)) => "terminal".to_string(),
-        _ => names(node, *x).0,
+    let name = |x: apex_core::FaceRef| match node.pane(x).map(|p| p.body) {
+        Some(apex_core::Body::Term(_)) => "terminal".to_string(),
+        _ => names_of(node, x).0,
     };
-    Some(chain[1..].iter().map(|x| format!("over {}", name(x))).collect::<Vec<_>>().join(" "))
+    let under: Vec<String> = std::iter::successors(node.under(node.shown(w)), |x| node.under(*x)).map(|x| format!("over {}", name(x))).collect();
+    (!under.is_empty()).then(|| under.join(" "))
 }
 
 /// A session's windows that have a status with something to say: laid out, column by column,
@@ -954,7 +951,7 @@ pub(crate) fn status_windows(node: &Node) -> Vec<WindowId> {
 /// nothing works: what has been seen says no more.
 pub(crate) fn waiting(node: &Node) -> Option<(Look, String)> {
     let (w, l) = crate::activity::places(node).filter_map(|w| Some((w, crate::activity::look(node, w).filter(|l| l.shown())?))).min_by_key(|(_, l)| l.urgency())?;
-    let text = shortened(&format!("{} — {}", names(node, w).0, node.place_status(w)?.text()?), 120);
+    let text = shortened(&format!("{} — {}", names(node, w).0, node.window_status(w)?.text()?), 120);
     Some((l, text.replace(['\n', '\r', '\t'], " ")))
 }
 
@@ -988,13 +985,19 @@ pub(crate) fn shortened(text: &str, n: usize) -> String {
 /// as `shown` says a path: from the session's directory's chevron when
 /// it is in it, else whole.
 pub(crate) fn names(node: &apex_core::Node, w: apex_core::WindowId) -> (String, String) {
+    names_of(node, node.shown(w))
+}
+
+/// `names`, of one body of a window: the one it shows names the window.
+pub(crate) fn names_of(node: &apex_core::Node, w: apex_core::FaceRef) -> (String, String) {
     use apex_core::WinKind;
-    let path = node.window_path(w);
-    let kind = node.window_kind(w);
+    let path = node.path_of(w);
+    let kind = node.kind_of(w);
     let cwd = &node.state.meta.cwd;
-    let label = node.window_label(w).or_else(|| match kind {
+    let buffer_page = node.pane(w).is_some_and(|x| matches!(x.body, apex_core::Body::Page(apex_core::Source::Buffer(_))));
+    let label = node.label_of(w).or_else(|| match kind {
         WinKind::Errors => Some("Errors".into()),
-        WinKind::Page if node.is_buffer_page(w) => Some(format!("{} preview", split_name(&path).0)),
+        WinKind::Page if buffer_page => Some(format!("{} preview", split_name(&path).0)),
         _ => None,
     });
     match label {
@@ -1326,20 +1329,26 @@ mod tests {
         let c = node.new_window(&mut log, col2, "/tmp/proj/c.rs", "").unwrap();
         let d = node.new_window(&mut log, col2, "/tmp/proj/d.rs", "").unwrap();
         let e = node.new_window(&mut log, col2, "/tmp/proj/e.rs", "").unwrap();
-        // a lens on a: one row for the chain, named for its lens
+        // a face on a: a's one row, named for what it shows
         let by = node.attachment;
         let buf = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
-        let lens = node.lens_text(&mut log, a, buf, by).unwrap();
-        node.set_window_label(&mut log, lens, Some("claude: fix it")).unwrap();
+        let face = node.face_text(&mut log, a, "conversation", buf, by).unwrap();
+        node.set_window_label(&mut log, face, Some("claude: fix it")).unwrap();
         // e stashed; d grown to its column, c hidden behind it
         node.stash_window(&mut log, e).unwrap();
         node.grow_window(&mut log, d, 3).unwrap();
         let rs = rows(&node, Some(a), |_| None);
         let said: Vec<(WindowId, &str, bool, bool, bool)> = rs.iter().map(|r| (r.w, r.name.as_str(), r.away, r.stashed, r.column)).collect();
-        assert_eq!(said, vec![(lens, "claude: fix it", false, false, false), (b, "/tmp/proj/b.rs", false, false, false), (d, "/tmp/proj/d.rs", false, false, true), (c, "/tmp/proj/c.rs", true, false, false), (e, "/tmp/proj/e.rs", true, true, false)]);
-        // the ringed window's place is the chosen row: a, under its lens
+        assert_eq!(said, vec![(a, "claude: fix it", false, false, false), (b, "/tmp/proj/b.rs", false, false, false), (d, "/tmp/proj/d.rs", false, false, true), (c, "/tmp/proj/c.rs", true, false, false), (e, "/tmp/proj/e.rs", true, true, false)]);
+        // the ringed window's is the chosen row, whatever it shows
         assert_eq!(rs.iter().map(|r| r.chosen).collect::<Vec<_>>(), [true, false, false, false, false]);
         assert_eq!(rows(&node, None, |_| None).iter().filter(|r| r.chosen).count(), 0);
+        // and its card says what the face is over, where its directory
+        // would be; one showing its own body says nothing of the kind
+        assert_eq!((over(&node, a).as_deref(), over(&node, b)), (Some("over a.rs"), None));
+        // the face gone: the row is the window's own again
+        node.take_face(&mut log, face).unwrap();
+        assert_eq!(rows(&node, None, |_| None)[0].name, "/tmp/proj/a.rs");
     }
 
     #[test]

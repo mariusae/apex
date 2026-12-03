@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::*;
-use crate::state::{Column, Full, Layout, Lens, Slot, Stashed};
+use crate::state::{Column, Full, Layout, Slot, Stashed};
 
 /// acme's `Border`: between columns and between windows.
 pub const BORDER: i32 = 2;
@@ -643,39 +643,6 @@ fn whole_shares(l: &mut Layout, ci: usize) {
 /// out down to its tag, and the shares they had kept to go back to.
 pub fn is_maximized_win(c: &Column, wi: usize) -> bool {
     c.wins.len() > 1 && c.wins.iter().enumerate().all(|(j, s)| j == wi || s.body.dy() <= 0) && c.wins.iter().any(|s| s.premax > 0)
-}
-
-/// Window `to` put in `from`'s place: in its column, refitted there, or
-/// in the stash, and what was to come back under `from` under `to`.
-fn replace_place(l: &mut Layout, from: WindowId, to: WindowId, info: &dyn Info) {
-    if let Some((ci, wi)) = l.place_of(from) {
-        l.cols[ci].wins[wi].window = to;
-        if let Some(f) = l.cols[ci].full.as_mut().filter(|f| f.window == from) {
-            f.window = to;
-        }
-        colgrow(l, ci, wi, -1, info);
-    } else if let Some(si) = l.stashed_of(from) {
-        l.stash[si].slot.window = to;
-    }
-    for s in l.stash.iter_mut().filter(|s| s.above == Some(from)) {
-        s.above = Some(to);
-    }
-}
-
-/// Window `lens`, made by `by`, a lens on the top of `base`'s chain
-/// (`state::Lens`): in that window's place, the window under it.
-pub fn lens_on(l: &mut Layout, base: WindowId, lens: WindowId, by: AttachmentId, info: &dyn Info) {
-    let top = l.top_of(base);
-    replace_place(l, top, lens, info);
-    l.lenses.push(Lens { lens, base: top, by, face: String::new() });
-}
-
-/// The lens `lens`, the top of its chain, taken away: its base back in
-/// its place.
-pub fn unlens(l: &mut Layout, lens: WindowId, info: &dyn Info) {
-    let Some(base) = l.base_of(lens) else { return };
-    replace_place(l, lens, base, info);
-    l.lenses.retain(|c| c.lens != lens);
 }
 
 /// Shift-B1 on a window's box: folded -- down to its tag, where it

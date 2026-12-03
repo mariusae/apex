@@ -84,11 +84,11 @@ pub struct Link {
     pub answered: Vec<(u64, Option<Answer>)>,
     /// What happened in windows of ours (`WindowEvent`), kept while
     /// `wants_window_events`.
-    pub window_events: Vec<(WindowId, WindowEvent)>,
+    pub window_events: Vec<(FaceRef, WindowEvent)>,
     pub wants_window_events: bool,
     /// Messages owners posted to their pages' scripts, for us to deliver
     /// (we lead).
-    pub page_posts: Vec<(WindowId, String)>,
+    pub page_posts: Vec<(FaceRef, String)>,
     /// The id of the rule last added.
     pub rule_added: Option<RuleId>,
     /// What rules asked this client to do (`ClientDo`): (id, verb, args),
@@ -472,8 +472,8 @@ impl Link {
         id
     }
 
-    /// Tell a window's owner what happened in it.
-    pub fn window_event(&self, window: WindowId, event: WindowEvent) {
+    /// Tell the owner of a window's body what happened in it.
+    pub fn window_event(&self, window: FaceRef, event: WindowEvent) {
         self.send(&ClientMsg::WindowEvent { window, event });
     }
 

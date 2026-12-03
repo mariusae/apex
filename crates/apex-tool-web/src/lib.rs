@@ -132,7 +132,7 @@ pub fn run(socket: &Path, session: &str) -> Result<(), String> {
                 let answer = where_to(&n.url);
                 let _ = t.answer_navigation(&n, answer);
             }
-            Ok(Some(Event::Page { window, event: PageEvent::Navigated { url } })) => pages.entry(window).or_default().arrived(&url),
+            Ok(Some(Event::Page { window, event: PageEvent::Navigated { url } })) => pages.entry(window.window).or_default().arrived(&url),
             Ok(Some(Event::Deleted { window })) => {
                 pages.remove(&window);
             }

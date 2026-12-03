@@ -2070,7 +2070,7 @@ pub struct DocSrc {
     pub pictures: Vec<Option<crate::pictures::Picture>>,
 }
 
-/// A document's status at its foot (`Node::place_status`): turning while
+/// A document's status at its foot (`Node::window_status`): turning while
 /// it works, what it is blocked on, what went wrong; nothing of a place
 /// idle or done.
 #[derive(Clone, Debug, PartialEq)]
@@ -3463,6 +3463,9 @@ impl Element for TextElement {
             let hscroll = if across { tag_scroll(acme, view, &lines, src.sel.1, room) } else { px(0.) };
             let widest = lines.iter().map(|l| l.layout.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b));
             let overflow = if across { (hscroll > px(0.5), widest - hscroll > room + px(0.5)) } else { (false, false) };
+            // the body this draws, when it is one: its lane's outline,
+            // ticks and handle are that body's
+            let body = view.face().filter(|_| view.is_body());
             Some(Prepaint {
                 pill: tag_pill,
                 hscroll,
@@ -3492,17 +3495,14 @@ impl Element for TextElement {
                 note: src.note,
                 round: src.round,
                 scroller: src.scroller,
-                lane: acme.lane_open(view) || matches!(view, ViewId::Body(w) if acme.outline.open == Some(w)),
+                lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
                 // the outline's marks, kept between its changes
-                stops: match view {
-                    ViewId::Body(w) => acme.lane_marks(w, f32::from(bounds.size.height), window.scale_factor()),
-                    _ => None,
-                },
-                chosen: view.window().and_then(|w| acme.lane_chosen(w)),
+                stops: body.and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
+                chosen: body.and_then(|at| acme.lane_chosen(at)),
                 // the places the body's marks are, all of them, while
                 // it has marks
-                ticks: match view {
-                    ViewId::Body(w) if !src.marks.is_empty() => acme.look_ticks(w, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
+                ticks: match body {
+                    Some(at) if !src.marks.is_empty() => acme.look_ticks(at, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
                     _ => Default::default(),
                 },
                 here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
@@ -3515,10 +3515,7 @@ impl Element for TextElement {
                 foot_room,
                 span,
                 foot: src.doc.as_ref().and_then(|d| d.foot.clone()),
-                handle: match view {
-                    ViewId::Body(w) if src.doc.is_some() => acme.code_handle(w),
-                    _ => None,
-                },
+                handle: body.filter(|_| src.doc.is_some()).and_then(|at| acme.code_handle(at)),
             })
         })
     }
@@ -3601,7 +3598,7 @@ impl Element for TextElement {
                     // (an input strip is a box of a line or two with no
                     // handle over it: its lane is empty until what is
                     // typed there is more than it shows)
-                    let strip = matches!(self.view, ViewId::Input(_)) && s0 <= 0. && s1 >= 1.;
+                    let strip = self.view.is_input() && s0 <= 0. && s1 >= 1.;
                     overlay = (!strip).then_some((s0, s1, used || pp.lane));
                     if let Some(at) = again {
                         draw_again_at(window, at);

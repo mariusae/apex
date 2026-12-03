@@ -34,8 +34,13 @@ impl Acme {
         let p = self.proc(id).filter(|p| p.running())?;
         let t = crate::theme::theme();
         let from = match p.origin {
-            ExecCtx::Window(w) if self.node.state.window(w).is_ok() => format!("from {}", crate::sidebar::names(&self.node, w).0),
-            ExecCtx::Window(_) => "from a window since closed".into(),
+            // in a window, by the body it was run in: a face's while
+            // the face is there, its window's after
+            ExecCtx::Window(w) | ExecCtx::Face(w, _) if self.node.state.window(w).is_ok() => match p.origin.at().filter(|at| self.node.pane(*at).is_some()) {
+                Some(at) => format!("from {}", crate::sidebar::names_of(&self.node, at).0),
+                None => format!("from {}", crate::sidebar::names(&self.node, w).0),
+            },
+            ExecCtx::Window(_) | ExecCtx::Face(..) => "from a window since closed".into(),
             ExecCtx::Column(_) => "from a column's tag".into(),
             ExecCtx::Top if p.kind == ProcKind::Adopted => "announced itself".into(),
             ExecCtx::Top => "from the session's tag".into(),
@@ -109,7 +114,7 @@ impl Acme {
         let Some(p) = self.proc(id) else { return };
         let w = match &p.out {
             ProcOut::Errors { dir } => self.node.errors_window(dir.as_deref()).or_else(|| self.node.errors(&mut self.log, dir.as_deref(), "").ok()),
-            ProcOut::Buffer(b) => self.node.state.windows.values().find(|w| w.body == Body::Text(*b)).map(|w| w.id),
+            ProcOut::Buffer(b) => self.node.state.windows.values().find(|w| w.bodies().any(|(_, p)| p.body == Body::Text(*b))).map(|w| w.id),
             ProcOut::None => None,
         };
         match w {
@@ -122,7 +127,7 @@ impl Acme {
     /// that is still there.
     pub fn proc_origin(&mut self, id: Seq, cx: &mut Context<Self>) {
         let Some(p) = self.proc(id) else { return };
-        if let ExecCtx::Window(w) = p.origin {
+        if let Some(w) = p.origin.window() {
             if self.node.state.window(w).is_ok() {
                 self.go_to_window(w, cx);
             }

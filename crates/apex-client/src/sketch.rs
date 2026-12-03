@@ -62,7 +62,7 @@ pub fn sketch(node: &Node) -> Sketch {
     let l = &node.state.layout;
     let (x0, y0) = (l.r.x0 as f32, l.r.y0 as f32);
     let (aw, ah) = (((l.r.x1 - l.r.x0) as f32).max(1.), ((l.r.y1 - l.r.y0) as f32).max(1.));
-    let focused = node.seltext.and_then(|v| v.window()).map(|w| l.top_of(w));
+    let focused = node.seltext.and_then(|v| v.window());
     let mut tiles = Vec::new();
     for c in &l.cols {
         for s in &c.wins {

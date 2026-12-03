@@ -31,15 +31,33 @@ fn daemon() -> PathBuf {
 
 /// What the tests call a window: its path, its label in parentheses,
 /// and its kind before them when it is not a file's (`errors `, the
-/// session's errors window; `page DIR/ (claude 0b1c1425)`, a page).
-fn name_of(c: &Remote, w: WindowId) -> String {
-    let n = &c.node;
-    let kind = match n.window_kind(w) {
+/// session's errors window; `page DIR/ (claude 0b1c1425)`, a page). A
+/// window's id is its own body; a face of one is called the same way.
+fn name_of(c: &Remote, w: impl Into<FaceRef>) -> String {
+    let (n, w) = (&c.node, w.into());
+    let kind = match n.kind_of(w) {
         WinKind::File => String::new(),
         k => format!("{} ", k.name()),
     };
-    let label = n.window_label(w).map(|l| format!(" ({l})")).unwrap_or_default();
-    format!("{kind}{}{label}", n.window_path(w))
+    let label = n.label_of(w).map(|l| format!(" ({l})")).unwrap_or_default();
+    format!("{kind}{}{label}", n.path_of(w))
+}
+
+/// The conversation on window `w`, while it is the face showing.
+fn conversation(c: &Remote, w: WindowId) -> Option<FaceRef> {
+    c.node.state.window(w).ok().and_then(|x| x.top()).filter(|f| f.name == "conversation").map(|f| FaceRef::of(w, f.id))
+}
+
+/// The words in window `w`'s tag: those of the body it shows.
+fn tag_of(c: &Remote, w: WindowId) -> String {
+    let b = c.node.view_buffer(ViewId::Tag(w)).unwrap();
+    c.node.state.buffer(b).unwrap().text.to_string()
+}
+
+/// The words offered in body `w`.
+fn words_of(c: &Remote, w: impl Into<FaceRef>) -> Vec<String> {
+    let w = w.into();
+    apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.path_of(w), c.node.kind_of(w), Some(w), c.node.owner_of(w))
 }
 
 fn window_named(c: &Remote, name: &str) -> Option<WindowId> {
@@ -53,8 +71,8 @@ fn dirty(c: &mut Remote, w: WindowId) -> bool {
     c.node.state.buffer(b).unwrap().dirty()
 }
 
-fn text_of(c: &Remote, w: WindowId) -> String {
-    let b = c.node.state.window(w).unwrap().body_buffer().unwrap();
+fn text_of(c: &Remote, w: impl Into<FaceRef>) -> String {
+    let b = c.node.pane(w).unwrap().body_buffer().unwrap();
     c.node.state.buffer(b).unwrap().text.to_string()
 }
 
@@ -313,7 +331,7 @@ fn an_agents_log_is_a_block_and_b3_on_it_opens_the_transcript() {
         let mut v = Vec::new();
         while Instant::now() < deadline {
             let _ = c.step(Duration::from_millis(20));
-            v = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w), c.node.window_owner(w));
+            v = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w.into()), c.node.window_owner(w));
             if (want.is_empty() && !v.iter().any(|x| x == "Allow")) || (!want.is_empty() && want.iter().all(|x| v.iter().any(|y| y == x))) {
                 break;
             }
@@ -557,7 +575,7 @@ fn with_no_pane_a_ready_agent_raises_a_notification_at_its_own_window() {
     let mut menu = Vec::new();
     while Instant::now() < deadline && !["Transcript", "Preview", "Changes"].iter().all(|x| menu.iter().any(|y| y == x)) {
         let _ = c.step(Duration::from_millis(20));
-        menu = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(tw), c.node.window_kind(tw), Some(tw), c.node.window_owner(tw));
+        menu = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(tw), c.node.window_kind(tw), Some(tw.into()), c.node.window_owner(tw));
     }
     assert!(["Transcript", "Preview", "Changes"].iter().all(|x| menu.iter().any(|y| y == x)), "{menu:?}");
     assert!(window_named(&c, &format!("{}/ (agent)", tmp.display())).is_none(), "no pane was asked for");
@@ -667,7 +685,8 @@ fn an_agent_saying_what_it_is_doing_is_left_to_apex() {
 }
 
 /// ⌘↩ (`View`) in an agent's terminal: its conversation a lens on the
-/// terminal, a document (a text of markdown, drawn as what it says), an
+/// terminal -- a face of the terminal's window, and no window of its
+/// own -- a document (a text of markdown, drawn as what it says), an
 /// input strip under it; Send types the strip's text into the terminal;
 /// View again gives the terminal back, and a draft left in the strip is
 /// there the next time. What the agent is doing is its window's status,
@@ -708,10 +727,10 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     });
     // View on the terminal, once the agent's words are offered there
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw, None) && Instant::now() < deadline {
+    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), None) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let lensed = |c: &Remote| c.node.state.layout.lens_of(tw).filter(|l| c.node.state.window(*l).is_ok_and(|w| w.input.is_some()));
+    let lensed = |c: &Remote| conversation(c, tw).filter(|l| c.node.pane(*l).is_some_and(|p| p.input.is_some()));
     let view = |c: &mut Remote| {
         c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(tw), text: "View".into() }, Duration::from_secs(5)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -720,29 +739,51 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
         }
         lensed(c).expect("the conversation a lens on the terminal, with a strip")
     };
+    let windows: Vec<WindowId> = c.node.state.windows.keys().copied().collect();
+    let own_tag = tag_of(&c, tw);
+    let own_words = words_of(&c, tw);
     let lens = view(&mut c);
-    assert!(c.node.state.layout.place_of(tw).is_none(), "the terminal under it");
+    // one window still, the terminal's, where it was: the conversation
+    // is a face of it, the one showing, and is named from it
+    assert_eq!(c.node.state.windows.keys().copied().collect::<Vec<_>>(), windows, "no window made for it");
+    assert!(c.node.state.layout.place_of(tw).is_some(), "the terminal's window keeps its place");
+    assert_eq!(lens.window, tw);
+    assert_eq!(c.node.shown(tw), lens, "the conversation shows");
+    assert_eq!(c.node.state.window(tw).unwrap().faces.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["conversation"]);
+    assert_eq!(c.node.name_of(lens), format!("{}%conversation", c.node.name_of(tw)));
+    assert!(matches!(c.node.state.window(tw).unwrap().body, Body::Term(_)), "the window's own body is the terminal still");
     // a text window of the tool's, drawn as a document: the markdown,
     // named in the agent's directory for the agent, labelled as its
     // transcript is
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !(c.node.state.window(lens).is_ok_and(|w| w.doc && w.live.is_some()) && c.node.window_label(lens).is_some()) && Instant::now() < deadline {
+    while !(c.node.pane(lens).is_some_and(|w| w.doc && w.live.is_some()) && c.node.label_of(lens).is_some()) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let lw = c.node.state.window(lens).unwrap();
+    let lw = c.node.pane(lens).unwrap();
     assert!(matches!(lw.body, Body::Text(_)) && lw.doc && lw.live.is_some() && lw.owner.is_some(), "a document, the tool's");
     assert_eq!(name_of(&c, lens), format!("{}/ (claude 0b1c1425)", proj.display()));
     assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n");
     // its words: the terminal's Changes among them, in its tag to be
     // B2'd, which is the agent's changes in a window of their own
-    let words = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(lens), c.node.window_kind(lens), Some(lens), c.node.window_owner(lens));
+    let words = words_of(&c, lens);
     assert!(["View", "Send", "Changes", "Stop"].iter().all(|x| words.iter().any(|y| y == x)), "{words:?}");
     assert!(!words.iter().any(|x| x == "Allow"), "nothing is asked: {words:?}");
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Changes".into() }, Duration::from_secs(5)).unwrap();
+    // they are the face's: the terminal's own body has the words it had,
+    // the conversation's not among them. And the window's tag says the
+    // words of the body that shows
+    assert_eq!(words_of(&c, tw), own_words, "the terminal's own words are as they were");
+    assert!(!own_words.iter().any(|x| x == "Send" || x == "Stop"), "{own_words:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while tag_of(&c, tw) != "Look Changes Stop " && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(tag_of(&c, tw), "Look Changes Stop ", "the tag follows the face");
+    assert_ne!(own_tag, "Look Changes Stop ");
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Changes".into() }, Duration::from_secs(5)).unwrap();
     let diff = format!("{}/ (claude 0b1c1425 diff)", proj.display());
     wait_text(&mut c, &diff, |t| t.starts_with("–"));
     // its outline its turns, each at what was asked
-    let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
+    let outline = |c: &Remote| c.node.pane(lens).and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
     let deadline = Instant::now() + Duration::from_secs(5);
     while outline(&c).is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -750,10 +791,10 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     assert_eq!(outline(&c), Some(vec![(10, "what is in hosts?".to_string())]));
     // a prompt written in the strip and sent: typed into the terminal,
     // the strip empty
-    let strip = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
+    let strip = |c: &Remote| c.node.pane(lens).and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "echo hello-lens".into() }, Duration::from_secs(5)).unwrap();
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Send".into() }, Duration::from_secs(5)).unwrap();
     let Body::Term(tid) = c.node.state.window(tw).unwrap().body else { unreachable!() };
     let screen = |c: &Remote| c.node.state.terms.get(&tid).map(|t| t.grid.iter().map(|r| r.iter().map(|x| x.ch).collect::<String>()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -774,7 +815,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     // `Send TEXT`: the text sent, a draft in the strip left as it is
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "a draft".into() }, Duration::from_secs(5)).unwrap();
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send echo resent-lens".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Send echo resent-lens".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     while !screen(&c).lines().any(|l| l.trim() == "resent-lens") && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -795,14 +836,14 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     // program asking for bracketed paste as Claude Code does
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "printf '\\033[?2004h'; stty -icanon -echo; cat -v".into() }, Duration::from_secs(5)).unwrap();
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Send".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     let (ib, version, _) = strip(&c).unwrap();
     c.propose(apex_server::Proposal::ReplaceRange { select: false, dir: None, buffer: ib, version, q0: 0, q1: 0, text: "first-line\nsecond-line".into() }, Duration::from_secs(5)).unwrap();
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Send".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     while !screen(&c).lines().any(|l| l.trim() == "second-line") && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -815,13 +856,13 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     while Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "View".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "View".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (c.node.state.window(lens).is_ok() || c.node.state.layout.place_of(tw).is_none()) && Instant::now() < deadline {
+    while c.node.pane(lens).is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     let lens = view(&mut c);
-    let strip = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
+    let strip = |c: &Remote| c.node.pane(lens).and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| (b.id, b.version, b.text.to_string()));
     assert_eq!(strip(&c).map(|s| s.2).as_deref(), Some(""), "a prompt sent came back as a draft");
     // a draft left in the strip, and View: the terminal back
     let (ib, version, _) = strip(&c).unwrap();
@@ -830,15 +871,42 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     while Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "View".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "View".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (c.node.state.window(lens).is_ok() || c.node.state.layout.place_of(tw).is_none()) && Instant::now() < deadline {
+    while c.node.pane(lens).is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    assert!(c.node.state.window(lens).is_err() && c.node.state.layout.place_of(tw).is_some(), "the terminal back");
+    assert!(c.node.pane(lens).is_none() && c.node.shown(tw) == FaceRef::body(tw) && c.node.state.window(tw).unwrap().faces.is_empty(), "the terminal back");
+    assert!(c.node.state.window(tw).is_ok() && c.node.state.layout.place_of(tw).is_some(), "the face taken away, and not the window");
+    assert_eq!(tag_of(&c, tw), own_tag, "the tag is the terminal's own again");
+    assert_eq!(words_of(&c, tw), own_words);
     // and View again: the draft where it was
     let lens = view(&mut c);
-    assert_eq!(c.node.state.window(lens).ok().and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| b.text.to_string()).as_deref(), Some("half a thought"));
+    assert_eq!(c.node.pane(lens).and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| b.text.to_string()).as_deref(), Some("half a thought"));
+    // scrolled, View, View: a conversation come back to is where it was
+    // left, though the face is another
+    let origin = |c: &Remote, l: FaceRef| c.node.pane(l).and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.views.get(&l.view()).map(|v| v.origin));
+    // (once the tool has put it where it was, which it does after the
+    // face is up)
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    c.propose(apex_server::Proposal::Origin { view: lens.view(), at: 10 }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "View".into() }, Duration::from_secs(5)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.node.pane(lens).is_some() && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    let was = lens;
+    let lens = view(&mut c);
+    assert_ne!(lens, was, "a face put on anew");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while origin(&c, lens) != Some(10) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert_eq!(origin(&c, lens), Some(10), "where it was left");
+    assert_eq!(c.node.pane(lens).and_then(|w| w.input).and_then(|b| c.node.state.buffer(b).ok()).map(|b| b.text.to_string()).as_deref(), Some("half a thought"), "and its draft with it");
     // the agent, its turn over, took none of what was sent (they were
     // commands for the shell in its place): they go from the
     // conversation, a while after it was last heard from
@@ -850,7 +918,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     assert_eq!(text_of(&c, lens), settled, "what was never taken is gone");
     // a prompt sent that it does take: there at once, and the same text
     // when the agent says it has it -- nothing written again
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Send build it".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Send build it".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !text_of(&c, lens).ends_with(":::prompt\nbuild it\n:::\n") && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -869,7 +937,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     }
     assert_eq!(said(&c), Some((apex_core::status::State::Working, Some("Running make".into()))));
     assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n\n:::prompt\nbuild it\n:::\n");
-    let outline = |c: &Remote| c.node.state.window(lens).ok().and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
+    let outline = |c: &Remote| c.node.pane(lens).and_then(|w| w.body_buffer()).and_then(|b| c.node.state.buffer(b).ok()).and_then(|b| b.outline.clone()).map(|o| o.items.iter().map(|i| (i.at, i.title.clone())).collect::<Vec<_>>());
     let deadline = Instant::now() + Duration::from_secs(5);
     while outline(&c).is_none_or(|o| o.len() < 2) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -888,7 +956,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     // conversation, with the words that answer it, and those are words
     // of the conversation for as long as it asks -- its hook waiting,
     // as Claude Code's does, on a call of its own naming
-    let words = |c: &Remote| apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(lens), c.node.window_kind(lens), Some(lens), c.node.window_owner(lens));
+    let words = |c: &Remote| words_of(c, lens);
     assert!(!words(&c).iter().any(|x| x == "Allow" || x == "Deny" || x == "Ask"), "nothing asked yet: {:?}", words(&c));
     event::append(&logs, &Event { call: Some("c2".into()), title: Some("Bash: rm -rf target".into()), ..ev("PreToolUse") }).unwrap();
     event::append(&logs, &Event { call: Some("claude-0badf00d".into()), title: Some("Bash: rm -rf target".into()), ..ev("PermissionRequest") }).unwrap();
@@ -904,7 +972,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     let log = event::log_path(&logs, "0b1c1425-aaaa");
     let from = std::fs::metadata(&log).unwrap().len();
     let hook = std::thread::spawn(move || hook::await_decision(&log, from, "claude-0badf00d", Duration::from_secs(5)));
-    c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(lens), text: "Allow".into() }, Duration::from_secs(5)).unwrap();
+    c.propose(apex_server::Proposal::Exec { ctx: lens.ctx(), text: "Allow".into() }, Duration::from_secs(5)).unwrap();
     assert_eq!(hook.join().unwrap(), Some("allow".to_string()));
     // answered: the line says what was decided, and the words are gone
     // from the conversation's own
@@ -958,16 +1026,16 @@ fn a_resumed_sessions_lens_is_its_whole_transcript() {
         }
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw, None) && Instant::now() < deadline {
+    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), None) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(tw), text: "View".into() }, Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while c.node.state.layout.lens_of(tw).is_none() && Instant::now() < deadline {
+    while conversation(&c, tw).is_none() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
-    let lens = c.node.state.layout.lens_of(tw).expect("the conversation");
-    let has = |c: &Remote, s: &str| c.node.state.window(lens).is_ok() && text_of(c, lens).contains(s);
+    let lens = conversation(&c, tw).expect("the conversation");
+    let has = |c: &Remote, s: &str| c.node.pane(lens).is_some() && text_of(c, lens).contains(s);
     let deadline = Instant::now() + Duration::from_secs(5);
     while !has(&c, "the old answer") && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));

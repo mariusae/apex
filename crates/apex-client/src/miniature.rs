@@ -88,14 +88,16 @@ fn window_into(m: &mut Mini, node: &Node, w: WindowId, tag_r: (f32, f32, f32, f3
     let prop = font_for(false);
     let mono = font_for(true);
     let font = f32::from(prop.line_height);
-    tag_into(m, node, Some(w), win.tag, tag_r, t);
+    // (what it shows: its tag's words and its body are that body's)
+    let (at, pane) = (win.shown(), win.showing());
+    tag_into(m, node, Some(w), pane.tag, tag_r, t);
     let Some(clip) = body_r else { return };
     let b = (clip.0, clip.1, clip.2, clip.3);
-    match win.body {
+    match pane.body {
         Body::Text(buf) => {
             let Ok(bb) = node.state.buffer(buf) else { return };
             let lh = f32::from(if win.mono { mono.line_height } else { prop.line_height });
-            let first = bb.text.line_of(bb.view(ViewId::Body(w)).origin);
+            let first = bb.text.line_of(bb.view(at.view()).origin);
             let n = (b.3 / lh).ceil() as usize;
             for i in 0..n {
                 if first + i >= bb.text.line_count() {
@@ -135,7 +137,7 @@ fn window_into(m: &mut Mini, node: &Node, w: WindowId, tag_r: (f32, f32, f32, f3
         }
         Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_)) => {
             // the page's paper, and its name in the middle
-            let paper = if matches!(win.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { 0xffffff };
+            let paper = if matches!(pane.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { 0xffffff };
             m.fills.push((clip.0, clip.1, clip.2, clip.3, paper));
             let name = node.window_path(w);
             m.lines.push(Line {

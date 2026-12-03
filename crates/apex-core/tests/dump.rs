@@ -215,19 +215,55 @@ fn a_dump_of_a_later_apex_is_refused() {
 }
 
 #[test]
-fn a_lens_is_not_written_down_its_base_is_in_its_place() {
+fn a_face_is_not_written_down_and_its_window_is_as_its_own_body() {
     let (mut log, mut node, col) = session();
     let a = file(&mut log, &mut node, col, "/w/a.md", "# a\n");
     let b = file(&mut log, &mut node, col, "/w/b.txt", "b\n");
     let page = node.create_buffer_as(&mut log, "/w/a.md", "<h1>a</h1>", None, WinKind::Page, true).unwrap();
-    node.lens_window(&mut log, a, Body::Page(Source::Buffer(page)), String::new(), None, Via::Host, String::new(), SERVER).unwrap();
+    node.put_face(&mut log, a, "preview", Body::Page(Source::Buffer(page)), String::new(), None, Via::Host, String::new(), SERVER).unwrap();
     let msg = node.create_buffer(&mut log, "/w/MSG", "", None).unwrap();
-    node.lens_text(&mut log, b, msg, SERVER).unwrap();
+    node.face_text(&mut log, b, "editor", msg, SERVER).unwrap();
     let d = again(&dump::dump(&node.state, &mut |_| None));
-    assert_eq!(d.windows.len(), 2, "the bases alone");
+    assert_eq!(d.windows.len(), 2, "the windows, each once");
+    assert_eq!(d.buffers.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["/w/a.md", "/w/b.txt"], "and no face's text");
     let (mut log2, mut node2) = bare();
     node2.load_dump(&mut log2, &d, &mut Disk(BTreeMap::from([("/w/a.md".to_string(), "# a\n".to_string()), ("/w/b.txt".to_string(), "b\n".to_string())]))).unwrap();
     // (in the column they were in, the session's second)
     assert_eq!(tiling(&node2), (vec![vec![], vec!["/w/a.md".to_string(), "/w/b.txt".to_string()]], vec![]));
-    assert!(node2.state.layout.lenses.is_empty());
+    assert!(node2.state.windows.values().all(|w| w.faces.is_empty()));
+}
+
+/// A session the build before faces saved while a preview was up on
+/// `notes.md` (protocol 79, a lens then: a second window on the file's
+/// buffer, in the file's window's place). A lens was never written
+/// down, so what it saved is the window under it, in the lens's place,
+/// and that reads here as it did: one window, its own body, no face.
+/// The text is that build's own, byte for byte but for the paths.
+const BEFORE_FACES: &str = r#"{"version":1,"id":"22c8478a-7cf2-4f24-b004-cbdbff361c97","label":"demo","cwd":"/w","settings":{},"saved":1796266377,"top":"Newcol Newterm Win Web Kill Putall ","columns":[{"id":2,"tag":"New Cut Paste Snarf Sort Zerox Delcol "},{"id":4,"tag":"New Cut Paste Snarf Sort Zerox Delcol "}],"buffers":[{"id":6,"name":"/w/notes.md","kind":"File","scratch":false,"text":null,"disk_hash":"70e8a1cc95baebf3f9b6c96e35308126cfc1e42dc85393dbfd71ce1d2fd52c4d"},{"id":9,"name":"","kind":"Errors","scratch":true,"text":"apex lsp: attached\n","disk_hash":null}],"windows":[{"id":7,"tag":"Look ","body":{"kind":"text","buffer":6},"path":"","label":null,"mono":false,"tabstop":4,"autoindent":true,"tagexpand":true,"diagnostic":false,"via":"Host","base":"","scroll":null,"sel":[0,0],"origin":0,"owner":null,"note":null},{"id":10,"tag":"Look ","body":{"kind":"text","buffer":9},"path":"","label":null,"mono":false,"tabstop":4,"autoindent":true,"tagexpand":true,"diagnostic":true,"via":"Host","base":"","scroll":null,"sel":[0,19],"origin":0,"owner":null,"note":null}],"layout":{"r":{"x0":0,"y0":0,"x1":1100,"y1":700},"cols":[{"id":2,"tag":3,"r":{"x0":0,"y0":19,"x1":658,"y1":700},"wins":[{"window":7,"r":{"x0":0,"y0":38,"x1":658,"y1":700},"body":{"x0":0,"y0":56,"x1":658,"y1":700},"taglines":1,"nlines":37,"frmax":37,"maxlines":37,"extra":0,"share":0,"premax":0}],"full":null,"restore":0,"stashed":false,"after":null},{"id":4,"tag":5,"r":{"x0":660,"y0":19,"x1":1100,"y1":700},"wins":[],"full":null,"restore":0,"stashed":false,"after":null}],"full":null,"stash":[{"slot":{"window":10,"r":{"x0":660,"y0":38,"x1":1100,"y1":700},"body":{"x0":660,"y0":56,"x1":1100,"y1":700},"taglines":1,"nlines":37,"frmax":37,"maxlines":37,"extra":0,"share":1000000,"premax":0},"col":4,"above":null}]}}"#;
+
+#[test]
+fn a_session_saved_before_faces_with_a_lens_up_loads_as_one_window() {
+    let d: Dump = serde_json::from_str(BEFORE_FACES).expect("the older dump reads");
+    let (mut log, mut node) = bare();
+    node.load_dump(&mut log, &d, &mut Disk(BTreeMap::from([("/w/notes.md".to_string(), "# Title\n".to_string())]))).unwrap();
+    // the file's window where the lens stood, and the errors window stashed
+    assert_eq!(tiling(&node), (vec![vec!["/w/notes.md".to_string()], vec![]], vec!["".to_string()]));
+    let w = node.window_at("/w/notes.md").unwrap();
+    let win = node.state.window(w).unwrap();
+    assert!(win.faces.is_empty() && node.shown(w) == w.into());
+    assert_eq!(node.state.layout.slot(w).map(|s| s.r), Some(Rect::new(0, 38, 658, 700)));
+    // the face is its tool's to put back, and goes on as on any window
+    let b = win.body_buffer().unwrap();
+    let p = node.face_text(&mut log, w, "preview", b, SERVER).unwrap();
+    assert_eq!(node.name_of(p), "/w/notes.md%preview");
+    // and what this build writes is what that one wrote: the format is
+    // the same, a face no more written down than a lens was
+    let now = again(&dump::dump(&node.state, &mut |_| None));
+    assert_eq!(now.windows.len(), 2);
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let was: serde_json::Value = serde_json::from_str(BEFORE_FACES).unwrap();
+    let is = serde_json::to_value(&now).unwrap();
+    assert_eq!(keys(&is), keys(&was));
+    assert_eq!(keys(&is["windows"][0]), keys(&was["windows"][0]));
+    assert_eq!(keys(&is["layout"]), keys(&was["layout"]));
 }

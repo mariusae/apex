@@ -178,7 +178,7 @@ pub const WORDS: &[Word] = &[
     word("Zerox", "Another window on this text", &["duplicate", "clone"], &[Leader], Window),
     word("View", "Show this window another way, where a tool offers one", &["lens", "other view"], &[Leader, Tool], Window),
     word("Stash", "Put this window in the stash, out of the tiling", &["hide", "put away", "shelve"], &[Leader], Window),
-    word("Del", "Close this window", &["close"], &[Leader], Window).destroys("the window (⌘⇧T opens it again)").icon().cases(&[("on a lens", "Take the lens away; the window under it stays")]),
+    word("Del", "Close this window", &["close"], &[Leader], Window).destroys("the window (⌘⇧T opens it again)").icon().cases(&[("in a lens", "Take the lens away; the window stays, showing what was under it")]),
     word("Delete", "Close this window, changed or not", &["force close"], &[Leader], Window).destroys("the window, and what was not saved in it"),
     word("Delcol", "Close this column and its windows", &["close column"], &[Leader], Anywhere).destroys("the column's windows"),
     word("Sort", "Sort the column's windows by name", &[], &[Leader], Anywhere),

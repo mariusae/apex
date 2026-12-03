@@ -1097,82 +1097,223 @@ fn a_diagnostic_window_is_made_stashed_and_says_how_far_along() {
     assert!(r.window_diagnostic(d) && r.state.layout.is_stashed(d));
 }
 #[test]
-fn a_lens_stands_in_its_bases_place_and_gives_it_back() {
+fn a_face_shows_in_its_windows_place_and_gives_it_back() {
     let (mut log, mut node, col) = session();
     let by = apex_core::AttachmentId(7);
     let t = node.new_window(&mut log, col, "/tmp/term", "$ git commit\n").unwrap();
     let other = node.new_window(&mut log, col, "/tmp/other", "x\n").unwrap();
     let place = node.state.layout.slot(t).unwrap().r;
     let msg = node.create_buffer_as(&mut log, "/tmp/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
-    // the file a lens on the terminal: in its place, the terminal out of
-    // the tiling, under it
-    let e = node.lens_text(&mut log, t, msg, by).unwrap();
-    assert_eq!(node.state.layout.slot(e).unwrap().r, place);
-    assert!(node.state.layout.place_of(t).is_none());
-    assert_eq!((node.state.layout.base_of(e), node.state.layout.lens_of(t)), (Some(t), Some(e)));
-    assert_eq!(node.state.layout.chain(t), vec![e, t]);
-    assert_eq!(node.state.layout.lens(e).map(|c| c.by), Some(by));
-    // no swapping: made and removed, nothing else
-    assert!(!node.window_verbs(e).contains(&"Swap") && !node.window_verbs(other).contains(&"Swap"));
-    // going to the terminal shows the place as it is, the lens on top
+    let windows = node.state.windows.len();
+    // the file a face on the terminal's window: the window where it was,
+    // the same window, showing the file
+    let e = node.face_text(&mut log, t, "editor", msg, by).unwrap();
+    assert_eq!(e.window, t);
+    assert_eq!(node.state.layout.slot(t).unwrap().r, place);
+    assert_eq!(node.state.windows.len(), windows, "a face is no window");
+    assert_eq!((node.shown(t), node.under(e)), (e, Some(t.into())));
+    assert_eq!(node.face(e).map(|f| (f.name.as_str(), f.by)), Some(("editor", by)));
+    // what a window is asked is what it shows; its own body is still its own
+    assert_eq!((node.window_path(t), node.path_of(t)), ("/tmp/COMMIT_EDITMSG".to_string(), "/tmp/term".to_string()));
+    assert_eq!(node.view_buffer(node.body_view(t)).unwrap(), msg);
+    // no swapping: put on and taken away, nothing else
+    assert!(!node.window_verbs(t).contains(&"Swap") && !node.window_verbs(other).contains(&"Swap"));
+    // going to the window shows it as it is, the face on top
     node.reveal(&mut log, t).unwrap();
-    assert_eq!(node.state.layout.top_of(t), e);
-    assert!(node.state.layout.place_of(t).is_none());
-    // and landing on it (⌘P, a Goto) warps onto the lens, which shows,
-    // not the terminal under it, which is nowhere to warp to
+    assert_eq!(node.shown(t), e);
+    // and landing on it (⌘P, a Goto) warps onto what it shows
     node.warp = None;
     node.land(&mut log, &Loc { session: None, name: t.0.to_string(), pos: Pos::Keep }).unwrap();
-    assert_eq!(node.warp, Some(Warp::Sel(ViewId::Body(e))));
-    assert_eq!(node.seltext, Some(ViewId::Body(e)));
+    assert_eq!(node.warp, Some(Warp::Sel(e.view())));
+    assert_eq!(node.seltext, Some(e.view()));
     // and a replica sees the same
-    assert_eq!(follower(&log).state.layout.chain(t), vec![e, t]);
-    // the lens deleted: the terminal back in its place
-    node.delete_window(&mut log, e).unwrap();
+    assert_eq!(follower(&log).shown(t), e);
+    // the face taken away: the terminal shows, where it always was
+    node.take_face(&mut log, e).unwrap();
     assert_eq!(node.state.layout.slot(t).unwrap().r.y0, place.y0);
-    assert!(node.state.layout.lenses.is_empty());
+    assert_eq!(node.shown(t), t.into());
+    assert!(node.state.window(t).unwrap().faces.is_empty() && node.state.buffer(msg).is_err(), "its text went with its last view");
+    assert_eq!(node.seltext, None);
     assert_eq!(f_hash(&log), node.state.hash());
 }
 
 #[test]
-fn lenses_chain_and_go_with_their_base_and_their_maker() {
+fn faces_stack_and_go_with_their_window_and_their_maker() {
     let (mut log, mut node, col) = session();
     let (a, b) = (apex_core::AttachmentId(7), apex_core::AttachmentId(8));
     let t = node.new_window(&mut log, col, "/tmp/term", "$ claude\n").unwrap();
     let place = node.state.layout.slot(t).unwrap().r;
     let conv = node.create_buffer_as(&mut log, "/tmp/conv", "", None, WinKind::File, true).unwrap();
     let msg = node.create_buffer_as(&mut log, "/tmp/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
-    // a lens on a window with one goes on the top: its base the lens
-    let l1 = node.lens_text(&mut log, t, conv, a).unwrap();
-    let l2 = node.lens_text(&mut log, t, msg, b).unwrap();
-    assert_eq!(node.state.layout.chain(t), vec![l2, l1, t]);
-    assert_eq!(node.state.layout.base_of(l2), Some(l1));
-    assert_eq!(node.state.layout.slot(l2).unwrap().r.y0, place.y0);
-    // the top removed: the one under it back
-    node.delete_window(&mut log, l2).unwrap();
-    assert_eq!(node.state.layout.chain(t), vec![l1, t]);
-    // the base gone: its lenses with it (the file's buffer went with its
-    // last window)
+    // a face on a window that has one goes over it, and shows
+    let l1 = node.face_text(&mut log, t, "conversation", conv, a).unwrap();
+    let l2 = node.face_text(&mut log, t, "editor", msg, b).unwrap();
+    let stack = |n: &Node, w| n.state.window(w).unwrap().faces.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    assert_eq!(stack(&node, t), ["conversation", "editor"]);
+    assert_eq!((node.shown(t), node.under(l2), node.under(l1)), (l2, Some(l1), Some(t.into())));
+    assert_eq!(node.state.layout.slot(t).unwrap().r.y0, place.y0);
+    // the top taken away: the one under it shows
+    node.take_face(&mut log, l2).unwrap();
+    assert_eq!((stack(&node, t), node.shown(t)), (vec!["conversation".to_string()], l1));
+    // a face's number is not given again
     let msg = node.create_buffer_as(&mut log, "/tmp/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
-    let l2 = node.lens_text(&mut log, t, msg, b).unwrap();
+    let l3 = node.face_text(&mut log, t, "editor", msg, b).unwrap();
+    assert!(l3 != l2 && node.face(l2).is_none());
+    // one taken from under another takes that with it: it was put on it
+    node.take_face(&mut log, l1).unwrap();
+    assert!(stack(&node, t).is_empty() && node.state.buffer(conv).is_err() && node.state.buffer(msg).is_err());
+    // the window gone: its faces with it, and their texts
+    let conv = node.create_buffer_as(&mut log, "/tmp/conv", "", None, WinKind::File, true).unwrap();
+    node.face_text(&mut log, t, "conversation", conv, a).unwrap();
     node.delete_window(&mut log, t).unwrap();
-    assert!(node.state.window(l1).is_err() && node.state.window(l2).is_err());
-    assert!(node.state.layout.lenses.is_empty());
-    // its maker gone: its lens, and the lenses over that, with it
+    assert!(node.state.window(t).is_err() && node.state.buffer(conv).is_err());
+    // its maker gone: its face, and the faces over that, with it
     let t = node.new_window(&mut log, col, "/tmp/term", "$ claude\n").unwrap();
     let conv = node.create_buffer_as(&mut log, "/tmp/conv", "", None, WinKind::File, true).unwrap();
-    let l1 = node.lens_text(&mut log, t, conv, a).unwrap();
+    node.face_text(&mut log, t, "conversation", conv, a).unwrap();
     let other = node.create_buffer_as(&mut log, "/tmp/other", "", None, WinKind::File, true).unwrap();
-    let l2 = node.lens_text(&mut log, t, other, b).unwrap();
-    node.drop_lenses_of(&mut log, a).unwrap();
-    assert!(node.state.window(l1).is_err() && node.state.window(l2).is_err());
+    node.face_text(&mut log, t, "outline", other, b).unwrap();
+    node.drop_faces_of(&mut log, a).unwrap();
+    assert!(stack(&node, t).is_empty());
     assert!(node.state.layout.place_of(t).is_some());
     // but not text that is nowhere else and not put: that stays, the
     // session's
     let msg = node.create_buffer_as(&mut log, "/tmp/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
-    let e = node.lens_text(&mut log, t, msg, b).unwrap();
-    node.insert(&mut log, ViewId::Body(e), "fix\n").unwrap();
-    node.drop_lenses_of(&mut log, b).unwrap();
-    assert_eq!(node.state.layout.lens(e).map(|c| c.by), Some(SERVER));
+    let e = node.face_text(&mut log, t, "editor", msg, b).unwrap();
+    node.insert(&mut log, e.view(), "fix\n").unwrap();
+    node.drop_faces_of(&mut log, b).unwrap();
+    assert_eq!(node.face(e).map(|f| f.by), Some(SERVER));
+    assert!(node.window_unsaved(t), "the window is modified: one of its bodies is a file's, unsaved");
+    assert_eq!(f_hash(&log), node.state.hash());
+}
+
+#[test]
+fn a_face_is_written_and_scrolled_while_another_shows_and_is_where_it_was_left() {
+    let (mut log, mut node, col) = session();
+    let by = apex_core::AttachmentId(7);
+    let t = node.new_window(&mut log, col, "/tmp/notes.md", "one\ntwo\nthree\nfour\n").unwrap();
+    let conv = node.create_buffer_as(&mut log, "/tmp/conv", "a\nb\nc\nd\n", None, WinKind::File, true).unwrap();
+    let c = node.face_text(&mut log, t, "conversation", conv, by).unwrap();
+    node.set_origin(&mut log, c.view(), 4).unwrap();
+    node.select(&mut log, c.view(), 2, 3).unwrap();
+    node.set_input(&mut log, c, Some("a draft")).unwrap();
+    // an outline over it: the conversation is under, and still its tool's
+    // to write, its strip the user's draft
+    let ob = node.create_buffer_as(&mut log, "/tmp/conv+Outline", "1\n", None, WinKind::File, true).unwrap();
+    let o = node.face_text(&mut log, t, "outline", ob, by).unwrap();
+    assert_eq!(node.shown(t), o);
+    node.replace_text(&mut log, conv, 8, 0, "e\n").unwrap();
+    node.set_doc(&mut log, c, true).unwrap();
+    node.set_window_label(&mut log, c, Some("claude: fix it")).unwrap();
+    assert_eq!(node.state.buffer(conv).unwrap().text.to_string(), "a\nb\nc\nd\ne\n");
+    // what shows is the outline's, and none of that
+    assert_eq!((node.window_label(t), node.window_doc(t), node.input_view(t)), (None, false, None));
+    // the outline gone: the conversation as it was left, scroll, dot,
+    // draft and all, and what was written to it meanwhile
+    node.take_face(&mut log, o).unwrap();
+    assert_eq!(node.shown(t), c);
+    let v = node.state.buffer(conv).unwrap().view(c.view());
+    assert_eq!((v.origin, v.q0, v.q1), (4, 2, 3));
+    assert_eq!((node.window_label(t).as_deref(), node.window_doc(t), node.input_view(t)), (Some("claude: fix it"), true, Some(c.input())));
+    assert_eq!(node.state.buffer(node.view_buffer(c.input()).unwrap()).unwrap().text.to_string(), "a draft");
+    // a face on the file's own text is another view of it: the same
+    // runes, its own dot and scroll, read only while it is a document
+    let fb = node.state.window(t).unwrap().body_buffer().unwrap();
+    node.take_face(&mut log, c).unwrap();
+    let p = node.face_text(&mut log, t, "preview", fb, by).unwrap();
+    node.set_doc(&mut log, p, true).unwrap();
+    node.set_origin(&mut log, p.view(), 8).unwrap();
+    node.set_origin(&mut log, ViewId::Body(t), 4).unwrap();
+    let buf = node.state.buffer(fb).unwrap();
+    assert_eq!((buf.view(p.view()).origin, buf.view(ViewId::Body(t)).origin), (8, 4));
+    assert!(node.read_only(p.view()) && !node.read_only(ViewId::Body(t)));
+    node.take_face(&mut log, p).unwrap();
+    assert!(node.state.buffer(fb).is_ok(), "the file's text is its window's still");
+    assert_eq!(f_hash(&log), node.state.hash());
+}
+
+#[test]
+fn the_tag_is_the_windows_and_its_words_the_showing_faces() {
+    let (mut log, mut node, col) = session();
+    let by = apex_core::AttachmentId(7);
+    let t = node.new_window(&mut log, col, "/tmp/term", "$ claude\n").unwrap();
+    let tag = |n: &Node| n.state.buffer(n.view_buffer(ViewId::Tag(t)).unwrap()).unwrap().text.to_string();
+    let own = node.view_buffer(ViewId::Tag(t)).unwrap();
+    node.set_content(&mut log, own, "Look mine ").unwrap();
+    let conv = node.create_buffer_as(&mut log, "/tmp/conv", "", None, WinKind::File, true).unwrap();
+    let c = node.face_text(&mut log, t, "conversation", conv, by).unwrap();
+    // a face's words are its own: a new tag's, until its tool writes them
+    assert_eq!(tag(&node), "Look ");
+    let words = node.pane(c).unwrap().tag;
+    node.set_content(&mut log, words, "Look Changes Stop").unwrap();
+    assert_eq!(tag(&node), "Look Changes Stop");
+    assert_eq!(node.look_arg(t).map(|a| a.at), Some(0));
+    // one tag, one view of it: there is no other to select in
+    node.select(&mut log, ViewId::Tag(t), 5, 12).unwrap();
+    assert_eq!(node.selected_text(ViewId::Tag(t)).unwrap(), "Changes");
+    // the face gone, the window's own words again, as they were left
+    node.take_face(&mut log, c).unwrap();
+    assert_eq!(tag(&node), "Look mine ");
+    assert!(node.state.buffer(words).is_err());
+    assert_eq!(f_hash(&log), node.state.hash());
+}
+
+#[test]
+fn del_in_a_face_takes_the_face_away_and_del_in_the_window_closes_it() {
+    let (mut log, mut node, col) = session();
+    let by = apex_core::AttachmentId(7);
+    let t = node.new_window(&mut log, col, "/tmp/term", "$ git commit\n").unwrap();
+    let msg = node.create_buffer_as(&mut log, "/tmp/COMMIT_EDITMSG", "", None, WinKind::File, false).unwrap();
+    let e = node.face_text(&mut log, t, "editor", msg, by).unwrap();
+    // a word run in the window is run in what it shows
+    assert_eq!(node.ctx_of(t), ExecCtx::Face(t, e.face.unwrap()));
+    node.insert(&mut log, e.view(), "fix\n").unwrap();
+    // Del in the face: its text is a file's, unsaved, so it asks once
+    node.exec(&mut log, node.ctx_of(t), "Del").unwrap();
+    assert_eq!(node.shown(t), e, "warned, and still there");
+    node.exec(&mut log, node.ctx_of(t), "Del").unwrap();
+    assert_eq!(node.shown(t), t.into(), "the face is gone and the window is not");
+    assert!(node.state.window(t).is_ok());
+    // Del in the window itself (⌘W) closes it, whatever it shows
+    let conv = node.create_buffer_as(&mut log, "/tmp/conv", "", None, WinKind::File, true).unwrap();
+    node.face_text(&mut log, t, "conversation", conv, by).unwrap();
+    node.exec(&mut log, ExecCtx::Window(t), "Del").unwrap();
+    assert!(node.state.window(t).is_err() && node.state.buffer(conv).is_err());
+    assert_eq!(f_hash(&log), node.state.hash());
+}
+
+#[test]
+fn a_word_run_in_a_face_acts_on_its_body_and_zerox_copies_it_alone() {
+    let (mut log, mut node, col) = session();
+    let by = apex_core::AttachmentId(7);
+    let t = node.new_window(&mut log, col, "/tmp/a.txt", "own\n").unwrap();
+    let conv = node.create_buffer_as(&mut log, "/tmp/conv", "alpha beta\n", None, WinKind::File, true).unwrap();
+    let c = node.face_text(&mut log, t, "conversation", conv, by).unwrap();
+    // Edit and Look in the face are in its text; in the window, in its own
+    node.exec(&mut log, c.ctx(), "Edit /beta/").unwrap();
+    assert_eq!(node.selected_text(c.view()).unwrap(), "beta");
+    node.exec(&mut log, ExecCtx::Window(t), "Edit ,s/own/OWN/").unwrap();
+    let own = node.state.window(t).unwrap().body_buffer().unwrap();
+    assert_eq!(node.state.buffer(own).unwrap().text.to_string(), "OWN\n");
+    assert_eq!(node.state.buffer(conv).unwrap().text.to_string(), "alpha beta\n");
+    // the exec is the window's, and says which body it was run in
+    let last = node.state.window(t).unwrap().execs.values().rev().nth(1).unwrap();
+    assert_eq!((last.text.as_str(), last.face), ("Edit /beta/", c.face));
+    // Zerox in the face: a window of its own on that text, with no faces
+    let before: Vec<WindowId> = node.state.windows.keys().copied().collect();
+    node.exec(&mut log, c.ctx(), "Zerox").unwrap();
+    let z = *node.state.windows.keys().find(|w| !before.contains(w)).unwrap();
+    assert_eq!(node.state.window(z).unwrap().body_buffer(), Some(conv));
+    assert!(node.state.window(z).unwrap().faces.is_empty());
+    // the status is the window's: the most pressing of what its bodies say
+    use apex_core::status::State;
+    let st = |state| WindowStatus { state, kind: None, progress: None, msg: None, by: SERVER, since: 1 };
+    node.set_window_status(&mut log, t, Some(st(State::Done))).unwrap();
+    assert_eq!(node.window_status(t).map(|s| s.state), Some(State::Done), "done under its conversation is done");
+    node.set_window_status(&mut log, c, Some(st(State::Working))).unwrap();
+    assert_eq!((node.window_status(t).map(|s| s.state), node.status_of(c).map(|s| s.state)), (Some(State::Done), Some(State::Working)), "done presses more than at work");
+    node.set_window_status(&mut log, c, Some(st(State::Blocked))).unwrap();
+    assert_eq!((node.window_status(t).map(|s| s.state), node.status_of(t).map(|s| s.state)), (Some(State::Blocked), Some(State::Done)));
     assert_eq!(f_hash(&log), node.state.hash());
 }
 
@@ -1259,8 +1400,12 @@ fn the_hash_sees_every_replicated_window_flag_and_the_stacks() {
         changed(&node, &what);
     }
     let b = node.create_buffer_as(&mut log, "/tmp/over", "", None, WinKind::File, false).unwrap();
-    node.lens_text(&mut log, w, b, SERVER).unwrap();
-    changed(&node, "a lens");
+    let f = node.face_text(&mut log, w, "editor", b, SERVER).unwrap();
+    changed(&node, "a face");
+    node.set_doc(&mut log, f, true).unwrap();
+    changed(&node, "a face drawn as a document");
+    node.set_window_label(&mut log, f, Some("x")).unwrap();
+    changed(&node, "a face's label");
     node.append(&mut log, Shard::Layout, Op::Layout(LayoutOp::Visit { from: None, to: Loc { session: None, name: "/tmp/x".into(), pos: Pos::Keep } })).unwrap();
     changed(&node, "a visit");
 }
@@ -1384,7 +1529,7 @@ fn a_commands_output_moves_with_the_text() {
     node.catch_up(&log).unwrap();
     let items = vec![OutlineItem { level: 1, title: "ls".into(), at: 0, started: Some(1), output: Some((5, Some(9))), ..Default::default() }];
     node.set_outline(&mut log, b, by, Some(items)).unwrap();
-    let out = |n: &Node| n.window_outline(w).and_then(|o| o.items[0].output);
+    let out = |n: &Node| n.said_outline(w).and_then(|o| o.items[0].output);
     // a line before it: both ends move
     node.select(&mut log, ViewId::Body(w), 0, 0).unwrap();
     node.insert(&mut log, ViewId::Body(w), "hi\n").unwrap();
@@ -1412,17 +1557,17 @@ fn an_outline_a_tool_gives_moves_with_the_text_and_goes_with_the_tool() {
     // a line put in before b: b's place moves, a's does not
     node.select(&mut log, ViewId::Body(w), 10, 10).unwrap();
     node.insert(&mut log, ViewId::Body(w), "// b\n").unwrap();
-    let at = |n: &Node| n.window_outline(w).map(|o| o.items.iter().map(|i| i.at).collect::<Vec<_>>());
+    let at = |n: &Node| n.said_outline(w).map(|o| o.items.iter().map(|i| i.at).collect::<Vec<_>>());
     assert_eq!(at(&node), Some(vec![0, 15]));
     // a's line gone: a at where it went
     node.select(&mut log, ViewId::Body(w), 0, 10).unwrap();
     node.cut(&mut log, ViewId::Body(w)).unwrap();
     assert_eq!(at(&node), Some(vec![0, 5]));
-    assert_eq!(follower(&log).window_outline(w).map(|o| o.items.len()), Some(2));
+    assert_eq!(follower(&log).said_outline(w).map(|o| o.items.len()), Some(2));
     assert_eq!(f_hash(&log), node.state.hash());
     // its tool gone: no outline shown
     let e = log.detach(by);
     node.state.apply(Shard::Meta, &e).unwrap();
     node.catch_up(&log).unwrap();
-    assert!(node.window_outline(w).is_none());
+    assert!(node.said_outline(w).is_none());
 }

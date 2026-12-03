@@ -184,6 +184,11 @@ pub struct ExecOp {
     /// says where a command was. `None` when it was typed or given.
     #[serde(default)]
     pub from: Option<Span>,
+    /// The face of the window it was run in (`ExecCtx::Face`): which of
+    /// the window's bodies the word acts on. None: its own, or no
+    /// window.
+    #[serde(default)]
+    pub face: Option<FaceId>,
 }
 
 /// The outcome of an exec, reported by its performer.
@@ -290,10 +295,36 @@ pub enum WindowOp {
     /// The window's body is drawn as the document its text describes
     /// (`Window::doc`, DESIGN.md "Documents"), or as the text it is.
     Doc { on: bool },
-    /// The outline of a window whose body is no text (`Window::outline`):
-    /// a page's, as the page says it and the client showing it passes
-    /// on; or none.
+    /// The outline of a body that is no text (`Pane::outline`): a
+    /// page's, as the page says it and the client showing it passes on;
+    /// or none.
     Outline { outline: Option<crate::buffer::Outline> },
+    /// A face put on the window (`state::Face`): a body called `name`,
+    /// `by`'s, over whatever was showing, and showing now. Its tag's
+    /// words, its body, and for a body with no text where it is, as
+    /// `Create` says a window's.
+    Face {
+        id: FaceId,
+        name: String,
+        by: AttachmentId,
+        tag: BufferId,
+        body: Body,
+        path: String,
+        label: Option<String>,
+        via: Via,
+        base: String,
+    },
+    /// A face taken away, and those put on over it with it: what was
+    /// under it shows.
+    Unface { face: FaceId },
+    /// A face is `by`'s now: the session's (`SERVER`), when the tool
+    /// that put it on went and it holds text not yet put.
+    FaceBy { face: FaceId, by: AttachmentId },
+    /// An op on a face's pane rather than the window's own: one of
+    /// those a body has (`Path`, `Reload`, `PageScroll`, `Label`,
+    /// `ProgramStatus`, `Own`, `Live`, `Draft`, `Doc`, `Input`,
+    /// `Outline`); any other is refused.
+    In { face: FaceId, op: Box<WindowOp> },
 }
 
 // ---- layout ---------------------------------------------------------------
@@ -315,9 +346,6 @@ pub enum LayoutOp {
         /// The session's stash: windows put away, out of every column.
         #[serde(default)]
         stash: Vec<crate::state::Stashed>,
-        /// The lenses, each on its base (`state::Lens`).
-        #[serde(default)]
-        lenses: Vec<crate::state::Lens>,
     },
     /// The snarf buffer (acme's is global; the client mirrors the system clipboard).
     Snarf { text: String },
@@ -460,11 +488,12 @@ pub struct PlumbRule {
     pub file: Option<String>,
     /// The window must be of this kind.
     pub kind: Option<WinKind>,
-    /// The rule is for this one window (ids are never reused, so it can
-    /// never come to mean another): a tool's own window, whatever its
-    /// name becomes.
+    /// The rule is for this one body of one window (ids are never
+    /// reused, so it can never come to mean another): a tool's own
+    /// window, whatever its name becomes, or the face it put on one. A
+    /// rule for a window's own body does not apply in a face of it.
     #[serde(default)]
-    pub win: Option<WindowId>,
+    pub win: Option<FaceRef>,
     /// This (expanded, relative to the window's directory) must be a file.
     pub isfile: Option<String>,
     /// This must be a directory.

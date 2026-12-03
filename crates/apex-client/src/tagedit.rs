@@ -269,7 +269,7 @@ impl Acme {
             // B3 on the path: plumbed, as far as the part
             (MouseButton::Right, Atom::Dir(_) | Atom::Name) => {
                 let to = path_to(&self.node.window_path(w), atom);
-                self.look(ExecCtx::Window(w), &to);
+                self.look(self.node.ctx_of(w), &to);
             }
             _ => {}
         }
@@ -329,12 +329,12 @@ impl Acme {
                 // was closed, which closes no other
                 Atom::Verb(i) if crate::text_element::verb_command(i) == "Del" && self.del_warped.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) => {}
                 Atom::Verb(i) => {
-                    self.execute(ExecCtx::Window(w), crate::text_element::verb_command(i), cx);
+                    self.execute(self.node.ctx_of(w), crate::text_element::verb_command(i), cx);
                     self.after();
                 }
                 Atom::Word(i) => {
                     if let Some(word) = self.tag_head(w).words.get(i).cloned() {
-                        self.execute(ExecCtx::Window(w), &word, cx);
+                        self.execute(self.node.ctx_of(w), &word, cx);
                         self.after();
                     }
                 }
@@ -512,7 +512,7 @@ impl Acme {
             Part::Path => self.rename_to(e.window, &text, e.base.as_deref()),
             Part::Label => {
                 let label = Some(text).filter(|t| !t.is_empty());
-                (label != self.node.window_label(e.window)).then_some(Proposal::SetLabel { window: e.window, label })
+                (label != self.node.window_label(e.window)).then_some(Proposal::SetLabel { window: self.node.shown(e.window), label })
             }
         };
         if let Some(p) = proposal {
@@ -532,7 +532,7 @@ impl Acme {
             Some(b) if !text.starts_with('/') && !text.starts_with("~/") && !apex_core::is_url(text) => format!("{b}{text}"),
             _ => self.absolute_for(w, text),
         };
-        (path != self.node.window_path(w)).then_some(Proposal::SetPath { window: w, path })
+        (path != self.node.window_path(w)).then_some(Proposal::SetPath { window: self.node.shown(w), path })
     }
 
     /// A path typed for window `w`, absolute: a relative one is in the
@@ -611,7 +611,7 @@ impl Acme {
 
     /// Ask the host for a folder's entries, as ^F asks (`Acme::complete`).
     fn list_folder(&mut self, w: WindowId, dir: &str) {
-        self.list_folder_as(ViewId::Tag(w), ExecCtx::Window(w), LISTING, dir);
+        self.list_folder_as(ViewId::Tag(w), self.node.ctx_of(w), LISTING, dir);
     }
 
     /// `list_folder` for whoever asks: the answer comes back as
@@ -698,15 +698,16 @@ impl Acme {
         let kind = self.node.window_kind(w);
         let here = kind == if is_dir { WinKind::Dir } else { WinKind::File } && !self.node.window_scratch(w) && !self.node.window_live(w);
         if alt && here {
-            if self.node.window_unsaved(w) && !p.warned {
+            if self.node.unsaved_of(self.node.shown(w)) && !p.warned {
                 p.warned = true;
                 cx.notify();
                 return;
             }
             self.picker = None;
-            apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::SetPath { window: w, path }]);
+            let at = self.node.shown(w);
+            apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::SetPath { window: at, path }]);
             self.after();
-            self.execute(ExecCtx::Window(w), "Get", cx);
+            self.execute(self.node.ctx_of(w), "Get", cx);
         } else {
             self.picker = None;
             self.goto(Loc { session: None, name: path, pos: Pos::Keep });
