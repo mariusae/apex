@@ -1280,7 +1280,11 @@ impl Acme {
             return;
         }
         let was = (self.outline.open, self.outline.near, self.outline.hold);
-        let in_bar = self.outline_bar_at(pos);
+        // a button held from elsewhere -- a sweep, a drag, a chord --
+        // that takes the pointer through a lane is not the pointer come
+        // to the outline: no list is brought out by it (one out already
+        // is as it was, and has its grace)
+        let in_bar = self.outline_bar_at(pos).filter(|_| self.outline.open.is_some() || !self.held_any());
         // scrolled by the lane: quiet while the pointer stays in it
         if self.outline.scrolling {
             self.outline.scrolling = quiet_still(true, in_bar.is_some());
