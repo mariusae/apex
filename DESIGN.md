@@ -2852,61 +2852,78 @@ directory's own window has no such row.
 
 ## Lenses
 
-*As built (protocol 62), but for what is marked otherwise.* A lens is a window that stands in for another, its
-**base**, in the base's place: a file's preview, an agent's
-conversation over its terminal, the file `$EDITOR` edits over the
-terminal that ran it. It replaces the window stacks (`Layout::covers`,
+*As built (protocol 62; as faces, protocol 80), but for what is marked
+otherwise.* A lens is another way to see a window: a file's preview,
+an agent's conversation where its terminal is, the file `$EDITOR`
+edits where the terminal that ran it is. It is no window of its own.
+In the model it is a **face** of the window it is on: a second body
+the window has, with a name (`conversation`, `preview`), shown in the
+window's place for as long as it is there ("Names", "Faces, in the
+model"). It replaced the window stacks (`Layout::covers`,
 `cover_window`, `swap_window`, `raise_window`, the `Swap` builtin,
-`ClientMsg::EditOver`, `OpenWindow{cover}`). A stack could be
-reordered; a lens can only be made and taken away, and everything a
-lens does beyond that is its tool's. A lens has a name, its base's and
-then its face (`%12%conversation`, `notes.md%preview`): "Names".
+`ClientMsg::EditOver`, `OpenWindow{cover}`), and then the lens that
+was a second window stacked on its base (`state::Lens`,
+`Layout::lenses`). A stack could be reordered; a face can only be put
+on and taken away, and everything a face does beyond that is its
+tool's. It is named after its window: `%12%conversation`,
+`notes.md%preview`.
 
-- **Made and removed, nothing else.** `Proposal::Lens { base, body }`
-  makes a window on `body` (a buffer, or a page) as `base`'s lens.
-  Deleting the lens removes it, and the base shows again. There is no
-  swap, raise or reorder.
-- **A chain, grown and shrunk at its top.** A lens on a window that
-  already has one goes on the top lens; its base is the lens under it.
-  `$EDITOR` from an agent's terminal whose conversation is showing
-  goes over the conversation, and the conversation comes back when the
-  file's window goes.
-- **It goes with its base.** Deleting a base deletes its lens, and so
-  on up the chain: the terminal exiting takes its conversation with it.
-- **It goes with its owner.** A lens is its maker's attachment's, and
+- **Put on and taken away, nothing else.** `Proposal::Face { window,
+  body, name }` puts a face on `window`, on `body` (a buffer, or a
+  page), and it shows. Taking it away (`Del` in it, its tag's ×,
+  `Proposal::Unface`) shows what was under it. There is no swap, raise
+  or reorder.
+- **A stack, grown and shrunk at its top.** A face put on a window
+  that has one goes over it. `$EDITOR` from an agent's terminal whose
+  conversation is showing goes over the conversation, and the
+  conversation shows again when the file's face goes. A face taken
+  from the middle takes those over it with it.
+- **It goes with its window.** Closing the window (⌘W; `Del` in the
+  window itself) closes it whole: the terminal exiting takes its
+  conversation with it.
+- **It goes with its owner.** A face is its maker's attachment's, and
   goes when that detaches, as a status does: a tool that dies leaves
-  no face over the window it was showing.
-- **The place is the chain's.** Stash, move, grow, fold act on the
-  place and take the chain with them. Keys and clicks are the top's.
-  A jump to any window in the chain (B3, Goto, a notification) shows
-  the place as it is, top lens and all. *Not built:* telling the lens's
-  owner (`Revealed { base, at }`), so Preview could scroll its page to
-  the line, or take itself away if it would rather the text were seen.
-- **The status is the place's.** The handle shows the most pressing
-  status in the chain: an agent done under its conversation is done.
-  So does every other place that says how a window's work stands
-  (`activity::look` in the client: its row, its session's disc, a
-  sketch -- Manifold's one rule, "motion is at work, a filled dot
-  wants you -- its colour why -- and nothing once seen"): a chain is
-  one place, its notification any of its windows'.
-- **Not written down.** A dump leaves lenses out: a page lens is its
-  tool's to make again, and an editor lens is gone with its process.
+  no face on the window it was showing. (One holding the only view of
+  text not yet put stays, the session's, to Put or Del.)
+- **The place is the window's.** Stash, move, grow, fold act on the
+  window, whatever shows. Keys and clicks are the showing face's. A
+  jump to the window or to any face of it (B3, Goto, a notification)
+  shows the window as it is, whatever face is on top. *Not built:*
+  telling the face's owner (`Revealed { face, at }`), so Preview
+  could scroll its page to the line, or take itself away if it would
+  rather the text were seen.
+- **The status is the window's.** The handle shows the most pressing
+  of what the window's bodies say: an agent done under its
+  conversation is done. So does every other place that says how a
+  window's work stands (`activity::look` in the client: its row, its
+  session's disc, a sketch -- Manifold's one rule, "motion is at
+  work, a filled dot wants you -- its colour why -- and nothing once
+  seen"). A notification is the window's.
+- **The tag is the window's, its words the face's.** One tag; while a
+  face shows it has that face's label, the words apex and the tools
+  give that body, and the words written for it (a conversation's
+  `Look Changes Stop`), and the window's own again when the face
+  goes.
+- **Not written down.** A dump leaves faces out: a page's is its
+  tool's to put back, and an editor's is gone with its process.
 
-The tool keeps what a lens was: it can only be removed, so what is in
-it -- a page's scroll, a draft -- is the tool's to keep and give back
-the next time. Preview puts the file at the page's top line as its lens
-goes (by the page's `data-line`, from `PageScroll`), and the page at
-the file's when it is made; the agent tool keeps an unsent draft and
-puts it back.
+The tool keeps what a face was: it can only be taken away, so what is
+in it -- a page's scroll, a draft -- is the tool's to keep and give
+back the next time. Preview puts the file at the page's top line as
+its face goes (by the page's `data-line`, from `PageScroll`), and the
+page at the file's when it is put on; the agent tool keeps an unsent
+draft, and where the conversation was scrolled to, and puts them
+back.
 
 ### `$EDITOR` is a lens
 
-`apex editor FILE`, run in a window (`$winid`), proposes a lens on that
-window whose body is FILE's buffer -- a window of its own on the file's
-text, as `EditOver` made -- and waits for the lens to go. Del removes
-it (a dirty buffer warns first, as Del does), the terminal shows again,
-and editor exits. Interrupted, it detaches, and its lens goes with it.
-There is no peeking at the terminal meanwhile: Swap is gone.
+`apex editor FILE`, run in a window (`$winid`), puts a face called
+`editor` on that window whose body is FILE's buffer -- a view of its
+own on the file's text, as `EditOver` made -- and waits for the face
+to go. Del takes it away (a dirty buffer warns first, as Del does),
+the terminal shows again, and editor exits. Interrupted, it detaches,
+and its face goes with it. There is no peeking at the terminal
+meanwhile but by ⌃⌥ held: Swap is gone.
 
 ### ⌘↩ is a word
 
@@ -2914,12 +2931,12 @@ A key runs a word, as if B2'd in the window under the pointer, and the
 rules say whose it is. ⌘↩ runs `View`. apex gives `View` no meaning of
 its own; tools offer it:
 
-- Preview, on a file it converts: `View` makes the rendered page its
-  lens; `View` on the lens removes it.
+- Preview, on a file it converts: `View` puts the rendered page on it,
+  a face; `View` in the face takes it away.
 - The agent tool, on an agent's terminal (`sync_targets` already offers
-  it verbs there): `View` makes the conversation its lens -- the
-  prompts, tool calls folded to a line, the replies rendered, kept as
-  the agent goes -- with an input strip; `View` on it removes it.
+  it verbs there): `View` puts the conversation on it -- the prompts,
+  tool calls folded to a line, the replies rendered, kept as the agent
+  goes -- with an input strip; `View` in it takes it away.
 
 At first the binding is the client's; later the keys a session binds
 can be settings (`apex set key.cmd-enter View`).
@@ -2958,8 +2975,8 @@ Session…, a menu's item.
 
 ### The input strip
 
-A window can have an **input strip**: a second text buffer, its
-owner's, drawn under the body, a few lines tall and growing as it is
+A body can have an **input strip** (the window's own, or a face's):
+a second text buffer, its owner's, drawn under the body, a few lines tall and growing as it is
 typed into. It is apex text -- B2, snarf, Edit, undo all work in it --
 and it is replicated as any buffer is, so a draft is in every UI and
 survives switching. Submitting is a word (`Send`), run in the strip's
@@ -3011,12 +3028,14 @@ window's tools menu (shift-B1), the session's rule starting it.
   text's origin and dot, a terminal's scroll, a page's
   `Scroll::Outline(i)` (`Window::scrolls` counts page scrolls, so
   going to the same entry twice scrolls twice).
-- **The lens is text** (`Tool::lens_text`, a scratch buffer
-  `PATH+Outline`): an entry a line, indented by depth, a command's when
-  and how long after it, `✗` before a failure. B1 or B3 on a line goes
-  there and the lens goes; its input strip filters (the title's letters
-  in order), ↩ or ⌘↩ there going to the entry selected; Outline or ⌘↩
-  on the lens takes it away. Kept as the outline changes.
+- **The lens is text** (`Tool::lens_text`, a face called `outline` on
+  a scratch buffer `PATH+Outline`): an entry a line, indented by depth,
+  a command's when and how long after it, `✗` before a failure. B1 or
+  B3 on a line goes there and the face goes; its input strip filters
+  (the title's letters in order), ↩ or ⌘↩ there going to the entry
+  selected; Outline or ⌘↩ in the face takes it away. Kept as the
+  outline changes. Its lines stand for the entries of the body under
+  it, in the same window.
 - Not yet: which entry a page is showing (its scroll is the client's,
   so the lens starts on its first); outlines composed from several
   windows (a workspace's), which the same calls would make.
@@ -3033,6 +3052,8 @@ As built, one commit each (the input strip and the agent's lens two):
 4. Outlines from tools; the lsp tool's symbols.
 5. The outline lens: one outline per window, `reveal`, `lens_text`,
    `apex tool outline`.
+6. Lenses as faces of one window, not windows on windows ("Names",
+   "Faces, in the model").
 
 ## Names
 
@@ -3077,14 +3098,12 @@ A reference is `NAME[:ADDRESS]`.
   (`[a-z][a-z0-9-]*`) a face. A name with no face is the window's own
   body.
 - **A face is a lens**: another way to see the same window, not
-  another kind of window. In the model today a lens is a second window
-  stacked on its base ("Lenses"); making it a face of one window in
-  the model itself is a later step, and the syntax is the same either
-  way. Until then `X%face` is the nearest lens of that face over X in
-  its chain. A lens's face is said by the tool that makes it
-  (`state::Lens::face`): the agent's conversation is `conversation`, a
-  preview `preview`, the outline lens `outline`, the file `apex
-  editor` edits `editor`; a lens whose maker says nothing is `lens`.
+  another kind of window, and in the model a second body of the one
+  window ("Faces, in the model"). `X%face` is the topmost face of
+  that name on X. A face's name is said by the tool that puts it on
+  (`state::Face::name`): the agent's conversation is `conversation`,
+  a preview `preview`, the outline lens `outline`, the file `apex
+  editor` edits `editor`; one whose maker says nothing is `lens`.
 - **Across sessions and hosts** the URL there already is goes in
   front: `apex://SESSION/` and then the same name and address. A path
   there is the host's, from its root (`apex://SESSION/src/a.rs` is
@@ -3278,6 +3297,154 @@ where it lands against the body there and its dot (`names::range`: an
 address and nothing else -- a program that would do anything is
 refused). So B3 on `NAME:ADDRESS` honours every Edit address, where
 before `name:12` and `name:#12` were all it read.
+
+### Faces, in the model
+
+*The plan (protocol 80); "As built" says what came of it.* A lens was
+a second window: an id of its own, a tag, a body, a strip, and a
+record in the layout (`Lens { lens, base, by, face }`) that put it in
+its base's slot and the base nowhere. Everything that asks "which
+window" then had to ask twice -- the one in the tiling or the one
+under it -- and a row of special cases grew to hide the second window
+again. It becomes what its name says: **one window, with faces**.
+
+**The model.** A window has, once: its id, its place in the tiling,
+its font, tab stop and indent, its execs, its notification, and what
+it is called. It has one or more **bodies**: its own, and any that
+tools have put on it, each a **face** (`state::Face`). What a body
+needs is the same for both and is one record, `state::Pane`:
+
+| in a `Pane` | |
+|---|---|
+| `body` | a text, a page or a terminal (`Body`) |
+| `doc` | drawn as a document |
+| `tag` | the tag's words while this body shows: the user's and its tool's (`Look Changes Stop`) |
+| `path`, `label` | where it is, and what it is called beside that |
+| `input` | its input strip, when it has one |
+| `outline` | a page's outline (a text's is its buffer's) |
+| `scroll`, `scrolls`, `reload`, `via`, `base` | a page's |
+| `status` | what its tool, or the program in it, says of its work |
+| `owner`, `live`, `draft` | whose it is, and whether a file's rules apply |
+
+A `Window` is a `Pane` (its own body's) and `faces: Vec<Face>`; a
+`Face` is a `Pane`, an id (`FaceId`: its number among its window's
+faces, from 1 as each is put on, never another's), its name
+(`conversation`, `preview`, `outline`, `editor`; empty reads as
+`lens`) and `by`, the attachment that put it on.
+
+- **Exactly one body shows: the top of the stack.** Faces stack in
+  the order they are put on -- an outline over a conversation over a
+  terminal -- and the last shows; with none, the window's own body
+  does. The stack is the window's: `Layout` has no lenses, and
+  `LayoutOp::Arrange` none. A window keeps its slot whatever shows.
+- **A face is put on and taken away, nothing else.** `WindowOp::Face`
+  puts one on (it shows); `WindowOp::Unface` takes one away, and those
+  above it with it, which were put on it; what was under shows. A
+  face goes with `by` as a lens did, but one holding the only view of
+  unsaved text, which becomes the session's (`SERVER`'s). `View`
+  stays the tools' word: Preview's and the agent's `View` put the
+  face on and take it away, as they made and removed the lens.
+- **A body is `(window, face)`**: `ids::FaceRef { window, face:
+  Option<FaceId> }`, none the window's own. A face has no window id.
+  Wherever a `WindowId` meant "the lens" there is a `FaceRef`:
+  `Node::resolve_name` answers `Named::Window(FaceRef)`, `name_of`
+  writes one, a proposal that acts on a body (`Input`, `Doc`,
+  `PageScroll`, `SetLabel`, `SetStatus`, `EditDone`, ...) names one,
+  and a tool holds one for its face.
+- **Views.** `ViewId::Body(w)` and `ViewId::Input(w)` stay the
+  window's own body and strip; a face's are `ViewId::Face(w, f)` and
+  `ViewId::FaceInput(w, f)`. A view is its body's whether or not it
+  shows, so a tool writes, selects in and scrolls its face while
+  another shows, and a face come back to is where it was left. One
+  key for "what shows" would not do: a preview that is a document is
+  the file's own buffer under a second view, and the two must not
+  share a dot. `ViewId::Tag(w)` is the window's one tag; the text
+  behind it is the showing pane's (`Pane::tag`), so the tag's words
+  follow the face and nothing else about the tag does.
+- **Where a thing happens says which body.** `ExecCtx::Face(w, f)`
+  beside `ExecCtx::Window(w)`: a word run in a window while a face
+  shows is run in that face, and acts on its body (Edit, Look, Put,
+  Snarf, Send, Zerox -- which copies the body it was run in as a
+  window of its own, without its faces). `Del` there takes the face
+  away; `Del` in `ExecCtx::Window(w)` closes the window, all of it:
+  that is ⌘W, and `apex exec %12 Del`, with nothing to look up. A
+  rule that names a window names the body too (`PlumbRule::win` and
+  `face`), and a rule's kind, owner and file are asked of the body
+  the word was run in.
+- **What a `WindowId` alone means.** In a name, the window's own body
+  (`%12`). In `Node`'s readers of how a window looks (`window_kind`,
+  `window_path`, `window_label`, `window_verbs`, `window_doc`, ...),
+  the body showing, since that is what is looked at; each has a twin
+  that takes a `FaceRef` (`kind_of`, `path_of`, ...). `Node::shown(w)`
+  is the `FaceRef` showing, `Node::under(w)` the one beneath it.
+- **Once a window.** Its status is the most pressing of what its
+  bodies say (`Node::window_status`; `status_of` is one body's), the
+  top's among those alike, as `place_status` had it over a chain. Its
+  notification, its row, its card, its sketch, its line in `apex win
+  list` are the window's, with no chain to fold.
+- **Outlines.** An outline is a body's: `Node::outline(FaceRef)`
+  (`Node::outline(w)` the showing one's) is still the one reader. A
+  text's is its buffer's, so a document face on a file's own buffer
+  and the file's body have the same sections, and `notes.md:@intro`
+  and `notes.md%preview:@intro` both work. The Outline face's lines
+  stand for entries of the body under it (`OutlineItem::of`), which
+  is now a body of the same window and not another window's.
+- **Names.** `%12%conversation` is the topmost face of that name on
+  window 12; a second face in a name (`%12%conversation%outline`) is
+  looked for above the first, and still reads. `name_of` writes a
+  face as its window's name and its own (`%12%outline`).
+
+**Tools.** `Proposal::Lens` becomes `Proposal::Face { window, by,
+body, name }`; `LensesGone` `FacesGone`; `Proposal::Unface { face }`
+takes one away. The SDK keeps `lens_text` and `lens_page` (their
+callers are spared) and they return a `FaceRef`; every call that
+took the lens's `WindowId` takes `impl Into<FaceRef>`, so a window's
+own body is still said with its id. `Event::Unfaced { face }` is a
+face gone; `Plumb::face` says which body a word was run in. The
+bridge's `lens` and `lens_text` answer `"window"` and `"face"`, and
+a request may say `"face"` beside `"window"`; the Go package's
+`Lens` and `LensText` take the face's name and return a `*Face`.
+
+**Saved sessions.** A dump never wrote a lens down (it was its
+tool's to make again, or gone with its process), and writes no face
+for the same reason: a face goes with the attachment that put it on,
+and none outlives the daemon. So an older dump has no lens in it to
+migrate, and reads as it did: the format is unchanged, and a test
+holds a dump of the last build to that. The conversation comes back
+when its agent is resumed and `View` is run; a preview when asked
+for.
+
+**What goes**, each a case that was there for the second window:
+
+- `Layout::lenses`, `lens_of`, `base_of`, `top_of`, `chain`, `lens`;
+  `tiling::lens_on`, `unlens`; `dump::unlensed`.
+- `Node::place_status`, `place_working`, `place_progress`: a window's
+  status is one question.
+- `app::first_base` (⌘W is `Del` in the window) and `handle_of` (a
+  handle is one window's).
+- The chain folded for a notification (`activity::look`,
+  `attention`, `notify`, `pool`), a sidebar row, a card's lines, a
+  sketch's focus, the finder's rows, `apex win list`.
+- `Node::window_at` preferring "not a lens"; the CLI's "a lens that
+  shows a file's own text is not a second match".
+- `runs.rs` hopping to another window for an Outline line's entry.
+- `finder::closed_of` refusing a lens: a face is not a window closed.
+- `Proposal::Exec "Delete"` in a lens as the way a tool took its own
+  lens away.
+
+**What changes for the user**, because the second window is gone:
+
+- There is no id for a face: `ID` in a conversation prints the
+  window's, `apex win list` lists a window once (its faces in `-json`
+  and with `-names`), and `$winid` in a face is the window's.
+- A face over a face is named from the window (`%12%outline`); the
+  longer name is still read.
+- The window's font, tab stop and indent are one for all its bodies.
+
+**Order.** The plan (this); core, server, SDK, bridge, Go, the
+bundled tools, the CLI and what of the client must change for the
+rest to build, together, since none builds without the others; the
+client's own special cases; the docs.
 
 ### As built
 
