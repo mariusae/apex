@@ -324,13 +324,16 @@ pub fn hint_words(last: &str) -> Option<String> {
     Some(match Would::read(last)? {
         Would::GoWindow(n, session) if n.starts_with('%') => format!("Go to {n} in session {}", brief(session)),
         Would::GoWindow(n, session) => format!("Go to window {n} in session {}", brief(session)),
-        // a window here: by what it is called, where it is called
-        // anything, and its name as written where it is not
+        // a window here: what it is called, where it is called
+        // anything, and its name as written where it is not; and the
+        // address in it. No more than that: the pointer's badge says it
+        // is a window gone to (a section is said by its title where the
+        // session knows it: `Acme::hint_section`)
         Would::Named(name, addr, said) => {
             let to = if said.is_empty() { name } else { said };
             match addr {
-                Some(a) => format!("Go to {} at {}", short(to, 40), short(a, 20)),
-                None => format!("Go to {}", short(to, 40)),
+                Some(a) => format!("{}:{}", short(to, 40), short(a, 20)),
+                None => short(to, 40),
             }
         }
         Would::GoTo(path, Some(l), session) => format!("Go to {} at line {l} in session {}", short(last_name(path), 40), brief(session)),
@@ -6373,6 +6376,21 @@ impl Acme {
     /// What the host has said its rules would do, each for the text
     /// asked about in its turn: kept, and shown if the hint is still
     /// that text.
+    /// The words for a click that would go to a section of a window
+    /// here (`%12:@34`): the window's name and the section's title, as
+    /// its outline has it -- a command's line, a heading's words --
+    /// which the reference itself does not say. None for anything else,
+    /// or a section the outline does not have.
+    fn hint_section(&self, last: &str) -> Option<String> {
+        let Would::Named(name, Some(addr), said) = Would::read(last)? else { return None };
+        let id = addr.strip_prefix('@')?;
+        let at = self.node.named(name)?;
+        let entries = apex_server::outline::of(&self.node, at, 0)?;
+        let title = entries.iter().find(|e| e.id.as_deref() == Some(id)).map(|e| e.title.trim())?;
+        let short = |s: &str, n: usize| if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() };
+        Some(format!("{} › {}", short(if said.is_empty() { name } else { said }, 30), short(title, 50)))
+    }
+
     fn hint_answers(&mut self) {
         let Backend::Remote(link) = &mut self.backend else { return };
         if link.traces.is_empty() {
@@ -6380,7 +6398,7 @@ impl Acme {
         }
         for lines in std::mem::take(&mut link.traces) {
             let Some(key) = self.hint_asked.pop_front() else { continue };
-            let says = lines.last().and_then(|l| hint_words(l));
+            let says = lines.last().and_then(|l| self.hint_section(l).or_else(|| hint_words(l)));
             let badge = lines.last().and_then(|l| hint_badge(l));
             // (kept while it is not many: a text changed is another key)
             if self.hint_known.len() > 512 {
@@ -8999,10 +9017,10 @@ mod hint_tests {
             ("apex: would go to window 7 in session 3f2a", Some("Go to window 7 in session 3f2a"), Some(Badge::Elsewhere)),
             ("apex: would go to %7%conversation in session 3f2a", Some("Go to %7%conversation in session 3f2a"), Some(Badge::Elsewhere)),
             // a window here by its name: what it is called, and where in it
-            ("apex: would go to %12 (zsh)", Some("Go to zsh"), Some(Badge::Window)),
-            ("apex: would go to %14:3,5 (the conversation of zsh)", Some("Go to the conversation of zsh at 3,5"), Some(Badge::Window)),
-            ("apex: would go to %12:/a (b)/", Some("Go to %12 at /a (b)/"), Some(Badge::Window)),
-            ("apex: would go to %12", Some("Go to %12"), Some(Badge::Window)),
+            ("apex: would go to %12 (zsh)", Some("zsh"), Some(Badge::Window)),
+            ("apex: would go to %14:3,5 (the conversation of zsh)", Some("the conversation of zsh:3,5"), Some(Badge::Window)),
+            ("apex: would go to %12:/a (b)/", Some("%12:/a (b)/"), Some(Badge::Window)),
+            ("apex: would go to %12", Some("%12"), Some(Badge::Window)),
             ("apex: no window %99", None, None),
             // the plain thing says nothing: a Look, a rule that passed
             ("no rule: Look", None, None),
@@ -9043,7 +9061,7 @@ mod hint_tests {
         // anything else of the client's has only words. A tool asked is
         // its badge alone, where the hand can wear one
         assert_eq!(drawn("7 (session, p0): would run man 3 printf", true).as_deref(), Some("Run man 3 printf"));
-        assert_eq!(drawn("apex: would go to %12:3,5 (zsh)", true).as_deref(), Some("Go to zsh at 3,5"));
+        assert_eq!(drawn("apex: would go to %12:3,5 (zsh)", true).as_deref(), Some("zsh:3,5"));
         assert_eq!(drawn("9 (lsp, p5): would ask lsp", true), None);
         assert_eq!(drawn("9 (lsp, p5): would ask lsp", false).as_deref(), Some("Ask lsp"));
         assert_eq!(drawn("1 (apex-ui, p0): would ask the client to reveal /tmp/a.pdf", false).as_deref(), Some("reveal /tmp/a.pdf"));
