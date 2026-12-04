@@ -816,8 +816,9 @@ pub fn set_animate_layout(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Behaviour: apex in its full screen while it is in front,
-/// and in its own frame again when another app is (`Acme::
+/// Settings ▸ Behaviour: what apex's full screen (⌃⌘F) is. On, a
+/// window in it is in full screen only while apex is in front: in its
+/// own frame when another app is, and back in when it returns (`Acme::
 /// window_activated`). Off until chosen; kept in the `fullfront` state
 /// file.
 static FULL_IN_FRONT: AtomicBool = AtomicBool::new(false);

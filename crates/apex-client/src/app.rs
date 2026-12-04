@@ -891,10 +891,10 @@ pub struct Acme {
     pub term_ran: Option<(WindowId, (usize, u64), (usize, u64), std::time::Instant)>,
     /// The window is full screen: no title bar, acme's area from the top.
     pub fullscreen: bool,
-    /// It is in full screen because it came to the front with that
-    /// chosen (`theme::full_in_front`), and leaves it when it leaves
-    /// the front.
-    full_by_front: bool,
+    /// It was in apex's full screen and is out of it only because
+    /// another app has the front (`theme::full_in_front`): it goes back
+    /// in when it comes forward. Put in or out by hand, it is not.
+    pub full_away: bool,
     /// In apex's own full screen (`fullscreen`): the band at the top of
     /// its screen the bar takes, when the screen has a notch; and the
     /// window's frame before, to come back to.
@@ -2334,7 +2334,7 @@ impl Acme {
             term_hl: None,
             term_ran: None,
             fullscreen: false,
-            full_by_front: false,
+            full_away: false,
             band: None,
             full_restore: None,
             show_at: HashMap::new(),
@@ -7326,21 +7326,19 @@ impl Acme {
         if active && window.is_simple_fullscreen() {
             crate::fullscreen::hide_bars_again();
         }
-        // full screen while in front, where that is chosen: into it as
-        // the window comes forward, and out of it -- only where it was
-        // this that went in -- when another app has the front (not
-        // another of apex's windows: Settings, a second session)
-        if crate::theme::full_in_front() {
-            let full = window.is_fullscreen() || window.is_simple_fullscreen();
-            if active && !full {
+        // full screen only while in front, where that is chosen: a
+        // window the user put in apex's full screen (⌃⌘F) is in its own
+        // frame while another app has the front (not another of apex's
+        // windows: Settings, a second session), and in full screen
+        // again when it comes back
+        if active && self.full_away {
+            self.full_away = false;
+            if !window.is_simple_fullscreen() && !window.is_fullscreen() {
                 crate::fullscreen::toggle(self, window);
-                self.full_by_front = true;
-            } else if !active && self.full_by_front && cx.active_window().is_none() {
-                if window.is_simple_fullscreen() {
-                    crate::fullscreen::toggle(self, window);
-                }
-                self.full_by_front = false;
             }
+        } else if !active && crate::theme::full_in_front() && window.is_simple_fullscreen() && cx.active_window().is_none() {
+            crate::fullscreen::toggle(self, window);
+            self.full_away = true;
         }
         // ⌘ or ⌥ let go while another window (or app) had the keys: as
         // they are now, and the pill with them
