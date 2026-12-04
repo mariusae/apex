@@ -7894,15 +7894,10 @@ impl Acme {
         }
         // copied, by the word or as a reference (`Addr`): said over
         // what was, where it is a selection
-        // (a reference to a window with nothing selected in it is said
-        // over the window's whole tag: it is the window that was taken)
-        if ran_here && (matches!(own, Some(ClientWord::Snarf)) || text.trim() == "Addr") {
-            let v = self.node.edit_target(ctx);
-            let swept = v.is_some_and(|v| self.node.selection(v).is_ok_and(|(q0, q1)| q0 < q1));
-            match (v, ctx.at()) {
-                (Some(v), _) if swept => self.copied_sel(v),
-                (_, Some(at)) if text.trim() == "Addr" => self.copied_at(crate::shimmer::Where::Bar(at.window)),
-                _ => {}
+        // (`Addr` is the client's own word, and says it there)
+        if matches!(own, Some(ClientWord::Snarf)) {
+            if let Some(v) = self.node.edit_target(ctx) {
+                self.copied_sel(v);
             }
         }
         if let Some(v) = self.node.edit_target(ctx).filter(|v| ran_here && (Some(*v) != target || self.node.selection(*v).ok() != dot)) {
@@ -7951,14 +7946,19 @@ impl Acme {
             // clipboard: the section where the selection is one, else its
             // range, under the window's name. B3 on it, pasted anywhere
             // in the session, comes back here, and `apex text read` reads
-            // it. That it was taken is said as a path run by B2 says it
-            // ran: the window's path in its tag swept for a moment
-            // (`head_ran`).
+            // it. That it was taken is said as any copy is (`shimmer`).
             ClientWord::Addr => {
                 match win {
                     Some(w) if self.addr(w) => {
-                        self.head_ran = Some((w.window, std::time::Instant::now()));
-                        self.ran_frames(cx);
+                        // said where it was taken: over what is selected,
+                        // or, a window named with nothing selected in it,
+                        // across the whole of its tag (`shimmer`)
+                        let swept = self.node.edit_target(ctx).filter(|v| self.node.selection(*v).is_ok_and(|(q0, q1)| q0 < q1));
+                        match swept {
+                            Some(v) => self.copied_sel(v),
+                            None => self.copied_at(crate::shimmer::Where::Bar(w.window)),
+                        }
+                        cx.notify();
                     }
                     _ => self.notice("Addr: no window here to name\n"),
                 }
