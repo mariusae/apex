@@ -7,7 +7,10 @@
 //! 1-2-3 chord, ⌘⇧C), a terminal's, a window's path in its tag, a row of
 //! an outline's lists. Each surface says where its copied text is drawn
 //! (`paint`, given its rows) and the band is the same on all of them. A
-//! cut has none: its text is gone.
+//! cut has none: its text is gone. Nor has the chord's copy, 1-2-3, in
+//! text that can be changed: the text is seen to go and come back, and
+//! that says it. Where the chord copies and nothing shows it -- text
+//! only read, a terminal, a window's path -- the band does.
 //!
 //! The band is laid over the glyphs, in white at a strength the theme's
 //! ground sets, and not made by setting the text again in another ink:

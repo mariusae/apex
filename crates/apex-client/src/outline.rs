@@ -975,6 +975,8 @@ impl Acme {
             Press::Copy => {
                 self.run_act(w, i, crate::runs::RunAct::Copy, cx);
                 self.copied_at(crate::shimmer::Where::Row(w, i));
+                // (the command and what it printed: text, not a place)
+                crate::shimmer::set_pulsed(false);
             }
             Press::Arm => self.outline.b2 = Some(i),
             Press::Nothing => {}

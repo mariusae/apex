@@ -126,6 +126,9 @@ struct Mouse {
     /// The chord under way has cut its text (B2): the B3 after it
     /// pastes it back, and the two are a copy (`chord_paste`).
     cut_chord: bool,
+    /// This sweep's B2 was made with shift held: it took a reference to
+    /// what is swept and cut nothing, and its B3 is nothing (`chord`).
+    ref_chord: bool,
     /// B3 went down with shift: the Look runs backwards.
     b3_reverse: bool,
     /// B3 with command held: `Def` at the pointer (with shift, `Back`).
@@ -4758,6 +4761,7 @@ impl Acme {
                     self.mouse.b1 = Some(Drag { view: v, anchor: off });
                     self.mouse.chorded = false;
                     self.mouse.cut_chord = false;
+                    self.mouse.ref_chord = false;
                 }
                 Region::Scrollbar => self.start_scrolling(Target::View(v), MouseButton::Left, e.position, window, cx),
                 _ => {}
@@ -4836,8 +4840,21 @@ impl Acme {
     fn chord(&mut self, button: MouseButton, cx: &mut Context<Self>) -> bool {
         // B1 held on a tag's path: B2 snarfs it, B3 renames the window
         // to the snarf buffer
+        // With shift held B2 takes a reference and not the text
+        // (`Addr`), wherever the chord copies: to the window whose path
+        // it is, to what is swept in a text or a terminal. It pulses,
+        // nothing is cut, and the B3 after it does nothing.
+        let shift = self.mouse.mods.shift;
         if let Some((w, atom)) = self.head_b1 {
             match button {
+                MouseButton::Middle if shift => {
+                    self.head_b1 = None;
+                    self.head_snarfed = true;
+                    if self.addr(w.into()) {
+                        self.copied_at(crate::shimmer::Where::Bar(w));
+                    }
+                    return true;
+                }
                 MouseButton::Middle => {
                     self.head_b1 = None;
                     self.head_snarfed = true;
@@ -4864,6 +4881,21 @@ impl Acme {
         }
         if let Some(d) = self.mouse.b1 {
             match button {
+                MouseButton::Middle if shift && d.view.is_body() && d.view.face().is_some() => {
+                    self.mouse.chorded = true;
+                    self.mouse.ref_chord = true;
+                    let swept = self.node.selection(d.view).is_ok_and(|(q0, q1)| q0 < q1);
+                    if let Some(at) = d.view.face().filter(|_| swept) {
+                        if self.addr(at) {
+                            self.referred_sel(d.view);
+                        }
+                    }
+                    return true;
+                }
+                MouseButton::Right if self.mouse.ref_chord => {
+                    self.mouse.chorded = true;
+                    return true;
+                }
                 MouseButton::Middle => {
                     self.mouse.chorded = true;
                     let _ = self.node.mark(&mut self.log, d.view);
@@ -4882,6 +4914,17 @@ impl Acme {
         if let Some(w) = self.mouse.term_drag {
             match button {
                 // B1+B2 in a terminal: copy (there is nothing to cut)
+                MouseButton::Middle if shift => {
+                    self.mouse.chorded = true;
+                    self.mouse.term_copied = true;
+                    if let Some((_, a, b)) = self.term_sel.filter(|(sw, a, b)| *sw == w && a != b) {
+                        if self.addr(w.into()) {
+                            self.copied_at(crate::shimmer::Where::Term(w, a, b));
+                            crate::shimmer::set_pulsed(true);
+                        }
+                    }
+                    return true;
+                }
                 MouseButton::Middle => {
                     self.mouse.chorded = true;
                     self.mouse.term_copied = true;
@@ -4922,6 +4965,7 @@ impl Acme {
             return;
         }
         let button = self.logical_button_peek(e);
+        self.mouse.mods = e.modifiers;
         if self.chord(button, cx) {
             cx.notify();
         }
@@ -7412,6 +7456,7 @@ impl Acme {
                 if apex_server::outline::run_of(&self.node, w, i).is_some() {
                     self.run_act(w, i, crate::runs::RunAct::Copy, cx);
                     self.copied_at(crate::shimmer::Where::Row(w, i));
+                    crate::shimmer::set_pulsed(false);
                     return;
                 }
             }
@@ -7861,12 +7906,11 @@ impl Acme {
     }
 
     /// A chord's paste. After its cut it is acme's copy, 1-2-3: what was
-    /// cut is back, selected, and is said to have been copied.
+    /// cut is back, selected. Nothing more is said of it: the text was
+    /// seen to go and come back, which says it was taken.
     fn chord_paste(&mut self, v: ViewId, cx: &mut Context<Self>) {
         self.paste(v, cx);
-        if std::mem::take(&mut self.mouse.cut_chord) {
-            self.copied_sel(v);
-        }
+        self.mouse.cut_chord = false;
     }
 
     fn cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
