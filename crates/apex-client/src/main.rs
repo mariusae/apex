@@ -737,6 +737,21 @@ impl Render for Acme {
             area = area.child(r);
         }
         self.bunnies = bunnies;
+        // a window just taken by reference (⌘⇧C with nothing selected in
+        // it): all of it pulses, tag and body (`shimmer`)
+        if let Some((w, t)) = self.copied.and_then(|c| match c.at {
+            shimmer::Where::Bar(w) => shimmer::phase(c.since.elapsed()).map(|t| (w, t)),
+            _ => None,
+        }) {
+            if let Some(s) = l.slot(w) {
+                let pulse = gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
+                    shimmer::paint(window, &[b], t);
+                    window.request_animation_frame();
+                })
+                .size_full();
+                area = area.child(at(s.r.x0, s.r.y0, s.r.dx(), s.r.dy(), pulse.into_any_element()));
+            }
+        }
         // the lines between the windows in a column, as between columns:
         // a drag of one makes the windows above and below taller and
         // shorter (a window's box moves it too, and more)

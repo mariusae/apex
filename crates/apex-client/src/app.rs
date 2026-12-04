@@ -3827,11 +3827,14 @@ impl Acme {
             (ViewId::Tag(w), Some((crate::shimmer::Where::Head(hw), t))) if hw == w => Some(t),
             _ => None,
         };
-        let bar_copied = match (view, lit) {
-            (ViewId::Tag(w), Some((crate::shimmer::Where::Bar(hw), t))) if hw == w => Some(t),
-            _ => None,
-        };
-        let hint = self.hint.and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
+        // (a window taken by reference pulses whole, over its card:
+        // `main.rs`)
+        let bar_copied = None;
+        // what a click would do, shown while ⌘ is held: not while a
+        // copy is being said here (⌘C has ⌘ down, and the pointer may
+        // be on the selection: it is the selection that is seen
+        // crossed, and the hint is back when the band has gone)
+        let hint = self.hint.filter(|_| lit.is_none()).and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
         // a body scrolled by the pixel: moved up by its scroll into the top
         // row, and down by any pull past the start; forgotten once the
         // session's origin is not the one it was scrolled from
