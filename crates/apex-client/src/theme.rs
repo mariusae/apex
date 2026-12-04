@@ -816,6 +816,25 @@ pub fn set_animate_layout(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Behaviour: apex in its full screen while it is in front,
+/// and in its own frame again when another app is (`Acme::
+/// window_activated`). Off until chosen; kept in the `fullfront` state
+/// file.
+static FULL_IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+pub fn full_in_front() -> bool {
+    FULL_IN_FRONT.load(Ordering::Relaxed)
+}
+
+pub fn set_full_in_front(on: bool) {
+    FULL_IN_FRONT.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("fullfront");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 pub fn contrast() -> bool {
     CONTRAST.load(Ordering::Relaxed)
 }
@@ -843,6 +862,8 @@ pub fn load() {
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
     ANIMATE_LAYOUT.store(layout, Ordering::Relaxed);
+    let front = std::fs::read_to_string(crate::shell::state_file().with_file_name("fullfront")).map(|s| s.trim() == "on").unwrap_or(false);
+    FULL_IN_FRONT.store(front, Ordering::Relaxed);
     let pal = std::fs::read_to_string(crate::shell::state_file().with_file_name("palette")).unwrap_or_default();
     // one no longer offered (Alabaster, Xcode, GitHub, Nova, rsms): Apex's
     let pal = pal.trim();

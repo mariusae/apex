@@ -80,7 +80,8 @@ impl Render for Settings {
                     .child(self.check("contrast", "Apply contrast correction to terminals", theme::contrast(), cx, |cx| crate::shell::toggle_contrast(cx)))
                     .child(self.check("blink", "Blink the cursor", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
                     .child(self.check("smooth", "Move the cursor smoothly", theme::smooth_caret(), cx, |cx| crate::shell::toggle_smooth_caret(cx)))
-                    .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx))),
+                    .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx)))
+                    .child(self.check("fullfront", "Go full screen while apex is in front", theme::full_in_front(), cx, |cx| crate::shell::toggle_full_in_front(cx))),
             ))
             // what comes to want the user out of sight, said to the Mac
             // (`notify`)

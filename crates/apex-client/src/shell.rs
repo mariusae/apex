@@ -100,6 +100,13 @@ pub fn toggle_notifications(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ Behaviour ▸ full screen while in front, toggled: kept.
+/// (It takes hold when apex next comes to the front, or leaves it.)
+pub fn toggle_full_in_front(cx: &mut App) {
+    crate::theme::set_full_in_front(!crate::theme::full_in_front());
+    cx.refresh_windows();
+}
+
 /// View ▸ Layout Animations toggled: kept, the menus remade with the mark.
 pub fn toggle_layout_animations(cx: &mut App) {
     crate::theme::set_animate_layout(!crate::theme::animate_layout());
