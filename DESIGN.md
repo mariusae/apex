@@ -3990,6 +3990,14 @@ which is where to look when in doubt about how something should sit.
   side with no line in it is hatched. Narrower, one column, numbered
   by the new file but for a removed line. A file that is new, or
   gone, is one column always.
+- **A commit's message** -- the lines a log sets in by four spaces
+  before a file (git's, Sapling's) -- read as the markdown it is
+  written in and drawn as a document is: paragraphs flowed in the
+  text face, code, lists, links (`diffs::Message`). The document is
+  read from the message without its indent, and every place in what
+  is drawn is taken back to the diff's own runes, so it is selected
+  and looked for as the rest is. What is about it (the commit, its
+  author, its date) stays as written.
 - **A pill between hunks**: how many of the file's lines are not
   shown there, and what the hunk is in (the `@@` line's own words).
   A hunk at the file's first line has none.

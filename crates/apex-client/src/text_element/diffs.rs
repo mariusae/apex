@@ -27,6 +27,105 @@ pub struct DiffSrc {
     pub view: std::rc::Rc<View>,
     /// Its files that are shut: drawn as their headers alone.
     pub shut: Vec<usize>,
+    /// The commits' messages in it, each read as markdown (`Message`).
+    pub messages: std::rc::Rc<Vec<Message>>,
+}
+
+/// A commit's message in a diff: the lines before a file that a log
+/// sets in by four spaces (git's, Sapling's, Mercurial's), read as the
+/// markdown such messages are written in and drawn as a document is
+/// (DESIGN.md "Diffs") -- paragraphs flowed in the text face, code,
+/// lists, links. The lines about it (the commit, its author, its date)
+/// are not in it, and stay as they are written.
+///
+/// The document is read from the message without its indent, which is
+/// another text than the diff's; the text is still the diff's, so every
+/// place in what is drawn is taken back to the diff's runes (`out`),
+/// and what is swept there taken into the message's (`into`).
+pub struct Message {
+    /// The diff's lines it is: the first, and how many.
+    pub first: usize,
+    pub count: usize,
+    text: Text,
+    src: DocSrc,
+    /// A line each: where it starts in the diff, how many runes of
+    /// indent were taken from it, and where it starts in the message.
+    lines: Vec<(usize, usize, usize)>,
+}
+
+impl Message {
+    /// The messages in `text`, a diff read as `view`.
+    pub fn read(text: &str, view: &View) -> Vec<Message> {
+        let runes: Vec<char> = text.chars().collect();
+        // a line of a message: its indent, or that it is blank
+        let indent = |l: &apex_diff::view::Line| -> Option<(usize, bool)> {
+            if !matches!(l.what, What::Prose) {
+                return None;
+            }
+            let line = runes.get(l.start..l.end)?;
+            if line.iter().all(|c| c.is_whitespace()) {
+                Some((line.len(), true))
+            } else if line.first() == Some(&'\t') {
+                Some((1, false))
+            } else if line.len() > 4 && line[..4].iter().all(|c| *c == ' ') {
+                Some((4, false))
+            } else {
+                None
+            }
+        };
+        let mut out = Vec::new();
+        let mut n = 0;
+        while n < view.lines.len() {
+            if !matches!(indent(&view.lines[n]), Some((_, false))) {
+                n += 1;
+                continue;
+            }
+            // to its last line that says something
+            let (first, mut last, mut m) = (n, n, n + 1);
+            while let Some((_, blank)) = view.lines.get(m).and_then(indent) {
+                if !blank {
+                    last = m;
+                }
+                m += 1;
+            }
+            let (mut said, mut lines) = (String::new(), Vec::new());
+            let mut at = 0;
+            for l in &view.lines[first..=last] {
+                let cut = indent(l).map_or(0, |i| i.0);
+                lines.push((l.start, cut, at));
+                let line: String = runes[l.start + cut..l.end].iter().collect();
+                at += line.chars().count() + 1;
+                said.push_str(&line);
+                said.push('\n');
+            }
+            said.pop();
+            let doc = crate::doc::Doc::parse(&said);
+            let open = (0..doc.folds.len()).collect();
+            let src = DocSrc { doc: std::rc::Rc::new(crate::doc::Cached::new(doc)), open, foot: None, under: 0., pictures: Vec::new() };
+            out.push(Message { first, count: last - first + 1, text: Text::new(&said), src, lines });
+            n = last + 1;
+        }
+        out
+    }
+
+    /// A place in the message, in the diff.
+    fn out(&self, r: usize) -> usize {
+        let k = self.lines.partition_point(|l| l.2 <= r).saturating_sub(1);
+        let (start, cut, at) = self.lines[k];
+        start + cut + (r - at)
+    }
+
+    /// A place in the diff, in the message: one before it its start,
+    /// one in a line's indent the line's start, one after it its end.
+    fn into(&self, q: usize) -> usize {
+        let k = self.lines.partition_point(|l| l.0 <= q);
+        if k == 0 {
+            return 0;
+        }
+        let (start, cut, at) = self.lines[k - 1];
+        let end = self.lines.get(k).map_or(self.text.len(), |next| next.2 - 1);
+        (at + (q - start).saturating_sub(cut)).min(end)
+    }
 }
 
 /// How many columns of code each side must have for the old to be set
@@ -173,6 +272,8 @@ pub(super) struct DiffSet<'a> {
     wide: bool,
     /// The files drawn as their headers alone.
     shut: &'a [usize],
+    /// The commits' messages, each with the document it is drawn as.
+    messages: Vec<(&'a Message, DocSet<'a>)>,
     inks: Inks,
 }
 
@@ -194,7 +295,15 @@ impl<'a> DiffSet<'a> {
         // two columns before the number and one after it, as Pierre's
         let gutter = cell * (digits + 3) as f32;
         let wide = room >= (gutter + cell * SPLIT_COLS) * 2. + px(SPLIT_GAP);
-        DiffSet { text, text_len: text.len(), view: &d.view, plain, mono, sans, cell, room, gutter, wide, shut: &d.shut, inks: Inks::new() }
+        let messages = d.messages.iter().map(|m| (m, DocSet::new(window, &m.text, &m.src, plain, (room - cell * 2.).max(cell * 8.)))).collect();
+        DiffSet { text, text_len: text.len(), view: &d.view, plain, mono, sans, cell, room, gutter, wide, shut: &d.shut, messages, inks: Inks::new() }
+    }
+
+    /// The message line `n` is of, the document it is drawn as, and
+    /// which of its lines it is.
+    fn message(&self, n: usize) -> Option<(&Message, &DocSet<'a>, usize)> {
+        let i = self.messages.partition_point(|(m, _)| m.first + m.count <= n);
+        self.messages.get(i).filter(|(m, _)| m.first <= n).map(|(m, set)| (*m, set, n - m.first))
     }
 
     /// Is the line one of a shut file's that its header stands for.
@@ -472,6 +581,16 @@ impl<'a> DiffSet<'a> {
             }
             return Some(shape(window, &self.text.slice(s, e), s, e, nl, self.plain, hl, fade, Some(self.room), y, None, None));
         };
+        // a line of a commit's message: its document's, in the diff's runes
+        if let Some((m, set, k)) = self.message(n) {
+            let mut li = Frame::line(set, window, k, y, hl.map(|(a, b, kind)| (m.into(a), m.into(b), kind)), fade)?;
+            (li.start, li.end, li.has_newline) = (m.out(li.start), m.out(li.end), true);
+            for r in &mut li.map {
+                *r = m.out(*r);
+            }
+            li.indent += self.cell;
+            return Some(li);
+        }
         if self.gone(n) {
             return Some(LineInfo::gone(s, e, nl, y));
         }
@@ -519,17 +638,26 @@ impl Frame for DiffSet<'_> {
         self.plain
     }
     fn owner(&self, n: usize) -> usize {
-        self.beside_of(n).unwrap_or(n)
+        match self.message(n) {
+            Some((m, set, k)) => m.first + Frame::owner(set, k),
+            None => self.beside_of(n).unwrap_or(n),
+        }
     }
-    fn flowed(&self, _: usize) -> bool {
-        false
+    fn flowed(&self, n: usize) -> bool {
+        self.message(n).is_some_and(|(_, set, k)| Frame::flowed(set, k))
     }
     fn skip(&self, n: usize) -> bool {
-        self.gone(n)
+        match self.message(n) {
+            Some((_, set, k)) => Frame::skip(set, k),
+            None => self.gone(n),
+        }
     }
     fn drawn(&self, top: usize) -> usize {
         let total = self.text.line_count();
         let n = self.text.line_of(top).min(total.saturating_sub(1));
+        if let Some((m, set, _)) = self.message(n) {
+            return m.out(Frame::drawn(set, m.into(top)));
+        }
         if !self.gone(n) {
             return top;
         }
@@ -755,7 +883,7 @@ new file mode 100644
         let view = apex_diff::view::view(text);
         let t = Text::new(text);
         let plain = font_for(true);
-        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(if wide { 1400. } else { 500. }), gutter: px(48.), wide, shut: &[], inks: Inks::new() };
+        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(if wide { 1400. } else { 500. }), gutter: px(48.), wide, shut: &[], messages: Vec::new(), inks: Inks::new() };
         f(&set, &t)
     }
 
@@ -784,7 +912,7 @@ new file mode 100644
         let t = Text::new(DIFF);
         let plain = font_for(true);
         let shut = [0usize];
-        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(1400.), gutter: px(48.), wide: true, shut: &shut, inks: Inks::new() };
+        let set = DiffSet { text: &t, text_len: t.len(), view: &view, plain: &plain, mono: font_for(true), sans: font_for(false), cell: px(8.), room: px(1400.), gutter: px(48.), wide: true, shut: &shut, messages: Vec::new(), inks: Inks::new() };
         let n = |w: &str| line_of(DIFF, w);
         assert!(!set.gone(n("diff --git a/src/a.rs b/src/a.rs")));
         for l in [" one", "-two", "+TWO", "+more", "@@ -40,2 +41,2 @@ fn far()", "-y"] {
@@ -796,6 +924,35 @@ new file mode 100644
         // a view that starts in it starts at the next row there is
         let start = |w: &str| t.line_range(n(w)).unwrap().0;
         assert_eq!(set.drawn(start("+TWO")), start("diff --git a/new.rs b/new.rs"));
+    }
+
+    #[test]
+    fn a_commits_message_is_its_indented_lines_and_every_place_in_it_is_the_diffs() {
+        let log = "commit 1a2b\nAuthor: A <a@b.c>\n\n    Fix `the` thing\n\n    A paragraph that\n    goes on.\n\n     file.rs | 2 +-\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        let view = apex_diff::view::view(log);
+        let ms = Message::read(log, &view);
+        let [m] = ms.as_slice() else { panic!("one message: {}", ms.len()) };
+        // from its first line set in to its last, the blank ones between
+        // in it; what is about it (the commit, its author) is not
+        assert_eq!((m.first, m.count), (3, 6));
+        assert_eq!(m.text.to_string(), "Fix `the` thing\n\nA paragraph that\ngoes on.\n\n file.rs | 2 +-");
+        // a place in the message is that rune of the diff
+        let at = |s: &str| log.find(s).map(|b| log[..b].chars().count()).unwrap();
+        let said = m.text.to_string();
+        let within = |s: &str| said.find(s).unwrap();
+        for word in ["Fix", "thing", "paragraph", "goes on.", "file.rs"] {
+            assert_eq!(m.out(within(word)), at(word), "{word}");
+            assert_eq!(m.into(at(word)), within(word), "{word}");
+        }
+        // the end of a line is the end of the diff's
+        assert_eq!(m.out(within("thing") + 5), at("thing") + 5);
+        // a place in a line's indent is the line's start; one before the
+        // message its start, one after it its end
+        assert_eq!(m.into(at("    A paragraph") + 2), within("A paragraph"));
+        assert_eq!(m.into(0), 0);
+        assert_eq!(m.into(at("diff --git")), said.chars().count());
+        // a diff with nothing said of it has none
+        assert!(Message::read(DIFF, &apex_diff::view::view(DIFF)).is_empty());
     }
 
     #[test]

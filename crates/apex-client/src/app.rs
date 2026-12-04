@@ -709,6 +709,9 @@ pub struct Acme {
     pub diff_reads: crate::diffs::Reads,
     /// A body drawn as a diff, as read (`diff_of`).
     pub diff_cache: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<apex_diff::view::View>)>,
+    /// The commits' messages of such a body, read as markdown, as of
+    /// the same version (`diff_messages`).
+    pub diff_said: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<Vec<crate::text_element::DiffMessage>>)>,
     pub doc_open: HashSet<(FaceRef, usize)>,
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
@@ -2230,6 +2233,7 @@ impl Acme {
             term_hit: None,
             doc_cache: Default::default(),
             diff_cache: Default::default(),
+            diff_said: Default::default(),
             diff_reads: Default::default(),
             diff_shut: Default::default(),
             doc_open: Default::default(),
@@ -3699,7 +3703,8 @@ impl Acme {
         let want_visible = !stripped && !view.window().is_some_and(|w| self.glide.gliding(w)) && self.want_visible.remove(&view);
         let diff = view.face().filter(|_| view.is_body() && !stripped).and_then(|at| Some((at, self.diff_of(at)?))).map(|(at, view)| {
             let shut = view.files.iter().enumerate().filter(|(_, f)| self.diff_shut.contains(&(at, f.name().to_string()))).map(|(i, _)| i).collect();
-            crate::text_element::DiffSrc { view, shut }
+            let messages = self.diff_messages(at, &view);
+            crate::text_element::DiffSrc { view, shut, messages }
         });
         let doc = match view.face().filter(|_| view.is_body() && !stripped) {
             Some(at) => self.doc_of(at).map(|doc| {
@@ -3953,6 +3958,21 @@ impl Acme {
                 let d = std::rc::Rc::new(apex_diff::view::view(&buf.text.to_string()));
                 self.diff_cache.insert(at, (b, buf.version, d.clone()));
                 Some(d)
+            }
+        }
+    }
+
+    /// The commits' messages in body `at`, a diff read as `view`: read
+    /// once a version of its buffer.
+    fn diff_messages(&mut self, at: FaceRef, view: &apex_diff::view::View) -> std::rc::Rc<Vec<crate::text_element::DiffMessage>> {
+        let Some(buf) = self.node.pane(at).and_then(|p| p.body_buffer()).and_then(|b| self.node.state.buffer(b).ok().map(|x| (b, x))) else { return Default::default() };
+        let (b, buf) = buf;
+        match self.diff_said.get(&at) {
+            Some((cb, v, m)) if *cb == b && *v == buf.version => m.clone(),
+            _ => {
+                let m = std::rc::Rc::new(crate::text_element::DiffMessage::read(&buf.text.to_string(), view));
+                self.diff_said.insert(at, (b, buf.version, m.clone()));
+                m
             }
         }
     }
@@ -6405,6 +6425,7 @@ impl Acme {
         if !self.diff_cache.is_empty() {
             let diffs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.diff).map(|(at, _)| at).collect();
             self.diff_cache.retain(|w, _| diffs.contains(w));
+            self.diff_said.retain(|w, _| diffs.contains(w));
             self.diff_shut.retain(|(w, _)| diffs.contains(w));
         }
         self.ends_up = up;

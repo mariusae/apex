@@ -17,7 +17,7 @@ use apex_core::{Text, ViewId};
 use crate::app::{Acme, HlKind, Kind};
 
 mod diffs;
-pub use diffs::{target as diff_target, DiffSrc, Expand as DiffExpand};
+pub use diffs::{target as diff_target, DiffSrc, Expand as DiffExpand, Message as DiffMessage};
 
 pub const SCROLLWID: f32 = 12.;
 pub const MARGIN: f32 = 16.; // Scrollwid + Scrollgap
