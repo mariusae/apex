@@ -7291,6 +7291,19 @@ impl Acme {
                 return;
             }
         }
+        // ⌘C with the pointer on a window's path, in its tag: the path
+        // to the part it is on, as the 1-2 chord there snarfs it
+        if what == "copy" {
+            let pos = self.pointer(window);
+            if let Some((Target::View(ViewId::Tag(w)), _)) = self.locate(pos) {
+                let atom = self.layouts.get(&ViewId::Tag(w)).and_then(|l| l.atom_at(pos)).filter(|a| matches!(a, Atom::Dir(_) | Atom::Name));
+                if let Some(atom) = atom {
+                    self.snarf_head(w, atom, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // ⌘C with the pointer on a command's dot: the command and its
         // output, as the chord there copies them
         if what == "copy" {
@@ -7850,9 +7863,15 @@ impl Acme {
         }
         // copied, by the word or as a reference (`Addr`): said over
         // what was, where it is a selection
+        // (a reference to a window with nothing selected in it is said
+        // over the window's path, which is what it names)
         if ran_here && (matches!(own, Some(ClientWord::Snarf)) || text.trim() == "Addr") {
-            if let Some(v) = self.node.edit_target(ctx) {
-                self.copied_sel(v);
+            let v = self.node.edit_target(ctx);
+            let swept = v.is_some_and(|v| self.node.selection(v).is_ok_and(|(q0, q1)| q0 < q1));
+            match (v, ctx.at()) {
+                (Some(v), _) if swept => self.copied_sel(v),
+                (_, Some(at)) if text.trim() == "Addr" => self.copied_at(crate::shimmer::Where::Head(at.window)),
+                _ => {}
             }
         }
         if let Some(v) = self.node.edit_target(ctx).filter(|v| ran_here && (Some(*v) != target || self.node.selection(*v).ok() != dot)) {
