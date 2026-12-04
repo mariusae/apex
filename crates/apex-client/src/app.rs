@@ -123,6 +123,9 @@ struct Mouse {
     /// The terminal sweep has copied (B2): the B3 after it is acme's
     /// paste back of what was cut, which leaves the shell alone.
     term_copied: bool,
+    /// The chord under way has cut its text (B2): the B3 after it
+    /// pastes it back, and the two are a copy (`chord_paste`).
+    cut_chord: bool,
     /// B3 went down with shift: the Look runs backwards.
     b3_reverse: bool,
     /// B3 with command held: `Def` at the pointer (with shift, `Back`).
@@ -1043,6 +1046,9 @@ pub struct Acme {
     /// the B4 menu's choice is -- on, a blink, then fading (`RAN`) -- so
     /// that it is seen that it ran, and what.
     pub ran: Option<(ViewId, usize, usize, std::time::Instant)>,
+    /// What was just copied, and when: a band of light crosses it
+    /// (`shimmer`, `copied_at`).
+    pub copied: Option<crate::shimmer::Copied>,
     /// The tag, column tag or top row the pointer is on.
     pub hover_view: Option<ViewId>,
     /// The scroller lane the pointer is in: a text's, or a terminal's or
@@ -2357,6 +2363,7 @@ impl Acme {
             webs: Webs::new(None, None),
             hl: None,
             ran: None,
+            copied: None,
             hint: None,
             hover_view: None,
             lane_hover: None,
@@ -3762,6 +3769,16 @@ impl Acme {
             (ViewId::Tag(w), None, Some((hw, at))) if hw == w => ran_fade(at.elapsed()),
             _ => None,
         };
+        // what was just copied here, the band of light how far across it
+        let lit = self.copied.and_then(|c| crate::shimmer::phase(c.since.elapsed()).map(|t| (c.at, t)));
+        let copied = match lit {
+            Some((crate::shimmer::Where::Text(cv, a, b), t)) if cv == view => Some((a, b, t)),
+            _ => None,
+        };
+        let head_copied = match (view, lit) {
+            (ViewId::Tag(w), Some((crate::shimmer::Where::Head(hw), t))) if hw == w => Some(t),
+            _ => None,
+        };
         let hint = self.hint.and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
         // a body scrolled by the pixel: moved up by its scroll into the top
         // row, and down by any pull past the start; forgotten once the
@@ -3809,6 +3826,8 @@ impl Acme {
                 origin: 0,
                 hl: None,
                 ran: None,
+                copied: None,
+                head_copied: None,
                 head_swept: None,
             hint: None,
                 marks: Default::default(),
@@ -3863,6 +3882,8 @@ impl Acme {
             origin: v.origin,
             hl,
             ran,
+            copied,
+            head_copied,
             head_swept,
             hint,
             marks: match view.face().filter(|_| view.is_body()) {
@@ -4163,6 +4184,21 @@ impl Acme {
     }
 
     /// `text` into the session's snarf buffer, and the clipboard with it.
+    /// Something was copied, there: the band of light crosses it.
+    pub(crate) fn copied_at(&mut self, at: crate::shimmer::Where) {
+        self.copied = Some(crate::shimmer::Copied { at, since: std::time::Instant::now() });
+    }
+
+    /// The selection of view `v` was copied: said over it, if there is
+    /// any of it.
+    pub(crate) fn copied_sel(&mut self, v: ViewId) {
+        if let Ok((q0, q1)) = self.node.selection(v) {
+            if q0 < q1 {
+                self.copied_at(crate::shimmer::Where::Text(v, q0, q1));
+            }
+        }
+    }
+
     pub(crate) fn snarf_text(&mut self, text: String) {
         let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
         self.clips.push(text);
@@ -4638,6 +4674,7 @@ impl Acme {
                     }
                     self.mouse.b1 = Some(Drag { view: v, anchor: off });
                     self.mouse.chorded = false;
+                    self.mouse.cut_chord = false;
                 }
                 Region::Scrollbar => self.start_scrolling(Target::View(v), MouseButton::Left, e.position, window, cx),
                 _ => {}
@@ -4747,13 +4784,13 @@ impl Acme {
                 MouseButton::Middle => {
                     self.mouse.chorded = true;
                     let _ = self.node.mark(&mut self.log, d.view);
-                    self.cut(d.view, cx);
+                    self.chord_cut(d.view, cx);
                     return true;
                 }
                 MouseButton::Right => {
                     self.mouse.chorded = true;
                     let _ = self.node.mark(&mut self.log, d.view);
-                    self.paste(d.view, cx);
+                    self.chord_paste(d.view, cx);
                     return true;
                 }
                 _ => {}
@@ -5345,11 +5382,11 @@ impl Acme {
                 let clip = match chord {
                     Chord::Cut => {
                         let clip = cx.read_from_clipboard();
-                        self.cut(view, cx);
+                        self.chord_cut(view, cx);
                         clip
                     }
                     Chord::Paste => {
-                        self.paste(view, cx);
+                        self.chord_paste(view, cx);
                         None
                     }
                 };
@@ -5711,6 +5748,7 @@ impl Acme {
         let Some(t) = self.term_of(w) else { return };
         let (p0, p1) = ((a.0 as u16, a.1), (b.0 as u16, b.1));
         self.term_snarf(t, p0, p1, cx);
+        self.copied_at(crate::shimmer::Where::Term(w, a, b));
     }
 
     /// The text of terminal `t` from `p0` to `p1` (column, history line;
@@ -5745,6 +5783,7 @@ impl Acme {
         });
         if let Some((a, b)) = last {
             self.term_snarf(t, (0, a), (0, b), cx);
+            self.copied_at(crate::shimmer::Where::Term(w, (0, a), (0, b)));
         }
     }
 
@@ -7245,6 +7284,7 @@ impl Acme {
             if let (Some(w), Some(i)) = (self.outline.open, self.outline.pointed()) {
                 if apex_server::outline::run_of(&self.node, w, i).is_some() {
                     self.run_act(w, i, crate::runs::RunAct::Copy, cx);
+                    self.copied_at(crate::shimmer::Where::Row(w, i));
                     return;
                 }
             }
@@ -7328,7 +7368,7 @@ impl Acme {
                         }
                     }
                     "cut" => self.cut(v, cx),
-                    "copy" => self.snarf(v, Snarfed::Asked, cx),
+                    "copy" => self.copy(v, cx),
                     "paste" => self.paste(v, cx),
                     "select-all" => {
                         if let Some(t) = self.text_of(v) {
@@ -7369,7 +7409,7 @@ impl Acme {
                     let _ = self.node.redo(&mut self.log, v);
                 }
                 "x" => self.cut(v, cx),
-                "c" => self.snarf(v, Snarfed::Asked, cx),
+                "c" => self.copy(v, cx),
                 "v" => self.paste(v, cx),
                 "a" => {
                     if let Some(t) = self.text_of(v) {
@@ -7675,6 +7715,33 @@ impl Acme {
         }
     }
 
+    /// Copy, asked for: the selection snarfed, and said over it.
+    fn copy(&mut self, v: ViewId, cx: &mut Context<Self>) {
+        self.snarf(v, Snarfed::Asked, cx);
+        self.copied_sel(v);
+    }
+
+    /// A chord's cut. Where nothing can be cut (a text that is only
+    /// read: a lens, a document, a diff) it is a copy, and says so; a
+    /// cut that took its text is the first half of 1-2-3 (`chord_paste`).
+    fn chord_cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
+        let sel = self.node.selection(v).ok().filter(|(q0, q1)| q0 < q1);
+        self.cut(v, cx);
+        self.mouse.cut_chord = sel.is_some() && self.node.selection(v).ok() != sel;
+        if sel.is_some() && !self.mouse.cut_chord {
+            self.copied_sel(v);
+        }
+    }
+
+    /// A chord's paste. After its cut it is acme's copy, 1-2-3: what was
+    /// cut is back, selected, and is said to have been copied.
+    fn chord_paste(&mut self, v: ViewId, cx: &mut Context<Self>) {
+        self.paste(v, cx);
+        if std::mem::take(&mut self.mouse.cut_chord) {
+            self.copied_sel(v);
+        }
+    }
+
     fn cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
         self.snarf(v, Snarfed::Asked, cx);
         let _ = self.node.cut(&mut self.log, v);
@@ -7758,6 +7825,13 @@ impl Acme {
             let s = self.node.state.layout.snarf.clone();
             if !s.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(s));
+            }
+        }
+        // copied, by the word or as a reference (`Addr`): said over
+        // what was, where it is a selection
+        if ran_here && (matches!(own, Some(ClientWord::Snarf)) || text.trim() == "Addr") {
+            if let Some(v) = self.node.edit_target(ctx) {
+                self.copied_sel(v);
             }
         }
         if let Some(v) = self.node.edit_target(ctx).filter(|v| ran_here && (Some(*v) != target || self.node.selection(*v).ok() != dot)) {

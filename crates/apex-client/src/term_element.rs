@@ -102,6 +102,9 @@ pub struct Prepaint {
     here: Option<f32>,
     /// What B2 just ran is going: drawn again until it has gone.
     ran: bool,
+    /// What was just copied here, in order, and how far the band of
+    /// light is across it (`shimmer`).
+    copied: Option<(((usize, u64), (usize, u64)), f32)>,
 }
 
 pub struct TermElement {
@@ -186,6 +189,10 @@ impl Element for TermElement {
             // what B2 just ran here, going as the B4 menu's choice goes
             // (`app::ran_fade`): its cells taken that far to the sweep's
             let ran = acme.term_ran.filter(|(sw, ..)| *sw == self.window).and_then(|(_, p0, p1, at)| crate::app::ran_fade(at.elapsed()).map(|f| (order(p0, p1), f)));
+            let copied = acme.copied.and_then(|c| match c.at {
+                crate::shimmer::Where::Term(sw, p0, p1) if sw == self.window => crate::shimmer::phase(c.since.elapsed()).map(|f| (order(p0, p1), f)),
+                _ => None,
+            });
             let top = t.top;
             let total = t.total.max(t.rows as u64).max(1);
             let within = |x: usize, y: usize, (p0, p1): ((usize, u64), (usize, u64))| {
@@ -268,7 +275,7 @@ impl Element for TermElement {
             // commands as its outline has them (the one conversion)
             let failed = apex_core::outline::of_marks(&t.marks).iter().filter(|it| it.exit.is_some_and(|e| e != 0)).map(|it| it.at as u64).filter(|at| *at >= top && *at < top + t.rows as u64).map(|at| (at - top) as usize).collect();
             let wrapped = t.grid.iter().map(|row| row.last().is_some_and(|c| c.flags & FLAG_WRAP != 0)).collect();
-            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, chosen, here, ran: ran.is_some() })
+            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, chosen, here, ran: ran.is_some(), copied })
         })
     }
 
@@ -301,7 +308,7 @@ impl Element for TermElement {
             if let Some(at) = again {
                 crate::text_element::draw_again_at(window, at);
             }
-            if pp.ran {
+            if pp.ran || pp.copied.is_some() {
                 window.request_animation_frame();
             }
             // a command that failed: a mark in the gutter by its prompt,
@@ -381,6 +388,18 @@ impl Element for TermElement {
                         None => window.paint_quad(fill(Bounds::new(point(x, y + px(2.)), size(px(1.5), lh - px(4.))), rgb(th.text)).corner_radii(px(0.75))),
                     }
                 }
+            }
+            // what was just copied: the band of light across its cells
+            if let Some(((p0, p1), t)) = pp.copied {
+                let rows: Vec<Bounds<Pixels>> = (0..shown)
+                    .filter_map(|y| {
+                        let line = top + y;
+                        let x0 = if line == p0.1 { p0.0 } else { 0 };
+                        let x1 = if line == p1.1 { p1.0 } else { pp.cols as usize };
+                        (line >= p0.1 && line <= p1.1 && x0 < x1).then(|| Bounds::new(point(origin.x + pp.cell_w * x0 as f32, origin.y + lh * y as f32), size(pp.cell_w * (x1 - x0) as f32, lh)))
+                    })
+                    .collect();
+                crate::shimmer::paint(window, &rows, t);
             }
             // the scrollbar
             let (s0, s1) = (top.min(total) as f32 / total as f32, (top + shown).min(total) as f32 / total as f32);

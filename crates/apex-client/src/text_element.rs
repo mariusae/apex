@@ -1584,6 +1584,11 @@ pub struct Source {
     /// What B2 just ran here, drawn as its sweep at this strength (0
     /// blinked off) while it goes (`app::ran_fade`).
     pub ran: Option<(usize, usize, f32)>,
+    /// What was just copied here, and how far the band of light is
+    /// across it (`shimmer`).
+    pub copied: Option<(usize, usize, f32)>,
+    /// A window tag's path just copied: the band across it, as `copied`.
+    pub head_copied: Option<f32>,
     /// A window tag's path held by B2, or just run by it: drawn under
     /// B2's sweep at this strength, as `ran`.
     pub head_swept: Option<f32>,
@@ -1634,6 +1639,8 @@ pub struct Prepaint {
     sel: (usize, usize),
     hl: Option<(usize, usize, HlKind)>,
     ran: Option<(usize, usize, f32)>,
+    copied: Option<(usize, usize, f32)>,
+    head_copied: Option<f32>,
     head_swept: Option<f32>,
     hint: Option<(usize, usize, HlKind)>,
     marks: std::rc::Rc<Vec<(usize, usize)>>,
@@ -3373,6 +3380,7 @@ impl Element for TextElement {
             // the sweep the text is set for: one under way, else what a
             // modifier-click would take, else what B2 just ran (`ran`),
             // its ink as strong as its wash
+            let mut copied = src.copied;
             let (mut swept, fade) = match (src.hl.or(src.hint), src.ran) {
                 (Some(h), _) => (Some(h), 1.),
                 (None, Some((lo, hi, f))) if f > 0. => (Some((lo, hi, HlKind::Exec)), f),
@@ -3463,6 +3471,10 @@ impl Element for TextElement {
                 // what a click takes of a link is where it goes, which is
                 // not drawn: the pill and the sweep are its label's
                 swept = swept.map(as_shown);
+                copied = copied.map(|(a, b, t)| {
+                    let (a, b) = d.doc.doc.shown((a, b));
+                    (a, b, t)
+                });
                 doc_shown = Some((src.hl.map(as_shown), src.hint.map(as_shown), src.ran.map(|(a, b, f)| {
                     let (a, b) = d.doc.doc.shown((a, b));
                     (a, b, f)
@@ -3609,6 +3621,8 @@ impl Element for TextElement {
                 sel: src.sel,
                 hl: doc_shown.map_or(src.hl, |s| s.0),
                 ran: doc_shown.map_or(src.ran, |s| s.2),
+                copied,
+                head_copied: src.head_copied,
                 head_swept: src.head_swept,
                 hint: doc_shown.map_or(src.hint, |s| s.1),
                 marks: src.marks.clone(),
@@ -3660,7 +3674,7 @@ impl Element for TextElement {
         let Some(pp) = prepaint.take() else { return };
         // what B2 ran, going: drawn again until it has gone, blinked off
         // or not
-        if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) {
+        if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() {
             window.request_animation_frame();
         }
         let pal = palette(pp.kind);
@@ -3765,6 +3779,9 @@ impl Element for TextElement {
             let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 // (a diff's row is its line and the one set beside it)
+                // where what was just copied is drawn, a box a row of it:
+                // the band of light goes over them when all is drawn
+                let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
                 for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.beside())) {
                     if line.gone {
                         continue;
@@ -3898,6 +3915,28 @@ impl Element for TextElement {
                                 let (up, down) = reach(sy);
                                 window.paint_quad(fill(Bounds::from_corners(point(origin.x + x0, sy - up), point(origin.x + x1, sy + lh + down)), color).corner_radii(radii));
                             }
+                        }
+                    }
+
+                    if let Some((a, b, _)) = pp.copied {
+                        let (lo, hi) = (a.max(line.start), b.min(line.end));
+                        if lo < hi {
+                            let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let (s, e) = (dlo.max(ds), dhi.min(de));
+                                if s < e {
+                                    let sy = ly + lh * i as f32;
+                                    copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
+                                }
+                            }
+                        }
+                    }
+                    if pp.head_copied.is_some() {
+                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                            let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
+                            let Some((s, e)) = parts.reduce(|u, v| (u.0.min(v.0), u.1.max(v.1))) else { continue };
+                            let sy = ly + lh * i as f32;
+                            copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
                         }
                     }
 
@@ -4091,6 +4130,9 @@ impl Element for TextElement {
                             window.paint_quad(fill(Bounds::new(point(cx_, cy + px(0.5)), size(px(1.5), tall - px(1.))), rgb(th.text)).corner_radii(px(0.75)));
                         }
                     }
+                }
+                if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
+                    crate::shimmer::paint(window, &copied_rows, t);
                 }
                 // the copy handle of the code block the pointer is on, over
                 // the block's first line -- the block under it as the

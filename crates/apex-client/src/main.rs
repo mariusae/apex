@@ -28,6 +28,7 @@ mod notify;
 mod shelf;
 mod sketch;
 mod shell;
+mod shimmer;
 mod sidebar;
 mod bunny;
 mod card;

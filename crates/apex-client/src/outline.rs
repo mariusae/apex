@@ -940,11 +940,29 @@ impl Acme {
             Press::Refer => {
                 (self.outline.b2, self.outline.b12) = (None, false);
                 match row_reference(&self.node, w, i) {
-                    Some(r) => self.snarf_text(r),
+                    Some(r) => {
+                        self.snarf_text(r);
+                        self.copied_at(crate::shimmer::Where::Row(w, i));
+                    }
                     None => crate::attention::beep(),
                 }
+                // the whole outline that B1 opened from the scrub list
+                // for this chord is put away again, once the row has
+                // said it was copied
                 if self.outline.b1_opened {
-                    self.outline_close();
+                    self.outline.b1_opened = false;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(crate::shimmer::LAST).await;
+                        let _ = cx.update(|cx| {
+                            let _ = this.update(cx, |acme, cx| {
+                                if acme.outline.open == Some(w) && acme.outline.whole {
+                                    acme.outline_close();
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    })
+                    .detach();
                 }
             }
             Press::Go { away } => {
@@ -954,7 +972,10 @@ impl Acme {
                 }
             }
             Press::TakeBack => self.outline.b2 = None,
-            Press::Copy => self.run_act(w, i, crate::runs::RunAct::Copy, cx),
+            Press::Copy => {
+                self.run_act(w, i, crate::runs::RunAct::Copy, cx);
+                self.copied_at(crate::shimmer::Where::Row(w, i));
+            }
             Press::Arm => self.outline.b2 = Some(i),
             Press::Nothing => {}
         }
@@ -1138,8 +1159,11 @@ impl Acme {
         // (the whole outline's rows are those its field has narrowed
         // them to; the scrub list has every stop)
         let chosen = self.outline.open.zip(self.outline.near.filter(|n| !self.outline.whole || self.outline.rows.iter().any(|r| r.0 == *n)));
-        match chosen.and_then(|(w, i)| row_reference(&self.node, w, i)) {
-            Some(r) => self.snarf_text(r),
+        match chosen.and_then(|(w, i)| row_reference(&self.node, w, i).map(|r| (w, i, r))) {
+            Some((w, i, r)) => {
+                self.snarf_text(r);
+                self.copied_at(crate::shimmer::Where::Row(w, i));
+            }
             None => crate::attention::beep(),
         }
     }
@@ -1564,6 +1588,19 @@ impl Acme {
             // B2 lets go as B1)
             .on_mouse_up(MouseButton::Middle, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(move |acme, _, _, cx| acme.outline_row_up(w, i, cx)));
+        // just copied (its reference, or its command and what that
+        // printed): the band of light across it (`shimmer`)
+        let lit = self.copied.filter(|c| c.at == crate::shimmer::Where::Row(w, i)).and_then(|c| crate::shimmer::phase(c.since.elapsed()));
+        let row = row.relative().children(lit.map(|t| {
+            gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
+                crate::shimmer::paint(window, &[b], t);
+                window.request_animation_frame();
+            })
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+        }));
         let inset = crate::shell::BAR_INSET * high / ROW;
         if exec {
             return crate::shell::chosen(row, true, crate::shell::Act::Exec, inset);

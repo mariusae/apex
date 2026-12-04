@@ -291,6 +291,7 @@ impl Acme {
         }
         let _ = self.node.append(&mut self.log, apex_core::Shard::Layout, apex_core::Op::Layout(apex_core::LayoutOp::Snarf { text: text.clone() }));
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copied_at(crate::shimmer::Where::Head(w));
     }
 
     /// The 1-3 chord on a part of a tag's path, as acme's over the name
