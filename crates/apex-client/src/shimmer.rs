@@ -17,9 +17,9 @@
 //!
 //! What is taken by a reference to it -- `Addr` (⌘⇧C) on a selection or
 //! a window, a row of an outline -- is not its text but its place, and
-//! is said another way, by shape and not by colour: a line is drawn
-//! round it, from its left to its right in the same time, and fades
-//! (`trace`). Text is crossed; a place is traced.
+//! is said another way, by its motion and not by colour: all of it is
+//! lit at once, in the band's own light, and let go (`pulsed`). Text is
+//! crossed; a place pulses.
 
 use std::time::{Duration, Instant};
 
@@ -71,70 +71,39 @@ fn light() -> Hsla {
     gpui::white().opacity(if luma > 0.5 { 0.78 } else { 0.24 })
 }
 
-/// Is what was copied last a reference: traced, not crossed. (One
+/// Is what was copied last a reference: pulsed, not crossed. (One
 /// thing is copied at a time, and said for half a second.)
-static TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PULSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn set_traced(on: bool) {
-    TRACED.store(on, std::sync::atomic::Ordering::Relaxed);
+pub fn set_pulsed(on: bool) {
+    PULSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The pieces of the line round `rows` (boxes one under another, a
-/// region of text's): each box's four sides `pen` thick, less what of
-/// its top and bottom lies along the box above and below it.
-pub fn outline(rows: &[(f32, f32, f32, f32)], pen: f32) -> Vec<(f32, f32, f32, f32)> {
-    let mut out = Vec::new();
-    for (i, &(l, t, r, b)) in rows.iter().enumerate() {
-        out.push((l, t, l + pen, b));
-        out.push((r - pen, t, r, b));
-        // a side along the next box is drawn where that box is not
-        let mut side = |y0: f32, other: Option<&(f32, f32, f32, f32)>| {
-            let (ol, or) = other.filter(|o| o.0 < r && o.2 > l).map_or((r, r), |o| (o.0.max(l), o.2.min(r)));
-            if ol > l {
-                out.push((l, y0, ol + if ol < r { pen } else { 0. }, y0 + pen));
-            }
-            if or < r {
-                out.push((or - pen, y0, r, y0 + pen));
-            }
-        };
-        side(t, i.checked_sub(1).and_then(|k| rows.get(k)));
-        side(b - pen, rows.get(i + 1));
-    }
-    out
+/// How strong the pulse is at `phase` (the band's, eased): up quickly
+/// to its most, then down through the rest of the time.
+pub fn pulse(phase: f32) -> f32 {
+    // (the time itself, of which `phase` is the eased)
+    let t = 1. - (1. - phase.clamp(0., 1.)).cbrt();
+    let v = if t < 0.2 { t / 0.2 } else { (1. - t) / 0.8 };
+    v * v * (3. - 2. * v)
 }
 
-/// The line round `rows` at `phase`: drawn as far as the band would
-/// have crossed, then fading where it is.
-fn trace(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
-    let Some(first) = rows.first() else { return };
-    let (mut l, mut r, mut t, mut b) = (first.left(), first.right(), first.top(), first.bottom());
-    for x in rows {
-        (l, r, t, b) = (l.min(x.left()), r.max(x.right()), t.min(x.top()), b.max(x.bottom()));
-    }
-    let lean = (b - t) * LEAN;
-    // drawn in the first part of the time, faded in the rest
-    let drawn = (phase / 0.8).min(1.);
-    let fade = ((1. - phase) / 0.2).clamp(0., 1.);
-    let head = l + (r - l + lean) * drawn;
-    let ink = gpui::rgb(crate::theme::theme().text);
-    let ink = Hsla::from(ink).opacity(0.6 * fade);
-    let boxes: Vec<(f32, f32, f32, f32)> = rows.iter().map(|x| (x.left().into(), x.top().into(), x.right().into(), x.bottom().into())).collect();
-    for (x0, y0, x1, y1) in outline(&boxes, 1.5) {
-        // (leaning as the band does: the rows under are reached later)
-        let reach = head - (px((y0 + y1) / 2.) - t) * LEAN;
-        let x1 = px(x1).min(reach);
-        if x1 > px(x0) {
-            window.paint_quad(fill(Bounds::from_corners(point(px(x0), px(y0)), point(x1, px(y1))), ink));
-        }
+/// What was taken by reference, at `phase`: all of `rows` lit at once
+/// in the band's own light, and let go.
+fn pulsed(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
+    let ink = light();
+    let ink = ink.opacity(ink.a * 0.7 * pulse(phase));
+    for row in rows {
+        window.paint_quad(fill(*row, ink));
     }
 }
 
 /// The band over `rows` -- where the copied text is drawn, a box a row
 /// of it -- at `phase` of its crossing; or, of what was taken by
-/// reference, the line round them.
+/// reference, its pulse.
 pub fn paint(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
-    if TRACED.load(std::sync::atomic::Ordering::Relaxed) {
-        return trace(window, rows, phase);
+    if PULSED.load(std::sync::atomic::Ordering::Relaxed) {
+        return pulsed(window, rows, phase);
     }
     let Some(first) = rows.first() else { return };
     let (mut l, mut r, mut t, mut b) = (first.left(), first.right(), first.top(), first.bottom());
@@ -168,18 +137,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_round_a_region_goes_round_all_of_it_and_not_between_its_rows() {
-        // one box: its four sides
-        assert_eq!(outline(&[(0., 0., 100., 20.)], 1.).len(), 4);
-        // a selection of three rows: from mid-row, a whole row, to mid-row
-        let o = outline(&[(40., 0., 100., 20.), (0., 20., 100., 40.), (0., 40., 60., 60.)], 1.);
-        // nothing is drawn across where two rows meet and both are
-        assert!(!o.iter().any(|&(x0, y0, x1, y1)| y1 - y0 <= 1. && (19. ..=21.).contains(&y0) && x0 < 70. && x1 > 70.), "{o:?}");
-        // the step at the first row's start, and at the last row's end
-        assert!(o.iter().any(|&(x0, y0, x1, _)| y0 == 20. && x0 == 0. && (40. ..=41.).contains(&x1)), "{o:?}");
-        assert!(o.iter().any(|&(x0, y0, x1, _)| y0 == 39. && (59. ..=60.).contains(&x0) && x1 == 100.), "{o:?}");
-        // the top of the first and the bottom of the last, whole
-        assert!(o.contains(&(40., 0., 100., 1.)) && o.contains(&(0., 59., 60., 60.)));
+    fn a_pulse_comes_up_quickly_and_goes_down_slowly() {
+        let at = |ms: u64| phase(Duration::from_millis(ms)).map(pulse).unwrap();
+        assert_eq!(at(0), 0.);
+        assert!(at(96) > 0.99, "at its most a fifth of the way: {}", at(96));
+        assert!(at(48) > 0.3 && at(250) < at(96) && at(400) < at(250) && at(470) < 0.01);
     }
 
     #[test]

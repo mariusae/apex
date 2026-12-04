@@ -4037,15 +4037,24 @@ impl Element for TextElement {
                         }
                     }
 
+                    // (as a terminal's is: a row the copy goes on past is
+                    // lit to the window's edge, text there or not, and a
+                    // blank line within it all the way across)
                     if let Some((a, b, _)) = pp.copied {
                         let (lo, hi) = (a.max(line.start), b.min(line.end));
-                        if lo < hi {
+                        let past = line.has_newline && b > line.end;
+                        if lo < hi || (lo == hi && past && a <= line.end) {
                             let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                            let last = line.subs.len() - 1;
                             for (i, &(ds, de)) in line.subs.iter().enumerate() {
                                 let (s, e) = (dlo.max(ds), dhi.min(de));
-                                if s < e {
+                                // on to the edge: the copy has more rows
+                                // of this line, or lines after it
+                                let on = if i < last { dhi > de } else { past };
+                                if s < e || (on && s <= e) {
                                     let sy = ly + lh * i as f32;
-                                    copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
+                                    let x1 = if on { right } else { origin.x + x(e) - x(ds) };
+                                    copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1.max(origin.x + x(s) - x(ds)), sy + lh)));
                                 }
                             }
                         }

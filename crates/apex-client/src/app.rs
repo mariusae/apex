@@ -4255,18 +4255,18 @@ impl Acme {
     /// `text` into the session's snarf buffer, and the clipboard with it.
     /// Something was copied, there: the band of light crosses it.
     /// (A window's tag and an outline's row are taken by reference:
-    /// traced, not crossed.)
+    /// pulsed, not crossed.)
     pub(crate) fn copied_at(&mut self, at: crate::shimmer::Where) {
         use crate::shimmer::Where;
         self.copied = Some(crate::shimmer::Copied { at, since: std::time::Instant::now() });
-        crate::shimmer::set_traced(matches!(at, Where::Bar(_) | Where::Row(..)));
+        crate::shimmer::set_pulsed(matches!(at, Where::Bar(_) | Where::Row(..)));
     }
 
     /// The selection of view `v` was taken by a reference to it (`Addr`):
-    /// traced round.
+    /// it pulses.
     pub(crate) fn referred_sel(&mut self, v: ViewId) {
         self.copied_sel(v);
-        crate::shimmer::set_traced(true);
+        crate::shimmer::set_pulsed(true);
     }
 
     /// The selection of view `v` was copied: said over it, if there is
