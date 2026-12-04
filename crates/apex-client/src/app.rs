@@ -3794,6 +3794,10 @@ impl Acme {
             (ViewId::Tag(w), Some((crate::shimmer::Where::Head(hw), t))) if hw == w => Some(t),
             _ => None,
         };
+        let bar_copied = match (view, lit) {
+            (ViewId::Tag(w), Some((crate::shimmer::Where::Bar(hw), t))) if hw == w => Some(t),
+            _ => None,
+        };
         let hint = self.hint.and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
         // a body scrolled by the pixel: moved up by its scroll into the top
         // row, and down by any pull past the start; forgotten once the
@@ -3843,6 +3847,7 @@ impl Acme {
                 ran: None,
                 copied: None,
                 head_copied: None,
+                bar_copied: None,
                 head_swept: None,
             hint: None,
                 marks: Default::default(),
@@ -3899,6 +3904,7 @@ impl Acme {
             ran,
             copied,
             head_copied,
+            bar_copied,
             head_swept,
             hint,
             marks: match view.face().filter(|_| view.is_body()) {
@@ -7889,13 +7895,13 @@ impl Acme {
         // copied, by the word or as a reference (`Addr`): said over
         // what was, where it is a selection
         // (a reference to a window with nothing selected in it is said
-        // over the window's path, which is what it names)
+        // over the window's whole tag: it is the window that was taken)
         if ran_here && (matches!(own, Some(ClientWord::Snarf)) || text.trim() == "Addr") {
             let v = self.node.edit_target(ctx);
             let swept = v.is_some_and(|v| self.node.selection(v).is_ok_and(|(q0, q1)| q0 < q1));
             match (v, ctx.at()) {
                 (Some(v), _) if swept => self.copied_sel(v),
-                (_, Some(at)) if text.trim() == "Addr" => self.copied_at(crate::shimmer::Where::Head(at.window)),
+                (_, Some(at)) if text.trim() == "Addr" => self.copied_at(crate::shimmer::Where::Bar(at.window)),
                 _ => {}
             }
         }

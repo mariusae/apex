@@ -36,6 +36,8 @@ pub enum Where {
     Term(WindowId, (usize, u64), (usize, u64)),
     /// A window's path, in its tag.
     Head(WindowId),
+    /// A window, by a reference to it: its whole tag.
+    Bar(WindowId),
     /// A row of an outline's lists: the entry, of which body's.
     Row(FaceRef, usize),
 }

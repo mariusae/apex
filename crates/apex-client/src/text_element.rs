@@ -1589,6 +1589,9 @@ pub struct Source {
     pub copied: Option<(usize, usize, f32)>,
     /// A window tag's path just copied: the band across it, as `copied`.
     pub head_copied: Option<f32>,
+    /// A window was just copied, by a reference to it: the band across
+    /// its whole tag.
+    pub bar_copied: Option<f32>,
     /// A window tag's path held by B2, or just run by it: drawn under
     /// B2's sweep at this strength, as `ran`.
     pub head_swept: Option<f32>,
@@ -1641,6 +1644,7 @@ pub struct Prepaint {
     ran: Option<(usize, usize, f32)>,
     copied: Option<(usize, usize, f32)>,
     head_copied: Option<f32>,
+    bar_copied: Option<f32>,
     head_swept: Option<f32>,
     hint: Option<(usize, usize, HlKind)>,
     marks: std::rc::Rc<Vec<(usize, usize)>>,
@@ -3623,6 +3627,7 @@ impl Element for TextElement {
                 ran: doc_shown.map_or(src.ran, |s| s.2),
                 copied,
                 head_copied: src.head_copied,
+                bar_copied: src.bar_copied,
                 head_swept: src.head_swept,
                 hint: doc_shown.map_or(src.hint, |s| s.1),
                 marks: src.marks.clone(),
@@ -3674,7 +3679,7 @@ impl Element for TextElement {
         let Some(pp) = prepaint.take() else { return };
         // what B2 ran, going: drawn again until it has gone, blinked off
         // or not
-        if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() {
+        if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() || pp.bar_copied.is_some() {
             window.request_animation_frame();
         }
         let pal = palette(pp.kind);
@@ -4133,6 +4138,9 @@ impl Element for TextElement {
                 }
                 if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
                     crate::shimmer::paint(window, &copied_rows, t);
+                }
+                if let Some(t) = pp.bar_copied {
+                    crate::shimmer::paint(window, &[bounds], t);
                 }
                 // the copy handle of the code block the pointer is on, over
                 // the block's first line -- the block under it as the
