@@ -1737,7 +1737,10 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (version, len) = (buf.version, buf.text.len());
         c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 0, q1: len, text }, TIMEOUT)?;
-        c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at: 0 }, TIMEOUT)?;
+        // shown: a new one from its top; one written again where it is
+        // showing, so that whoever is reading it is not scrolled away
+        let at = open.and_then(|_| c.node.state.buffer(b).ok().and_then(|x| x.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin))).unwrap_or(0);
+        c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at }, TIMEOUT)?;
         // -view: its View, where a rule makes one of it (Preview's: a
         // document for Markdown, a page for HTML) -- unless it is one
         // already (the window used again: View there would take it away)

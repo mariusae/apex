@@ -1571,3 +1571,33 @@ fn an_outline_a_tool_gives_moves_with_the_text_and_goes_with_the_tool() {
     node.catch_up(&log).unwrap();
     assert!(node.said_outline(w).is_none());
 }
+
+#[test]
+fn a_text_written_again_leaves_its_views_on_the_lines_they_show() {
+    let (mut log, mut node, col) = session();
+    let old = "# Plan\n\none\ntwo\nthree\nfour\nfive\n";
+    let w = node.new_window(&mut log, col, "/tmp/plan.md", old).unwrap();
+    let v = ViewId::Body(w);
+    let b = node.view_buffer(v).unwrap();
+    let at = |s: &str, text: &str| text.find(s).map(|i| text[..i].chars().count()).unwrap();
+    // reading at "three", with "four" selected
+    node.set_origin(&mut log, v, at("three", old)).unwrap();
+    node.select(&mut log, v, at("four", old), at("four", old) + 4).unwrap();
+    // whoever keeps it writes it again: a line changed above, one added
+    // above, one added at the end
+    let new = "# The plan\n\nzero\none\ntwo\nthree\nfour\nfive\nsix\n";
+    node.set_content(&mut log, b, new).unwrap();
+    let buf = node.state.buffer(b).unwrap();
+    assert_eq!(buf.text.to_string(), new);
+    // still at "three", "four" still selected: not at the top with
+    // nothing selected, as a text replaced whole would be
+    assert_eq!(buf.views[&v].origin, at("three", new));
+    assert_eq!(node.selection(v).unwrap(), (at("four", new), at("four", new) + 4));
+    // and it is one change to undo
+    node.undo(&mut log, v).unwrap();
+    assert_eq!(node.state.buffer(b).unwrap().text.to_string(), old);
+    // the same text again changes nothing, the version neither
+    let version = node.state.buffer(b).unwrap().version;
+    node.set_content(&mut log, b, old).unwrap();
+    assert_eq!(node.state.buffer(b).unwrap().version, version);
+}

@@ -22,6 +22,7 @@ pub mod names;
 pub mod node;
 pub mod outline;
 pub mod plumb;
+pub mod rewrite;
 pub mod state;
 pub mod status;
 pub mod text;

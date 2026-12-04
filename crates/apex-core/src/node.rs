@@ -1259,10 +1259,8 @@ impl Node {
     /// Replace a buffer's whole content (a `Get`, a watcher reload) in one
     /// undo group, keeping views where the text still allows.
     pub fn set_content(&mut self, log: &mut Log, buffer: BufferId, text: &str) -> Result<()> {
-        self.end_typing();
         let len = self.state.buffer(buffer)?.text.len();
-        let group = self.new_group();
-        self.edit_op(log, buffer, 0, len, text, group)
+        self.replace_text(log, buffer, 0, len, text)
     }
 
     /// The name shown in a window's tag: its body buffer's name.
@@ -1302,10 +1300,24 @@ impl Node {
         Ok(())
     }
 
+    ///
+    /// What is replaced is mostly what it was, when a text is written
+    /// again by whoever keeps it (a file read again, a window rendered
+    /// afresh): only the lines that differ are replaced (`rewrite`), in
+    /// one undo group, so that each view stays on the lines it shows
+    /// and each dot on its text, and a reader is not put at the top by
+    /// every write.
     pub fn replace_text(&mut self, log: &mut Log, buffer: BufferId, q0: usize, nd: usize, text: &str) -> Result<()> {
         self.end_typing();
         let group = self.new_group();
-        self.edit_op(log, buffer, q0, nd, text, group)
+        if nd == 0 || text.is_empty() {
+            return self.edit_op(log, buffer, q0, nd, text, group);
+        }
+        let old = self.state.buffer(buffer)?.text.slice(q0, q0 + nd);
+        for (a, b, new) in crate::rewrite::runs(&old, text) {
+            self.edit_op(log, buffer, q0 + a, b - a, &new, group)?;
+        }
+        Ok(())
     }
 
     /// The tool that owns this window, by its name (`WindowOp::Own`),

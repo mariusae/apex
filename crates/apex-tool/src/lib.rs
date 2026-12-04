@@ -1080,13 +1080,17 @@ impl Tool {
         let text = apex_diff::uncoloured(text);
         let path = format!("{}/", dir.display().to_string().trim_end_matches('/'));
         let was = self.windows().into_iter().find(|w| w.kind != WinKind::Page && w.scratch && w.path == path && w.label.as_deref() == Some("Diff"));
+        let was_there = was.is_some();
         let w = match was {
             Some(w) => w.id,
             None => self.new_scratch(&path, Some("Diff"))?,
         };
         self.replace(w, 0, END, &text)?;
         self.propose(Proposal::Diff { window: w.into(), on: true })?;
-        self.propose(Proposal::Show { view: ViewId::Body(w), at: 0 })?;
+        // shown: a new one from its top; one written again where it is
+        // showing, so that whoever is reading it is not scrolled away
+        let at = was_there.then(|| self.remote.node.pane(w).and_then(|p| p.body_buffer()).and_then(|b| self.remote.node.state.buffer(b).ok()).and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin))).flatten().unwrap_or(0);
+        self.propose(Proposal::Show { view: ViewId::Body(w), at })?;
         Ok(w)
     }
 
