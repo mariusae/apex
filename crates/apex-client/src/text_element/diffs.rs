@@ -208,7 +208,8 @@ impl LineInfo {
     pub(super) fn side_at(&self, x: Pixels) -> &LineInfo {
         match self.beside() {
             Some(b) if b.diff().is_some_and(|d| x >= d.x0) => b,
-            _ => self,
+            // (a table's row whose cells wrap: the cell whose column it is)
+            _ => self.cells().iter().rev().find(|c| x >= c.indent - px(6.)).unwrap_or(self),
         }
     }
 }
@@ -584,11 +585,19 @@ impl<'a> DiffSet<'a> {
         // a line of a commit's message: its document's, in the diff's runes
         if let Some((m, set, k)) = self.message(n) {
             let mut li = Frame::line(set, window, k, y, hl.map(|(a, b, kind)| (m.into(a), m.into(b), kind)), fade)?;
-            (li.start, li.end, li.has_newline) = (m.out(li.start), m.out(li.end), true);
-            for r in &mut li.map {
-                *r = m.out(*r);
+            li.has_newline = true;
+            let cell = self.cell;
+            let out = |li: &mut LineInfo| {
+                (li.start, li.end) = (m.out(li.start), m.out(li.end));
+                for r in &mut li.map {
+                    *r = m.out(*r);
+                }
+                li.indent += cell;
+            };
+            out(&mut li);
+            if let Some(d) = li.deco.as_mut() {
+                d.cells.iter_mut().for_each(out);
             }
-            li.indent += self.cell;
             return Some(li);
         }
         if self.gone(n) {
@@ -622,7 +631,7 @@ impl<'a> DiffSet<'a> {
                 li
             }
         };
-        li.y = y + li.above;
+        li.put(y + li.above);
         if let Some(b) = li.beside_mut() {
             b.y = y;
         }

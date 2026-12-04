@@ -8054,23 +8054,6 @@ impl Acme {
         }
     }
 
-    /// Frames while what just ran fades (`RAN`): for a word that changes
-    /// nothing else on screen, whose sweep would else stand until the
-    /// next thing drew.
-    fn ran_frames(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(RAN.3 as u64 + 20);
-        cx.spawn(async move |this, cx| {
-            while std::time::Instant::now() < until {
-                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     /// `Addr` in body `at` (the one its window shows, for the key): a
     /// reference to what is selected there, as `Edit =@` prints it (a
     /// face's by its name, `%12%conversation:3`), into the snarf buffer

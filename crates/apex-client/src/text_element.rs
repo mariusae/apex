@@ -826,6 +826,32 @@ impl LineInfo {
     pub fn height(&self) -> Pixels {
         self.lh * self.subs.len() as f32 + self.below
     }
+    /// The cells after the first of a table's row whose cells wrap.
+    fn cells(&self) -> &[LineInfo] {
+        self.deco.as_ref().map_or(&[][..], |d| &d.cells[..])
+    }
+    /// The lines drawn in this one's row with it: a diff's other side,
+    /// a table's other cells.
+    fn others(&self) -> impl Iterator<Item = &LineInfo> {
+        self.beside().into_iter().chain(self.cells())
+    }
+    /// Every line of the row put at `y`.
+    fn put(&mut self, y: Pixels) {
+        self.y = y;
+        if let Some(b) = self.beside_mut() {
+            b.y = y;
+        }
+        if let Some(d) = self.deco.as_mut() {
+            for c in &mut d.cells {
+                c.y = y;
+            }
+        }
+    }
+    /// Is `q` in what this line itself draws: not, in a row of wrapped
+    /// cells, past its first cell (which another cell draws).
+    fn draws(&self, q: usize) -> bool {
+        self.cells().is_empty() || q <= self.map.last().copied().unwrap_or(self.end)
+    }
     /// A document's line that is not drawn.
     fn gone(start: usize, end: usize, has_newline: bool, y: Pixels) -> LineInfo {
         LineInfo { start, end, has_newline, disp: SharedString::default(), map: vec![start], layout: WrappedLine::default(), y, subs: vec![(0, 0)], colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(0.), indent: px(0.), above: px(0.), below: px(0.), gone: true, deco: None }
@@ -959,7 +985,8 @@ impl TextLayout {
     pub fn point_of(&self, off: usize) -> Option<Point<Pixels>> {
         // a diff's added line set beside the one it replaced: there,
         // not where its own place in the text is (a line of no height)
-        if let Some(b) = self.lines.iter().filter(|l| !(l.start <= off && off <= l.end)).filter_map(|l| l.beside()).find(|b| b.start <= off && off <= b.end) {
+        // (and a cell of a table's row whose cells wrap: in its column)
+        if let Some(b) = self.lines.iter().flat_map(|l| l.beside().filter(|_| !(l.start <= off && off <= l.end)).into_iter().chain(l.cells())).find(|b| b.start <= off && off <= b.end) {
             let p = b.layout.position_for_index(b.to_disp(off), b.lh)?;
             if b.y + p.y + b.lh <= px(0.) {
                 return None;
@@ -2163,6 +2190,10 @@ pub struct Deco {
     /// A hairline from here to there: a thematic break, in the line's
     /// middle; or under it, a table's head's.
     rule: Option<(Pixels, Pixels, bool)>,
+    /// A table's row whose cells wrap in their columns: the cells
+    /// after its first, each a line of its own set at its column, the
+    /// first being the row's own (`DocSet::wrapped`).
+    cells: Vec<LineInfo>,
     /// A list's entry: its row, wholly selected, is washed across.
     entry: bool,
     /// A figure, drawn in the line's place: the line has no glyphs.
@@ -2184,7 +2215,7 @@ pub struct Deco {
 impl Deco {
     /// A line with nothing but its glyphs, their ink `lift`ed and `tall`.
     fn plain(lift: Pixels, tall: Pixels) -> Deco {
-        Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: None, lang: None, tint: None, diff: None }
+        Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() }
     }
 }
 
@@ -2229,6 +2260,8 @@ const CODE_PAD_V: f32 = 4.;
 const PROMPT_PAD: f32 = 11.;
 const PROMPT_PAD_V: f32 = 6.;
 const COL_GAP: f32 = 18.;
+/// The narrowest a column whose cells wrap is made, in ems of the text.
+const COL_LEAST: f32 = 5.;
 /// A code block's copy handle: its box's side, how far in it is from
 /// its wash's top and right, and the room kept between the block's first
 /// line and it.
@@ -2406,7 +2439,7 @@ impl<'a> DocSet<'a> {
             _ => self.set(window, dl, px(0.), self.room, hl, fade, true),
         };
         li.has_newline = nl;
-        li.y = y + li.above;
+        li.put(y + li.above);
         Some(li)
     }
 
@@ -2451,19 +2484,15 @@ impl<'a> DocSet<'a> {
     /// Is table `t` wider than the room its row `dl` has of `avail`: its
     /// columns and the gaps between them more than what is left of the
     /// room after what the row is set in by. Such a table's rows are not
-    /// set at its columns, where they would be cut at the window's edge
-    /// with nothing to scroll them by: each is drawn as its source -- its
-    /// pipes and its marks with it, in the fixed face, wrapping as code
-    /// does -- so that all of every row is there to read. (Its cells
-    /// are not wrapped in their columns: a line's rows are runs of its
-    /// runes, one after another, and a row of wrapped cells is not.)
-    /// The delimiter row stays undrawn. Asked for every row of the
-    /// table alike, so it is all one or all the other.
+    /// set at those columns, where they would be cut at the window's edge
+    /// with nothing to scroll them by: its columns are narrowed to the
+    /// room and each cell wraps in its own (`wrapped`). Only where the
+    /// room is too little for that as well (`fitted`) is each row drawn
+    /// as its source -- its pipes and its marks with it, in the fixed
+    /// face, wrapping as code does. The delimiter row stays undrawn.
+    /// Asked for every row of the table alike, so it is all one way.
     fn cramped(&self, window: &Window, t: u32, dl: &crate::doc::Line, avail: Pixels) -> bool {
-        let em = f32::from(self.prose.size);
-        let step = (em * 1.7).round();
-        let lead = QUOTE_IN * f32::from(dl.quote) + if dl.fold.is_some() { FOLD_IN } else { 0. } + step * f32::from(dl.list) + if dl.note.is_some() { step } else { 0. };
-        crate::doc::columns_wide(&self.columns(window, t), COL_GAP) > f32::from(avail) - lead
+        crate::doc::columns_wide(&self.columns(window, t), COL_GAP) > f32::from(avail) - self.lead(dl)
     }
 
     /// A line that is drawn, set in the room from `left`, `avail` wide:
@@ -2474,6 +2503,69 @@ impl<'a> DocSet<'a> {
     /// room.
     #[allow(clippy::too_many_arguments)]
     fn set(&self, window: &Window, dl: &crate::doc::Line, left: Pixels, avail: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32, columns: bool) -> LineInfo {
+        match (columns, &dl.block) {
+            (true, crate::doc::Block::Row { table, .. }) if self.cramped(window, *table, dl, avail) => match self.fitted(window, *table, dl, avail) {
+                Some(widths) => self.wrapped(window, dl, left, avail, hl, fade, &widths),
+                None => self.set_in(window, dl, left, avail, hl, fade, true, None),
+            },
+            _ => self.set_in(window, dl, left, avail, hl, fade, columns, None),
+        }
+    }
+
+    /// What a row is set in by before its first cell: its quote's bars,
+    /// its fold, its list's levels.
+    fn lead(&self, dl: &crate::doc::Line) -> f32 {
+        let step = (f32::from(self.prose.size) * 1.7).round();
+        QUOTE_IN * f32::from(dl.quote) + if dl.fold.is_some() { FOLD_IN } else { 0. } + step * f32::from(dl.list) + if dl.note.is_some() { step } else { 0. }
+    }
+
+    /// The columns of table `t`, which has not the room for them as
+    /// wide as their widest cells: narrowed to fit it (`doc::fit`), the
+    /// cells of each to wrap in it. None where there is not the room
+    /// for that either.
+    fn fitted(&self, window: &Window, t: u32, dl: &crate::doc::Line, avail: Pixels) -> Option<Vec<f32>> {
+        let natural = self.columns(window, t);
+        let room = f32::from(avail) - self.lead(dl) - COL_GAP * natural.len().saturating_sub(1) as f32;
+        crate::doc::fit(&natural, room, f32::from(self.prose.size) * COL_LEAST)
+    }
+
+    /// A row of a table too wide for its room, its columns `widths`:
+    /// each cell a line of its own, wrapped in its column, the first
+    /// the row's and the rest with it (`Deco::cells`); the row as high
+    /// as its tallest cell.
+    #[allow(clippy::too_many_arguments)]
+    fn wrapped(&self, window: &Window, dl: &crate::doc::Line, left: Pixels, avail: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32, widths: &[f32]) -> LineInfo {
+        let starts = crate::doc::column_starts(widths, COL_GAP);
+        let cell = |k: usize| self.set_in(window, dl, left, avail, hl, fade, false, Some((k, starts[k], widths[k])));
+        let mut own = cell(0);
+        let cells: Vec<LineInfo> = (1..widths.len())
+            .map(cell)
+            .filter(|c| !c.disp.is_empty())
+            .map(|mut c| {
+                (c.start, c.end, c.has_newline) = (c.map[0], c.map[c.map.len() - 1], false);
+                if let Some(d) = c.deco.as_mut() {
+                    (d.bars, d.mark, d.rule) = (Vec::new(), None, None);
+                }
+                c
+            })
+            .collect();
+        let rows = cells.iter().map(|c| c.subs.len()).fold(own.subs.len(), usize::max);
+        own.below += own.lh * (rows - own.subs.len()) as f32;
+        if let Some(d) = own.deco.as_mut() {
+            if let crate::doc::Block::Row { head: true, .. } = dl.block {
+                let x = own.indent - px(starts[0]);
+                d.rule = Some((x, x + px(crate::doc::columns_wide(widths, COL_GAP)), true));
+            }
+            d.cells = cells;
+        }
+        own
+    }
+
+    /// `set`, of the line itself; or, with `cell`, of one cell of a
+    /// table's row alone -- which cell, where its column starts and how
+    /// wide that is -- wrapped in its column.
+    #[allow(clippy::too_many_arguments)]
+    fn set_in(&self, window: &Window, dl: &crate::doc::Line, left: Pixels, avail: Pixels, hl: Option<(usize, usize, HlKind)>, fade: f32, columns: bool, cell: Option<(usize, f32, f32)>) -> LineInfo {
         use crate::doc::{Block, Container, Marker};
         let th = crate::theme::theme();
         let d = &self.cached.doc;
@@ -2483,7 +2575,10 @@ impl<'a> DocSet<'a> {
         let (s, e) = (dl.start, end.min(self.text_len));
         // a table wider than its room is drawn as its source (`cramped`)
         let source = columns && matches!(dl.block, Block::Row { table, .. } if self.cramped(window, table, dl, avail));
-        let disp = if source { crate::doc::display_source(&self.text.slice(s.min(e), e), s) } else { crate::doc::display(&self.text.slice(s.min(e), e), d, dl.owner) };
+        let mut disp = if source { crate::doc::display_source(&self.text.slice(s.min(e), e), s) } else { crate::doc::display(&self.text.slice(s.min(e), e), d, dl.owner) };
+        if let Some((k, ..)) = cell {
+            disp = disp.cell(k, e);
+        }
         let prompt = matches!(dl.container, Container::Prompt(_));
         // what the user wrote in the interface's sans, and a list's
         // entries; the rest in prose
@@ -2530,7 +2625,7 @@ impl<'a> DocSet<'a> {
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
         let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None, diff: None };
+        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -2643,7 +2738,10 @@ impl<'a> DocSet<'a> {
             Block::Rule => deco.rule = Some((x, right, false)),
             _ => {}
         }
-        let wrap = (right - x).max(px(20.));
+        if let Some((_, at, _)) = cell {
+            x += px(at);
+        }
+        let wrap = cell.map_or((right - x).max(px(20.)), |c| px(c.2.max(20.)));
         // the line cut where its face or ink changes: its styles, the sweep
         let n = disp.text.len();
         let to_disp = |q: usize| disp.map.partition_point(|&m| m < q).min(n);
@@ -2704,7 +2802,7 @@ impl<'a> DocSet<'a> {
         }
         // a table's row does not wrap (one that would be cut at the
         // window's edge is its source, which does)
-        let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. }) && !source;
+        let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. }) && !source && cell.is_none();
         let wrap = (!row).then_some(wrap);
         let text: SharedString = disp.text.into();
         let mut shaped = window
@@ -2948,11 +3046,7 @@ fn lay_doc<F: Frame>(window: &Window, set: &F, src: &Source, swept: Option<(usiz
                 // the view
                 let r = li.row_of(top);
                 if r > 0 {
-                    li.y = -shift - li.lh * r as f32;
-                    let at = li.y;
-                    if let Some(b) = li.beside_mut() {
-                        b.y = at;
-                    }
+                    li.put(-shift - li.lh * r as f32);
                 }
             }
             y = li.y + li.height();
@@ -3787,7 +3881,7 @@ impl Element for TextElement {
                 // where what was just copied is drawn, a box a row of it:
                 // the band of light goes over them when all is drawn
                 let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
-                for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.beside())) {
+                for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.others())) {
                     if line.gone {
                         continue;
                     }
@@ -4099,7 +4193,7 @@ impl Element for TextElement {
                     let header = pp.kind != Kind::Body;
                     let keys = pp.key_caret.is_some();
                     let shows = pp.key_caret.unwrap_or(true);
-                    if q0 == q1 && q0 >= line.start && q0 <= line.end && !(header && q0 == 0 && !keys) && shows {
+                    if q0 == q1 && q0 >= line.start && q0 <= line.end && line.draws(q0) && !(header && q0 == 0 && !keys) && shows {
                         let d = line.to_disp(q0);
                         let mut sub = line.subs.len() - 1;
                         for (i, &(ds, de)) in line.subs.iter().enumerate() {
@@ -4268,7 +4362,7 @@ mod doc_tests {
         let mut l = line(start, 1, 18., up, 0.);
         l.y = px(y + up);
         let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
-        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None, diff: None }));
+        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None, diff: None, cells: Vec::new() }));
         l
     }
 
@@ -4458,7 +4552,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None, diff: None })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None, diff: None, cells: Vec::new() })
     }
 
     #[test]

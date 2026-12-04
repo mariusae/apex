@@ -1623,6 +1623,21 @@ pub struct Display {
 }
 
 impl Display {
+    /// Cell `k` of a table's row alone: its text, and the runes, styles
+    /// and tabs of it. One the row has not is nothing, at `end`.
+    pub fn cell(&self, k: usize, end: usize) -> Display {
+        let Some(&(a, z)) = self.cells.get(k) else {
+            return Display { map: vec![self.map.last().copied().unwrap_or(end)], ..Display::default() };
+        };
+        Display {
+            text: self.text[a..z].to_string(),
+            map: self.map[a..=z.min(self.map.len() - 1)].to_vec(),
+            runs: self.runs.iter().filter(|r| r.0 < z && r.1 > a).map(|r| (r.0.max(a) - a, r.1.min(z) - a, r.2)).collect(),
+            tabs: self.tabs.iter().filter(|t| (a..z).contains(*t)).map(|t| t - a).collect(),
+            cells: Vec::new(),
+        }
+    }
+
     /// `src` (a line's text, its first rune `start`): what of it is in
     /// `spans` and in `within`.
     fn push(&mut self, src: &str, start: usize, spans: &[Span], within: (usize, usize)) {
@@ -1816,6 +1831,32 @@ pub fn lang_start(x1: f32, first: f32, wide: f32, handle: f32, gap: f32) -> Opti
 /// title reaching there, after it and a gap.
 pub fn detail_start(title: f32, detail: f32, room: f32, gap: f32) -> f32 {
     (title + gap).max(room - detail)
+}
+
+/// A table's columns, `natural` wide at their widest cells, made to fit
+/// `room` (what there is for them, the gaps between them taken out):
+/// the narrow ones as wide as they are, and what is left shared alike
+/// among the rest, whose cells wrap. None where that share would be
+/// under `least`: there is not the room for the table at all.
+pub fn fit(natural: &[f32], room: f32, least: f32) -> Option<Vec<f32>> {
+    let mut order: Vec<usize> = (0..natural.len()).collect();
+    order.sort_by(|a, b| natural[*a].total_cmp(&natural[*b]));
+    let mut widths = natural.to_vec();
+    let mut left = room;
+    for (i, &k) in order.iter().enumerate() {
+        let share = left / (order.len() - i) as f32;
+        if natural[k] > share {
+            if share < least {
+                return None;
+            }
+            for &k in &order[i..] {
+                widths[k] = share.floor();
+            }
+            break;
+        }
+        left -= natural[k];
+    }
+    Some(widths)
 }
 
 /// Where each column starts, `gap` between each two.
@@ -3462,5 +3503,30 @@ mod tests {
         assert_eq!(d.slugs(src), vec!["plan", "s1", "the-plan"]);
         let line = |f: &str| d.heading_named(src, f).map(|h| d.headings[h].line);
         assert_eq!((line("plan"), line("s1"), line("the-plan"), line("step-one")), (Some(0), Some(2), Some(4), None));
+    }
+
+    #[test]
+    fn a_table_too_wide_has_its_wide_columns_narrowed_alike_and_its_narrow_ones_left() {
+        // room for all: as they are
+        assert_eq!(fit(&[50., 100.], 200., 40.), Some(vec![50., 100.]));
+        // the narrow one as it is, the two wide ones sharing the rest
+        assert_eq!(fit(&[60., 900., 400.], 360., 40.), Some(vec![60., 150., 150.]));
+        // one wide column takes what the others leave
+        assert_eq!(fit(&[60., 900., 100.], 360., 40.), Some(vec![60., 200., 100.]));
+        // no room for even that
+        assert_eq!(fit(&[60., 900., 400.], 100., 40.), None);
+    }
+
+    #[test]
+    fn a_cell_of_a_row_is_its_own_text_and_runes() {
+        let src = "| ab | `c` d |\n|---|---|\n";
+        let d = Doc::parse(src);
+        let row = display("| ab | `c` d |", &d, 0);
+        let (a, b) = (row.cell(0, 14), row.cell(1, 14));
+        assert_eq!((a.text.as_str(), &a.map[..]), ("ab", &[2, 3, 4][..]));
+        assert_eq!(b.text, "c d");
+        assert_eq!((b.map[0], *b.map.last().unwrap()), (8, 12));
+        assert_eq!(b.runs.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(0, 1), (1, 3)]);
+        assert!(row.cell(2, 14).text.is_empty());
     }
 }
