@@ -73,8 +73,17 @@ pub fn paint(scene: &Scene, origin: Point<Pixels>, scale: f32, palette: &dyn Fn(
     let at = |p: (f32, f32)| point(px(ox + p.0 * scale), px(oy + p.1 * scale));
     // a line is never thinner than a pixel
     let pen = |width: f32| (width * scale).max(1.);
+    // Whether a line has been painted yet. The scene is one layer, and
+    // in a layer gpui draws every box before every line whatever order
+    // they were painted in; so a box that is to cover a line -- the
+    // paper under an edge's label -- is painted as a shape, which is
+    // drawn among the lines in its turn.
+    let mut lined = false;
     window.paint_layer(all, |window| {
         for item in &scene.items {
+            if matches!(item, Item::Path { .. } | Item::Ellipse { .. }) {
+                lined = true;
+            }
             match item {
                 Item::Rect { x, y, w, h, radius, fill, stroke, width, dashed } => {
                     if unseen(x - width, y - width, x + w + width, y + h + width) {
@@ -88,6 +97,18 @@ pub fn paint(scene: &Scene, origin: Point<Pixels>, scale: f32, palette: &dyn Fn(
                             let half = pen(*width) / 2.;
                             let outer = Bounds::new(point(bounds.origin.x - px(half), bounds.origin.y - px(half)), size(bounds.size.width + px(2. * half), bounds.size.height + px(2. * half)));
                             window.paint_quad(gpui::quad(outer, px(radius * scale + half), ground, px(pen(*width)), palette(*role), gpui::BorderStyle::Solid));
+                        }
+                        None if fill.is_some() && lined => {
+                            let mut b = PathBuilder::fill();
+                            let shape = round_rect(*x, *y, *w, *h, *radius);
+                            b.move_to(at(shape[0]));
+                            for p in &shape[1..] {
+                                b.line_to(at(*p));
+                            }
+                            b.close();
+                            if let Ok(path) = b.build() {
+                                window.paint_path(path, ground);
+                            }
                         }
                         _ => {
                             if fill.is_some() {
