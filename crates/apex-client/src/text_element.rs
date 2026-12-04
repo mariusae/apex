@@ -2264,6 +2264,9 @@ const CODE_PAD_V: f32 = 4.;
 const PROMPT_PAD: f32 = 11.;
 const PROMPT_PAD_V: f32 = 6.;
 const COL_GAP: f32 = 18.;
+/// A figure's diagram laid out turned downwards, among those kept
+/// (`Cached::scene`): its number with this bit.
+const TURNED: u32 = 1 << 31;
 /// The narrowest a column whose cells wrap is made, in ems of the text.
 const COL_LEAST: f32 = 5.;
 /// A code block's copy handle: its box's side, how far in it is from
@@ -2861,7 +2864,8 @@ impl<'a> DocSet<'a> {
     /// Figure `i` as it is drawn in `room`, and how wide and high that
     /// is; none for an image not read. A diagram is laid out -- once for
     /// these faces, kept with the document, and so never as a frame is
-    /// drawn -- and scaled to the room but not under half
+    /// drawn; one that runs across and is wider than the room is run
+    /// downwards -- and scaled to the room but not under half
     /// (`doc::figure_fit`); an image is its own size, or what its `<img>`
     /// says at most, and as small as the room. A figure's line
     /// (`LineInfo::figure`) has no glyphs; its rows are bands of its
@@ -2873,10 +2877,20 @@ impl<'a> DocSet<'a> {
         match &self.cached.doc.figures.get(i as usize)?.what {
             What::Diagram(read) => {
                 let faces = apex_mermaid::draw::Faces { text: self.sans.font.clone(), mono: self.mono.font.clone() };
-                let scene = self.cached.scene((i, self.faces), || match read {
-                    Some(g) => apex_mermaid::layout(g, &apex_mermaid::draw::measure(window, &faces), &apex_mermaid::Options { font_size: f32::from(self.prose.size) }),
-                    None => apex_mermaid::Scene::default(),
-                });
+                let lay = |g: &apex_mermaid::Diagram| apex_mermaid::layout(g, &apex_mermaid::draw::measure(window, &faces), &apex_mermaid::Options { font_size: f32::from(self.prose.size) });
+                let mut scene = self.cached.scene((i, self.faces), || read.as_ref().map(&lay).unwrap_or_default());
+                // one written to run across that has not the room to:
+                // run downwards (`Diagram::turned`), where that is
+                // narrower -- there is room down a page, and none to
+                // scroll across it by
+                if scene.width > room {
+                    if let Some(turned) = read.as_ref().and_then(|g| g.turned()) {
+                        let down = self.cached.scene((i | TURNED, self.faces), || lay(&turned));
+                        if down.width < scene.width {
+                            scene = down;
+                        }
+                    }
+                }
                 let (scale, high) = crate::doc::figure_fit(scene.width, scene.height, room, crate::doc::FIGURE_LEAST);
                 let wide = scene.width * scale;
                 Some((Figure::Scene { scene, scale, faces }, wide, high))

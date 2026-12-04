@@ -218,3 +218,15 @@ fn a_chain_through_a_diamond_stays_on_one_axis() {
         assert!((mid(i) - mid(0)).abs() < 0.01, "node {i} is at {}, the chain at {}", mid(i), mid(0));
     }
 }
+
+#[test]
+fn a_diagram_that_runs_across_is_turned_to_run_down() {
+    let across = parse("flowchart LR\n subgraph one\n  direction LR\n  a --> b --> c\n end\n subgraph two\n  d --> e --> f\n end\n c --> d").unwrap();
+    let down = across.turned().expect("it runs across");
+    let (wide, tall) = (layout(&across, &Rough, &OPTIONS), layout(&down, &Rough, &OPTIONS));
+    assert!(tall.width < wide.width && tall.height > wide.height, "{}x{} to {}x{}", wide.width, wide.height, tall.width, tall.height);
+    // one that runs down already, or runs no way, is as it is
+    assert!(down.turned().is_none());
+    assert!(parse("flowchart TD\n a --> b").unwrap().turned().is_none());
+    assert!(parse("sequenceDiagram\n A->>B: hi").unwrap().turned().is_none());
+}

@@ -47,6 +47,41 @@ pub(crate) enum Kind {
     Class(model::Classes),
 }
 
+impl Diagram {
+    /// This diagram run downwards, where it is written to run across
+    /// (`LR`, `RL`) -- its groups too: what a reader with less room
+    /// across than it takes is given, there being more room down a page
+    /// than across it. None for one that runs down already, or has no
+    /// way it runs (a sequence).
+    pub fn turned(&self) -> Option<Diagram> {
+        use model::Dir;
+        let across = |d: Dir| matches!(d, Dir::LR | Dir::RL);
+        let down = |d: &mut Option<Dir>| {
+            if d.is_some_and(across) {
+                *d = Some(Dir::TB);
+            }
+        };
+        let mut kind = self.0.clone();
+        let dir = match &mut kind {
+            Kind::Flow(f) => {
+                f.groups.iter_mut().for_each(|g| down(&mut g.dir));
+                &mut f.dir
+            }
+            Kind::State(s) => {
+                s.states.iter_mut().for_each(|g| down(&mut g.dir));
+                &mut s.dir
+            }
+            Kind::Class(c) => &mut c.dir,
+            Kind::Sequence(_) => return None,
+        };
+        if !across(*dir) {
+            return None;
+        }
+        *dir = Dir::TB;
+        Some(Diagram(kind))
+    }
+}
+
 /// Read a diagram's source (the text of a fenced `mermaid` block, with
 /// or without its fences).
 pub fn parse(src: &str) -> Result<Diagram, Error> {
