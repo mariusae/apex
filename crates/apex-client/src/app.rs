@@ -304,6 +304,13 @@ impl<'a> Would<'a> {
     }
 }
 
+/// What a window is called, for a hint: a face of one (`the
+/// conversation of zsh`, as `Node::called` says it) by its window's
+/// name alone -- which face is in the reference, and the hint is short.
+fn called(said: &str) -> &str {
+    said.strip_prefix("the ").and_then(|s| s.split_once(" of ")).map_or(said, |(_, of)| of)
+}
+
 /// A path's last name: what a reader knows a file by.
 fn last_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
@@ -330,7 +337,7 @@ pub fn hint_words(last: &str) -> Option<String> {
         // is a window gone to (a section is said by its title where the
         // session knows it: `Acme::hint_section`)
         Would::Named(name, addr, said) => {
-            let to = if said.is_empty() { name } else { said };
+            let to = if said.is_empty() { name } else { called(said) };
             match addr {
                 Some(a) => format!("{}:{}", short(to, 40), short(a, 20)),
                 None => short(to, 40),
@@ -6388,7 +6395,7 @@ impl Acme {
         let entries = apex_server::outline::of(&self.node, at, 0)?;
         let title = entries.iter().find(|e| e.id.as_deref() == Some(id)).map(|e| e.title.trim())?;
         let short = |s: &str, n: usize| if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() };
-        Some(format!("{} › {}", short(if said.is_empty() { name } else { said }, 30), short(title, 50)))
+        Some(format!("{} › {}", short(if said.is_empty() { name } else { called(said) }, 30), short(title, 50)))
     }
 
     fn hint_answers(&mut self) {
@@ -9018,7 +9025,7 @@ mod hint_tests {
             ("apex: would go to %7%conversation in session 3f2a", Some("Go to %7%conversation in session 3f2a"), Some(Badge::Elsewhere)),
             // a window here by its name: what it is called, and where in it
             ("apex: would go to %12 (zsh)", Some("zsh"), Some(Badge::Window)),
-            ("apex: would go to %14:3,5 (the conversation of zsh)", Some("the conversation of zsh:3,5"), Some(Badge::Window)),
+            ("apex: would go to %14:3,5 (the conversation of zsh)", Some("zsh:3,5"), Some(Badge::Window)),
             ("apex: would go to %12:/a (b)/", Some("%12:/a (b)/"), Some(Badge::Window)),
             ("apex: would go to %12", Some("%12"), Some(Badge::Window)),
             ("apex: no window %99", None, None),
