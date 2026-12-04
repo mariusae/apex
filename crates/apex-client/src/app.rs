@@ -4254,6 +4254,13 @@ impl Acme {
     fn copy_code(&mut self, w: FaceRef, code: u32) {
         let text = self.view_text(w.view());
         let Some(code_text) = self.doc_of(w).and_then(|d| d.doc.code(&text, code as usize)) else { return };
+        // the block's lines crossed by the band, as any text copied is
+        if let Some((q0, q1)) = self.doc_of(w).and_then(|d| {
+            let (a, z) = d.doc.codes.get(code as usize)?.lines;
+            Some((d.doc.lines.get(a)?.start, d.doc.lines.get(z.checked_sub(1)?)?.end))
+        }) {
+            self.copied_at(crate::shimmer::Where::Text(w.view(), q0, q1));
+        }
         self.code_copied = Some((w, code, std::time::Instant::now()));
         self.snarf_text(code_text);
     }
