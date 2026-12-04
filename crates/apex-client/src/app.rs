@@ -3095,18 +3095,32 @@ impl Acme {
         m.b1.is_some() || m.b2.is_some() || m.b3.is_some() || m.box_drag.is_some() || m.scrolling.is_some() || m.term_drag.is_some() || m.term_sweep.is_some()
     }
 
-    /// The line on column `c`'s left pressed.
-    pub fn press_edge(&mut self, c: ColumnId, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.mouse.b1.is_none() {
+    /// The line on column `c`'s left pressed: to be dragged; pressed
+    /// twice, the columns are made as wide as each other.
+    pub fn press_edge(&mut self, c: ColumnId, pos: Point<Pixels>, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 {
+            self.mouse.box_drag = None;
+            if let Err(err) = self.node.even_columns(&mut self.log) {
+                eprintln!("layout: {err}");
+            }
+            self.after();
+        } else if self.mouse.b1.is_none() {
             self.mouse.box_drag = Some((BoxTarget::Edge(c), MouseButton::Left, pos));
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    /// The line above window `w` pressed.
-    pub fn press_win_edge(&mut self, w: WindowId, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.mouse.b1.is_none() {
+    /// The line above window `w` pressed: to be dragged; pressed twice,
+    /// its column's windows are made as high as each other.
+    pub fn press_win_edge(&mut self, w: WindowId, pos: Point<Pixels>, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 {
+            self.mouse.box_drag = None;
+            if let Err(err) = self.node.even_windows(&mut self.log, w) {
+                eprintln!("layout: {err}");
+            }
+            self.after();
+        } else if self.mouse.b1.is_none() {
             self.mouse.box_drag = Some((BoxTarget::WinEdge(w), MouseButton::Left, pos));
         }
         cx.stop_propagation();

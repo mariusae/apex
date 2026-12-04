@@ -748,7 +748,7 @@ impl Render for Acme {
                 let w = s.window;
                 let edge = div().size_full().cursor(hold(CursorStyle::ResizeUpDown)).on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_win_edge(w, e.position, cx)),
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_win_edge(w, e.position, e.click_count, cx)),
                 );
                 area = area.child(at(s.r.x0, s.r.y0 - 6, s.r.dx(), 7, edge.into_any_element()));
             }
@@ -763,7 +763,7 @@ impl Render for Acme {
             let c = col.id;
             let edge = div().size_full().cursor(hold(CursorStyle::ResizeLeftRight)).on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_edge(c, e.position, cx)),
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_edge(c, e.position, e.click_count, cx)),
             );
             area = area.child(at(col.r.x0 - 6, col.r.y0, 7, col.r.dy(), edge.into_any_element()));
         }

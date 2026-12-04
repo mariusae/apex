@@ -1601,3 +1601,29 @@ fn a_text_written_again_leaves_its_views_on_the_lines_they_show() {
     node.set_content(&mut log, b, old).unwrap();
     assert_eq!(node.state.buffer(b).unwrap().version, version);
 }
+
+#[test]
+fn the_columns_and_a_columns_windows_are_made_even() {
+    let (mut log, mut node, col) = session();
+    let b = node.new_column(&mut log, Some(900)).unwrap();
+    let c = node.new_column(&mut log, Some(1000)).unwrap();
+    let widths = |n: &Node| n.state.layout.cols.iter().map(|c| c.r.dx()).collect::<Vec<_>>();
+    let before = widths(&node);
+    assert!(before.iter().max().unwrap() - before.iter().min().unwrap() > 100, "{before:?}");
+    node.even_columns(&mut log).unwrap();
+    let after = widths(&node);
+    assert_eq!(after.iter().sum::<i32>(), before.iter().sum::<i32>());
+    assert!(after.iter().max().unwrap() - after.iter().min().unwrap() <= 2, "{after:?}");
+    let _ = (b, c);
+    // a column's windows
+    let w: Vec<_> = (0..3).map(|i| node.new_window(&mut log, col, &format!("/tmp/even{i}"), "x\n").unwrap()).collect();
+    node.move_window_edge(&mut log, w[1], 80).unwrap();
+    let heights = |n: &Node| n.state.layout.column(col).unwrap().wins.iter().map(|s| s.r.dy()).collect::<Vec<_>>();
+    let before = heights(&node);
+    node.even_windows(&mut log, w[2]).unwrap();
+    let after = heights(&node);
+    assert_eq!(after.iter().sum::<i32>(), before.iter().sum::<i32>());
+    // (a window ends on a whole line of its text)
+    assert!(after.iter().max().unwrap() - after.iter().min().unwrap() <= 40 && before.iter().max().unwrap() - before.iter().min().unwrap() > 100, "{before:?} to {after:?}");
+    assert_eq!(follower(&log).state.hash(), node.state.hash());
+}

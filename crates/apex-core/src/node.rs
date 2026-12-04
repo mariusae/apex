@@ -1195,6 +1195,84 @@ impl Node {
         Ok(())
     }
 
+    /// The columns made as wide as each other (a line between two
+    /// clicked twice): those that are strips left the strips they are,
+    /// the rest sharing what room those leave.
+    pub fn even_columns(&mut self, log: &mut Log) -> Result<()> {
+        let mut l = self.state.layout.clone();
+        let kept = |r: Rect| tiling::is_strip(r);
+        let open = l.cols.iter().filter(|c| !kept(c.r)).count() as i32;
+        if open < 2 {
+            return Ok(());
+        }
+        let room: i32 = l.cols.iter().filter(|c| !kept(c.r)).map(|c| c.r.dx()).sum();
+        // where each line is to be, from the left
+        let mut at = l.cols.first().map_or(0, |c| c.r.x0);
+        let k = 0;
+        // (a line is where the column before it ends)
+        let (mut k, mut lines) = (k, vec![at]);
+        for (i, c) in l.cols.iter().enumerate() {
+            at += if kept(c.r) {
+                c.r.dx()
+            } else {
+                k += 1;
+                room * k / open - room * (k - 1) / open
+            };
+            lines.push(at);
+            // (and what there is between it and the next)
+            at += l.cols.get(i + 1).map_or(0, |n| n.r.x0 - c.r.x1);
+        }
+        lines.pop();
+        // (a line is not moved past the next, so to and fro until all
+        // are where they go)
+        for _ in 0..3 {
+            for ci in (1..lines.len()).chain((1..lines.len()).rev()) {
+                tiling::rowmovecol(&mut l, ci, lines[ci], &*self.tiling);
+            }
+        }
+        if l != self.state.layout {
+            self.arrange(log, &l)?;
+        }
+        Ok(())
+    }
+
+    /// The windows of `w`'s column made as high as each other (a line
+    /// between two clicked twice): those folded to their tags left so.
+    pub fn even_windows(&mut self, log: &mut Log, w: WindowId) -> Result<()> {
+        let (ci, _) = self.place_of(w)?;
+        let mut l = self.state.layout.clone();
+        let kept = |s: &crate::state::Slot| s.body.dy() <= 0;
+        let wins = &l.cols[ci].wins;
+        let open = wins.iter().filter(|s| !kept(s)).count() as i32;
+        if open < 2 || l.cols[ci].full.is_some() {
+            return Ok(());
+        }
+        let room: i32 = wins.iter().filter(|s| !kept(s)).map(|s| s.r.dy()).sum();
+        let mut at = wins.first().map_or(0, |s| s.r.y0);
+        let k = 0;
+        let (mut k, mut lines) = (k, vec![at]);
+        for (i, s) in wins.iter().enumerate() {
+            at += if kept(s) {
+                s.r.dy()
+            } else {
+                k += 1;
+                room * k / open - room * (k - 1) / open
+            };
+            lines.push(at);
+            at += wins.get(i + 1).map_or(0, |n| n.r.y0 - s.r.y1);
+        }
+        lines.pop();
+        for _ in 0..3 {
+            for wi in (1..lines.len()).chain((1..lines.len()).rev()) {
+                tiling::colmovewin(&mut l, ci, wi, lines[wi], &*self.tiling);
+            }
+        }
+        if l != self.state.layout {
+            self.arrange(log, &l)?;
+        }
+        Ok(())
+    }
+
     /// Where column `col` would stand with the line on its left at `x`.
     pub fn column_edge_preview(&self, col: ColumnId, x: i32) -> Option<Rect> {
         let ci = self.state.layout.column_index(col)?;
