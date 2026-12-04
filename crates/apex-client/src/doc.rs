@@ -1742,13 +1742,19 @@ pub fn display(src: &str, doc: &Doc, n: usize) -> Display {
 /// prose face at the text's size -- 36, which is about 75 characters of
 /// it, a line an eye comes back from without losing its place. A
 /// window wider than that leaves the room at the right empty; what is
-/// no running text (code, a table, a figure, a rule) has it.
+/// no running text (code, a table, a figure, a rule) has it. It is a
+/// conversation's, which is read as it comes.
 pub const MEASURE: f32 = 36.;
 
+/// The measure of a document that is no conversation -- a file's
+/// preview, a page written to be read: 48 ems, about a hundred
+/// characters, since its window was made as wide as it is for it.
+pub const MEASURE_PAGE: f32 = 48.;
+
 /// How wide running text is set in `room`, the prose face `em` in
-/// size: the room, and the measure at most.
-pub fn measure(room: f32, em: f32) -> f32 {
-    room.min(em * MEASURE)
+/// size: the room, and `ems` of it at most.
+pub fn measure(room: f32, em: f32, ems: f32) -> f32 {
+    room.min(em * ems)
 }
 
 /// A line as it is written (`src` its text, its first rune `start`):
@@ -2716,13 +2722,13 @@ mod tests {
     #[test]
     fn running_text_is_as_wide_as_the_measure_at_most_and_a_narrow_room_is_as_it_was() {
         // a wide column: 36 ems of the text's size, whatever the room
-        assert_eq!(measure(1600., 13.), 468.);
-        assert_eq!(measure(2400., 13.), 468.);
-        assert_eq!(measure(1600., 16.), 576.);
+        assert_eq!(measure(1600., 13., MEASURE), 468.);
+        assert_eq!(measure(2400., 13., MEASURE), 468.);
+        assert_eq!(measure(1600., 16., MEASURE), 576.);
         // a room under the measure is all the text's, as it always was
-        assert_eq!(measure(400., 13.), 400.);
-        assert_eq!(measure(468., 13.), 468.);
-        assert_eq!(measure(0., 13.), 0.);
+        assert_eq!(measure(400., 13., MEASURE), 400.);
+        assert_eq!(measure(468., 13., MEASURE), 468.);
+        assert_eq!(measure(0., 13., MEASURE), 0.);
     }
 
     #[test]

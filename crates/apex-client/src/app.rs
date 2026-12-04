@@ -723,6 +723,9 @@ pub struct Acme {
     /// the same version (`diff_messages`).
     pub diff_said: std::collections::HashMap<FaceRef, (BufferId, Version, std::rc::Rc<Vec<crate::text_element::DiffMessage>>)>,
     pub doc_open: HashSet<(FaceRef, usize)>,
+    /// The documents set as wide as their windows (`Wide`), and not to
+    /// their measure.
+    pub doc_wide: HashSet<FaceRef>,
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
@@ -2247,6 +2250,7 @@ impl Acme {
             diff_reads: Default::default(),
             diff_shut: Default::default(),
             doc_open: Default::default(),
+            doc_wide: Default::default(),
             pictures: Default::default(),
             fold_press: None,
             code_hover: None,
@@ -3734,7 +3738,17 @@ impl Acme {
                 // last frame are gone by now, and said nothing here)
                 let under = self.strip_room.get(&at.window).copied().unwrap_or(0.);
                 let pictures = self.pictures_of(at, &doc.doc);
-                crate::text_element::DocSrc { doc, open, foot, under, pictures }
+                // a conversation (what was asked is in it) at the
+                // measure; any other document a wider one, or, made
+                // Wide, as wide as its window
+                let measure = if self.doc_wide.contains(&at) {
+                    f32::INFINITY
+                } else if doc.doc.prompts.is_empty() {
+                    crate::doc::MEASURE_PAGE
+                } else {
+                    crate::doc::MEASURE
+                };
+                crate::text_element::DocSrc { doc, open, foot, under, pictures, measure }
             }),
             None => None,
         };
@@ -6447,10 +6461,11 @@ impl Acme {
         // what is kept for a document goes with its body, or when the
         // body is drawn as a text again: its lines as read, which of
         // its folds are open
-        if !(self.doc_cache.is_empty() && self.doc_open.is_empty()) {
+        if !(self.doc_cache.is_empty() && self.doc_open.is_empty() && self.doc_wide.is_empty()) {
             let docs: HashSet<FaceRef> = self.node.state.windows.values().flat_map(|x| x.bodies()).filter(|(_, p)| p.doc).map(|(at, _)| at).collect();
             self.doc_cache.retain(|w, _| docs.contains(w));
             self.doc_open.retain(|(w, _)| docs.contains(w));
+            self.doc_wide.retain(|w| docs.contains(w));
         }
         self.diff_land();
         if !self.diff_cache.is_empty() {
@@ -7968,6 +7983,20 @@ impl Acme {
             // (⌘⇧T; `finder::Closed`)
             ClientWord::Reopen => {
                 self.reopen_last(cx);
+                true
+            }
+            // Wide: the document here set as wide as its window, and
+            // again to its measure (`DocSrc::measure`)
+            ClientWord::Wide => {
+                match win.filter(|w| self.node.pane(*w).is_some_and(|p| p.doc)) {
+                    Some(w) => {
+                        if !self.doc_wide.remove(&w) {
+                            self.doc_wide.insert(w);
+                        }
+                        cx.notify();
+                    }
+                    None => self.notice("Wide: no document here\n"),
+                }
                 true
             }
             // Seen: everything done or failed, in every session, marked seen

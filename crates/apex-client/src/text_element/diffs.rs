@@ -101,7 +101,7 @@ impl Message {
             said.pop();
             let doc = crate::doc::Doc::parse(&said);
             let open = (0..doc.folds.len()).collect();
-            let src = DocSrc { doc: std::rc::Rc::new(crate::doc::Cached::new(doc)), open, foot: None, under: 0., pictures: Vec::new() };
+            let src = DocSrc { doc: std::rc::Rc::new(crate::doc::Cached::new(doc)), open, foot: None, under: 0., pictures: Vec::new(), measure: crate::doc::MEASURE_PAGE };
             out.push(Message { first, count: last - first + 1, text: Text::new(&said), src, lines });
             n = last + 1;
         }

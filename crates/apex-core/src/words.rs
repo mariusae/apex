@@ -185,6 +185,7 @@ pub const WORDS: &[Word] = &[
     word("Back", "Go back to where the last jump left from", &["previous", "return"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Back in the page's own history")]),
     word("Fwd", "Go forward again after going back", &["forward", "next"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Forward in the page's own history")]),
     word("Addr", "Copy a reference to what is selected here, as Edit =@ prints it", &["address", "reference", "link", "copy link", "copy as pathname", "point at"], &[Client], Window),
+    word("Wide", "Set this document's text as wide as its window, or to its measure again", &["full width", "narrow", "measure", "line length", "reading width"], &[Client], Kinds(&[Text])),
     word("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"], &[Client], Anywhere),
     word("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"], &[Client], Kinds(&[Web])),
     word("Inspect", "Open the Web Inspector on this page", &["devtools", "developer tools", "web inspector", "console", "debug"], &[Client], Kinds(&[Web, Page])),
@@ -298,7 +299,7 @@ performs! {
     /// The words the client has a hand in (`Acme::execute_from`): its
     /// own, a page's and a terminal's, and those that go by the Mac's
     /// clipboard.
-    ClientWord: End Addr Reopen Seen Send Open Inspect Back Fwd Get Snarf Cut Paste
+    ClientWord: End Addr Wide Reopen Seen Send Open Inspect Back Fwd Get Snarf Cut Paste
 }
 
 #[cfg(test)]
@@ -352,7 +353,7 @@ mod tests {
         let own: Vec<&str> = WORDS.iter().filter(|w| w.sessions()).map(|w| w.name).collect();
         assert_eq!(BUILTINS, &own[..]);
         // the client's own are not the session's, nor a tool's verb
-        for not in ["End", "Addr", "Reopen", "Seen", "Open", "Inspect", "Web", "Snarfout"] {
+        for not in ["End", "Addr", "Wide", "Reopen", "Seen", "Open", "Inspect", "Web", "Snarfout"] {
             assert!(!BUILTINS.contains(&not), "{not}");
             assert!(word_of(not).is_some(), "{not}");
         }

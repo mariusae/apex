@@ -2147,6 +2147,10 @@ pub struct DocSrc {
     /// document's `figures` each, none for what is no image or is not
     /// read (yet, or ever: it is drawn as its description).
     pub pictures: Vec<Option<crate::pictures::Picture>>,
+    /// Its measure, in ems: how wide its running text is set at most
+    /// (`doc::MEASURE`, `doc::MEASURE_PAGE`); infinite for one set as
+    /// wide as its window (`Wide`).
+    pub measure: f32,
 }
 
 /// A document's status at its foot (`Node::window_status`): turning while
@@ -2365,6 +2369,8 @@ struct DocSet<'a> {
     /// A column of the mono face.
     cell: Pixels,
     room: Pixels,
+    /// The document's measure, in ems (`DocSrc::measure`).
+    measure: f32,
     /// What is measured is measured for these faces (`faces`), and a
     /// prompt in this room too (`key`).
     faces: u64,
@@ -2383,7 +2389,7 @@ impl<'a> DocSet<'a> {
         let faces = h.finish();
         f32::from(room).to_bits().hash(&mut h);
         let cell = tab_width(window, &mono) / mono.tabstop.max(1) as f32;
-        DocSet { text, text_len: text.len(), cached: &d.doc, open: &d.open, pictures: &d.pictures, plain, prose, sans, mono, cell, room, faces, key: h.finish() }
+        DocSet { text, text_len: text.len(), cached: &d.doc, open: &d.open, pictures: &d.pictures, plain, prose, sans, mono, cell, room, measure: d.measure, faces, key: h.finish() }
     }
 
     /// Is the line not drawn: a fence, or in a fold that is closed.
@@ -2677,7 +2683,7 @@ impl<'a> DocSet<'a> {
         // running text is set to a measure (`measured`), from the
         // document's left; what is centred is centred in all the room
         let edge = left + avail;
-        let mut right = left + px(measured(dl, f32::from(avail), em));
+        let mut right = left + px(measured(dl, f32::from(avail), em, self.measure));
         // a figure: set in as a code block there is, in the room from
         // there to the right, in its middle where that is said. (An
         // image not read is no figure yet: the line's text, its
@@ -3147,10 +3153,10 @@ fn lay_doc<F: Frame>(window: &Window, set: &F, src: &Source, swept: Option<(usiz
 /// row, a figure, a rule, a fold's summary, front matter and a list's
 /// entries have all of it, and a prompt, which has a width of its own
 /// (`PROMPT_MOST`).
-fn measured(dl: &crate::doc::Line, avail: f32, em: f32) -> f32 {
+fn measured(dl: &crate::doc::Line, avail: f32, em: f32, ems: f32) -> f32 {
     use crate::doc::{Block, Container};
     let running = matches!(dl.block, Block::Paragraph | Block::Heading(_)) && !matches!(dl.container, Container::Prompt(_) | Container::List(_));
-    if running { crate::doc::measure(avail, em) } else { avail }
+    if running { crate::doc::measure(avail, em, ems) } else { avail }
 }
 
 /// Where each cell of a table's row `line` (its display bytes `cells`)
@@ -4331,15 +4337,18 @@ mod doc_tests {
         let most = crate::doc::MEASURE * 13.;
         // a wide room: running text no wider than the measure
         for word in ["# Head", "A paragraph", "- an item", "> a quote", "folded"] {
-            assert_eq!(measured(line(word), 1600., 13.), most, "{word}");
+            assert_eq!(measured(line(word), 1600., 13., crate::doc::MEASURE), most, "{word}");
         }
+        // a page's measure is wider, and one made Wide has the room
+        assert_eq!(measured(line("A paragraph"), 1600., 13., crate::doc::MEASURE_PAGE), crate::doc::MEASURE_PAGE * 13.);
+        assert_eq!(measured(line("A paragraph"), 1600., 13., f32::INFINITY), 1600.);
         // what is not running text has the room
         for word in ["code", "| a | b |", "| 1 | 2 |", "---\n\n:::", "asked", ":::fold more"] {
-            assert_eq!(measured(line(word), 1600., 13.), 1600., "{word}");
+            assert_eq!(measured(line(word), 1600., 13., crate::doc::MEASURE), 1600., "{word}");
         }
         // a narrow room: every line as it was
         for l in &d.lines {
-            assert_eq!(measured(l, 300., 13.), 300.);
+            assert_eq!(measured(l, 300., 13., crate::doc::MEASURE), 300.);
         }
     }
 
