@@ -3990,6 +3990,9 @@ impl Acme {
         // user while blocked, or done or failed and not yet seen; seen,
         // said plainly
         let chip = n.window_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
+        // work that says nothing of itself has a pill all the same: the
+        // pill is what moves while a window works
+        let chip = chip.or_else(|| n.window_working(w).then(|| crate::text_element::StatusChip { text: "Working".into(), asks: false, icon: None, tone: None }));
         // a notification with no status behind it (a tool that only
         // raised one) wants the user all the same, and has its pill:
         // nothing else in the tag says it

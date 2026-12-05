@@ -1811,30 +1811,29 @@ left of the connection mark, the heartbeat's round trip and the log's
     asks about all of it before the window goes, once for what it
     holds. An icon set with no filled drawing has a dot at its corner.
   - *How its work stands* (`activity.rs`: idle, at work, needing the
-    user, done, failed -- one of them): in the tag's text. At work,
-    the tag's name -- its label, or the last of its path, the one
-    bright thing in it -- **shimmers**: a band of light crossing it,
-    slowly, and at rest most of the time; lit steadily where the
-    system asks for less motion; not while the name is typed in. A
-    page loading is the same. Work that says how far along it is has a
-    line along the foot of the tag's head, that far across. What the
-    work says of itself is plain words at the row's right, and so is a
-    status the user has seen. A **pill** is only for what wants the
-    user -- needing them, done or failed and not yet seen, or a
-    notification with no status behind it -- and is the one pill a tag
-    has. It stands in the head, after what the window is called (its
-    label, or with none its path): what wants the user comes seldom
-    and stays, so what is after it moves once; the words of work under
-    way change by the second, and are at the right, where they move
-    nothing.
-  The head reads as its parts with a chevron between them -- what it
-  is called › how it stands › where it is and through what lens › its
-  verbs -- a hairline the row high, wide-angled, in a cell of its own
-  (`Atom::Sep`); a part there is none of has none. The head ends in
-  the same point, toward the user's words, and there the tag's ground
-  changes: the head on the tag's own, the words on a lighter one
-  (`Theme::tag_head`) -- lighter is what is written on, as the body's
-  paper and an input's box are.
+    user, done, failed -- one of them): on a **pill** at the right of
+    the tag's first row, always there and always a pill, so there is
+    one place to look and nothing in the head moves as it comes and
+    goes. The pill's weight is what it says: faint, in the quiet ink,
+    for work under way and for a status the user has seen; tinted,
+    with a dot in its tone, for what wants the user -- needing them,
+    done or failed and not yet seen, or a notification with no status
+    behind it. At work the pill **shimmers**: a band of light crossing
+    it, slowly, and at rest most of the time; lit steadily where the
+    system asks for less motion; not while the tag is typed in. The
+    name beside it is still. Work that says nothing of itself has a
+    pill that says "Working"; work that says how far along it is has
+    its pill filled that far, from the left.
+  The head is what the window is called, a small `›` at the middle of
+  the row (`Atom::Sep`), where it is and through what lens, and its
+  verbs with nothing before them -- icons need no mark to be told
+  from words. A lens's × shows while the pointer is on the tag, the
+  window's own × beside it being enough to look at. The head ends in
+  a point the row high, wide-angled, toward the user's words, and
+  there the tag's ground changes: the head on the tag's own, the
+  words on a lighter one (`Theme::tag_head`) -- lighter is what is
+  written on, as the body's paper and an input's box are. That point
+  is the one tall shape in a tag.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
   not the window's to say, and its mark does not: what is behind it
