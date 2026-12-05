@@ -27,7 +27,7 @@ actions!(
     apex,
     [
         Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, WholeOutline, Commands, NextNotification, FindNext, FindPrevious,
-        SelectAll, ToggleSidebar, ShowOverview, FontBigger, FontSmaller, FontActual, ToggleFullScreen, Minimize, Zoom, Guide, Keys, Logs, Note
+        SelectAll, ToggleSidebar, ShowOverview, FontBigger, FontSmaller, FontActual, ToggleFullScreen, ToggleMacFullScreen, Minimize, Zoom, Guide, Keys, Logs, Note
     ]
 );
 
@@ -261,6 +261,7 @@ pub fn menus() -> Vec<Menu> {
                 note("Over a web page, these zoom the page"),
                 sep(),
                 act("Enter Full Screen", Act::FullScreen),
+                act("Enter Mac Full Screen", Act::MacFullScreen),
             ],
         },
         Menu {

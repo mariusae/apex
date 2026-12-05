@@ -224,6 +224,10 @@ impl Render for Acme {
                 fullscreen::toggle(this, window);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &shell::ToggleMacFullScreen, window, cx| {
+                fullscreen::toggle_mac(this, window);
+                cx.notify();
+            }))
             // the Mac's own, of the Mac's window
             .on_action(cx.listener(|_, _: &shell::Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|_, _: &shell::Zoom, window, _| window.zoom_window()))
@@ -265,7 +269,7 @@ impl Render for Acme {
             }))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_scroll_wheel(cx.listener(Self::scroll_wheel));
-        // the Mac's full screen (the green button) or apex's own (⌃⌘F),
+        // the Mac's full screen (the green button) or apex's own (⌘L),
         // which takes the menu bar's band, round a notch where there is one
         self.fullscreen = window.is_fullscreen() || window.is_simple_fullscreen();
         self.band = if window.is_simple_fullscreen() { fullscreen::band(window) } else { None };

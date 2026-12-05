@@ -1,10 +1,11 @@
-//! Apex's own full screen (⌃⌘F, View ▸ Enter Full Screen): the window
+//! Apex's own full screen (⌘L, View ▸ Enter Full Screen): the window
 //! over the whole of its screen where it is, the menu bar and the Dock
 //! hidden until the pointer goes to them -- gpui's simple full screen,
 //! borderless, in no Space of its own -- and the title bar up in the
 //! menu bar's place. On a screen with a camera's notch the bar is the
 //! band beside it, split round it (`Band`). The window's green button is
-//! still the Mac's own full screen, in a Space of its own.
+//! still the Mac's own full screen, in a Space of its own, and so is
+//! ⌃⌘F, the Mac's key for it.
 
 use gpui::{Bounds, Pixels, Window};
 
@@ -276,7 +277,7 @@ fn dock() -> (DockSide, f64) {
     }
 }
 
-/// ⌃⌘F: into apex's full screen, the window's frame kept to come back
+/// ⌘L: into apex's full screen, the window's frame kept to come back
 /// to (`restore`), or out of it; out of the Mac's own, from its green
 /// button, too.
 pub fn toggle(acme: &mut crate::app::Acme, window: &mut Window) {
@@ -288,6 +289,15 @@ pub fn toggle(acme: &mut crate::app::Acme, window: &mut Window) {
         acme.full_restore = Some(window.bounds());
     }
     window.toggle_simple_fullscreen();
+}
+
+/// ⌃⌘F: into the Mac's own full screen, as its green button, or out
+/// of it -- out of apex's first, when the window is in that.
+pub fn toggle_mac(acme: &mut crate::app::Acme, window: &mut Window) {
+    if window.is_simple_fullscreen() {
+        toggle(acme, window);
+    }
+    window.toggle_fullscreen();
 }
 
 /// The frame to remember a window by: in apex's full screen, the one it

@@ -46,6 +46,7 @@ pub enum Act {
     Smaller,
     ActualSize,
     FullScreen,
+    MacFullScreen,
     Windows,
     GotoAll,
     Outline,
@@ -73,7 +74,8 @@ impl Act {
             Act::Bigger => "The text bigger; over a page at an address, that page",
             Act::Smaller => "The text smaller; over a page at an address, that page",
             Act::ActualSize => "The text its own size again",
-            Act::FullScreen => "Into full screen, or out of it",
+            Act::FullScreen => "Into apex's full screen, where the window is, or out of it",
+            Act::MacFullScreen => "Into the Mac's full screen, a Space of its own (the green button), or out of it",
             Act::Windows => "The windows' menu: this session's windows, those closed lately, the other sessions",
             Act::GotoAll => "Go to a window of any session, by name",
             Act::Outline => "The window's outline, by its scrollbar, to filter and go to; again, away with it",
@@ -103,6 +105,7 @@ impl Act {
             Act::Smaller => Box::new(s::FontSmaller),
             Act::ActualSize => Box::new(s::FontActual),
             Act::FullScreen => Box::new(s::ToggleFullScreen),
+            Act::MacFullScreen => Box::new(s::ToggleMacFullScreen),
             Act::Windows => Box::new(s::Windows),
             Act::GotoAll => Box::new(s::GotoAll),
             Act::Outline => Box::new(s::WholeOutline),
@@ -177,7 +180,10 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-=", "cmd-+"], Does::Act(Act::Bigger)),
     key(&["cmd--"], Does::Act(Act::Smaller)),
     key(&["cmd-0"], Does::Act(Act::ActualSize)),
-    key(&["cmd-ctrl-f"], Does::Act(Act::FullScreen)),
+    // (apex's own under one key, close by: it is the one used; the
+    // Mac's key is the Mac's)
+    key(&["cmd-l"], Does::Act(Act::FullScreen)),
+    key(&["cmd-ctrl-f"], Does::Act(Act::MacFullScreen)),
     // going
     key(&["cmd-shift-a"], Does::Act(Act::Windows)),
     key(&["cmd-shift-o"], Does::Act(Act::GotoAll)),

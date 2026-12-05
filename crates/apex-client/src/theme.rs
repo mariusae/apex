@@ -851,7 +851,7 @@ pub fn set_animate_layout(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Behaviour: what apex's full screen (⌃⌘F) is. On, a
+/// Settings ▸ Behaviour: what apex's full screen (⌘L) is. On, a
 /// window in it leaves full screen when another app comes in front,
 /// for its own frame, and stays there when apex returns: a one-way
 /// door, the user's to go through again (`Acme::window_activated`). Off until chosen; kept in the `fullfront` state
