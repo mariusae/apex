@@ -93,8 +93,8 @@ pub fn tag_row_height() -> Pixels {
 pub const CARD_RADIUS: f32 = 7.;
 /// How far the point at the end of a window tag's head reaches each
 /// side of where the head ends, as a part of the row's height: the
-/// point's angle a wide one (about 125 degrees).
-const HEAD_TIP: f32 = 0.125;
+/// point's angle a wide one (about 140 degrees).
+const HEAD_TIP: f32 = 0.095;
 
 
 /// The icons: apex's verbs in a window's tag (`Node::window_verbs`), each
@@ -4099,6 +4099,11 @@ impl Element for TextElement {
                     let top = if sub == 0 { bounds.top() } else { first_y + lh * sub as f32 };
                     let bottom = if sub + 1 == rows { bounds.bottom() } else { first_y + lh * (sub + 1) as f32 };
                     let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
+                    // (before an icon, whose cell has room round its
+                    // ink that a word has not: a point further on, so
+                    // the chevron is midway between the ink each side)
+                    let icon = line.atoms.iter().any(|x| x.0 == d + 2 && matches!(x.2, Atom::Verb(_) | Atom::StateDot));
+                    let mid = if icon { mid + px(1.) } else { mid };
                     let tip = (bottom - top) * HEAD_TIP;
                     let mut p = gpui::PathBuilder::stroke(px(1.));
                     p.move_to(point(mid - tip, top));
