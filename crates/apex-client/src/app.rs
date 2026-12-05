@@ -4704,10 +4704,9 @@ impl Acme {
         // tag shows the folder being typed in by now, not the name)
         if let Some((pw, at, on)) = self.picker_opened.take() {
             if e.click_count >= 2 && button == MouseButton::Left && at.elapsed() < crate::tagedit::DOUBLE && target == Target::View(ViewId::Tag(pw)) {
-                // (the part the first click was on: the picker's own)
-                let part = crate::tagedit::part_of(&self.node.window_path(pw), on, !self.node.is_url_page(pw));
+                let _ = on;
                 self.picker = None;
-                self.tag_edit_start(pw, part, cx);
+                self.tag_edit_start(pw, crate::tagedit::Part::Path, cx);
                 return;
             }
         }
