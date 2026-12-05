@@ -560,7 +560,7 @@ impl Tool {
         let file = format!(r"\.({})$", l.exts.join("|"));
         let mut ids = Vec::new();
         for v in VERBS {
-            let rule = PlumbRule { says: Vec::new(), start: None, verb: v.to_string(), owner: None, unlisted: false, tag: false, text: None, file: Some(file.clone()), kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("lsp".into()), win: None, to: None };
+            let rule = PlumbRule { says: Vec::new(), start: None, lens: None, verb: v.to_string(), owner: None, unlisted: false, tag: false, text: None, file: Some(file.clone()), kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("lsp".into()), win: None, to: None };
             ids.push(self.remote.rule_add(rule, 0, true, TIMEOUT)?);
         }
         self.rules.insert(lang.to_string(), ids);

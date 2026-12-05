@@ -332,6 +332,20 @@ pub fn tag_words(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: O
     out
 }
 
+/// The lenses a window has, on it or not: each rule with one
+/// (`PlumbRule::lens`) that applies to it, once each, in order -- the
+/// lens's name, and the verb that puts it on.
+pub fn lenses_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (_, r) in ordered(rules) {
+        let Some(lens) = r.rule.lens.as_ref().filter(|l| !l.is_empty()) else { continue };
+        if r.rule.verb != "plumb" && r.rule.verb != EXEC && r.rule.applies_to(name, kind, w, said) && !out.iter().any(|(l, _)| l == lens) {
+            out.push((lens.clone(), r.rule.verb.clone()));
+        }
+    }
+    out
+}
+
 /// The rules an attachment installed (to remove when it goes).
 pub fn owned_by(rules: &BTreeMap<RuleId, Rule>, a: AttachmentId) -> Vec<RuleId> {
     rules.iter().filter(|(_, r)| r.attachment == a).map(|(id, _)| *id).collect()
@@ -343,7 +357,24 @@ mod tests {
     use crate::entry::RuleAction;
 
     fn rule(text: Option<&str>, file: Option<&str>) -> PlumbRule {
-        PlumbRule { start: None, verb: "plumb".into(), owner: None, says: Vec::new(), unlisted: false, tag: false, text: text.map(String::from), file: file.map(String::from), kind: None, isfile: None, isdir: None, action: RuleAction::Edit("$0".into()), win: None, to: None }
+        PlumbRule { start: None, lens: None, verb: "plumb".into(), owner: None, says: Vec::new(), unlisted: false, tag: false, text: text.map(String::from), file: file.map(String::from), kind: None, isfile: None, isdir: None, action: RuleAction::Edit("$0".into()), win: None, to: None }
+    }
+
+    #[test]
+    fn a_window_has_the_lenses_its_rules_say_once_each_with_the_verb_that_puts_each_on() {
+        let lens = |verb: &str, name: Option<&str>, file: &str| PlumbRule { verb: verb.into(), lens: name.map(String::from), action: RuleAction::Tool("t".into()), ..rule(None, Some(file)) };
+        let rules: BTreeMap<RuleId, Rule> = [lens("View", Some("preview"), r"\.md$"), lens("Outline", Some("outline"), ""), lens("Again", Some("preview"), ""), lens("Shout", None, ""), lens("plumb", Some("never"), "")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, rule)| (RuleId(i as u64 + 1), Rule { attachment: crate::SERVER, priority: 0, rule }))
+            .collect();
+        let of = |name: &str| lenses_for(&rules, name, WinKind::File, None, Said::none());
+        // every rule with a lens that applies, a lens once (the first
+        // rule's verb), and no lens of B3's
+        let md: std::collections::BTreeSet<_> = of("/a/notes.md").into_iter().collect();
+        assert_eq!(md.len(), 2);
+        assert!(md.iter().any(|(l, _)| l == "outline") && md.iter().any(|(l, v)| l == "preview" && (v == "View" || v == "Again")), "{md:?}");
+        assert!(!of("/a/main.rs").iter().any(|(_, v)| v == "View"));
     }
 
     #[test]

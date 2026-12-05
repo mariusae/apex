@@ -614,7 +614,10 @@ impl Pane {
             if !self.targets.contains_key(&w) {
                 let mut rules = Vec::new();
                 for v in TARGET_VERBS {
-                    let r = self.t.offer(Rule::verb(v).window(w).priority(5))?;
+                    // (View puts the conversation on: a lens the agent's
+                    // window has, and its tag says so, on it or not)
+                    let rule = Rule::verb(v).window(w).priority(5);
+                    let r = self.t.offer(if v == "View" { rule.lens("conversation") } else { rule })?;
                     self.verbs.insert(r, v);
                     rules.push(r);
                 }

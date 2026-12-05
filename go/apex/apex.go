@@ -1068,6 +1068,12 @@ type Rule struct {
 	// after apex's own words and before the user's, where the user
 	// cannot erase it: the words a tool's window always has.
 	Tag bool
+	// The verb puts a lens of this name on the window ("preview",
+	// "conversation"): every window the rule applies to has that lens,
+	// and its tag says so -- lit while it is on, quiet while it is not
+	// -- and a press there runs the verb, or takes the face away. Its
+	// icon is the set "lens-NAME" (Tool.Icon), where the tool gives one.
+	Lens string
 	// The command that starts this tool when none of its name is
 	// attached (Plan 9's plumb client): what the rule matched waits for
 	// it. Such a rule is for OfferLasting, which outlives the tool.
@@ -1188,6 +1194,9 @@ func (t *Tool) offer(r Rule, lasting bool) (RuleID, error) {
 	}
 	if r.Tag {
 		args["tag"] = true
+	}
+	if r.Lens != "" {
+		args["lens"] = r.Lens
 	}
 	if r.Start != "" {
 		args["start"] = r.Start

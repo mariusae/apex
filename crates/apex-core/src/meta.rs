@@ -47,6 +47,12 @@ pub fn icon_key(name: &str, filled: bool) -> String {
     format!("icon.{name}{}", if filled { ".fill" } else { "" })
 }
 
+/// The icon set a lens called `name` is drawn as, where the session
+/// has one: `lens-NAME`.
+pub fn lens_icon(name: &str) -> String {
+    format!("lens-{name}")
+}
+
 /// Is `name` one an icon set may have: a key's word (`valid_key`) that
 /// does not end as a filled drawing's key does.
 pub fn valid_icon(name: &str) -> bool {

@@ -53,7 +53,7 @@
 //!   no file menu in its tag, nothing for `Del` to ask about, and
 //!   `owner` on a rule speaks to it
 //! - `clean {window}`: what the window holds is what it should hold
-//! - `rule {verb?, text?, file?, kind?, window?, owner?, priority?, unlisted?, tag?}` →
+//! - `rule {verb?, text?, file?, kind?, window?, owner?, priority?, unlisted?, tag?, lens?}` →
 //!   `rule`: a rule answered by this tool (`plumb` events); `unrule
 //!   {rule}`. `unlisted` keeps the verb out of the tools menu without
 //!   taking it away: for one meant to be clicked where the tool wrote
@@ -505,6 +505,9 @@ impl Bridge {
                 }
                 if v["tag"].as_bool().unwrap_or(false) {
                     r = r.in_tag();
+                }
+                if let Some(l) = v["lens"].as_str().filter(|l| !l.is_empty()) {
+                    r = r.lens(l);
                 }
                 if let Some(s) = v["start"].as_str() {
                     r = r.start(s);

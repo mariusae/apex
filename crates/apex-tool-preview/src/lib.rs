@@ -185,7 +185,7 @@ fn run_doc(mut remote: Remote, base: FaceRef) -> Result<(), String> {
     // View in the face ours (over the session's rule, which the face,
     // a body on the file, matches too), and only while it shows. No
     // Source, Back or Fwd: those are a page's, and the source is this
-    let rule = PlumbRule { says: Vec::new(), start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(face), to: None };
+    let rule = PlumbRule { says: Vec::new(), start: None, lens: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(face), to: None };
     let _ = remote.rule_add(rule, 0, true, TIMEOUT);
     if debug() {
         eprintln!("preview: document face {face} on {base}");
@@ -534,7 +534,7 @@ impl Tool {
         // Source, its file
         let verbs: &[&str] = if self.lens.is_some() { &["Back", "Fwd", "Source", "View"] } else { &["Back", "Fwd", "Source"] };
         for &verb in verbs {
-            let rule = PlumbRule { says: Vec::new(), start: None, verb: verb.into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(page), to: None };
+            let rule = PlumbRule { says: Vec::new(), start: None, lens: None, verb: verb.into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(page), to: None };
             let _ = self.remote.rule_add(rule, 0, true, TIMEOUT);
         }
         self.render_or_say();

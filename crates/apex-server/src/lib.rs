@@ -2038,7 +2038,7 @@ impl Server {
     /// a low priority so that anything installed later wins: what B3 did
     /// before there were rules. `.,;:)` after a name are forgiven.
     pub fn install_default_rules(&mut self, log: &mut Log) {
-        let r = |text: &str, isfile: Option<&str>, isdir: Option<&str>, edit: &str| PlumbRule { start: None,
+        let r = |text: &str, isfile: Option<&str>, isdir: Option<&str>, edit: &str| PlumbRule { start: None, lens: None,
             verb: "plumb".into(),
             owner: None, says: Vec::new(),
             unlisted: false,
@@ -2063,7 +2063,7 @@ impl Server {
         let apex = self_exe().map(|e| shell_quote(&e.display().to_string())).unwrap_or_else(|| "apex".into());
         // a manual page's name, `cat(1)`: the page, read in a window of
         // its own at /man/cat(1), as plan9port's plumbing shows one
-        let man = PlumbRule { start: None,
+        let man = PlumbRule { start: None, lens: None,
             verb: "plumb".into(),
             owner: None, says: Vec::new(),
             unlisted: false,
@@ -2080,7 +2080,7 @@ impl Server {
         let _ = self.node.state.apply(Shard::Meta, &e);
         // Clear in a terminal's tools menu (or typed in its tag): the
         // scrollback dropped, through the CLI
-        let clear = PlumbRule { start: None,
+        let clear = PlumbRule { start: None, lens: None,
             verb: "Clear".into(),
             owner: None, says: Vec::new(),
             unlisted: false,
@@ -2112,6 +2112,7 @@ impl Server {
             win: None,
             to: None,
             start: Some(format!("apex tool {name}")),
+            lens: None,
         };
         for rule in [
             // (what Preview shows is known by its type: a file's suffix,
@@ -2119,9 +2120,10 @@ impl Server {
             PlumbRule { says: previewed(), ..tool("Preview", None, Some(WinKind::File), false, "preview") },
             // ⌘↩ on such a file: its preview a lens on it (a claim on the
             // word, so scoped to the files and kind Preview's are)
-            // -- and drawn in those files' tags, so that it is seen that
-            // there is another way to see them
-            PlumbRule { tag: true, says: previewed(), ..tool("View", None, Some(WinKind::File), true, "preview") },
+            // -- the lens `preview`, which those files' tags say they
+            // have, so that it is seen that there is another way to
+            // see them
+            PlumbRule { lens: Some("preview".into()), says: previewed(), ..tool("View", None, Some(WinKind::File), true, "preview") },
             tool("Web", None, None, true, "web"),
             tool("Newweb", None, None, true, "web"),
             // any window's outline, a lens on it to filter and go to

@@ -1152,11 +1152,11 @@ pub enum Atom {
     /// A window with no path yet.
     Untitled,
     Label,
-    /// The lens the window is seen through, after its path: `%preview`,
-    /// as a reference writes it.
-    Lens,
-    /// ... and the × joined to it, which takes the lens away.
-    LensKill,
+    /// A lens the window has (`Head::lenses`, by its place there),
+    /// after its path: its icon, or its name where it has none -- lit
+    /// while the lens is on, quiet while it is not, and pressed to
+    /// change that.
+    Lens(usize),
     /// A verb, by its icon in `icons::ICONS`.
     Verb(usize),
     /// A tool's word for the window (`Head::words`), drawn as the word.
@@ -1179,6 +1179,17 @@ pub enum Atom {
 /// there is no base.
 fn inside(path: &str, base: &str) -> Option<usize> {
     (!base.is_empty() && base.ends_with('/') && path.starts_with(base)).then_some(base.len())
+}
+
+/// A lens a window has, as its tag draws it: its name, its icon where
+/// it has one, whether it is on, and whether a press changes that (not
+/// a window that is a preview and nothing else).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LensChip {
+    pub name: String,
+    pub mark: Option<crate::icons::Mark>,
+    pub on: bool,
+    pub toggles: bool,
 }
 
 /// The head of a window's tag, laid out before its text on its first
@@ -1207,6 +1218,9 @@ pub struct Head {
     /// own at the right of the tag's first row, the text wrapping short
     /// of it.
     pub status: Option<StatusChip>,
+    /// The lenses the window has, on it or not (`Atom::Lens` indexes
+    /// them).
+    pub lenses: Vec<LensChip>,
     /// The words the window always has from the tools (`tag` rules), in
     /// the head after apex's verbs: `Atom::Word` indexes them.
     pub words: Vec<String>,
@@ -1358,7 +1372,7 @@ impl Head {
         // the midline ellipsis: centred on the line, as the text's ink is
         const ELLIPSIS: &str = "⋯/";
         let at = |p: usize| if p >= end { p + start + ELLIPSIS.len() - end } else { p };
-        let mut h = Head { text: format!("{}{ELLIPSIS}{}", &self.text[..start], &self.text[end..]), status: self.status.clone(), words: self.words.clone(), ..Head::default() };
+        let mut h = Head { text: format!("{}{ELLIPSIS}{}", &self.text[..start], &self.text[end..]), status: self.status.clone(), lenses: self.lenses.clone(), words: self.words.clone(), ..Head::default() };
         h.atoms.push((start, start + ELLIPSIS.len(), hidden));
         h.atoms.extend(self.atoms.iter().filter(|a| a.1 <= start || a.0 >= end).map(|&(a, b, x)| (at(a), at(b), x)));
         h.atoms.sort_by_key(|a| a.0);
@@ -1453,7 +1467,7 @@ impl Head {
         let short = format!("{}…", label[..cut].trim_end());
         let end = a + short.len();
         let at = |p: usize| if p >= b { p + end - b } else { p };
-        let mut h = Head { text: format!("{}{short}{}", &self.text[..a], &self.text[b..]), status: self.status.clone(), words: self.words.clone(), ..Head::default() };
+        let mut h = Head { text: format!("{}{short}{}", &self.text[..a], &self.text[b..]), status: self.status.clone(), lenses: self.lenses.clone(), words: self.words.clone(), ..Head::default() };
         h.atoms = self.atoms.iter().map(|&(p, q, x)| if x == Atom::Label { (a, end, x) } else { (at(p), at(q), x) }).collect();
         h.glyphs = self.glyphs.iter().map(|&(p, i)| (at(p), i)).collect();
         h.gap = self.gap.map(at);
@@ -1468,36 +1482,33 @@ impl Head {
         self.atoms.iter().find(|x| x.2 == Atom::Label).map_or(0, |&(a, b, _)| self.text[a..b].chars().count())
     }
 
-    /// The lens the window is seen through, said after its path as a
-    /// reference says it (`%preview`), and with `kill` the × that takes
-    /// it away, joined to it: a lens is a way of seeing the window, and
-    /// changes nothing else of its tag. Before the verbs.
-    pub fn with_lens(mut self, name: &str, kill: bool) -> Head {
-        let Some(bar) = self.bar else { return self };
-        // after the label and the path, before the first verb
-        // (with no path, a part of its own after what the window is
-        // called and how it stands)
+    /// The lenses the window has, after its path and before the verbs:
+    /// each its icon in a cell, or its name where it has none. They are
+    /// states of the one window -- on, or not -- and change nothing
+    /// else of its tag. With no path, a part of their own after what
+    /// the window is called.
+    pub fn with_lenses(mut self, lenses: &[LensChip]) -> Head {
+        let Some(bar) = self.bar.filter(|_| !lenses.is_empty()) else { return self };
         let path = self.atoms.iter().filter(|a| matches!(a.2, Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed)).map(|a| a.1).max();
         let at = path.or_else(|| self.atoms.iter().filter(|a| a.2 == Atom::Label).map(|a| a.1).max()).unwrap_or(0);
         let mut ins = String::new();
         let mut atoms = Vec::new();
-        if at > 0 {
+        if at > 0 && path.is_none() {
             ins.push(' ');
-            if path.is_none() {
-                atoms.push((at + 1, at + 2, Atom::Sep));
-                ins.push_str("| ");
+            atoms.push((at + 1, at + 2, Atom::Sep));
+            ins.push('|');
+        }
+        for (i, l) in lenses.iter().enumerate() {
+            if at > 0 || i > 0 {
+                ins.push(' ');
             }
+            let a = at + ins.len();
+            match l.mark {
+                Some(_) => ins.push(ICON_CELL),
+                None => ins.push_str(&l.name),
+            }
+            atoms.push((a, at + ins.len(), Atom::Lens(i)));
         }
-        // (the × that takes it away is its `%`, drawn as a × while the
-        // pointer is on the tag: no cell kept for it, so no gap where
-        // it is not, and nothing moves when it comes)
-        let a = at + ins.len();
-        ins.push('%');
-        if kill {
-            atoms.push((a, a + 1, Atom::LensKill));
-        }
-        ins.push_str(name);
-        atoms.push((a + usize::from(kill), at + ins.len(), Atom::Lens));
         if at == 0 {
             ins.push(' ');
         }
@@ -1514,6 +1525,7 @@ impl Head {
         }
         self.bar = Some(bar + by);
         self.caret = self.caret.map(after);
+        self.lenses = lenses.to_vec();
         self
     }
 
@@ -1767,6 +1779,8 @@ pub struct TextElement {
 pub struct Prepaint {
     /// A window tag's status's pill, at the right of its first row.
     pill: Option<Pill>,
+    /// ... and the lenses its head has (`Head::lenses`).
+    lenses: Vec<LensChip>,
 
     /// How far a line that does not wrap is scrolled across, and whether
     /// text is hidden past its start and past its end: faded out there.
@@ -1904,8 +1918,6 @@ pub struct Tint {
     /// the primary, which reads on the selection where the secondary may
     /// not (a column tag's, on a dark ground).
     pub sel: (usize, usize),
-    /// The pointer is on the tag.
-    pub hovered: bool,
 }
 
 /// A status's pill as a tag lays it out: its words shaped, its icon, the
@@ -2098,9 +2110,12 @@ fn shape(
                 .filter_map(|&(a, _, x)| match x {
                     Atom::Verb(i) => Some((a, i)),
                     Atom::ProcKill(_) => Some((a, del)),
-                    // a lens's ×, in its `%`'s place while the pointer
-                    // is on the tag
-                    Atom::LensKill if tint.is_some_and(|t| t.hovered) => Some((a, del)),
+                    // a lens's icon, where it is one of apex's own (a
+                    // tool's is painted from its drawing: `paint`)
+                    Atom::Lens(k) => match h.lenses.get(k).and_then(|l| l.mark.as_ref()) {
+                        Some(crate::icons::Mark::Own(i)) => Some((a, *i)),
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .chain(h.glyphs.iter().copied())
@@ -2212,12 +2227,11 @@ fn shape(
                 Some(Atom::Word(_)) => tint.map(|t| t.text).unwrap_or(black),
                 // a process's pill, quiet: its name in the secondary ink,
                 // its × as faint as the verbs
-                // a lens's `%`: clear while the pointer is on the tag,
-                // the × that takes the lens away drawn in its place
-                Some(Atom::LensKill) if tint.is_some_and(|t| t.hovered) => gpui::transparent_black(),
                 Some(Atom::Verb(_) | Atom::ProcKill(_)) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
-                // the lens: said plainly, as the words after the head are
-                Some(Atom::Lens | Atom::LensKill) => tint.map(|t| t.text).unwrap_or(black),
+                // a lens: lit while it is on, as the name is; quiet
+                // while it is not, as the verbs are
+                Some(Atom::Lens(k)) if head.and_then(|h| h.lenses.get(k)).is_some_and(|l| l.on) => black,
+                Some(Atom::Lens(_)) => tint.map(|t| t.rest).unwrap_or(dimmed),
                 Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
                 // on a chip, which takes some of the ink's contrast
                 Some(Atom::Proc(_)) => on_chip,
@@ -2227,7 +2241,8 @@ fn shape(
             tint.map(|t| t.text).unwrap_or(black)
         };
         let color = if swept && fade < 1. && !is_bar { blend(color, sweep_ink, fade) } else { color };
-        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_))) || glyph_cell(a) {
+        let lens_cell = matches!(atom, Some(Atom::Lens(k)) if head.and_then(|h| h.lenses.get(k)).is_some_and(|l| l.mark.is_some()));
+        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_))) || lens_cell || glyph_cell(a) {
             cell_face.clone()
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
@@ -3668,7 +3683,7 @@ impl Element for TextElement {
                 let under = if kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
                 let (marks, words) = th.tag_inks(under, src.hovered);
                 // the user's words in a window's tag: a step above apex's
-                let tint = Some(Tint { rest: rgb(marks), text: rgb(if kind == Kind::WinTag { th.text_dim } else { words }), sel: src.sel, hovered: src.hovered });
+                let tint = Some(Tint { rest: rgb(marks), text: rgb(if kind == Kind::WinTag { th.text_dim } else { words }), sel: src.sel });
                 let head = src.head.as_ref().filter(|_| matches!(kind, Kind::WinTag | Kind::Top));
                 // the status on its pill at the right of the first row, no
                 // wider than near half the tag: the text wraps short of it
@@ -3869,6 +3884,7 @@ impl Element for TextElement {
             let body = view.face().filter(|_| view.is_body());
             Some(Prepaint {
                 pill: tag_pill,
+                lenses: src.head.as_ref().filter(|_| kind == Kind::WinTag).map(|h| h.lenses.clone()).unwrap_or_default(),
                 hscroll,
                 overflow,
                 kind,
@@ -4349,6 +4365,25 @@ impl Element for TextElement {
                         let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
                         chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
                     }
+                    // a lens that is on: its icon or its name on a chip,
+                    // as a button held down is -- on by its ground and
+                    // its ink, not by a hue; and a tool's own drawing
+                    // for it, painted in its cell
+                    for &(a, b, atom) in &line.atoms {
+                        let Atom::Lens(k) = atom else { continue };
+                        let Some(l) = pp.lenses.get(k) else { continue };
+                        if l.on {
+                            chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, 0.82)));
+                        }
+                        if let Some(mark @ crate::icons::Mark::Given { .. }) = &l.mark {
+                            let Some((i, &(ds, _))) = line.subs.iter().enumerate().find(|(_, &(ds, de))| a >= ds && a < de) else { continue };
+                            let (x0, x1) = (origin.x + x(a) - x(ds), origin.x + x(b) - x(ds));
+                            let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
+                            let c = point((x0 + x1) / 2., ly + lh * i as f32 + lh / 2.);
+                            let ink = line.colors.iter().find(|&&(p, q, _)| a >= p && a < q).map(|c| c.2).unwrap_or_else(|| rgb(th.text_dim));
+                            crate::icons::paint_mark(window, mark, Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), ink, cx);
+                        }
+                    }
                     // the status on its pill at the right of the first row,
                     // in the accent's tint (the stale gold's, when it wants
                     // the user): how its work stands (the dots, or a dot in
@@ -4423,16 +4458,10 @@ impl Element for TextElement {
                     for &(d, i) in &line.icons {
                         let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                         let (ds, _) = line.subs[sub];
-                        // (its cell: an icon's own, or the one character
-                        // a lens's × stands in for)
-                        let de = line.atoms.iter().find(|a| a.0 == d && a.2 == Atom::LensKill).map_or(d + ICON_CELL.len_utf8(), |a| a.1);
-                        let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(de) - x(ds));
+                        let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
                         let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
                         let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
-                        // (a lens's ×: its `%` is clear under it, so in
-                        // the ink of the lens's name after it)
-                        let inked = if de == d + ICON_CELL.len_utf8() { d } else { de };
-                        let ink = line.colors.iter().find(|&&(a, b, _)| inked >= a && inked < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
+                        let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
                         if i == here {
                             // the session's directory's mark: at the
                             // left of its cell, its middle the middle
@@ -5055,7 +5084,7 @@ mod head_tests {
         // a label and no path: nothing after it to part it from ...
         assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false)), format!("mine {c} | "));
         // ... but a lens there is
-        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lens("conversation", false)), format!("mine > %conversation {c} | "));
+        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lenses(&[super::LensChip { name: "conversation".into(), mark: None, on: true, toggles: true }])), format!("mine > conversation {c} | "));
         // whatever a status says -- wanting the user or at work -- it
         // is kept for its pill at the right, the head as without it
         for look in [crate::activity::Look::Failed { read: false }, crate::activity::Look::Working(None)] {
@@ -5170,24 +5199,34 @@ mod head_tests {
         assert_eq!(e.atoms[0], (0, 6, Atom::Label));
     }
 
+    fn chip(name: &str, icon: bool, on: bool) -> super::LensChip {
+        super::LensChip { name: name.into(), mark: icon.then(|| crate::icons::Mark::Own(icon_index("eye"))), on, toggles: true }
+    }
+
     #[test]
-    fn a_lens_is_said_after_the_path_with_its_x_and_changes_nothing_else() {
+    fn a_windows_lenses_are_after_its_path_on_or_not_and_change_nothing_else() {
+        let c = ICON_CELL;
         let plain = Head::build_in("/a/b/docs/notes.md", None, None, &["Del"], true, true, "/a/b/");
-        let h = plain.clone().with_lens("preview", true);
-        // as a reference writes it, the × joined to it, before the verbs
-        assert_eq!(drawn(&h), format!("./docs/notes.md %preview {ICON_CELL} | "));
-        assert_eq!(said(&h)[3..], [("%", Atom::LensKill), ("preview", Atom::Lens), (&*ICON_CELL.to_string(), Atom::Verb(0))]);
+        // a lens with an icon is a cell after the path, before the
+        // verbs, whether it is on or not: the tag is as wide either way
+        let (off, on) = (plain.clone().with_lenses(&[chip("preview", true, false)]), plain.clone().with_lenses(&[chip("preview", true, true)]));
+        assert_eq!(drawn(&on), format!("./docs/notes.md {c} {c} | "));
+        assert_eq!((off.text == on.text, off.lenses[0].on, on.lenses[0].on), (true, false, true));
+        assert_eq!(said(&on)[3..], [(&*c.to_string(), Atom::Lens(0)), (&*c.to_string(), Atom::Verb(0))]);
         // the path as it was, its name still the one thing bright
-        assert_eq!((said(&h)[..3].to_vec(), h.place), (said(&plain)[..3].to_vec(), None));
-        assert_eq!(&h.text[h.bar.unwrap()..], "| ");
-        // a preview in a window of its own: said the same, with no ×
-        let own = plain.clone().with_lens("preview", false);
-        assert!(own.text.starts_with("./docs/notes.md %preview ") && !own.atoms.iter().any(|a| a.2 == Atom::LensKill), "{:?}", own.text);
+        assert_eq!((said(&on)[..3].to_vec(), on.place), (said(&plain)[..3].to_vec(), None));
+        assert_eq!(&on.text[on.bar.unwrap()..], "| ");
+        // one with no icon is written by its name; several, in order
+        let two = plain.clone().with_lenses(&[chip("preview", true, true), chip("outline", false, false)]);
+        assert_eq!(drawn(&two), format!("./docs/notes.md {c} outline {c} | "));
+        assert_eq!(said(&two)[3..5], [(&*c.to_string(), Atom::Lens(0)), ("outline", Atom::Lens(1))]);
         // after a label and its path, and kept when the tag is cut to fit
-        let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lens("conversation", true);
-        assert!(drawn(&t).starts_with(&format!("airy > ./ %conversation {ICON_CELL} ")), "{:?}", t.text);
-        let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lens("preview", true).elided(3);
-        assert!(e.text.starts_with(&format!("⋯/c/notes.md %preview {ICON_CELL} ")), "{:?}", e.text);
+        let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lenses(&[chip("conversation", true, true)]);
+        assert!(drawn(&t).starts_with(&format!("airy > ./ {c} {c} ")), "{:?}", t.text);
+        let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lenses(&[chip("preview", false, true)]).elided(3);
+        assert!(e.text.starts_with("⋯/c/notes.md preview ") && e.lenses.len() == 1, "{:?}", e.text);
+        // none: the head as it is
+        assert_eq!(plain.clone().with_lenses(&[]).text, plain.text);
     }
 
     /// A head's path in its parts as it is drawn.

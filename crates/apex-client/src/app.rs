@@ -1716,7 +1716,7 @@ impl Acme {
     /// The rules are its own, gone when it detaches.
     pub(crate) fn arm(link: &mut Link) {
         link.send(&ClientMsg::ClientConfig { term: crate::theme::term_colors() });
-        let urls = PlumbRule { says: Vec::new(), start: None,
+        let urls = PlumbRule { says: Vec::new(), start: None, lens: None,
             verb: "plumb".into(),
             owner: None,
             unlisted: false,
@@ -1734,7 +1734,7 @@ impl Acme {
         // output. A win window says it is win's (`Own`); it is not
         // guessed at by the shape of its name
         for (kind, owner) in [(WinKind::Term, None), (WinKind::File, Some("win-.*".to_string()))] {
-            let rule = PlumbRule { says: Vec::new(), start: None,
+            let rule = PlumbRule { says: Vec::new(), start: None, lens: None,
                 verb: "Snarfout".into(),
                 owner,
                 unlisted: false,
@@ -1750,7 +1750,7 @@ impl Acme {
             link.send(&ClientMsg::RuleAdd { rule, priority: -10, mine: true });
             // and Snarfcmd: the command the pointer is in and its output,
             // copied as its dot copies them (`runs`)
-            let rule = PlumbRule { says: Vec::new(), start: None,
+            let rule = PlumbRule { says: Vec::new(), start: None, lens: None,
                 verb: "Snarfcmd".into(),
                 owner: if kind == WinKind::File { Some("win-.*".to_string()) } else { None },
                 unlisted: false,
@@ -3971,19 +3971,15 @@ impl Acme {
         // and the tools' words for it, which the user cannot erase
         let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(shown), n.window_says(w));
         let label = n.label_of(at).or_else(|| (kind == WinKind::Errors).then(|| "Errors".into()));
-        // the lens it is seen through, by its name, with the × that takes
-        // it away; a preview in a window of its own is said the same,
-        // with none (Del closes it)
-        let lens = match shown.face {
-            // (a face the tag itself names is no lens on it: Del closes it)
-            Some(_) if shown == at => None,
-            Some(_) => n.face_name(shown).map(|name| (name.to_string(), true)),
-            None => n.is_buffer_page(w).then(|| ("preview".to_string(), false)),
-        };
-        let lensed = |h: Head| match &lens {
-            Some((name, kill)) => h.with_lens(name, *kill),
-            None => h,
-        };
+        // the lenses it has, on it or not (`Node::window_lenses`): each
+        // its icon -- a tool's own set for it, else apex's for the
+        // lenses it knows -- or its name; a preview in a window of its
+        // own is said the same, on and not to be changed (Del closes it)
+        let mut lenses: Vec<crate::text_element::LensChip> = n.window_lenses(w).into_iter().map(|l| crate::text_element::LensChip { mark: crate::icons::of_lens(n, &l.name), on: l.on.is_some(), toggles: true, name: l.name }).collect();
+        if lenses.is_empty() && shown.face.is_none() && n.is_buffer_page(w) {
+            lenses.push(crate::text_element::LensChip { mark: crate::icons::of_lens(n, "preview"), name: "preview".into(), on: true, toggles: false });
+        }
+        let lensed = |h: Head| h.with_lenses(&lenses);
         // its status, for its pill at the row's right (cut short there
         // as the room it has asks)
         // how its work stands before its words (`activity`): wanting the

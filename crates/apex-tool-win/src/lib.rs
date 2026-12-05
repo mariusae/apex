@@ -216,7 +216,7 @@ fn now_ms() -> u64 {
 fn win_rules(window: WindowId, name: &str) -> Vec<PlumbRule> {
     ["Interrupt", "EOF", apex_core::plumb::EXEC]
         .into_iter()
-        .map(|verb| PlumbRule { says: Vec::new(), start: None,
+        .map(|verb| PlumbRule { says: Vec::new(), start: None, lens: None,
             verb: verb.into(),
             owner: None,
             unlisted: false,

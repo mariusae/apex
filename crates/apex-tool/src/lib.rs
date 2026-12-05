@@ -348,6 +348,7 @@ pub struct Rule {
     window: Option<FaceRef>,
     priority: i32,
     start: Option<String>,
+    lens: Option<String>,
 }
 
 impl Rule {
@@ -416,6 +417,18 @@ impl Rule {
     /// attached (`offer_lasting`): a command, `apex tool NAME` say.
     pub fn start(mut self, cmd: &str) -> Rule {
         self.start = Some(cmd.to_string());
+        self
+    }
+
+    /// The verb puts a lens of this name on the window: every window
+    /// the rule applies to has that lens, and its tag says so -- lit
+    /// while it is on, quiet while it is not -- and a press there runs
+    /// the verb to put it on, or takes the face away. The tool keeps
+    /// what the lens was (its scroll, a draft) and gives it back. Its
+    /// icon is the set `lens-NAME` (`offer_icon`), where the tool gives
+    /// one; else its name is written.
+    pub fn lens(mut self, name: &str) -> Rule {
+        self.lens = Some(name.to_string());
         self
     }
 
@@ -1714,6 +1727,7 @@ impl Tool {
             isdir: None,
             action: RuleAction::Tool(self.name()),
             to: None,
+            lens: r.lens,
         };
         rule.check()?;
         self.remote.rule_add(rule, r.priority, mine, TIMEOUT).map_err(Error)

@@ -1827,9 +1827,13 @@ left of the connection mark, the heartbeat's round trip and the log's
   The head is what the window is called, a small `›` at the middle of
   the row (`Atom::Sep`), where it is and through what lens, and its
   verbs with nothing before them -- icons need no mark to be told
-  from words. A lens's × is its own `%`, drawn as a × while the
-  pointer is on the tag: no cell is kept for it, so there is no gap
-  where it is not and nothing moves when it comes. Where the head
+  from words. The lenses the window has are after its path, each its
+  icon (or its name, where it has none): **a lens is a state of the
+  window, not a thing on it to dismiss** -- lit, on a chip as a
+  button held down is, while it is on; quiet while it is not; and
+  pressed to change that ("Lenses"). The tag is as wide either way,
+  and that it is there before it is ever put on says the window has
+  another way to be seen. Where the head
   ends, its ground fades into a lighter one the user's words are on
   (`Theme::tag_head`), over the last of the head and done by where
   the words start: the head on the tag's own, the words on the
@@ -2954,6 +2958,26 @@ on and taken away, and everything a face does beyond that is its
 tool's. It is named after its window: `%12%conversation`,
 `notes.md%preview`.
 
+- **A window has its lenses, on it or not** (protocol 87). A rule
+  whose verb puts a lens on says which (`PlumbRule::lens`,
+  `Rule::lens`, the bridge's `lens`): Preview's `View` on the files
+  it converts is the lens `preview`, the agent tool's `View` on an
+  agent's terminal `conversation`. Every window such a rule applies
+  to has that lens (`Node::window_lenses`), and its tag shows it
+  from the first: quiet while it is off, lit while it is on. A press
+  runs the rule's verb in the window to put it on, and takes the
+  face away (`Unface`) to put it off -- the machinery under it is
+  as it was, "put on and taken away", and what the lens was (its
+  scroll, a draft) is still its tool's to keep and give back; to the
+  user it is one window with a state, hidden and shown. More than
+  one tool may give a window a lens, each with its own verb. A face
+  put on with no rule to say so (`apex editor`'s) is shown the same
+  while it is on, and can only be put off. A lens's icon is the
+  session's set `lens-NAME` where a tool gives one
+  (`meta::lens_icon`), else apex's own for `preview` (an eye) and
+  `conversation` (a speech bubble), else its name is written. The
+  `%` of `notes.md%preview` is how a reference writes a lens, and is
+  no longer in a tag.
 - **Put on and taken away, nothing else.** `Proposal::Face { window,
   body, name }` puts a face on `window`, on `body` (a buffer, or a
   page), and it shows. Taking it away (`Del` in it, its tag's ×,

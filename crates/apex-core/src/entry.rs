@@ -513,6 +513,15 @@ pub struct PlumbRule {
     /// rule matched waits for it (ARCHITECTURE.md §5).
     #[serde(default)]
     pub start: Option<String>,
+    /// The verb puts a lens of this name on the window (a face:
+    /// `conversation`, `preview`), and so every window the rule
+    /// applies to *has* that lens, on it or not: its tag says so, and
+    /// a press there puts it on (the verb, run in the window) or takes
+    /// it away (`Unface`). What the lens was is its tool's to keep and
+    /// give back. Its icon is the session's set `lens-NAME`, where a
+    /// tool has given one (`meta::lens_icon`).
+    #[serde(default)]
+    pub lens: Option<String>,
 }
 
 /// Is this name a URL (a web window's), not a path? `scheme://...`.

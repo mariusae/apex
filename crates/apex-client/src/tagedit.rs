@@ -259,12 +259,21 @@ impl Acme {
             }
             (MouseButton::Left, Atom::Untitled) => self.tag_edit_start(w, Part::Path, cx),
             (MouseButton::Left, Atom::Label) if clicks >= 2 => self.tag_edit_start(w, Part::Label, cx),
-            // the × joined to a lens's name: the lens taken away, and what
-            // is under it shows (the window stays: closing it is Del's)
-            (MouseButton::Left | MouseButton::Middle, Atom::LensKill) => {
-                let shown = self.node.shown(w);
-                if shown.face.is_some() {
-                    apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::Unface { face: shown }]);
+            // a lens the window has: on, it is taken away and what is
+            // under it shows; not on, the word that puts it on is run in
+            // the window (the window stays either way: closing it is
+            // Del's). What the lens was is its tool's to give back.
+            (MouseButton::Left | MouseButton::Middle, Atom::Lens(k)) => {
+                if let Some(l) = self.node.window_lenses(w).into_iter().nth(k) {
+                    match (l.on, l.verb) {
+                        (Some(face), _) => {
+                            apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::Unface { face }]);
+                        }
+                        (None, Some(verb)) => {
+                            let _ = self.node.exec(&mut self.log, apex_core::FaceRef::from(w).ctx(), &verb);
+                        }
+                        (None, None) => {}
+                    }
                     self.after();
                 }
             }

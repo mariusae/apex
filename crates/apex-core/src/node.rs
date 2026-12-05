@@ -292,6 +292,16 @@ fn count(s: &str) -> usize {
     s.chars().count()
 }
 
+/// A lens a window has (`Node::window_lenses`): its name, the verb
+/// that puts it on (none for a face no rule offers), and the face it
+/// is while it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensOf {
+    pub name: String,
+    pub verb: Option<String>,
+    pub on: Option<FaceRef>,
+}
+
 impl Node {
     pub fn new(attachment: AttachmentId) -> Node {
         Node {
@@ -1572,6 +1582,34 @@ impl Node {
             && !self.scratch_of(shown)
             && matches!((self.pane(shown).and_then(|p| p.body_buffer()), self.pane(own).and_then(|p| p.body_buffer())), (Some(a), b) if Some(a) != b);
         if other_file { shown } else { own }
+    }
+
+    /// The lenses window `w` has, each on it or not: those its rules
+    /// say its own body has (`PlumbRule::lens`), with the verb that
+    /// puts each on, and any face on it besides (one put there with no
+    /// rule to say so, which can only be taken away). `on` is the face
+    /// while the lens is on. None of a window whose tag names a face
+    /// (`named_by`: another file's text over it), which is then what
+    /// the tag is about.
+    pub fn window_lenses(&self, w: WindowId) -> Vec<LensOf> {
+        let own = FaceRef::from(w);
+        let Ok(win) = self.state.window(w) else { return Vec::new() };
+        if self.named_by(w) != own {
+            return Vec::new();
+        }
+        let on = |name: &str| win.faces.iter().find(|f| f.name == name).map(|f| FaceRef::of(w, f.id));
+        let mut out: Vec<LensOf> = crate::plumb::lenses_for(&self.state.meta.rules, &self.path_of(own), self.kind_of(own), Some(own), self.says_of(own))
+            .into_iter()
+            .map(|(name, verb)| LensOf { on: on(&name), name, verb: Some(verb) })
+            .collect();
+        for f in &win.faces {
+            let at = FaceRef::of(w, f.id);
+            let name = self.face_name(at).unwrap_or(crate::names::LENS).to_string();
+            if !out.iter().any(|l| l.on == Some(at)) {
+                out.push(LensOf { name, verb: None, on: Some(at) });
+            }
+        }
+        out
     }
 
     /// What body `at` says of itself, as a rule asks it (`plumb::Said`).

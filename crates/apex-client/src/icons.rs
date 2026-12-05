@@ -197,6 +197,19 @@ pub fn given(svg: &str) -> Option<Mark> {
     })
 }
 
+/// The icon of a lens called `name`: the set a tool gave the session
+/// for it (`meta::lens_icon`), else apex's own for the lenses it knows
+/// -- a preview an eye, a conversation a speech bubble. None for any
+/// other, which is written by its name.
+pub fn of_lens(node: &apex_core::Node, name: &str) -> Option<Mark> {
+    let given = node.state.meta.settings.get(&apex_core::SERVER).and_then(|m| m.get(&apex_core::meta::icon_key(&apex_core::meta::lens_icon(name), false))).filter(|s| !s.is_empty()).and_then(|svg| self::given(svg));
+    given.or_else(|| match name {
+        "preview" => Some(Mark::Own(index("eye"))),
+        "conversation" => Some(Mark::Own(index("kind:agent"))),
+        _ => None,
+    })
+}
+
 /// The icon window `w` has in place of its handle, holding something
 /// uncommitted or not (`dirty`): the set it names, as a tool gave it;
 /// else, for a directory, a folder. None for any other window, which

@@ -2587,7 +2587,7 @@ fn rule_of(f: &Parsed) -> Result<(PlumbRule, i32, bool), String> {
         }
         None => Vec::new(),
     };
-    let r = PlumbRule { start: None,
+    let r = PlumbRule { start: None, lens: None,
         verb: f.get("verb").unwrap_or("plumb").to_string(),
         owner: f.get("owner").map(String::from),
         says,
