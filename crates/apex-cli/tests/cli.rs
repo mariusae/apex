@@ -683,8 +683,12 @@ fn editor_in_a_terminal_edits_over_it_and_gives_it_back() {
     let file = dir.join("MSG");
     std::fs::write(&file, "subject\n").unwrap();
     let path = file.display().to_string();
-    let term: u64 = ok(&sock, &["term", "new"]).trim().parse().unwrap();
+    let tw = WindowId(ok(&sock, &["term", "new"]).trim().trim_start_matches('%').parse().unwrap());
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let term = match c.node.state.window(tw).map(|w| w.body) {
+        Ok(apex_core::Body::Term(t)) => t.0,
+        _ => panic!("term new prints its terminal's window"),
+    };
     // its window ($winid in it)
     let win = |r: &Remote| r.node.state.windows.values().find(|w| w.body == apex_core::Body::Term(apex_core::TermId(term))).map(|w| w.id).filter(|w| r.node.state.layout.slot(*w).is_some());
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -736,7 +740,7 @@ fn editor_from_any_window_edits_over_it() {
     std::fs::write(&file, "subject\n").unwrap();
     let path = file.display().to_string();
     // a text window (as a command run from its tag has it as $winid)
-    let t = WindowId(ok(&sock, &["new"]).trim().parse().unwrap());
+    let t = WindowId(ok(&sock, &["new"]).trim().trim_start_matches('%').parse().unwrap());
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
     let (s2, p2) = (sock.clone(), path.clone());
     let child = std::thread::spawn(move || Command::new(env!("CARGO_BIN_EXE_apex")).env("APEX_SOCKET", &s2).env("apexsession", "main").env("winid", t.0.to_string()).args(["editor", &p2]).output().unwrap());
@@ -769,7 +773,7 @@ fn an_editor_gone_takes_its_face_with_it() {
     let file = dir.join("MSG");
     std::fs::write(&file, "subject\n").unwrap();
     let path = file.display().to_string();
-    let t = WindowId(ok(&sock, &["new"]).trim().parse().unwrap());
+    let t = WindowId(ok(&sock, &["new"]).trim().trim_start_matches('%').parse().unwrap());
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).env("APEX_SOCKET", &sock).env("apexsession", "main").env("winid", t.0.to_string()).args(["editor", &path]).stderr(std::process::Stdio::null()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1213,8 +1217,8 @@ fn view_makes_a_preview_the_files_face_and_view_again_gives_the_file_back() {
     // name on its line with -names; and in -json one window, the
     // preview among its faces and showing, with no id of its own
     let wins = ok(&sock, &["win", "list", "-names"]);
-    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t\t{path}\t{path}%preview", w.0)], "{wins}");
-    assert_eq!(ok(&sock, &["win", "list"]).lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t", w.0)]);
+    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("%{}\tfile\t-\t{path}\t\t\t{path}\t{path}%preview", w.0)], "{wins}");
+    assert_eq!(ok(&sock, &["win", "list"]).lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("%{}\tfile\t-\t{path}\t\t", w.0)]);
     let json: Vec<serde_json::Value> = ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(json.iter().map(|v| v["id"].as_u64().unwrap()).collect::<Vec<_>>(), c.node.state.windows.keys().map(|w| w.0).collect::<Vec<_>>(), "{json:?}");
     let row = json.iter().find(|v| v["id"] == w.0).unwrap();
@@ -1515,7 +1519,12 @@ fn a_mirror_holds_what_is_outstanding_not_the_history() {
     let sock = daemon();
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
     let t = ok(&sock, &["term", "new"]);
-    let term = TermId(t.trim().parse().unwrap());
+    // (read by one that attaches now: `c` has not heard of it yet)
+    let seen = Remote::connect_as(&sock, "main", "looker", AttachmentKind::Tool).unwrap();
+    let term = match seen.node.state.window(WindowId(t.trim().trim_start_matches('%').parse().unwrap())).map(|w| w.body) {
+        Ok(apex_core::Body::Term(t)) => t,
+        _ => panic!("term new prints its terminal's window"),
+    };
     // a terminal spewing: thousands of lines of output
     ok(&sock, &["term", "send", t.trim(), "seq 1 20000; echo spew-done\n"]);
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -2100,10 +2109,10 @@ fn windows_are_taken_by_name_and_references_whole() {
     assert!(wins.lines().count() == count && wins.lines().all(|l| l.split('\t').count() == 6), "{wins}");
     let wins = ok(&sock, &["win", "list", "-names"]);
     assert_eq!(wins.lines().count(), count, "{wins}");
-    let line: Vec<&str> = wins.lines().find(|l| l.starts_with(&format!("{}\t", w.0))).expect("the window under its faces is listed").split('\t').collect();
+    let line: Vec<&str> = wins.lines().find(|l| l.starts_with(&format!("%{}\t", w.0))).expect("the window under its faces is listed").split('\t').collect();
     assert_eq!((line[1], line[3]), ("file", &*path), "as its own body is: {wins}");
     assert_eq!(line[6..], [&*path, &*format!("{path}%conversation"), &*format!("{path}%outline")], "{wins}");
-    assert!(wins.lines().filter(|l| !l.starts_with(&format!("{}\t", w.0))).all(|l| l.split('\t').count() == 7), "{wins}");
+    assert!(wins.lines().filter(|l| !l.starts_with(&format!("%{}\t", w.0))).all(|l| l.split('\t').count() == 7), "{wins}");
     let json: Vec<serde_json::Value> = ok(&sock, &["win", "list", "-json"]).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(json.len(), count);
     let row = json.iter().find(|v| v["id"] == w.0).unwrap();
@@ -2147,7 +2156,7 @@ fn windows_are_taken_by_name_and_references_whole() {
         let _ = c.step(Duration::from_millis(20));
     }
     assert!(c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()), "the window, with no faces");
-    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().find(|l| l.starts_with(&format!("{}\t", w.0))).map(|l| l.split('\t').count()), Some(7));
+    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().find(|l| l.starts_with(&format!("%{}\t", w.0))).map(|l| l.split('\t').count()), Some(7));
     // Del in the window itself closes it, all of it, a face on it or not
     let conv = lens(&mut c, "conversation", "one\n");
     ok(&sock, &["exec", &n, "Del"]);
@@ -2167,7 +2176,7 @@ fn a_terminal_is_read_by_name_and_address_and_refuses_an_edit() {
     let sock = daemon();
     let t = ok(&sock, &["term", "new", "sh -c 'echo alpha; echo beta; echo gamma beta; sleep 30'"]).trim().to_string();
     let c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
-    let w = c.node.state.windows.values().find(|x| matches!(x.body, Body::Term(TermId(n)) if n.to_string() == t)).map(|x| x.id).expect("the terminal's window");
+    let w = c.node.state.windows.values().find(|x| matches!(x.body, Body::Term(_)) && format!("%{}", x.id.0) == t).map(|x| x.id).expect("the terminal's window");
     let name = format!("%{}", w.0);
     let deadline = Instant::now() + Duration::from_secs(20);
     while !ok(&sock, &["text", "read", &name]).contains("gamma beta") && Instant::now() < deadline {
@@ -2244,7 +2253,7 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     assert_eq!(ok(&sock, &["edit", &path, "=@"]), format!("{path}:@guide\n"));
     // one window, listed once, its preview on its line
     let wins = ok(&sock, &["win", "list", "-names"]);
-    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("{}\tfile\t-\t{path}\t\t\t{path}\t{preview}", w.0)], "{wins}");
+    assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("%{}\tfile\t-\t{path}\t\t\t{path}\t{preview}", w.0)], "{wins}");
     // Del in the preview takes it away and leaves the file's window
     ok(&sock, &["exec", &preview, "Del"]);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -2340,7 +2349,7 @@ fn a_scratch_view_made_again_is_the_same_window_and_its_one_preview() {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
     let first = show("# One\n");
-    let w = WindowId(first.parse().unwrap());
+    let w = WindowId(first.trim_start_matches('%').parse().unwrap());
     let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && c.node.shown(w).face.is_none() {
@@ -2358,6 +2367,34 @@ fn a_scratch_view_made_again_is_the_same_window_and_its_one_preview() {
     assert_eq!(c.node.shown(w), preview, "the preview still up");
     assert_eq!((c.node.state.windows.len(), c.node.state.window(w).unwrap().faces.len()), (1, 1));
     assert_eq!(ok(&sock, &["text", "read", &format!("%{}%preview", w.0)]), "# Two\n");
-    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().collect::<Vec<_>>(), vec![format!("{}\tfile\t+\t{path}\t\t\t%{}\t%{}%preview", w.0, w.0, w.0)]);
+    assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().collect::<Vec<_>>(), vec![format!("%{}\tfile\t+\t{path}\t\t\t%{}\t%{}%preview", w.0, w.0, w.0)]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_window_is_written_by_the_name_new_printed() {
+    let sock = daemon();
+    // `apex ARGS <text`
+    let fed = |args: &[&str], text: &str| {
+        use std::io::Write;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).arg("-session=main").args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "apex {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    // new prints the window's name, which every command takes
+    let w = fed(&["new", "-scratch", "-label=Plan", "/tmp/written/"], "one\ntwo\nthree\n").trim().to_string();
+    assert!(w.starts_with('%') && w[1..].parse::<u64>().is_ok(), "{w}");
+    assert_eq!(ok(&sock, &["text", "read", &w]), "one\ntwo\nthree\n");
+    // written again: all of it
+    fed(&["text", "write", &w], "one\nTWO\nthree\nfour\n");
+    assert_eq!(ok(&sock, &["text", "read", &w]), "one\nTWO\nthree\nfour\n");
+    // a part of it, by an address or a whole reference; and after its end
+    fed(&["text", "write", "-addr=2", &w], "two\n");
+    fed(&["text", "write", &format!("{w}:/four/")], "4");
+    fed(&["text", "append", &w], "five\n");
+    assert_eq!(ok(&sock, &["text", "read", &w]), "one\ntwo\nthree\n4\nfive\n");
+    // the list has it by the same name
+    assert!(ok(&sock, &["win", "list"]).lines().any(|l| l.starts_with(&format!("{w}\t"))));
 }

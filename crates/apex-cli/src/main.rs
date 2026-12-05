@@ -241,7 +241,8 @@ its own stdin and stdout, starting the daemon if none answers. That is
 what runs on a host: `ssh host apex -session=NAME attach -stdio` is the
 whole remote story." },
     Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path")], run: new, long: "\
-New makes a new, empty window in the session and prints its id. When
+New makes a new, empty window in the session and prints its name,
+%ID, which is what any command takes for a window. When
 stdin is not a terminal, its content goes into the window:
 
 	./somecommand | apex new
@@ -253,7 +254,7 @@ the tag, or apex win rename, to change it later. See apex help windows.
 With -diagnostic the window is a diagnostic one, as an +Errors window
 is: a scratch window (PATH is where it is about, the current directory
 by default) made in the stash, not laid out; what is written to it
-after (apex win write, a tool) is said in a toast while it is stashed.
+after (apex text write, a tool) is said in a toast while it is stashed.
 For a script's report on how things stand.
 
 With -scratch the window is a scratch one, never saved and never dirty,
@@ -311,7 +312,7 @@ WIN is a window's name -- %ID, its path, either with a face after it
 (%12%conversation) -- or its bare id, its label, its kind when it is
 the only window of that kind (errors), or a unique substring of a path
 or label (see apex help windows)." },
-    Cmd { name: "text", usage: "apex text read [-addr=ADDR] WIN | apex text read REF", short: "read a window's text, or what a reference names", flags: &[flag("addr", "print only this address (sam syntax: 3,5 or /re/)")], run: text, long: "\
+    Cmd { name: "text", usage: "apex text read [-addr=ADDR] WIN | apex text read REF | apex text write [-addr=ADDR] WIN | apex text append WIN", short: "read a window's text, or what a reference names; write it", flags: &[flag("addr", "print only this address (sam syntax: 3,5 or /re/)")], run: text, long: "\
 Text read prints the body of window WIN. With -addr, only the text the
 address selects, in the Edit language's address syntax: a line range
 (2,5), a regexp (/func main/), or anything Edit takes.
@@ -331,7 +332,19 @@ where it is pointed at (apex help windows):
 	apex text read '%12%conversation:/Design/'
 
 are apex text read -addr=3,5 %12 and so on. Quote a reference with #
-in it for rc, and one with a regexp for any shell." },
+in it for rc, and one with a regexp for any shell.
+
+Text write puts stdin in the body of WIN in place of what is there:
+all of it, or, with -addr or a whole reference, what the address
+selects. Text append puts it after the body's end. Only the lines that
+differ are changed, so a window written again and again by the tool
+that keeps it -- apex new prints its name, %ID -- stays where whoever
+reads it has it, and is one change to undo:
+
+	w=$(apex new -scratch -label=Plan $PWD/)
+	./plan | apex text write $w
+
+A terminal is typed into (apex term send) and a page is not written." },
     Cmd { name: "edit", usage: "apex edit WIN PROGRAM", short: "run an Edit program on a window", flags: &[], run: edit, long: "\
 Edit runs PROGRAM, in acme's Edit language (sam's commands), on the body
 of window WIN, as `Edit PROGRAM` in its tag would:
@@ -423,7 +436,7 @@ keeps none, and resumes none." },
     Cmd { name: "term", usage: "apex term new [CMD...] | apex term send TERM TEXT | apex term read TERM | apex term clear TERM", short: "terminals", flags: &[], run: term, long: "\
 Term new makes a terminal window running the user's shell (the
 Newterm.shell setting, else the daemon's $SHELL), or CMD through it (as
-Newterm does), and prints the terminal's id. Term send
+Newterm does), and prints its window's name, %ID. Term send
 types TEXT into terminal TERM; a final newline is the Enter key. Term
 read prints the terminal's screen. Term clear drops the terminal's
 scrollback, keeping the screen (Clear in a terminal's tools menu). TERM
@@ -1545,9 +1558,10 @@ fn find_body(c: &Remote, spec: &str) -> Result<FaceRef, String> {
     if let Some(found) = named_window(c, spec) {
         return found;
     }
-    // `session.N`: a window named anywhere; here, it must be this session's
+    // `session.N`, `session.%N`: a window named anywhere; here, it must
+    // be this session's
     if let Some((session, id)) = spec.rsplit_once('.') {
-        if let Ok(id) = id.parse::<u64>() {
+        if let Ok(id) = id.strip_prefix('%').unwrap_or(id).parse::<u64>() {
             let sid = &n.state.meta.id;
             if session == sid || (session.len() >= 4 && sid.starts_with(session)) || session == n.state.meta.label {
                 let w = WindowId(id);
@@ -1709,7 +1723,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
                 c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 0, q1: 0, text }, TIMEOUT)?;
             }
         }
-        println!("{}", w.0);
+        println!("%{}", w.0);
         return Ok(());
     }
     if p.is("scratch") {
@@ -1747,7 +1761,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         if p.is("view") && c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()) {
             c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, TIMEOUT)?;
         }
-        println!("{}", w.0);
+        println!("%{}", w.0);
         return Ok(());
     }
     if p.is("view") {
@@ -1773,7 +1787,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         let path = absolute(&l)?;
         c.propose(Proposal::SetPath { window: w.into(), path }, TIMEOUT)?;
     }
-    println!("{}", w.0);
+    println!("%{}", w.0);
     Ok(())
 }
 
@@ -1796,7 +1810,7 @@ fn open(ctx: &Ctx, p: &Parsed) -> R {
     for f in &p.args {
         let path = cwd.join(f).to_string_lossy().to_string();
         if let Ok(w) = find_body(&c, &path) {
-            println!("{}\t{}", w.window.0, c.node.path_of(w));
+            println!("%{}\t{}", w.window.0, c.node.path_of(w));
         }
     }
     Ok(())
@@ -1838,7 +1852,7 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
                     // (the names only where they are asked for: a script
                     // may take a line's last field for its status)
                     let name = if names { std::iter::once(name).chain(faces.iter().map(|f| n.name_of(*f))).map(|x| format!("\t{x}")).collect() } else { String::new() };
-                    println!("{}\t{}\t{}\t{}\t{}\t{}{name}", w.0, kind.name(), if marks.is_empty() { "-" } else { &marks }, path, label.unwrap_or_default(), status.map(|s| format!("{} {}", s.state.name(), s.msg.unwrap_or_default()).trim_end().to_string()).unwrap_or_default());
+                    println!("%{}\t{}\t{}\t{}\t{}\t{}{name}", w.0, kind.name(), if marks.is_empty() { "-" } else { &marks }, path, label.unwrap_or_default(), status.map(|s| format!("{} {}", s.state.name(), s.msg.unwrap_or_default()).trim_end().to_string()).unwrap_or_default());
                 }
             }
             Ok(())
@@ -1902,6 +1916,9 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
 fn text(ctx: &Ctx, p: &Parsed) -> R {
     // the flags follow `read`, as the usage says
     let (Some(read), rest) = (p.args.first(), &p.args[p.args.len().min(1)..]) else { return Err("usage".into()) };
+    if read == "write" || read == "append" {
+        return text_write(ctx, rest, read == "append");
+    }
     if read != "read" {
         return Err("usage".into());
     }
@@ -1948,6 +1965,49 @@ fn text(ctx: &Ctx, p: &Parsed) -> R {
         }
         _ => Err("usage".into()),
     }
+}
+
+/// `apex text write` and `append`: stdin in a window's body, in place
+/// of all of it, of what an address selects, or after its end. Only
+/// what differs is changed (`Node::replace_text`), so whoever is
+/// reading the window stays where they are.
+fn text_write(ctx: &Ctx, rest: &[String], append: bool) -> R {
+    let f = parse(&[flag("addr", "")], rest).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
+    let [spec] = f.args.as_slice() else { return Err("usage".into()) };
+    let mut c = tool(ctx)?;
+    let (w, addr) = find_reference(&c, spec)?;
+    let addr = match (f.get("addr"), addr) {
+        (Some(_), Some(_)) => return Err(format!("{spec}: an address, and -addr too")),
+        (Some(a), None) => Some(a.to_string()),
+        (None, a) => a,
+    };
+    if append && addr.is_some() {
+        return Err("text append: it is after the window's end, and takes no address".into());
+    }
+    let name = c.node.name_of(w);
+    let b = c.node.pane(w).and_then(|x| x.body_buffer()).ok_or(format!("{name}: no text to write (a terminal is typed into: apex term send; a page is not written)"))?;
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
+    let (version, len) = (buf.version, buf.text.len());
+    let (q0, q1) = match addr {
+        _ if append => (len, len),
+        None => (0, len),
+        Some(a) => {
+            // where the address is, as Edit's `=#` says it: #q0,#q1
+            let t = Text::new(&buf.text.to_string());
+            let dot = c.node.selection(w.view()).unwrap_or((0, 0));
+            let out = apex_edit::Edit::new().run_over(&t, &c.node.sections(w), dot, Some(&c.node.path_of(w)), &format!("{a} =#"), &mut apex_edit::NoHost).map_err(|e| e.to_string())?.output_string();
+            let runes: Vec<usize> = out.trim().rsplit(':').next().unwrap_or("").split(',').filter_map(|n| n.trim().strip_prefix('#')?.parse().ok()).collect();
+            match runes[..] {
+                [q] => (q, q),
+                [q0, q1] => (q0, q1),
+                _ => return Err(format!("{name}:{a}: no such place")),
+            }
+        }
+    };
+    c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0, q1, text }, TIMEOUT)?;
+    Ok(())
 }
 
 fn edit(ctx: &Ctx, p: &Parsed) -> R {
@@ -2147,8 +2207,13 @@ fn term(ctx: &Ctx, p: &Parsed) -> R {
             let text = std::iter::once("Newterm").chain(p.args[1..].iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
             c.propose(Proposal::Exec { ctx: ExecCtx::Top, text }, TIMEOUT)?;
             wait(&mut c, |r| r.node.state.terms.keys().any(|t| !before.contains(t)))?;
-            let t = c.node.state.terms.keys().find(|t| !before.contains(t)).unwrap();
-            println!("{}", t.0);
+            let t = *c.node.state.terms.keys().find(|t| !before.contains(t)).unwrap();
+            // its window's name, as every command that makes a window
+            // prints it (a terminal's own id is taken too, as before)
+            match c.node.state.windows.values().find(|w| w.body == Body::Term(t)) {
+                Some(w) => println!("%{}", w.id.0),
+                None => println!("{}", t.0),
+            }
             Ok(())
         }
         Some("send") => {
@@ -2625,7 +2690,7 @@ fn web(ctx: &Ctx, p: &Parsed) -> R {
     }
     wait(&mut c, |r| r.node.state.windows.keys().any(|w| !before.contains(w)))?;
     let w = c.node.state.windows.keys().find(|w| !before.contains(w)).unwrap();
-    println!("{}", w.0);
+    println!("%{}", w.0);
     Ok(())
 }
 

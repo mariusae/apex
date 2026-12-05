@@ -2660,7 +2660,8 @@ pub fn global_window(text: &str) -> Option<Loc> {
         _ => (text, None),
     };
     let (session, win) = rest.rsplit_once('.')?;
-    let win: u64 = win.parse().ok()?;
+    // (`session.%N` too: a window's name as commands print it)
+    let win: u64 = win.strip_prefix('%').unwrap_or(win).parse().ok()?;
     if session.len() < 4 || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;
     }

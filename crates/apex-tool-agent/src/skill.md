@@ -26,7 +26,8 @@ write it as Markdown and pipe it to a new window drawn as a document:
 - NAME.md is a name for it, not a file: nothing is written to disk. Choose a
   short one that says what it is (`plan.md`, `review-auth.md`). It is taken
   from the current directory.
-- It prints the window's id. The window is scratch: never saved, never dirty.
+- It prints the window's name, `%ID`. The window is scratch: never saved, never dirty.
+- To change what it shows later, write to that name: `apex text write %ID <<'EOF' … EOF` (only the lines that differ change, so the reader is not scrolled away); `apex text append %ID` adds to its end.
 - **To change what is shown, run it again with the same NAME.md**: the window
   is used again and what it shows is replaced. Use a new name for a new thing.
 - The document draws headings, lists and task lists, tables, block quotes,
@@ -58,6 +59,7 @@ open any such text with the mouse's right button.
     apex sel WIN                  # its selection, as two character offsets
     apex term read TERM           # a terminal's screen
     apex text read %12            # a terminal's window: its scrollback and screen, as text
+    apex text write WIN           # stdin in place of a window's text (-addr=ADDR: of that part);  apex text append WIN adds to its end
 
 A `*` among a window's marks is unsaved text: what `apex text read` prints
 is what the user sees, which may be newer than the file.
