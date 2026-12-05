@@ -2424,6 +2424,8 @@ fn a_window_says_its_type_and_more_and_is_viewed_and_found_by_it() {
         assert!(out.status.success(), "apex {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
+    // (another of the same name there already: the view is of the one asked for)
+    let before = fed(&["new", "-scratch", "-type=md", "-label=lens.rs", &at], "# Lens\n");
     let w = fed(&["new", "-scratch", "-view", "-label=monitor.rs", "-type=md", "-set", "pseudo.of=src/monitor.rs", "-set", "pseudo.depth=2", &at], "# Monitor\n\nwords\n");
     let id = WindowId(w.trim_start_matches('%').parse().unwrap());
     // all that is said of it, and one thing
@@ -2436,6 +2438,8 @@ fn a_window_says_its_type_and_more_and_is_viewed_and_found_by_it() {
         let _ = c.step(Duration::from_millis(50));
     }
     assert_eq!(c.node.name_of(c.node.shown(id)), format!("{w}%preview"), "viewed by its type");
+    assert_eq!(ok(&sock, &["text", "read", &format!("{w}%preview")]), "# Monitor\n\nwords\n", "its own text, not the other's of that name");
+    ok(&sock, &["win", "del", &before]);
     // the directory names other windows too, its errors window among
     // them: none is taken for a new one, which is always new
     let errors = fed(&["new", "-diagnostic", &at], "an error\n");

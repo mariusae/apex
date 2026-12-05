@@ -310,7 +310,12 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 // a view of its own on the buffer open already (as Zerox
                 // makes one) or a new one
                 FaceBody::File { name: file, kind, text, hash, select_line } => {
-                    let b = match node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer()) {
+                    // the window's own text first, where it is of that
+                    // name: a name is not one buffer's alone (a tool's
+                    // windows about a directory are all named by it),
+                    // and a lens on a window is on what that window holds
+                    let own = node.state.window(window).ok().and_then(|w| w.body_buffer()).filter(|b| node.state.buffer(*b).is_ok_and(|x| x.name == file && x.kind == kind));
+                    let b = match own.or_else(|| node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer())) {
                         Some(b) => b,
                         None => node.create_buffer_as(log, &file, &text, Some(hash), kind, false)?,
                     };
