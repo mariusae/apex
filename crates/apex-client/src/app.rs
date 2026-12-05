@@ -3786,11 +3786,16 @@ impl Acme {
                 // dirty as Del asks about it: a transcript (a live, owned
                 // or scratch window's) is never unsaved, however it changed
                 let dirty = self.node.window_uncommitted(w);
-                let stale = dirty && body.is_some_and(|b| b.stale);
+                // changed on disk under what is not saved: of any
+                // of its bodies, shown or not, as the fill is
+                let _ = body;
+                let stale = dirty && win.bodies().any(|(b, p)| self.node.unsaved_of(b) && p.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale));
                 // at work: a tool behind the window, or its page
                 // loading -- its tag's name shimmers
                 let web = pane.body == Body::Page(apex_core::Source::Url);
-                let working = (web && self.webs.loading(at)) || self.node.window_working(w);
+                // (not while its name is being typed in)
+                let editing = self.tag_edit.as_ref().is_some_and(|e| e.window == w);
+                let working = !editing && ((web && self.webs.loading(at)) || self.node.window_working(w));
                 (win.mono, dirty, stale, working)
             }
             None => (false, false, false, false),
@@ -3991,6 +3996,10 @@ impl Acme {
         // user while blocked, or done or failed and not yet seen; seen,
         // said plainly
         let chip = n.window_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
+        // a notification with no status behind it (a tool that only
+        // raised one) wants the user all the same, and has its pill:
+        // nothing else in the tag says it
+        let chip = chip.or_else(|| n.window_notified(w).then(|| crate::text_element::StatusChip { text: "Notified".into(), asks: false, icon: None, tone: Some(crate::activity::Tone::Done) }));
         // the path's picker down: the path being chosen, typed in place
         if let Some(p) = self.picker.as_ref().filter(|p| p.window == w) {
             return lensed(Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd)).with_words(&words);

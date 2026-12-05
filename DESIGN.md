@@ -1784,6 +1784,52 @@ left of the connection mark, the heartbeat's round trip and the log's
   (`transcript::last_output`: the last line is the prompt, earlier
   prompts begin like it and carry its marker), read from the host for a
   terminal (`TermRead`), into the snarf buffer and clipboard.
+- *As built:* **what a window says of itself is three things, each in
+  a place of its own**, and none said twice. (This is how a tag draws
+  them; where the items after this one say a handle turns, fills round
+  or is ringed for work, a process or a notification, that is now only
+  of a handle standing alone, below.)
+  - *What it is:* the shape at the tag's left. A handle, the small
+    circle, for every window; or, where the user asks for it (Settings
+    ▸ Behaviour, an experiment), the window's **icon** in the handle's
+    place -- a tool's, for what its window is (an agent's terminal has
+    its agent's), and a folder for a directory. A file keeps its
+    handle. An icon is a set someone gave the session, a name and two
+    SVG drawings in one ink, in outline and filled (the settings
+    `icon.NAME` and `icon.NAME.fill`; `Tool::offer_icon`, the bridge's
+    `icon`, Go's `t.Icon`), which a window takes by name under the key
+    `icon` (`Node::window_icon`). It is not a state: a tool says it
+    when what the window is changes.
+  - *Whether something in it is the user's and not yet where it is to
+    go:* the shape's fill. Hollow, or in outline, when nothing is;
+    filled when something is -- edits a file has not had, or what is
+    typed in an input strip and not sent, in the window's own body or
+    under any lens on it, shown or not (`Node::window_uncommitted`,
+    `unsent_of`); gold when a file's has also changed on disk. An
+    empty strip, or one of blanks, is nothing; a strip that is a query
+    says so (the key `input`, `filter`) and holds nothing to lose. Del
+    asks about all of it before the window goes, once for what it
+    holds. An icon set with no filled drawing has a dot at its corner.
+  - *How its work stands* (`activity.rs`: idle, at work, needing the
+    user, done, failed -- one of them): in the tag's text. At work,
+    the tag's name -- its label, or the last of its path, the one
+    bright thing in it -- **shimmers**: a band of light crossing it,
+    slowly, and at rest most of the time; lit steadily where the
+    system asks for less motion; not while the name is typed in. A
+    page loading is the same. Work that says how far along it is has a
+    line along the foot of the tag's head, that far across. What the
+    work says of itself is plain words at the row's right, and so is a
+    status the user has seen. A **pill** is only for what wants the
+    user -- needing them, done or failed and not yet seen, or a
+    notification with no status behind it -- and is the one pill a tag
+    has.
+  A process behind a window is not said: a terminal is what it is.
+  That a window has grown to its column, others hidden behind it, is
+  the column's to say and is still said by the handle's shape, squared
+  (an icon's, framed). A handle that stands alone, with no name beside
+  it to move -- down a column put away, on a sketch's tile, a page's
+  bar -- carries the work as it did: an arc turning round it, or
+  filling, and a halo while a notification waits.
 - *As built:* a window is **working** when a tool says so
   (`WindowOp::Working{by}`, `Tool::set_working`): its handle is
   stippled, ░, in a colour that breathes between the colour work is
