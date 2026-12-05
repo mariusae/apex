@@ -140,7 +140,9 @@ fn open(t: &mut Tool, lenses: &mut BTreeMap<FaceRef, Lens>, base: FaceRef) -> Re
             l.rules.push(id);
         }
     }
-    // the filter, where typing goes
+    // the filter, where typing goes (a query, nothing to be sent: what
+    // is typed there is not the user's unsent work)
+    let _ = t.set_meta(w, apex_tool::meta::INPUT, Some(apex_tool::meta::INPUT_FILTER));
     let _ = t.set_input(w, Some(""));
     let _ = t.set_clean(w);
     mirror(t, w, &l);

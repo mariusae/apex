@@ -218,7 +218,7 @@ fn dots(side: f32) -> (f32, [f32; DOTS]) {
 
 /// Does the system ask for less motion (System Settings ▸ Accessibility
 /// ▸ Display ▸ Reduce motion)? Asked of AppKit, at most once a second.
-fn reduce_motion() -> bool {
+pub(crate) fn reduce_motion() -> bool {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
     thread_local! {

@@ -1283,6 +1283,44 @@ fn del_in_a_face_takes_the_face_away_and_del_in_the_window_closes_it() {
 }
 
 #[test]
+fn what_is_typed_under_a_lens_and_not_sent_is_the_windows_to_lose_and_del_asks() {
+    let (mut log, mut node, col) = session();
+    let by = apex_core::AttachmentId(7);
+    let t = node.new_window(&mut log, col, "/tmp/proj/term", "").unwrap();
+    let conv = node.create_buffer_as(&mut log, "/tmp/proj/+conv", "", None, WinKind::File, true).unwrap();
+    let c = node.face_text(&mut log, t, "conversation", conv, by).unwrap();
+    // an empty strip, and one of blanks, is nothing typed
+    let strip = node.set_input(&mut log, c, Some("")).unwrap().unwrap();
+    assert!(!node.unsent_of(c) && !node.window_uncommitted(t));
+    node.insert(&mut log, c.input(), "  \n").unwrap();
+    assert!(!node.window_uncommitted(t));
+    // a prompt half written: the window holds what is not yet sent --
+    // no file's edits (`window_unsaved`), and the user's all the same
+    node.insert(&mut log, c.input(), "fix the build").unwrap();
+    assert!(node.unsent_of(c) && node.window_uncommitted(t) && !node.window_unsaved(t));
+    // Del would take it with the window: it asks, once for what is typed
+    node.exec(&mut log, node.ctx_of(t), "Del").unwrap();
+    assert!(node.state.window(t).is_ok(), "warned, and still there");
+    let said = node.state.windows.values().find(|w| w.id != t).and_then(|w| w.body_buffer()).and_then(|b| node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
+    assert_eq!(said, "/tmp/proj/term: what is typed in it is not sent\n");
+    // a strip that says it is a filter holds nothing to lose
+    node.set_meta(&mut log, c, apex_core::meta::INPUT, Some(apex_core::meta::INPUT_FILTER.to_string())).unwrap();
+    assert!(!node.window_uncommitted(t));
+    node.set_meta(&mut log, c, apex_core::meta::INPUT, None).unwrap();
+    // sent (its tool empties the strip): nothing of the user's is left
+    let n = node.state.buffer(strip).unwrap().text.len();
+    node.delete_runs(&mut log, strip, &[(0, n)]).unwrap();
+    assert!(!node.window_uncommitted(t));
+    node.insert(&mut log, c.input(), "again").unwrap();
+    // asked again with nothing changed since the warning, it goes
+    node.exec(&mut log, node.ctx_of(t), "Del").unwrap();
+    assert!(node.state.window(t).is_ok(), "new text, a new warning");
+    node.exec(&mut log, node.ctx_of(t), "Del").unwrap();
+    assert!(node.state.window(t).is_err());
+    assert_eq!(f_hash(&log), node.state.hash());
+}
+
+#[test]
 fn a_word_run_in_a_face_acts_on_its_body_and_zerox_copies_it_alone() {
     let (mut log, mut node, col) = session();
     let by = apex_core::AttachmentId(7);

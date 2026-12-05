@@ -186,7 +186,7 @@ pub fn glyph(node: &Node, w: WindowId) -> Glyph {
         return Glyph::Look(l);
     }
     let kind = crate::card::kind(node, w);
-    if node.window_unsaved(w) {
+    if node.window_uncommitted(w) {
         return Glyph::Modified(kind);
     }
     Glyph::Kind(kind)
@@ -1050,9 +1050,6 @@ fn dot_drawn(d: &crate::text_element::Dot, turning: bool) -> impl IntoElement {
     }
     if let Some(r) = d.ring {
         el = el.border(px(1.25)).border_color(rgb(r));
-    }
-    if let Some(c) = d.core {
-        el = el.flex().items_center().justify_center().child(div().size(px(3.5)).rounded_full().bg(rgb(c)));
     }
     div().flex_none().relative().size(px(9.)).children(note).child(el).children(spin)
 }

@@ -328,7 +328,7 @@ impl Acme {
         let bg = t.tag_bg;
         // the page is the body the window shows: its own, or a face's
         let at = self.node.shown(w);
-        let d = crate::text_element::dot(&t, false, false, true, self.webs.loading(at), self.note_age(w)).squared(self.hides_others(w));
+        let d = crate::text_element::dot(&t, false, self.node.window_uncommitted(w), self.webs.loading(at), None).squared(self.hides_others(w));
         let lane = crate::text_element::SCROLLWID;
         let handle = div()
             .id(("web-handle", w.0))

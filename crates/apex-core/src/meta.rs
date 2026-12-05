@@ -31,6 +31,14 @@ pub const START: &str = "start";
 /// news said in toasts. Anything under it says so.
 pub const DIAGNOSTIC: &str = "diagnostic";
 
+/// What the body's input strip is for, when it is not a thing to be
+/// sent: `filter` says its text is a query that narrows what the body
+/// shows, typed and thrown away. Text in any other strip is the
+/// user's, not yet sent (`Node::unsent_of`).
+pub const INPUT: &str = "input";
+/// `INPUT`'s value for a strip whose text is never sent.
+pub const INPUT_FILTER: &str = "filter";
+
 /// Is `key` one to be written: a word of letters, digits, `.`, `-` and
 /// `_`, starting with a letter, no longer than 64.
 pub fn valid_key(key: &str) -> bool {

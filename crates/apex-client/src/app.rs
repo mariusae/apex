@@ -3776,7 +3776,7 @@ impl Acme {
         let buf = self.node.state.buffer(b).ok()?;
         let v = buf.view(view);
         let tabstop = view.window().and_then(|w| self.node.state.window(w).ok()).map_or(crate::text_element::TABSTOP, |w| w.tabstop.max(1) as usize);
-        let (mono, dirty, stale, live, pulse) = match view.window().filter(|_| view.is_body() || matches!(view, ViewId::Tag(_))) {
+        let (mono, dirty, stale, working) = match view.window().filter(|_| view.is_body() || matches!(view, ViewId::Tag(_))) {
             Some(w) => {
                 let win = self.node.state.window(w).ok()?;
                 // a body's own; a tag's are of the body its window shows
@@ -3785,25 +3785,20 @@ impl Acme {
                 let body = pane.body_buffer().and_then(|b| self.node.state.buffer(b).ok());
                 // dirty as Del asks about it: a transcript (a live, owned
                 // or scratch window's) is never unsaved, however it changed
-                let dirty = self.node.window_unsaved(w);
+                let dirty = self.node.window_uncommitted(w);
                 let stale = dirty && body.is_some_and(|b| b.stale);
-                // a page is live as a terminal is; while it loads, and
-                // while a tool works behind a window, the handle
-                // breathes between its colour and pale
+                // at work: a tool behind the window, or its page
+                // loading -- its tag's name shimmers
                 let web = pane.body == Body::Page(apex_core::Source::Url);
-                let pulse = ((web && self.webs.loading(at)) || self.node.window_working(w)).then(breath);
-                (win.mono, dirty, stale, web || self.node.live_of(at), pulse)
+                let working = (web && self.webs.loading(at)) || self.node.window_working(w);
+                (win.mono, dirty, stale, working)
             }
-            None => (false, false, false, false, None),
+            None => (false, false, false, false),
         };
         // a window's handle while it is notified (the session's square
         // says nothing of it: the tab's face does)
         let progress = match view {
             ViewId::Tag(w) => self.node.window_progress(w),
-            _ => None,
-        };
-        let note = match view {
-            ViewId::Tag(w) => self.note_age(w),
             _ => None,
         };
         let hl = self.hl.and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
@@ -3867,11 +3862,9 @@ impl Acme {
                 tabstop,
                 dirty,
                 stale,
-                live,
-                pulse,
+                working,
                 progress,
                 fenced: false,
-                note,
                 hovered: false,
                 round: (false, false),
                 scroller: (false, None),
@@ -3908,11 +3901,9 @@ impl Acme {
             tabstop,
             dirty,
             stale,
-            live,
-            pulse,
+            working,
             progress,
             fenced: self.read_only(),
-            note,
             scroller,
             // a tag with the pointer on it shows its commands plainly
             hovered: self.hover_view == Some(view),
@@ -8397,19 +8388,6 @@ fn in_selection(a: (usize, u64), b: (usize, u64), p: (usize, u64)) -> bool {
     }
     let (lo, hi) = if (a.1, a.0) <= (b.1, b.0) { (a, b) } else { (b, a) };
     (lo.1, lo.0) <= (p.1, p.0) && (p.1, p.0) <= (hi.1, hi.0)
-}
-
-/// Where a pulsing handle is this instant: 0 at its own colour, 1 at
-/// pale, back and forth over a second and a half.
-fn breath() -> f32 {
-    const PERIOD: u128 = 1440;
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % PERIOD;
-    let t = ms as f32 / PERIOD as f32;
-    if t < 0.5 {
-        t * 2.0
-    } else {
-        2.0 - t * 2.0
-    }
 }
 
 fn open_preview(app: Option<&str>, path: &Path) -> Result<Option<std::process::Child>, String> {

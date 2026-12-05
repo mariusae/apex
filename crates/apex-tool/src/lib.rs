@@ -82,6 +82,7 @@ pub use apex_core::buffer::{Crop, OutlineItem, Show as OutlineShow};
 pub use apex_server::outline::{At as OutlineAt, Entry as OutlineEntry};
 pub use apex_core::ids::{FaceId, FaceRef, RuleId, WindowId};
 pub use apex_core::status::{Kind, State};
+pub use apex_core::meta;
 
 /// How the work behind a window stands, as a program says its own in
 /// the Program Status Protocol (OSC 7501): its state; what it waits on,

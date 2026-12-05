@@ -120,7 +120,24 @@ pub fn paint(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
     // its middle at the region's top, from before its left edge to past
     // its right, the rows under it reached later by how far it leans
     let top_x = l - half + (r - l + half * 2. + lean) * phase;
-    let (ink, clear) = (light(), light().opacity(0.));
+    band_at(window, rows, top_x, half, light());
+}
+
+/// The band over `rows`, `phase` of its way across them, in `ink`.
+fn band(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32, ink: Hsla) {
+    let Some(first) = rows.first() else { return };
+    let (mut l, mut r, mut t, mut b) = (first.left(), first.right(), first.top(), first.bottom());
+    for x in rows {
+        (l, r, t, b) = (l.min(x.left()), r.max(x.right()), t.min(x.top()), b.max(x.bottom()));
+    }
+    let half = px((f32::from(r - l) * 0.3).clamp(18., 110.));
+    let lean = (b - t) * LEAN;
+    band_at(window, rows, l - half + (r - l + half * 2. + lean) * phase, half, ink);
+}
+
+fn band_at(window: &mut Window, rows: &[Bounds<Pixels>], top_x: Pixels, half: Pixels, ink: Hsla) {
+    let Some(t) = rows.iter().map(|r| r.top()).reduce(|a, b| a.min(b)) else { return };
+    let clear = ink.opacity(0.);
     for row in rows {
         let mid = top_x - (row.center().y - t) * LEAN;
         if mid + half <= row.left() || mid - half >= row.right() {
@@ -133,6 +150,41 @@ pub fn paint(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
             window.paint_quad(fill(right, linear_gradient(90., linear_color_stop(ink, 0.), linear_color_stop(clear, 1.))));
         });
     }
+}
+
+/// How long between one crossing of a name at work and the next, and
+/// how much of that the band takes to cross: slow, and most of the
+/// time at rest, so that several windows at work are not a room full
+/// of motion.
+const WORK_EVERY: Duration = Duration::from_millis(2400);
+const WORK_CROSS: f32 = 0.55;
+/// How strong the band over a name at work is, of a copy's.
+const WORK_LIGHT: f32 = 0.6;
+
+/// A window at work, said by its name (`rows`, where it is drawn): a
+/// band of light crosses it, and again, for as long as the work lasts
+/// -- the copy's band, slower and fainter. All names move together, by
+/// the clock. Where the system asks for less motion nothing moves: the
+/// name is lit, steadily, and that says it.
+pub fn working(window: &mut Window, rows: &[Bounds<Pixels>]) {
+    if rows.is_empty() {
+        return;
+    }
+    let ink = light();
+    let ink = ink.opacity(ink.a * WORK_LIGHT);
+    if crate::activity::reduce_motion() {
+        for row in rows {
+            window.paint_quad(fill(*row, ink.opacity(ink.a * 0.5)));
+        }
+        return;
+    }
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % WORK_EVERY.as_millis();
+    let t = ms as f32 / WORK_EVERY.as_millis() as f32 / WORK_CROSS;
+    if t < 1. {
+        // (evenly across: it is not arriving anywhere)
+        band(window, rows, t, ink);
+    }
+    window.request_animation_frame();
 }
 
 #[cfg(test)]

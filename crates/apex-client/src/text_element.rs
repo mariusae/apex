@@ -170,21 +170,25 @@ pub fn palette(kind: Kind) -> Palette {
 }
 
 /// A window's handle, as a Mac app marks a document: a small circle,
-/// hollow when the window is clean and filled when it is not (gold when
-/// the file has also changed on disk since); a process behind it rings
-/// it in the accent and lights its middle; work going on turns an arc
-/// round it, the system's spinner. Any mark goes with any other.
+/// hollow when nothing in the window is the user's and not yet where it
+/// is to go, filled when something is -- edits a file has not had, a
+/// prompt not sent (`Node::window_unsaved`) -- and gold when the file
+/// has also changed on disk since. That is all a tag's handle says: its
+/// shape, and its fill. How the window's work stands is said elsewhere
+/// in the tag: its name shimmers while it works, and what wants the
+/// user is on a pill at its right.
+///
+/// Where a handle stands alone, with no name beside it to move -- down
+/// a column put away, on a sketch's tile -- it carries the work too:
+/// an arc turning round it, a halo while a notification waits.
 /// The handle is acme's layout box all the same: B1, B2 and B3 on it do
 /// what they always have.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dot {
     /// Dirty or stale: the circle filled.
     pub fill: Option<u32>,
-    /// The circle's ring: the secondary ink round a clean one, the accent
-    /// round a live one (outside the fill, when there is one).
+    /// The circle's ring: the secondary ink, of a clean one.
     pub ring: Option<u32>,
-    /// Live and clean: the accent in the middle.
-    pub core: Option<u32>,
     /// Working: the arc turning -- or, the work saying how far along it
     /// is (`at`, in percent), the circle round the handle filled that far.
     pub spin: Option<u32>,
@@ -208,7 +212,7 @@ impl Dot {
     }
 }
 
-pub fn dot(th: &crate::theme::Theme, stale: bool, dirty: bool, live: bool, working: bool, note: Option<f32>) -> Dot {
+pub fn dot(th: &crate::theme::Theme, stale: bool, dirty: bool, working: bool, note: Option<f32>) -> Dot {
     let fill = if stale {
         Some(th.stale)
     } else if dirty {
@@ -218,8 +222,7 @@ pub fn dot(th: &crate::theme::Theme, stale: bool, dirty: bool, live: bool, worki
     };
     Dot {
         fill,
-        ring: if live { Some(th.accent) } else if fill.is_none() { Some(th.text_dim) } else { None },
-        core: (live && fill.is_none()).then_some(th.accent),
+        ring: fill.is_none().then_some(th.text_dim),
         spin: working.then_some(th.accent),
         note,
         at: None,
@@ -280,11 +283,7 @@ pub fn paint_dot(window: &mut Window, d: &Dot, c: Point<Pixels>) {
         window.paint_quad(fill(circle(DOT_R), rgb(f)).corner_radii(round(DOT_R)));
     }
     if let Some(ring) = d.ring {
-        let r = if d.fill.is_some() { RING_R } else { DOT_R };
-        window.paint_quad(gpui::quad(circle(r), round(r), gpui::transparent_black(), px(1.25), rgb(ring), gpui::BorderStyle::Solid));
-    }
-    if let Some(core) = d.core {
-        window.paint_quad(fill(circle(1.75), rgb(core)).corner_radii(round(1.75)));
+        window.paint_quad(gpui::quad(circle(DOT_R), round(DOT_R), gpui::transparent_black(), px(1.25), rgb(ring), gpui::BorderStyle::Solid));
     }
     if let Some(ink) = d.spin {
         // (turning wherever it is drawn, a folded column's handles
@@ -1663,22 +1662,16 @@ pub struct Source {
     pub dirty: bool,
     /// Dirty, and the file (or directory) changed on disk since.
     pub stale: bool,
-    /// A process is behind the window (a terminal's, a win's): neither
-    /// clean nor dirty.
-    pub live: bool,
-    /// Work with nothing to show (a page loading, a tool thinking): how
-    /// far (0..1) the handle is from its colour towards pale this
-    /// instant.
-    pub pulse: Option<f32>,
+    /// A tag whose window is at work (a tool behind it, a page
+    /// loading): its name shimmers.
+    pub working: bool,
     /// A tag whose window's work says how far along it is, in percent
-    /// (`Node::window_progress`): its handle's circle filled that far.
+    /// (`Node::window_progress`): a line along the foot of its head,
+    /// that far across.
     pub progress: Option<u8>,
     /// This client no longer leads (its leases went elsewhere): the top
     /// row's square says so.
     pub fenced: bool,
-    /// A window's tag: how long ago its notification came (`Dot::note`),
-    /// which its handle says.
-    pub note: Option<f32>,
     /// The pointer is on it: a tag's commands in the ink, quiet otherwise
     /// (`Theme::tag_inks`).
     pub hovered: bool,
@@ -1774,11 +1767,9 @@ pub struct Prepaint {
     strike: Option<(usize, usize)>,
     dirty: bool,
     stale: bool,
-    live: bool,
-    pulse: Option<f32>,
+    working: bool,
     progress: Option<u8>,
     fenced: bool,
-    note: Option<f32>,
     round: (bool, bool),
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
@@ -1889,6 +1880,10 @@ pub struct Tint {
 /// gap between them (half a space), its tint and its ink, and how wide
 /// it all is with its padding.
 struct Pill {
+    /// Said plainly, on no pill: words in the quiet ink at the row's
+    /// right. What a window at work says of it, and what was said and
+    /// has been seen -- a pill is for what wants the user.
+    plain: bool,
     line: gpui::ShapedLine,
     icon: Option<usize>,
     /// The dot of one that wants the user, in its tone's colour.
@@ -1909,8 +1904,12 @@ const PILL_RIGHT: f32 = 4.;
 /// short, an ellipsis ending them, until it is).
 fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> Option<Pill> {
     let th = crate::theme::theme();
+    let plain = !s.asks && s.tone.is_none();
     let hue = if s.asks { th.stale } else { th.accent };
-    let ink: Hsla = rgb(mix(hue, th.text, if s.asks { 0.5 } else { 0.35 })).into();
+    let ink: Hsla = if plain { rgb(th.text_dim).into() } else { rgb(mix(hue, th.text, if s.asks { 0.5 } else { 0.35 })).into() };
+    // (plain words have no mark before them: the name's motion says
+    // the work)
+    let mark = !plain && (s.icon.is_some() || s.tone.is_some());
     let ts = window.text_system();
     let shaped = |t: &str| {
         let run = TextRun { len: t.len(), font: fontspec.font.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
@@ -1918,14 +1917,14 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
     };
     // half a space between the icon and the words
     let gap = shaped(" ").width / 2.;
-    let side = if s.icon.is_some() || s.tone.is_some() { fontspec.size + gap } else { px(0.) };
+    let side = if mark { fontspec.size + gap } else { px(0.) };
     let mut words: Vec<char> = s.text.chars().collect();
     loop {
         let text: String = if words.len() < s.text.chars().count() { format!("{}…", words.iter().collect::<String>().trim_end()) } else { s.text.clone() };
         let line = shaped(&text);
         let width = px(PILL_PAD * 2.) + side + line.width;
         if width <= most || words.len() <= 1 {
-            return (width <= most).then_some(Pill { line, icon: s.icon, dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width });
+            return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width });
         }
         words.pop();
     }
@@ -3853,11 +3852,9 @@ impl Element for TextElement {
                 strike: src.strike,
                 dirty: src.dirty,
                 stale: src.stale,
-                live: src.live,
-                pulse: src.pulse,
+                working: src.working,
                 progress: src.progress,
                 fenced: src.fenced,
-                note: src.note,
                 round: src.round,
                 scroller: src.scroller,
                 lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
@@ -3968,6 +3965,21 @@ impl Element for TextElement {
                     }
                 }
             }
+            // work that says how far along it is: a line along the foot
+            // of the head's last row, that far across it
+            if let (Kind::WinTag, Some(at), Some(line)) = (pp.kind, pp.progress.filter(|_| pp.working), pp.lines.first()) {
+                if let Some(d) = line.bar {
+                    let lay = &line.layout.unwrapped_layout;
+                    let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                    let end = (origin.x + lay.x_for_index(d) - lay.x_for_index(line.subs[sub].0)).min(bounds.right());
+                    let (x0, y) = (bounds.left() + px(SCROLLWID), first_y + lh * (sub + 1) as f32 + ext - px(2.));
+                    let ink: Hsla = rgb(crate::theme::theme().accent).into();
+                    if end > x0 {
+                        window.paint_quad(fill(Bounds::new(point(x0, y), size(end - x0, px(2.))), ink.opacity(0.22)).corner_radii(px(1.)));
+                        window.paint_quad(fill(Bounds::new(point(x0, y), size((end - x0) * (f32::from(at.min(100)) / 100.), px(2.))), ink).corner_radii(px(1.)));
+                    }
+                }
+            }
 
             let mut scrollbar = None;
             let mut overlay = None;
@@ -3997,7 +4009,9 @@ impl Element for TextElement {
                 Kind::WinTag => {
                     let th = crate::theme::theme();
                     let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
-                    let d = dot(&th, pp.stale, pp.dirty, pp.live, pp.pulse.is_some(), pp.note).at(pp.progress).squared(pp.hiding);
+                    // (its shape and its fill, no more: the work is
+                    // the name's to say, and the pill's)
+                    let d = dot(&th, pp.stale, pp.dirty, false, None).squared(pp.hiding);
                     // in from the card's rounded corner, over the bar
                     paint_dot(window, &d, point(b.left() + px(SPINE), b.top() + b.size.height / 2.));
                     layout_box = Some(b);
@@ -4030,6 +4044,7 @@ impl Element for TextElement {
                 // where what was just copied is drawn, a box a row of it:
                 // the band of light goes over them when all is drawn
                 let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
+                let mut working_rows: Vec<Bounds<Pixels>> = Vec::new();
                 for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.others())) {
                     if line.gone {
                         continue;
@@ -4188,6 +4203,22 @@ impl Element for TextElement {
                             }
                         }
                     }
+                    // a window at work: its name -- the one bright thing
+                    // of its tag, its label or else the last of its
+                    // path -- is what moves (not while it is typed in)
+                    if pp.working && pp.kind == Kind::WinTag && line.head > 0 && !line.atoms.iter().any(|x| x.2 == Atom::Typed) {
+                        let of = |f: fn(&Atom) -> bool| line.atoms.iter().filter(|x| f(&x.2)).map(|x| (x.0, x.1)).reduce(|u, v| (u.0.min(v.0), u.1.max(v.1)));
+                        let bright = of(|a| *a == Atom::Label).or_else(|| of(|a| *a == Atom::Name)).or_else(|| line.atoms.iter().rev().find(|x| matches!(x.2, Atom::Dir(_) | Atom::Untitled)).map(|x| (x.0, x.1)));
+                        if let Some((a, b)) = bright {
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let (s, e) = (a.max(ds), b.min(de));
+                                if s < e {
+                                    let sy = ly + lh * i as f32;
+                                    working_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
+                                }
+                            }
+                        }
+                    }
                     if pp.head_copied.is_some() {
                         for (i, &(ds, de)) in line.subs.iter().enumerate() {
                             let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
@@ -4250,7 +4281,9 @@ impl Element for TextElement {
                         let x0 = x1 - p.width;
                         let sy = ly + (lh - tall) / 2.;
                         let r = Bounds::from_corners(point(x0, sy), point(x1, sy + tall));
-                        window.paint_quad(fill(r, rgb(mix(p.hue, th.tag_bg, 0.74))).corner_radii(tall / 2.));
+                        if !p.plain {
+                            window.paint_quad(fill(r, rgb(mix(p.hue, th.tag_bg, 0.74))).corner_radii(tall / 2.));
+                        }
                         if let ViewId::Tag(w) = self.view {
                             pills.borrow_mut().insert(w, r);
                         }
@@ -4387,6 +4420,7 @@ impl Element for TextElement {
                 if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
                     crate::shimmer::paint(window, &copied_rows, t);
                 }
+                crate::shimmer::working(window, &working_rows);
                 if let Some(t) = pp.bar_copied {
                     crate::shimmer::paint(window, &[bounds], t);
                 }
@@ -4859,21 +4893,17 @@ mod dot_tests {
     fn a_handle_is_a_circle_with_its_marks() {
         let th = crate::theme::theme();
         // clean: a hollow circle; dirty and stale: filled
-        let clean = dot(&th, false, false, false, false, None);
-        assert_eq!((clean.fill, clean.ring, clean.core, clean.spin, clean.note), (None, Some(th.text_dim), None, None, None));
-        assert_eq!(dot(&th, false, true, false, false, None).fill, Some(th.dirty));
-        assert_eq!(dot(&th, true, true, false, false, None).fill, Some(th.stale));
-        // live: the accent round it, and in its middle when clean
-        let live = dot(&th, false, false, true, false, None);
-        assert_eq!((live.ring, live.core), (Some(th.accent), Some(th.accent)));
-        let dirty_live = dot(&th, false, true, true, false, None);
-        assert_eq!((dirty_live.fill, dirty_live.ring, dirty_live.core), (Some(th.dirty), Some(th.accent), None));
-        // all of it at once: each mark still there
-        let all = dot(&th, false, true, true, true, Some(0.));
-        assert!(all.fill.is_some() && all.ring.is_some() && all.spin.is_some() && all.note.is_some(), "{all:?}");
+        let clean = dot(&th, false, false, false, None);
+        assert_eq!((clean.fill, clean.ring, clean.spin, clean.note), (None, Some(th.text_dim), None, None));
+        let dirty = dot(&th, false, true, false, None);
+        assert_eq!((dirty.fill, dirty.ring), (Some(th.dirty), None));
+        assert_eq!(dot(&th, true, true, false, None).fill, Some(th.stale));
+        // where it stands alone it carries the work too, with its fill
+        let all = dot(&th, false, true, true, Some(0.));
+        assert!(all.fill.is_some() && all.spin.is_some() && all.note.is_some(), "{all:?}");
         // how far along: only of work going on
-        assert_eq!(dot(&th, false, false, false, true, None).at(Some(50)).at, Some(50));
-        assert_eq!(dot(&th, false, false, false, false, None).at(Some(50)).at, None);
+        assert_eq!(dot(&th, false, false, true, None).at(Some(50)).at, Some(50));
+        assert_eq!(dot(&th, false, false, false, None).at(Some(50)).at, None);
     }
 }
 

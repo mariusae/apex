@@ -2267,7 +2267,7 @@ impl Node {
     pub fn winclean(&mut self, log: &mut Log, w: impl Into<FaceRef>, _conservative: bool) -> Result<bool> {
         let w = w.into();
         if !self.unsaved_of(w) {
-            return Ok(true);
+            return self.input_clean(log, w);
         }
         let name = self.path_of(w);
         let Some(b) = self.state.pane(w)?.body_buffer() else { return Ok(true) };
@@ -2291,6 +2291,22 @@ impl Node {
         Ok(false)
     }
 
+    /// `winclean`, of what is typed in body `w`'s input strip and not
+    /// sent (`unsent_of`): it warns once for what the strip holds now.
+    fn input_clean(&mut self, log: &mut Log, w: FaceRef) -> Result<bool> {
+        let Some(b) = self.pane(w).and_then(|p| p.input).filter(|_| self.unsent_of(w)) else { return Ok(true) };
+        let version = self.state.buffer(b)?.version;
+        if self.warned.get(&w) == Some(&version) {
+            return Ok(true);
+        }
+        let named = self.named_by(w.window);
+        let name = self.label_of(named).unwrap_or_else(|| self.path_of(named));
+        let dir = self.error_dir_of(Some(w));
+        self.errors(log, dir.as_deref(), &format!("{name}: what is typed in it is not sent\n"))?;
+        self.warned.insert(w, version);
+        Ok(false)
+    }
+
     /// `End` without `-f`: may the session go? Del's rule (`winclean`)
     /// asked of every file it has open, laid out or stashed: one that is
     /// modified warns in +Errors, once for what it holds now, and holds
@@ -2303,8 +2319,9 @@ impl Node {
         let mut clean = true;
         let bodies: Vec<(FaceRef, Option<BufferId>)> = self.state.windows.values().flat_map(|w| w.bodies().map(|(at, p)| (at, p.body_buffer()))).collect();
         for (at, b) in bodies {
-            let Some(b) = b else { continue };
-            if seen.insert(b) {
+            // (a body that is no text may still have a prompt typed
+            // under it)
+            if b.is_none_or(|b| seen.insert(b)) {
                 clean &= self.winclean(log, at, true)?;
             }
         }
@@ -3041,7 +3058,22 @@ impl Node {
                 // file's text is what the tag names, and it alone goes
                 let at = body.ok_or_else(|| CoreError::Missing("Del needs a window".into()))?;
                 let at = self.named_by(at.window);
-                if word == W::Delete || !self.last_view(at) || self.winclean(log, at, false)? {
+                // What goes with it is asked about first, all of it:
+                // the window's text, and every lens on it, and what is
+                // typed under any of them and not sent
+                let going: Vec<FaceRef> = match at.face {
+                    Some(_) => vec![at],
+                    None => self.state.window(at.window)?.bodies().map(|(b, _)| b).collect(),
+                };
+                let mut clean = true;
+                if word != W::Delete {
+                    for b in going {
+                        // (another view on a file keeps its edits: only
+                        // what is typed under this one would go)
+                        clean &= if self.last_view(b) { self.winclean(log, b, false)? } else { self.input_clean(log, b)? };
+                    }
+                }
+                if clean {
                     match at.face {
                         Some(_) => self.take_face(log, at)?,
                         None => self.delete_window(log, at.window)?,
@@ -3142,9 +3174,32 @@ impl Node {
     }
 
     /// Does the window hold edits a file has not had, in any of its
-    /// bodies (`unsaved_of`)? What a handle shows as dirty.
+    /// bodies (`unsaved_of`)?
     pub fn window_unsaved(&self, w: WindowId) -> bool {
         self.state.window(w).is_ok_and(|x| x.bodies().any(|(at, _)| self.unsaved_of(at)))
+    }
+
+    /// Is anything in the window the user's and not yet where it is to
+    /// go, in any of its bodies -- its own text, a lens on it, shown or
+    /// not: edits a file has not had (`unsaved_of`), or what is typed
+    /// in an input strip and not sent (`unsent_of`)? What a handle
+    /// shows filled, and what Del asks about before the window goes.
+    pub fn window_uncommitted(&self, w: WindowId) -> bool {
+        self.state.window(w).is_ok_and(|x| x.bodies().any(|(at, _)| self.unsaved_of(at) || self.unsent_of(at)))
+    }
+
+    /// Is something typed in body `at`'s input strip and not sent: any
+    /// text but blanks, in a strip that is for sending (one that says
+    /// it is a filter, `meta::INPUT`, holds nothing to lose)? Nothing
+    /// is asked of the tool behind it: the strip is emptied when its
+    /// text is taken.
+    pub fn unsent_of(&self, at: impl Into<FaceRef>) -> bool {
+        let at = at.into();
+        let Some(p) = self.pane(at) else { return false };
+        if p.meta.get(crate::meta::INPUT).map(String::as_str) == Some(crate::meta::INPUT_FILTER) {
+            return false;
+        }
+        p.input.and_then(|b| self.state.buffer(b).ok()).is_some_and(|b| b.text.to_string().chars().any(|c| !c.is_whitespace()))
     }
 
     /// Does body `at` hold edits a file has not had: dirty, and a
