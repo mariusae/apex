@@ -649,6 +649,19 @@ impl Theme {
         if self.acme { mix(self.text_dim, under, 0.35) } else { self.chip_ink() }
     }
 
+    /// The ground under a window tag's head -- its label, its path, its
+    /// verbs -- raised off the bar the user's own words are typed on:
+    /// lighter than it, on light paper and on dark, so the two differ in
+    /// lightness and not in hue. None in Acme's colours, whose tag is
+    /// one colour and keeps its line between the two.
+    pub fn tag_head(&self) -> Option<u32> {
+        // (by the bar's own lightness, so a palette drawn as a preview
+        // in the other appearance is right too)
+        let (r, g, b) = ((self.tag_bg >> 16) & 0xFF, (self.tag_bg >> 8) & 0xFF, self.tag_bg & 0xFF);
+        let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
+        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if dark { 0.07 } else { 0.55 }))
+    }
+
     /// A chip under words in a tag or the title bar: a tint of the
     /// secondary ink, `of` its ground left.
     pub fn chip(&self, under: u32, of: f32) -> u32 {
@@ -890,6 +903,21 @@ fn save(m: Mode) {
 #[cfg(test)]
 mod default_tests {
     use super::*;
+
+    #[test]
+    fn a_tags_head_is_on_lighter_ground_than_its_bar_and_acmes_is_not() {
+        let light = |c: u32| ((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114;
+        for p in PALETTES {
+            for dark in [false, true] {
+                let t = of(p, dark);
+                match t.tag_head() {
+                    // lighter, and not by so much that the bar is lost
+                    Some(head) => assert!(!t.acme && light(head) > light(t.tag_bg) && head != 0xFF_FFFF, "{} {dark}: {head:06X} on {:06X}", p.title(), t.tag_bg),
+                    None => assert!(t.acme, "{}", p.title()),
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_defaults_are_classic_and_the_systems() {

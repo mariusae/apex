@@ -3918,6 +3918,30 @@ impl Element for TextElement {
             let radii = gpui::Corners { top_left: if pp.round.0 { r } else { px(0.) }, top_right: if pp.round.0 { r } else { px(0.) }, bottom_left: if pp.round.1 { r } else { px(0.) }, bottom_right: if pp.round.1 { r } else { px(0.) } };
             let bg = if matches!(pp.kind, Kind::ColTag | Kind::Top) { rgb(ground(&crate::theme::theme())) } else { header_bg };
             window.paint_quad(fill(bounds, bg).corner_radii(radii));
+            // a window tag's head on ground of its own, raised: from the
+            // bar's left to where the user's words start -- every row
+            // before that one whole, where the head itself wraps
+            if let (Kind::WinTag, Some(tone), Some(line)) = (pp.kind, crate::theme::theme().tag_head(), pp.lines.first()) {
+                if let Some(d) = line.bar {
+                    let lay = &line.layout.unwrapped_layout;
+                    let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                    let ds = line.subs[sub].0;
+                    let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(ds);
+                    for i in 0..=sub {
+                        let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
+                        let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
+                        let x1 = if i == sub { end.min(bounds.right()) } else { bounds.right() };
+                        let whole = x1 >= bounds.right();
+                        let corners = gpui::Corners {
+                            top_left: if i == 0 { radii.top_left } else { px(0.) },
+                            top_right: if i == 0 && whole { radii.top_right } else { px(0.) },
+                            bottom_left: if i + 1 == rows { radii.bottom_left } else { px(0.) },
+                            bottom_right: if i + 1 == rows && whole { radii.bottom_right } else { px(0.) },
+                        };
+                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1, bottom)), rgb(tone)).corner_radii(corners));
+                    }
+                }
+            }
 
             let mut scrollbar = None;
             let mut overlay = None;
@@ -4274,7 +4298,9 @@ impl Element for TextElement {
                     }
                     // the divider before the user's words, a hairline as tall
                     // as the ink
-                    if let Some(d) = line.bar {
+                    // (a window's tag with two grounds has no need of
+                    // it: where the one ends is the line)
+                    if let Some(d) = line.bar.filter(|_| pp.kind != Kind::WinTag || crate::theme::theme().tag_head().is_none()) {
                         let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                         let (ds, _) = line.subs[sub];
                         let mid = origin.x + (x(d) + x(d + 1)) / 2. - x(ds);
