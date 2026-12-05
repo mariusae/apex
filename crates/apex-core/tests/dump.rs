@@ -333,7 +333,9 @@ fn a_session_saved_before_faces_with_a_lens_up_loads_as_one_window() {
     let mut then: Vec<String> = keys(&was["windows"][0]).into_iter().filter(|k| !table.contains(&k.as_str())).collect();
     then.push("meta".into());
     then.sort();
-    assert_eq!(keys(&is["windows"][0]), then);
+    let mut now_keys = keys(&is["windows"][0]);
+    now_keys.sort();
+    assert_eq!(now_keys, then);
     assert_eq!(keys(&is["layout"]), keys(&was["layout"]));
 }
 
