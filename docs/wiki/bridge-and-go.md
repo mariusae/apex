@@ -205,6 +205,7 @@ Sources: [go/apex/apex.go:151-232](go/apex/apex.go#L151-L232), [go/apex/apex.go:
 | `w.Show`, `w.ShowLine` | `show` with `at` / `line` |
 | `w.Rename`, `w.SetLabel` (`""` sends none) | `rename`, `label` |
 | `w.Set(key, value)` (`""` sends no value: taken back); `Info().Meta`, `Info().Type` | `set`; `meta` and `type` in a window's description |
+| `t.Icon(name, outline, filled)` (an icon set, each drawing an SVG in one ink; `""` for no filled one), then `w.Set("icon", name)` | `icon` (`name`, `outline`, `filled`): the session's settings `icon.NAME` and `icon.NAME.fill` |
 | `w.Tag`, `w.SetTag` | `tag`, `settag` |
 | `w.SetStatus(Status)`, `w.ClearStatus()` | `status` (with / without `state`) |
 | `w.SetLive`, `w.SetOwner`, `w.SetClean` | `live`, `own`, `clean` |

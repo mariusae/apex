@@ -752,6 +752,17 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     assert_eq!(c.node.state.window(tw).unwrap().faces.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["conversation"]);
     assert_eq!(c.node.name_of(lens), format!("{}%conversation", c.node.name_of(tw)));
     assert!(matches!(c.node.state.window(tw).unwrap().body, Body::Term(_)), "the window's own body is the terminal still");
+    // what the window is, its icon says: the agent's own, a set the
+    // tool gave the session, in outline and filled -- the window's,
+    // whatever lens is on it
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c.node.window_icon(tw).is_none() && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    let (name, outline, filled) = c.node.window_icon(tw).expect("the agent's icon");
+    assert_eq!(name, "agent-claude");
+    assert!(outline.starts_with("<svg") && filled.is_some_and(|f| f.starts_with("<svg") && f != outline));
+    assert_eq!((c.node.meta(tw, "icon"), c.node.meta(lens, "icon")), (Some("agent-claude"), None));
     // a text window of the tool's, drawn as a document: the markdown,
     // named in the agent's directory for the agent, labelled as its
     // transcript is

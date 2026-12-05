@@ -1584,6 +1584,17 @@ impl Node {
         self.says_of(self.shown(w))
     }
 
+    /// Window `w`'s icon: the set it names (`meta::ICON`, said of the
+    /// body its tag names), as the session has it -- its name, its
+    /// drawing in outline, and filled when it has one. None for a
+    /// window that names none, or one nobody has drawn.
+    pub fn window_icon(&self, w: WindowId) -> Option<(&str, &str, Option<&str>)> {
+        let name = self.meta(self.named_by(w), crate::meta::ICON).filter(|n| crate::meta::valid_icon(n))?;
+        let said = |key: &str| self.state.meta.settings.get(&SERVER).and_then(|m| m.get(key)).or_else(|| self.state.meta.settings.values().find_map(|m| m.get(key))).map(String::as_str).filter(|s| !s.is_empty());
+        let outline = said(&crate::meta::icon_key(name, false))?;
+        Some((name, outline, said(&crate::meta::icon_key(name, true))))
+    }
+
     /// What is said of body `at` under `key` (`meta`).
     pub fn meta(&self, at: impl Into<FaceRef>, key: &str) -> Option<&str> {
         self.pane(at)?.get(key)

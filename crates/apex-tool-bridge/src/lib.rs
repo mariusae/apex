@@ -410,8 +410,15 @@ impl Bridge {
                 Ok(json!({}))
             }
             // said of the window under a key; no value takes it back
-            "set" => {
+            // (of a window: with none named, it is a setting, below)
+            "set" if !v["window"].is_null() => {
                 self.tool.set_meta(self.body(v)?, v["key"].as_str().ok_or("key")?, v["value"].as_str()).map_err(e)?;
+                Ok(json!({}))
+            }
+            // an icon set given to the session: its name, its drawing in
+            // outline and (when it has one) filled, each an SVG
+            "icon" => {
+                self.tool.offer_icon(v["name"].as_str().ok_or("name")?, v["outline"].as_str().ok_or("outline")?, v["filled"].as_str()).map_err(e)?;
                 Ok(json!({}))
             }
             "status" => {

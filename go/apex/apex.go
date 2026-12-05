@@ -455,6 +455,21 @@ func (t *Tool) Switch(session string, window int) error {
 	return t.call("switch", args, nil)
 }
 
+// Icon gives the session an icon set called name (a word): a drawing in
+// outline and, for a window holding something not yet saved or sent, one
+// filled ("" for none: the outline is marked then). Each is an SVG in one
+// ink -- only where it has ink is read -- and is shown a dozen points
+// across, so the simpler the better. A window takes it by name:
+// w.Set("icon", name). It says what the window is, where the user has
+// icons shown in place of handles; how its work stands is SetStatus's.
+func (t *Tool) Icon(name, outline, filled string) error {
+	args := map[string]any{"name": name, "outline": outline}
+	if filled != "" {
+		args["filled"] = filled
+	}
+	return t.call("icon", args, nil)
+}
+
 // Set records a setting of the tool's own (gone when it detaches).
 func (t *Tool) Set(key, value string) error {
 	return t.call("set", map[string]any{"key": key, "value": value}, nil)

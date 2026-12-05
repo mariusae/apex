@@ -299,6 +299,8 @@ pub struct Pane {
     flags: HashMap<String, Flag>,
     /// The windows given a status for the agent in them, and what it said.
     said: HashMap<WindowId, apex_tool::Status>,
+    /// The windows given an agent's icon, and which (`sync_icons`).
+    iconed: HashMap<WindowId, &'static str>,
 }
 
 /// How an agent stands, as its window's status (OSC 7501's states): at
@@ -441,7 +443,11 @@ impl Pane {
         let presence = event::panes_dir(&opts.dir).join(std::process::id().to_string());
         let _ = std::fs::write(&presence, b"");
         let (session, _) = t.session();
-        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), sent: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new() };
+        // the agents' icons, the session's from here on
+        for (name, outline, filled) in ICONS {
+            let _ = t.offer_icon(name, outline, Some(filled));
+        }
+        let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), sent: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new(), iconed: HashMap::new() };
         let dir = pane.opts.dir.clone();
         pane.watch(&dir);
         pane.look()?;
@@ -474,6 +480,7 @@ impl Pane {
                 self.sync_targets()?;
                 self.sync_flags();
                 self.sync_status();
+                self.sync_icons();
             } else if self.last_render.elapsed() >= MINUTES {
                 self.render()?;
             }
@@ -717,6 +724,32 @@ impl Pane {
             if self.said.get(&w) != Some(&s) {
                 let _ = self.t.set_status(w, Some(s.clone()));
                 self.said.insert(w, s);
+            }
+        }
+    }
+
+    /// Each agent's window says what it is by its icon: the agent's own
+    /// (`ICONS`), for as long as the agent is in it. The agent gone, the
+    /// window is a terminal again and says nothing.
+    fn sync_icons(&mut self) {
+        if self.session.is_empty() {
+            return;
+        }
+        let windows: Vec<WindowId> = self.t.windows().iter().map(|x| x.id).collect();
+        let want: HashMap<WindowId, &'static str> = current_in_windows(&self.agents, &self.session, &windows, self.w).into_iter().map(|(w, a)| (w, icon_of(&a.kind))).collect();
+        let gone: Vec<WindowId> = self.iconed.keys().copied().filter(|w| !want.contains_key(w)).collect();
+        for w in gone {
+            // (ours to take back only while it is still what we said)
+            if let Some(was) = self.iconed.remove(&w) {
+                if self.t.window(w).is_some_and(|i| i.meta.get(apex_tool::meta::ICON).map(String::as_str) == Some(was)) {
+                    let _ = self.t.set_icon(w, None);
+                }
+            }
+        }
+        for (w, name) in want {
+            if self.iconed.get(&w) != Some(&name) {
+                let _ = self.t.set_icon(w, Some(name));
+                self.iconed.insert(w, name);
             }
         }
     }
@@ -1894,6 +1927,26 @@ impl Drop for Pane {
 
 /// A conversation's tag: its words, and while its agent asks a
 /// permission apex can answer, those that answer it.
+/// The agents' icons, each a set the tool gives the session
+/// (`Tool::offer_icon`): its name, its drawing in outline and filled.
+/// One a kind of agent, told apart by shape, and as plain as will do
+/// -- a mark a dozen points across, not a logo: Claude's splat, a
+/// hexagon, a star, a letter, a triangle; and a speech bubble for any
+/// agent with none of its own.
+pub const ICONS: [(&str, &str, &str); 6] = [
+    ("agent-claude", include_str!("icons/claude.svg"), include_str!("icons/claude-fill.svg")),
+    ("agent-codex", include_str!("icons/codex.svg"), include_str!("icons/codex-fill.svg")),
+    ("agent-muse", include_str!("icons/muse.svg"), include_str!("icons/muse-fill.svg")),
+    ("agent-pi", include_str!("icons/pi.svg"), include_str!("icons/pi-fill.svg")),
+    ("agent-agy", include_str!("icons/agy.svg"), include_str!("icons/agy-fill.svg")),
+    ("agent", include_str!("icons/agent.svg"), include_str!("icons/agent-fill.svg")),
+];
+
+/// The icon of an agent of `kind`: its own, else any agent's.
+pub fn icon_of(kind: &str) -> &'static str {
+    ICONS.iter().map(|i| i.0).find(|n| n.strip_prefix("agent-") == Some(kind)).unwrap_or("agent")
+}
+
 fn lens_tag(asking: bool) -> String {
     if asking { format!("Look Changes Stop {}", ASKING_VERBS.join(" ")) } else { "Look Changes Stop".to_string() }
 }
@@ -2089,6 +2142,24 @@ mod tests {
         let mut q = vec![pending("orphan", 1)];
         settle(&mut q, None, None, 2);
         assert_eq!(q.len(), 0);
+    }
+
+    #[test]
+    fn each_kind_of_agent_has_an_icon_of_its_own_and_any_other_the_agents() {
+        use super::{icon_of, ICONS};
+        assert_eq!((icon_of("claude"), icon_of("codex"), icon_of("agy"), icon_of("goose"), icon_of("")), ("agent-claude", "agent-codex", "agent-agy", "agent", "agent"));
+        // each kind the hooks know has one, each a name and two
+        // drawings that are not one another's, small
+        for kind in crate::install::AGENTS {
+            assert_eq!(icon_of(kind).strip_prefix("agent-"), Some(kind));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (name, outline, filled) in ICONS {
+            assert!(apex_tool::meta::valid_icon(name), "{name}");
+            for svg in [outline, filled] {
+                assert!(svg.starts_with("<svg") && svg.len() < 1200 && seen.insert(svg), "{name}");
+            }
+        }
     }
 
     #[test]

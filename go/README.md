@@ -35,6 +35,9 @@ What a tool can do:
   `w.Select(q0, q1)`, `w.Selection()`, `w.Rename(name)`,
   `w.Set(key, value)` (what is said of it: `type`, a tool's own keys;
   read back in `Info().Meta`),
+  `t.Icon(name, outline, filled)` with `w.Set("icon", name)` (what the
+  window is, drawn in place of its handle where the user has icons
+  shown: an SVG in outline and one filled, in one ink, simple),
   `w.SetLive(on)`, `w.Delete()`, `w.Exec(text)`: a window's text and
   state. Offsets count characters, not bytes.
 - `w.SetOwner(on)`: the window is this tool's, not a file — no file

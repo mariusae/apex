@@ -1389,6 +1389,36 @@ impl Tool {
         Ok(())
     }
 
+    /// Give the session an icon set called `name` (a word, `meta::
+    /// valid_icon`): a drawing in outline and, for a window with
+    /// something in it the user has not sent or saved, one filled --
+    /// each an SVG in one ink, of which only where it has ink is read.
+    /// Simple drawings: they are shown a dozen points across. With no
+    /// filled drawing the outline is marked. A window is given it by
+    /// name (`set_icon`); the set is the session's, and stays.
+    pub fn offer_icon(&mut self, name: &str, outline: &str, filled: Option<&str>) -> Result<()> {
+        if !meta::valid_icon(name) {
+            return Err(format!("{name}: not an icon's name").into());
+        }
+        if outline.len().max(filled.map_or(0, str::len)) > meta::ICON_MOST {
+            return Err(format!("{name}: an icon's drawing is {} bytes at most", meta::ICON_MOST).into());
+        }
+        for (filled, svg) in [(false, outline), (true, filled.unwrap_or(""))] {
+            let key = meta::icon_key(name, filled);
+            if self.remote.node.state.meta.settings.get(&SERVER).and_then(|m| m.get(&key)).map(String::as_str).unwrap_or("") != svg {
+                self.set(&key, svg);
+            }
+        }
+        Ok(())
+    }
+
+    /// The window's icon, by the name of a set (`offer_icon`); none to
+    /// take it away. What the window is, where icons are shown: say it
+    /// when that changes, not for how its work stands (`set_status`).
+    pub fn set_icon(&mut self, w: impl Into<FaceRef>, name: Option<&str>) -> Result<()> {
+        self.set_meta(w, meta::ICON, name)
+    }
+
     /// Give the window a label beside its path (none to take it away).
     pub fn set_label(&mut self, w: impl Into<FaceRef>, label: Option<&str>) -> Result<()> {
         let w = w.into();

@@ -31,6 +31,31 @@ pub const START: &str = "start";
 /// news said in toasts. Anything under it says so.
 pub const DIAGNOSTIC: &str = "diagnostic";
 
+/// The window's icon, by name: what it is, drawn in place of its
+/// handle where the user asks for icons. The name is of an icon set
+/// someone has given the session (`icon_key`: a tool, for its own
+/// windows); a name nobody has drawn is no icon.
+pub const ICON: &str = "icon";
+
+/// The session's settings an icon set called `name` is kept under: its
+/// drawing in outline, and filled. Each an SVG, one ink: where it has
+/// ink is all that is read of it. The outline is the window with
+/// nothing in it the user's and unsent; the filled one, with something
+/// (`Node::window_uncommitted`) -- as a handle's circle is hollow, and
+/// filled. A set with no filled drawing has its outline marked.
+pub fn icon_key(name: &str, filled: bool) -> String {
+    format!("icon.{name}{}", if filled { ".fill" } else { "" })
+}
+
+/// Is `name` one an icon set may have: a key's word (`valid_key`) that
+/// does not end as a filled drawing's key does.
+pub fn valid_icon(name: &str) -> bool {
+    valid_key(name) && !name.ends_with(".fill") && name.len() <= 32
+}
+
+/// The most an icon's drawing may be, in bytes.
+pub const ICON_MOST: usize = 16 * 1024;
+
 /// What the body's input strip is for, when it is not a thing to be
 /// sent: `filter` says its text is a query that narrows what the body
 /// shows, typed and thrown away. Text in any other strip is the
@@ -59,6 +84,16 @@ pub fn kind_of(said: Option<&str>, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_set_is_kept_under_its_name_and_its_filled_drawing_beside_it() {
+        assert_eq!((icon_key("agent-claude", false), icon_key("agent-claude", true)), ("icon.agent-claude".to_string(), "icon.agent-claude.fill".to_string()));
+        assert!(valid_icon("agent-claude") && valid_icon("folder"));
+        // not one that would be taken for another's filled drawing
+        for bad in ["", "x.fill", "9lives", "a b", "<svg>"] {
+            assert!(!valid_icon(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_bodys_kind_is_what_it_says_and_else_its_names_suffix() {
