@@ -658,9 +658,9 @@ impl Theme {
     /// on, as paper is, the head -- its label, its path, its verbs --
     /// on the tag's own. At rest the step between the two is small,
     /// there to be seen by one who looks; it is the whole of it
-    /// (`lit`) while the tag is the place in hand -- the pointer on
-    /// it, or the keys in it -- which is when where to write is
-    /// asked. None in Acme's colours, whose tag is one colour and
+    /// (`lit`) exactly while what is typed would go to the tag's
+    /// words -- the keys' view is the tag -- which is when where to
+    /// write is asked. None in Acme's colours, whose tag is one colour and
     /// keeps its line between the two.
     pub fn tag_head_as(&self, lit: bool) -> Option<u32> {
         // (by the bar's own lightness, so a palette drawn as a preview
