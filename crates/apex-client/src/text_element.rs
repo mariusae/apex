@@ -1188,6 +1188,9 @@ fn inside(path: &str, base: &str) -> Option<usize> {
 pub struct LensChip {
     pub name: String,
     pub mark: Option<crate::icons::Mark>,
+    /// The drawing is a filled one, of a lens that is on: it says so
+    /// itself, and no chip under it need.
+    pub filled: bool,
     pub on: bool,
     pub toggles: bool,
 }
@@ -4365,14 +4368,17 @@ impl Element for TextElement {
                         let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
                         chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
                     }
-                    // a lens that is on: its icon or its name on a chip,
-                    // as a button held down is -- on by its ground and
-                    // its ink, not by a hue; and a tool's own drawing
-                    // for it, painted in its cell
+                    // a lens that is on: its icon filled and in the full
+                    // ink, where off it is in outline and quiet -- by
+                    // its shape and its lightness, not by a hue; one
+                    // with no filled drawing, or written by its name,
+                    // on a chip, as a button held down is. And a tool's
+                    // own drawing for it, painted in its cell
                     for &(a, b, atom) in &line.atoms {
                         let Atom::Lens(k) = atom else { continue };
                         let Some(l) = pp.lenses.get(k) else { continue };
-                        if l.on {
+                        // (a filled drawing says it itself)
+                        if l.on && !l.filled {
                             chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, 0.82)));
                         }
                         if let Some(mark @ crate::icons::Mark::Given { .. }) = &l.mark {
@@ -5084,7 +5090,7 @@ mod head_tests {
         // a label and no path: nothing after it to part it from ...
         assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false)), format!("mine {c} | "));
         // ... but a lens there is
-        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lenses(&[super::LensChip { name: "conversation".into(), mark: None, on: true, toggles: true }])), format!("mine > conversation {c} | "));
+        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lenses(&[super::LensChip { name: "conversation".into(), mark: None, filled: false, on: true, toggles: true }])), format!("mine > conversation {c} | "));
         // whatever a status says -- wanting the user or at work -- it
         // is kept for its pill at the right, the head as without it
         for look in [crate::activity::Look::Failed { read: false }, crate::activity::Look::Working(None)] {
@@ -5200,7 +5206,7 @@ mod head_tests {
     }
 
     fn chip(name: &str, icon: bool, on: bool) -> super::LensChip {
-        super::LensChip { name: name.into(), mark: icon.then(|| crate::icons::Mark::Own(icon_index("eye"))), on, toggles: true }
+        super::LensChip { name: name.into(), mark: icon.then(|| crate::icons::Mark::Own(icon_index("eye"))), filled: false, on, toggles: true }
     }
 
     #[test]

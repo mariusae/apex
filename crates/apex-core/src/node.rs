@@ -635,8 +635,9 @@ impl Node {
             self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Face(w, id) }))?;
         }
         // another tag, another strip: the window fitted to what it shows
+        // (and the mouse stays where it is: a lens is the same window
+        // seen another way, not a new one to be taken to)
         let _ = self.refit_window(log, w);
-        self.warp = Some(Warp::NewWindow(w));
         Ok(FaceRef::of(w, id))
     }
 

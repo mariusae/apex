@@ -1829,9 +1829,12 @@ left of the connection mark, the heartbeat's round trip and the log's
   verbs with nothing before them -- icons need no mark to be told
   from words. The lenses the window has are after its path, each its
   icon (or its name, where it has none): **a lens is a state of the
-  window, not a thing on it to dismiss** -- lit, on a chip as a
-  button held down is, while it is on; quiet while it is not; and
-  pressed to change that ("Lenses"). The tag is as wide either way,
+  window, not a thing on it to dismiss** -- its icon filled and in
+  the full ink while it is on, in outline and quiet while it is not,
+  as a window's own icon is hollow and filled (one with no filled
+  drawing, or written by its name, is on a chip while on); and
+  pressed to change that ("Lenses"). The mouse stays where it is: no
+  window came or went. The tag is as wide either way,
   and that it is there before it is ever put on says the window has
   another way to be seen. Where the head
   ends, its ground fades into a lighter one the user's words are on
@@ -2974,8 +2977,9 @@ tool's. It is named after its window: `%12%conversation`,
   put on with no rule to say so (`apex editor`'s) is shown the same
   while it is on, and can only be put off. A lens's icon is the
   session's set `lens-NAME` where a tool gives one
-  (`meta::lens_icon`), else apex's own for `preview` (an eye) and
-  `conversation` (a speech bubble), else its name is written. The
+  (`meta::lens_icon`: its outline for off, its filled drawing for
+  on), else apex's own for `preview` (an eye) and `conversation` (a
+  speech bubble), else its name is written. The
   `%` of `notes.md%preview` is how a reference writes a lens, and is
   no longer in a tag.
 - **Put on and taken away, nothing else.** `Proposal::Face { window,

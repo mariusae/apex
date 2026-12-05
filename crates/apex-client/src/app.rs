@@ -3975,9 +3975,14 @@ impl Acme {
         // its icon -- a tool's own set for it, else apex's for the
         // lenses it knows -- or its name; a preview in a window of its
         // own is said the same, on and not to be changed (Del closes it)
-        let mut lenses: Vec<crate::text_element::LensChip> = n.window_lenses(w).into_iter().map(|l| crate::text_element::LensChip { mark: crate::icons::of_lens(n, &l.name), on: l.on.is_some(), toggles: true, name: l.name }).collect();
+        let mut lenses: Vec<crate::text_element::LensChip> = n.window_lenses(w).into_iter().map(|l| {
+                let (on, icon) = (l.on.is_some(), crate::icons::of_lens(n, &l.name, l.on.is_some()));
+                crate::text_element::LensChip { filled: icon.as_ref().is_some_and(|i| i.1), mark: icon.map(|i| i.0), on, toggles: true, name: l.name }
+            })
+            .collect();
         if lenses.is_empty() && shown.face.is_none() && n.is_buffer_page(w) {
-            lenses.push(crate::text_element::LensChip { mark: crate::icons::of_lens(n, "preview"), name: "preview".into(), on: true, toggles: false });
+            let icon = crate::icons::of_lens(n, "preview", true);
+            lenses.push(crate::text_element::LensChip { filled: icon.as_ref().is_some_and(|i| i.1), mark: icon.map(|i| i.0), name: "preview".into(), on: true, toggles: false });
         }
         let lensed = |h: Head| h.with_lenses(&lenses);
         // its status, for its pill at the row's right (cut short there

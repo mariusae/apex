@@ -140,6 +140,12 @@ pub const ICONS: &[Icon] = &[
     drawn!("search", "IconMagnifyingGlass"),
     drawn!("sidebar", "IconSidebarLeft"),
     drawn!("eye", "IconEye"),
+    // a lens a window has (`of_lens`): off in outline, on filled, as a
+    // window's own icon is hollow and filled -- apex's own for a
+    // preview, an eye plain enough to be told open from shut-in at a
+    // dozen points
+    drawn!("lens:preview", "apex/LensPreview"),
+    drawn!("lens:preview/fill", "apex/LensPreview", "fill"),
     drawn!("up", "IconArrowUp"),
     drawn!("down", "IconArrowDown"),
     drawn!("go", "IconArrowRight"),
@@ -197,17 +203,28 @@ pub fn given(svg: &str) -> Option<Mark> {
     })
 }
 
-/// The icon of a lens called `name`: the set a tool gave the session
-/// for it (`meta::lens_icon`), else apex's own for the lenses it knows
-/// -- a preview an eye, a conversation a speech bubble. None for any
-/// other, which is written by its name.
-pub fn of_lens(node: &apex_core::Node, name: &str) -> Option<Mark> {
-    let given = node.state.meta.settings.get(&apex_core::SERVER).and_then(|m| m.get(&apex_core::meta::icon_key(&apex_core::meta::lens_icon(name), false))).filter(|s| !s.is_empty()).and_then(|svg| self::given(svg));
-    given.or_else(|| match name {
-        "preview" => Some(Mark::Own(index("eye"))),
-        "conversation" => Some(Mark::Own(index("kind:agent"))),
-        _ => None,
-    })
+/// The icon of a lens called `name`, on or off: the set a tool gave
+/// the session for it (`meta::lens_icon`) -- its outline off, its
+/// filled drawing on -- else apex's own for the lenses it knows, a
+/// preview an eye, a conversation a speech bubble. Whether the drawing
+/// itself says which it is (a filled one, of a lens that is on): a set
+/// with none has its outline both ways, and the tag says on another
+/// way. None for any other lens, which is written by its name.
+pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bool)> {
+    let set = apex_core::meta::lens_icon(name);
+    let drawing = |filled: bool| node.state.meta.settings.get(&apex_core::SERVER).and_then(|m| m.get(&apex_core::meta::icon_key(&set, filled))).filter(|s| !s.is_empty()).and_then(|svg| given(svg));
+    if let Some(outline) = drawing(false) {
+        return Some(match drawing(true).filter(|_| on) {
+            Some(filled) => (filled, true),
+            None => (outline, false),
+        });
+    }
+    let own = match name {
+        "preview" => "lens:preview",
+        "conversation" => "kind:agent",
+        _ => return None,
+    };
+    Some((Mark::Own(if on { index(&format!("{own}/fill")) } else { index(own) }), on))
 }
 
 /// The icon window `w` has in place of its handle, holding something
