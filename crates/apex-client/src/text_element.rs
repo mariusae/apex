@@ -1168,6 +1168,15 @@ pub enum Atom {
     Proc(apex_core::Seq),
     /// ... and the × on its pill that ends it.
     ProcKill(apex_core::Seq),
+    /// Between the head's parts -- what it is called, how it stands,
+    /// where it is, its verbs: a cell left clear, a hairline chevron
+    /// drawn in it, the row high.
+    Sep,
+    /// How the window stands, when that wants the user (`Head::state`):
+    /// its words, on a pill, after what the window is called ...
+    State,
+    /// ... and the cell before them, the dot in its tone drawn in it.
+    StateDot,
 }
 
 /// Where `path` goes on past `base` (a directory, with its slash) when it
@@ -1203,6 +1212,12 @@ pub struct Head {
     /// own at the right of the tag's first row, the text wrapping short
     /// of it.
     pub status: Option<StatusChip>,
+    /// The status when it wants the user -- blocked, or done or failed
+    /// and not yet seen: in the head, on a pill after what the window
+    /// is called (`Atom::State`), where it moves nothing as it comes
+    /// and goes but what is after it once. What is said of work under
+    /// way changes by the second, and is `status`, at the right.
+    pub state: Option<StatusChip>,
     /// The words the window always has from the tools (`tag` rules), in
     /// the head after apex's verbs: `Atom::Word` indexes them.
     pub words: Vec<String>,
@@ -1229,8 +1244,9 @@ impl Head {
     #[allow(clippy::too_many_arguments)]
     pub fn build_in(path: &str, label: Option<&str>, status: Option<StatusChip>, verbs: &[&str], split: bool, untitled: bool, base: &str) -> Head {
         let mut h = Head::default();
+        h.says(status);
         h.path(path, label, split, untitled, base);
-        h.rest(status, verbs);
+        h.rest(verbs);
         h
     }
 
@@ -1247,6 +1263,7 @@ impl Head {
     #[allow(clippy::too_many_arguments)]
     pub fn picking_in(dir: &str, typed: &str, cursor: usize, caret: bool, label: Option<&str>, status: Option<StatusChip>, verbs: &[&str], base: &str) -> Head {
         let mut h = Head::default();
+        h.says(status);
         h.label(label);
         // every part a folder: the name is being typed
         let start = inside(dir, base);
@@ -1267,7 +1284,7 @@ impl Head {
         if caret {
             h.caret = Some(a + typed.char_indices().nth(cursor).map_or(typed.len(), |(i, _)| i));
         }
-        h.rest(status, verbs);
+        h.rest(verbs);
         h
     }
 
@@ -1352,7 +1369,7 @@ impl Head {
         // the midline ellipsis: centred on the line, as the text's ink is
         const ELLIPSIS: &str = "⋯/";
         let at = |p: usize| if p >= end { p + start + ELLIPSIS.len() - end } else { p };
-        let mut h = Head { text: format!("{}{ELLIPSIS}{}", &self.text[..start], &self.text[end..]), status: self.status.clone(), words: self.words.clone(), ..Head::default() };
+        let mut h = Head { text: format!("{}{ELLIPSIS}{}", &self.text[..start], &self.text[end..]), status: self.status.clone(), state: self.state.clone(), words: self.words.clone(), ..Head::default() };
         h.atoms.push((start, start + ELLIPSIS.len(), hidden));
         h.atoms.extend(self.atoms.iter().filter(|a| a.1 <= start || a.0 >= end).map(|&(a, b, x)| (at(a), at(b), x)));
         h.atoms.sort_by_key(|a| a.0);
@@ -1367,12 +1384,53 @@ impl Head {
     /// The label, when there is one, before the path: what the window
     /// is called where it is called anything (a terminal's title, a
     /// tool's name for its window), and then the gap.
-    fn label(&mut self, label: Option<&str>) -> bool {
-        let Some(l) = label.filter(|l| !l.is_empty()) else { return false };
+    /// Then how it stands, when that wants the user, and a chevron
+    /// after each. Where the label (and that) ends, before the chevron
+    /// that parts it from a path: what to cut back to when there is no
+    /// path.
+    fn label(&mut self, label: Option<&str>) -> Option<usize> {
+        let l = label.filter(|l| !l.is_empty())?;
         self.push(l, Some(Atom::Label));
-        self.gap = Some(self.text.len());
+        if self.state.is_some() {
+            self.push(" ", None);
+            self.sep();
+            self.stand();
+        }
+        let end = self.text.len();
         self.push(" ", None);
-        true
+        self.sep();
+        Some(end)
+    }
+
+    /// The status this head has to say: on its pill in the head when it
+    /// wants the user (`state`), else in words at the row's right
+    /// (`status`).
+    fn says(&mut self, status: Option<StatusChip>) {
+        let Some(s) = status.filter(|s| !s.text.is_empty()) else { return };
+        if s.asks || s.tone.is_some() {
+            self.state = Some(s);
+        } else {
+            self.status = Some(s);
+        }
+    }
+
+    /// A chevron between two parts of the head, and the space after it.
+    fn sep(&mut self) {
+        self.push("|", Some(Atom::Sep));
+        self.push(" ", None);
+    }
+
+    /// How the window stands, on its pill: the dot's cell, its words
+    /// (the first of them, when they are many).
+    fn stand(&mut self) {
+        let Some(s) = self.state.clone() else { return };
+        let mut cell = [0u8; 4];
+        self.push(ICON_CELL.encode_utf8(&mut cell), Some(Atom::StateDot));
+        let words = match s.text.char_indices().nth(STATE_MOST) {
+            Some((cut, _)) => format!("{}…", s.text[..cut].trim_end()),
+            None => s.text.clone(),
+        };
+        self.push(&format!("{words}\u{2009}"), Some(Atom::State));
     }
 
     /// The label, if any, and then the path as a path is written: its
@@ -1410,13 +1468,13 @@ impl Head {
                 self.push(&path[name..], Some(Atom::Name));
             }
         }
-        if labelled {
+        if let Some(end) = labelled {
             if self.text.len() > a {
                 self.place = Some((a, self.text.len()));
             } else {
-                // a label and no path: nothing for the gap to part
-                self.text.truncate(a - 1);
-                self.gap = None;
+                // a label and no path: nothing for the chevron to part
+                self.text.truncate(end);
+                self.atoms.retain(|x| x.0 < end);
             }
         }
     }
@@ -1431,7 +1489,7 @@ impl Head {
         let short = format!("{}…", label[..cut].trim_end());
         let end = a + short.len();
         let at = |p: usize| if p >= b { p + end - b } else { p };
-        let mut h = Head { text: format!("{}{short}{}", &self.text[..a], &self.text[b..]), status: self.status.clone(), words: self.words.clone(), ..Head::default() };
+        let mut h = Head { text: format!("{}{short}{}", &self.text[..a], &self.text[b..]), status: self.status.clone(), state: self.state.clone(), words: self.words.clone(), ..Head::default() };
         h.atoms = self.atoms.iter().map(|&(p, q, x)| if x == Atom::Label { (a, end, x) } else { (at(p), at(q), x) }).collect();
         h.glyphs = self.glyphs.iter().map(|&(p, i)| (at(p), i)).collect();
         h.gap = self.gap.map(at);
@@ -1453,11 +1511,18 @@ impl Head {
     pub fn with_lens(mut self, name: &str, kill: bool) -> Head {
         let Some(bar) = self.bar else { return self };
         // after the label and the path, before the first verb
-        let at = self.atoms.iter().filter(|a| matches!(a.2, Atom::Label | Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed)).map(|a| a.1).max().unwrap_or(0);
+        // (with no path, a part of its own after what the window is
+        // called and how it stands)
+        let path = self.atoms.iter().filter(|a| matches!(a.2, Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed)).map(|a| a.1).max();
+        let at = path.or_else(|| self.atoms.iter().filter(|a| matches!(a.2, Atom::Label | Atom::State)).map(|a| a.1).max()).unwrap_or(0);
         let mut ins = String::new();
         let mut atoms = Vec::new();
         if at > 0 {
             ins.push(' ');
+            if path.is_none() {
+                atoms.push((at + 1, at + 2, Atom::Sep));
+                ins.push_str("| ");
+            }
         }
         let a = at + ins.len();
         ins.push('%');
@@ -1493,6 +1558,10 @@ impl Head {
     pub fn with_words(mut self, words: &[String]) -> Head {
         let Some(bar) = self.bar.filter(|_| !words.is_empty()) else { return self };
         self.text.truncate(bar);
+        // (a part of their own where there are no verbs to follow)
+        if bar > 0 && !self.atoms.iter().any(|a| matches!(a.2, Atom::Verb(_))) {
+            self.sep();
+        }
         for (i, w) in words.iter().enumerate() {
             self.push(w, Some(Atom::Word(i)));
             self.push(" ", None);
@@ -1505,10 +1574,21 @@ impl Head {
 
     /// After what it is called and where it is: the verbs, the divider;
     /// the status kept for its pill.
-    fn rest(&mut self, status: Option<StatusChip>, verbs: &[&str]) {
-        self.status = status.filter(|s| !s.text.is_empty());
+    fn rest(&mut self, verbs: &[&str]) {
+        // how it stands, not yet said (no label for it to follow): after
+        // the path, whose name is what the window is called
+        if self.state.is_some() && !self.atoms.iter().any(|a| a.2 == Atom::State) {
+            if !self.text.is_empty() {
+                self.push(" ", None);
+                self.sep();
+            }
+            self.stand();
+        }
         if !self.text.is_empty() {
             self.push(" ", None);
+            if verbs.iter().any(|v| crate::icons::verb(v).is_some()) {
+                self.sep();
+            }
         }
         for v in verbs {
             if let Some(i) = crate::icons::verb(v) {
@@ -1738,6 +1818,8 @@ pub struct TextElement {
 pub struct Prepaint {
     /// A window tag's status's pill, at the right of its first row.
     pill: Option<Pill>,
+    /// ... and the status that wants the user, on its pill in the head.
+    state: Option<StatusChip>,
     /// How far a line that does not wrap is scrolled across, and whether
     /// text is hidden past its start and past its end: faded out there.
     hscroll: Pixels,
@@ -1930,6 +2012,9 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
     }
 }
 
+/// The most characters of a status said on its pill in a tag's head.
+const STATE_MOST: usize = 28;
+
 /// The least of a label left when it is cut to fit.
 const LABEL_LEAST: usize = 8;
 
@@ -2078,6 +2163,11 @@ fn shape(
     let black = rgb(crate::theme::theme().text);
     let dimmed = rgb(crate::theme::theme().text_dim);
     let on_chip = rgb(crate::theme::theme().chip_ink());
+    let state_ink = {
+        let th = crate::theme::theme();
+        let asks = head.and_then(|h| h.state.as_ref()).is_some_and(|s| s.asks);
+        rgb(mix(if asks { th.stale } else { th.accent }, th.text, if asks { 0.5 } else { 0.35 }))
+    };
     // a tag's name is set a weight heavier than the words after it, as a
     // title is over a toolbar's
     let strong = Font { weight: crate::fonts::weight(gpui::FontWeight::MEDIUM), ..fontspec.font.clone() };
@@ -2158,8 +2248,9 @@ fn shape(
         }
         let swept = sweep.is_some_and(|(lo, hi)| a >= lo && b <= hi);
         let selected = chosen.is_some_and(|(lo, hi)| a >= lo && b <= hi);
-        let is_bar = bar.is_some_and(|(p, q)| a >= p && b <= q);
         let atom = atom_of(a);
+        // (a chevron's cell is clear as the divider's is)
+        let is_bar = bar.is_some_and(|(p, q)| a >= p && b <= q) || atom == Some(Atom::Sep);
         // where the window is: quiet, whatever part of it this is
         let placed = head.and_then(|h| h.place).is_some_and(|(p, q)| a >= p && b <= q);
         let color = if is_bar {
@@ -2182,12 +2273,15 @@ fn shape(
                 Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
                 // on a chip, which takes some of the ink's contrast
                 Some(Atom::Proc(_)) => on_chip,
+                // how it stands, on its pill: in its hue, toward the ink
+                Some(Atom::State | Atom::StateDot) => state_ink,
+                Some(Atom::Sep) => gpui::transparent_black(),
             }
         } else {
             tint.map(|t| t.text).unwrap_or(black)
         };
         let color = if swept && fade < 1. && !is_bar { blend(color, sweep_ink, fade) } else { color };
-        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill)) || glyph_cell(a) {
+        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill | Atom::StateDot)) || glyph_cell(a) {
             cell_face.clone()
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
@@ -3829,6 +3923,7 @@ impl Element for TextElement {
             let body = view.face().filter(|_| view.is_body());
             Some(Prepaint {
                 pill: tag_pill,
+                state: src.head.as_ref().filter(|_| kind == Kind::WinTag).and_then(|h| h.state.clone()),
                 hscroll,
                 overflow,
                 kind,
@@ -3947,11 +4042,16 @@ impl Element for TextElement {
             let r = px(CARD_RADIUS);
             let radii = gpui::Corners { top_left: if pp.round.0 { r } else { px(0.) }, top_right: if pp.round.0 { r } else { px(0.) }, bottom_left: if pp.round.1 { r } else { px(0.) }, bottom_right: if pp.round.1 { r } else { px(0.) } };
             let bg = if matches!(pp.kind, Kind::ColTag | Kind::Top) { rgb(ground(&crate::theme::theme())) } else { header_bg };
-            window.paint_quad(fill(bounds, bg).corner_radii(radii));
+            // a window's tag has two grounds: the head on the tag's own,
+            // and where the user's words are typed a lighter one, as
+            // paper is -- lighter is what is written on
+            let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag);
+            window.paint_quad(fill(bounds, head_tone.map_or(bg, |t| rgb(t))).corner_radii(radii));
             // a window tag's head on ground of its own, raised: from the
             // bar's left to where the user's words start -- every row
             // before that one whole, where the head itself wraps
-            if let (Kind::WinTag, Some(tone), Some(line)) = (pp.kind, crate::theme::theme().tag_head(), pp.lines.first()) {
+            if let (Some(_), Some(line)) = (head_tone, pp.lines.first()) {
+                let tone = bg;
                 if let Some(d) = line.bar {
                     let lay = &line.layout.unwrapped_layout;
                     let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
@@ -3973,7 +4073,7 @@ impl Element for TextElement {
                         // words: the two tones meet along a slant and not
                         // down a wall
                         let tip = if whole { px(0.) } else { ((bottom - top) * HEAD_TIP).min(x1 - bounds.left()) };
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1 - tip, bottom)), rgb(tone)).corner_radii(corners));
+                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1 - tip, bottom)), tone).corner_radii(corners));
                         if tip > px(0.) {
                             // (under the quad's edge by half a point, so no seam shows)
                             let x0 = x1 - tip - px(0.5);
@@ -3983,16 +4083,38 @@ impl Element for TextElement {
                             p.line_to(point(x0, bottom));
                             p.close();
                             if let Ok(path) = p.build() {
-                                window.paint_path(path, rgb(tone));
+                                window.paint_path(path, tone);
                             }
                         }
                     }
                 }
             }
+            // between the head's parts, a chevron: a hairline the row
+            // high, at the angle the head's own point has
+            if let (Kind::WinTag, Some(line)) = (pp.kind, pp.lines.first()) {
+                let lay = &line.layout.unwrapped_layout;
+                let ink: Hsla = rgb(crate::theme::theme().body_border).into();
+                for &(d, _, atom) in &line.atoms {
+                    let Some(sub) = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).filter(|&i| atom == Atom::Sep && i < rows) else { continue };
+                    let top = if sub == 0 { bounds.top() } else { first_y + lh * sub as f32 };
+                    let bottom = if sub + 1 == rows { bounds.bottom() } else { first_y + lh * (sub + 1) as f32 };
+                    let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
+                    let tip = (bottom - top) * HEAD_TIP;
+                    let mut p = gpui::PathBuilder::stroke(px(1.));
+                    p.move_to(point(mid - tip, top));
+                    p.line_to(point(mid + tip, (top + bottom) / 2.));
+                    p.line_to(point(mid - tip, bottom));
+                    if let Ok(path) = p.build() {
+                        window.paint_path(path, ink);
+                    }
+                }
+            }
             // work that says how far along it is: a line along the foot
-            // of the head's last row, that far across it
+            // of the head's row, that far across what the window is
+            // called and how it stands -- to the first chevron, or with
+            // none the head's end
             if let (Kind::WinTag, Some(at), Some(line)) = (pp.kind, pp.progress.filter(|_| pp.working), pp.lines.first()) {
-                if let Some(d) = line.bar {
+                if let Some(d) = line.atoms.iter().find(|a| a.2 == Atom::Sep).map(|a| a.0).or(line.bar) {
                     let lay = &line.layout.unwrapped_layout;
                     let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                     let end = (origin.x + lay.x_for_index(d) - lay.x_for_index(line.subs[sub].0)).min(bounds.right());
@@ -4318,6 +4440,26 @@ impl Element for TextElement {
                         let Some(&(_, b, _)) = line.atoms.iter().find(|x| x.2 == Atom::ProcKill(id)) else { continue };
                         let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
                         chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
+                    }
+                    // how the window stands, where that wants the user:
+                    // on a pill in the head, in the accent's tint (the
+                    // stale gold's, when it asks), a dot in its tone
+                    // before its words; B1 on it clears it
+                    if let (Some(s), Some(&(a, _, _)), Some(&(_, b, _))) = (pp.state.as_ref(), line.atoms.iter().find(|x| x.2 == Atom::StateDot), line.atoms.iter().find(|x| x.2 == Atom::State)) {
+                        let hue = if s.asks { th.stale } else { th.accent };
+                        chip(window, a, b, px(3.), rgb(mix(hue, th.tag_bg, 0.74)));
+                        if let Some((i, &(ds, _))) = line.subs.iter().enumerate().find(|(_, &(ds, de))| a >= ds && a < de) {
+                            let (x0, x1) = (origin.x + x(a) - x(ds), origin.x + x(a + ICON_CELL.len_utf8()) - x(ds));
+                            let c = point((x0 + x1) / 2., ly + lh * i as f32 + lh / 2.);
+                            let r = (pp.fontspec.size.min(tall - px(2.)) * 0.3).max(px(3.));
+                            let tone = s.tone.map_or(hue, |t| th.tone(t));
+                            window.paint_quad(fill(Bounds::new(point(c.x - r, c.y - r), size(r * 2., r * 2.)), rgb(tone)).corner_radii(r));
+                            if let ViewId::Tag(w) = self.view {
+                                let sy = ly + lh * i as f32 + (lh - tall) / 2.;
+                                let end = origin.x + x(b.min(line.subs[i].1)) - x(ds) + px(3.);
+                                pills.borrow_mut().insert(w, Bounds::from_corners(point(x0, sy), point(end, sy + tall)));
+                            }
+                        }
                     }
                     // the status on its pill at the right of the first row,
                     // in the accent's tint (the stale gold's, when it wants
@@ -4977,8 +5119,49 @@ mod ligature_tests {
 mod head_tests {
     use super::{icon_index, Atom, Head, HERE, ICON_CELL};
 
+    /// The head's parts, less the chevrons between them.
     fn said(h: &Head) -> Vec<(&str, Atom)> {
-        h.atoms.iter().map(|&(a, b, x)| (&h.text[a..b], x)).collect()
+        h.atoms.iter().filter(|x| x.2 != Atom::Sep).map(|&(a, b, x)| (&h.text[a..b], x)).collect()
+    }
+
+    /// The head's text, a chevron's cell written `›`.
+    fn drawn(h: &Head) -> String {
+        let mut t = h.text.clone();
+        for &(a, b, _) in h.atoms.iter().filter(|x| x.2 == Atom::Sep) {
+            t.replace_range(a..b, ">");
+        }
+        t
+    }
+
+    #[test]
+    fn the_heads_parts_have_a_chevron_between_them_and_what_wants_the_user_is_one_of_them() {
+        let c = ICON_CELL;
+        // called, where, verbs: a chevron between each, and the divider
+        let h = Head::build("/a/notes.md", Some("mine"), &["Del"], true, true);
+        assert_eq!(drawn(&h), format!("mine > /a/notes.md > {c} | "));
+        // no label and no verbs: one part, no chevron
+        assert_eq!(drawn(&Head::build("/a/notes.md", None, &[], true, true)), "/a/notes.md | ");
+        // what wants the user: on its pill after what the window is
+        // called -- the label, or with none the path
+        let asks = super::StatusChip::of("Needs you".into(), Some(crate::activity::Look::Failed { read: false }));
+        let h = Head::build_in("/a/notes.md", Some("mine"), Some(asks.clone()), &["Del"], true, true, "");
+        assert_eq!(drawn(&h), format!("mine > {c}Needs you\u{2009} > /a/notes.md > {c} | "));
+        assert_eq!((h.state.as_ref(), h.status.as_ref()), (Some(&asks), None));
+        let h = Head::build_in("/a/notes.md", None, Some(asks.clone()), &["Del"], true, true, "");
+        assert_eq!(drawn(&h), format!("/a/notes.md > {c}Needs you\u{2009} > {c} | "));
+        // a label and no path: nothing after it for a chevron to part
+        let h = Head::build_in("", Some("mine"), Some(asks.clone()), &[], true, false, "");
+        assert_eq!(drawn(&h), format!("mine > {c}Needs you\u{2009} | "));
+        // ... and a lens there is a part of its own
+        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lens("conversation", false)), format!("mine > %conversation > {c} | "));
+        // work under way, and what has been seen: words at the right,
+        // the head as it is with nothing to say
+        let works = super::StatusChip::of("Building".into(), Some(crate::activity::Look::Working(None)));
+        let h = Head::build_in("/a/notes.md", Some("mine"), Some(works.clone()), &["Del"], true, true, "");
+        assert_eq!((drawn(&h), h.state.as_ref(), h.status.as_ref()), (format!("mine > /a/notes.md > {c} | "), None, Some(&works)));
+        // shortened, the chevrons and the pill go with their parts
+        let h = Head::build_in("/a/b/notes.md", Some("mine"), Some(asks), &["Del"], true, true, "");
+        assert_eq!(drawn(&h.elided(2)), format!("mine > {c}Needs you\u{2009} > ⋯/b/notes.md > {c} | "));
     }
 
     #[test]
@@ -4986,15 +5169,14 @@ mod head_tests {
         // the label first, then the path in its parts, in order; no
         // chip under anything. With a label, all of the path is quiet
         let h = Head::build("/a/b/notes.md", Some("mine"), &["Del", "Nothing", "Put"], true, true);
-        assert_eq!(h.text, format!("mine /a/b/notes.md {ICON_CELL} {ICON_CELL} | "));
+        assert_eq!(drawn(&h), format!("mine > /a/b/notes.md > {ICON_CELL} {ICON_CELL} | "));
         assert_eq!(said(&h), vec![("mine", Atom::Label), ("/", Atom::Dir(1)), ("a/", Atom::Dir(3)), ("b/", Atom::Dir(5)), ("notes.md", Atom::Name), (&*ICON_CELL.to_string(), Atom::Verb(0)), (&*ICON_CELL.to_string(), Atom::Verb(4))]);
         assert_eq!(h.place.map(|(a, b)| &h.text[a..b]), Some("/a/b/notes.md"));
-        assert_eq!(h.gap.map(|g| &h.text[..g]), Some("mine"));
         assert_eq!(&h.text[h.bar.unwrap()..], "| ");
         // no label: the path alone, from the head's start, its last
         // part the one thing bright (nothing of it marked quiet)
         let plain = Head::build("/a/b/notes.md", None, &[], true, true);
-        assert!(plain.text.starts_with("/a/b/notes.md ") && plain.place.is_none() && plain.gap.is_none(), "{:?}", plain.text);
+        assert!(plain.text.starts_with("/a/b/notes.md ") && plain.place.is_none(), "{:?}", plain.text);
         // a window called by its label, at the directory it is about (a
         // terminal, a tool's window)
         let t = Head::build_in("/a/b/src/", Some("monitor.rs"), None, &[], true, false, "/a/b/");
@@ -5004,13 +5186,13 @@ mod head_tests {
         // follows as it was, further back
         let long = Head::build_in("/a/b/src/", Some("monitor.rs lines 694 to 720"), None, &["Del"], true, false, "/a/b/");
         let c = long.cropped(10);
-        assert!(c.text.starts_with("monitor.rs… ./src/ "), "{:?}", c.text);
+        assert!(drawn(&c).starts_with("monitor.rs… > ./src/ "), "{:?}", c.text);
         assert_eq!(said(&c)[..3], [("monitor.rs…", Atom::Label), ("./", Atom::Dir(5)), ("src/", Atom::Name)]);
         assert_eq!((c.place.map(|(a, b)| &c.text[a..b]), &c.text[c.bar.unwrap()..]), (Some("./src/"), "| "));
         assert_eq!((long.label_len(), c.label_len(), long.cropped(99).text == long.text), (27, 11, true));
         // and with its folders put away first, both
         let both = long.elided(1).cropped(10);
-        assert!(both.text.starts_with("monitor.rs… ⋯/src/ "), "{:?}", both.text);
+        assert!(drawn(&both).starts_with("monitor.rs… > ⋯/src/ "), "{:?}", both.text);
         // a status is not in the head's text but kept for its pill, at
         // the row's right; a path shortened keeps it
         let working = super::status_icon(apex_core::status::State::Working, None);
@@ -5066,7 +5248,7 @@ mod head_tests {
         // (its folders `/`, `a/`, `bb/`, `c/`: three put away)
         let e = h.elided(3);
         assert_eq!(&said(&e)[..4], &[("mine", Atom::Label), ("⋯/", Atom::Dir(6)), ("c/", Atom::Dir(8)), ("notes.md", Atom::Name)]);
-        assert!(e.text.starts_with("mine ⋯/c/notes.md "), "{:?}", e.text);
+        assert!(drawn(&e).starts_with("mine > ⋯/c/notes.md "), "{:?}", e.text);
         assert_eq!(e.place.map(|(a, b)| &e.text[a..b]), Some("⋯/c/notes.md"), "still the path, and quiet");
         let (bar, ebar) = (h.bar.unwrap(), e.bar.unwrap());
         assert_eq!(&h.text[bar..], &e.text[ebar..], "what follows the path, as it was");
@@ -5089,7 +5271,7 @@ mod head_tests {
         let plain = Head::build_in("/a/b/docs/notes.md", None, None, &["Del"], true, true, "/a/b/");
         let h = plain.clone().with_lens("preview", true);
         // as a reference writes it, the × joined to it, before the verbs
-        assert_eq!(h.text, format!("./docs/notes.md %preview{ICON_CELL} {ICON_CELL} | "));
+        assert_eq!(drawn(&h), format!("./docs/notes.md %preview{ICON_CELL} > {ICON_CELL} | "));
         assert_eq!(said(&h)[3..], [("%preview", Atom::Lens), (&*ICON_CELL.to_string(), Atom::LensKill), (&*ICON_CELL.to_string(), Atom::Verb(0))]);
         // the path as it was, its name still the one thing bright
         assert_eq!((said(&h)[..3].to_vec(), h.place), (said(&plain)[..3].to_vec(), None));
@@ -5099,7 +5281,7 @@ mod head_tests {
         assert!(own.text.starts_with("./docs/notes.md %preview ") && !own.atoms.iter().any(|a| a.2 == Atom::LensKill), "{:?}", own.text);
         // after a label and its path, and kept when the tag is cut to fit
         let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lens("conversation", true);
-        assert!(t.text.starts_with(&format!("airy ./ %conversation{ICON_CELL} ")), "{:?}", t.text);
+        assert!(drawn(&t).starts_with(&format!("airy > ./ %conversation{ICON_CELL} ")), "{:?}", t.text);
         let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lens("preview", true).elided(3);
         assert!(e.text.starts_with(&format!("⋯/c/notes.md %preview{ICON_CELL} ")), "{:?}", e.text);
     }

@@ -649,17 +649,18 @@ impl Theme {
         if self.acme { mix(self.text_dim, under, 0.35) } else { self.chip_ink() }
     }
 
-    /// The ground under a window tag's head -- its label, its path, its
-    /// verbs -- raised off the bar the user's own words are typed on:
-    /// lighter than it, on light paper and on dark, so the two differ in
-    /// lightness and not in hue. None in Acme's colours, whose tag is
+    /// The second ground of a window's tag, lighter than its own
+    /// (`tag_bg`), on light paper and on dark, so the two differ in
+    /// lightness and not in hue: what the user's own words are typed
+    /// on, as paper is, the head -- its label, its path, its verbs --
+    /// on the tag's own. None in Acme's colours, whose tag is
     /// one colour and keeps its line between the two.
     pub fn tag_head(&self) -> Option<u32> {
         // (by the bar's own lightness, so a palette drawn as a preview
         // in the other appearance is right too)
         let (r, g, b) = ((self.tag_bg >> 16) & 0xFF, (self.tag_bg >> 8) & 0xFF, self.tag_bg & 0xFF);
         let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
-        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if dark { 0.07 } else { 0.55 }))
+        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if dark { 0.12 } else { 0.55 }))
     }
 
     /// A chip under words in a tag or the title bar: a tint of the

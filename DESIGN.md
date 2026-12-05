@@ -1822,7 +1822,19 @@ left of the connection mark, the heartbeat's round trip and the log's
     status the user has seen. A **pill** is only for what wants the
     user -- needing them, done or failed and not yet seen, or a
     notification with no status behind it -- and is the one pill a tag
-    has.
+    has. It stands in the head, after what the window is called (its
+    label, or with none its path): what wants the user comes seldom
+    and stays, so what is after it moves once; the words of work under
+    way change by the second, and are at the right, where they move
+    nothing.
+  The head reads as its parts with a chevron between them -- what it
+  is called › how it stands › where it is and through what lens › its
+  verbs -- a hairline the row high, wide-angled, in a cell of its own
+  (`Atom::Sep`); a part there is none of has none. The head ends in
+  the same point, toward the user's words, and there the tag's ground
+  changes: the head on the tag's own, the words on a lighter one
+  (`Theme::tag_head`) -- lighter is what is written on, as the body's
+  paper and an input's box are.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
   not the window's to say, and its mark does not: what is behind it
