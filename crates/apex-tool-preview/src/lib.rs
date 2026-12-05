@@ -67,14 +67,21 @@ pub fn run(socket: &Path, session: &str, file: &str) -> Result<(), String> {
 /// (`apex tool preview -alone FILE`, which a link's preview is started
 /// with again in a session made from a dump).
 pub fn run_alone(socket: &Path, session: &str, file: &str) -> Result<(), String> {
-    run_with(socket, session, file, None, None, None, true)
+    run_with(socket, session, file, None, None, None, None, true)
 }
 
 /// `run`, or, for a link followed in page `via`, the file's preview
 /// alone, at `line` (the link's place in it), the jump recorded from
 /// that page to this one.
 pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>) -> Result<(), String> {
-    run_with(socket, session, file, line, via, None, via.is_some())
+    run_with(socket, session, file, line, via, None, None, via.is_some())
+}
+
+/// `run`, asked in body `asked` (the Preview word in a file's window):
+/// the preview is of that body's text, the window known by its id and
+/// not looked for by the file's name.
+pub fn run_from(socket: &Path, session: &str, file: &str, asked: FaceRef) -> Result<(), String> {
+    run_with(socket, session, file, None, None, None, Some(asked), false)
 }
 
 /// ⌘↩ (`View`) in body `base`, on the file (a window's own body, as a
@@ -85,7 +92,7 @@ pub fn run_at(socket: &Path, session: &str, file: &str, line: Option<usize>, via
 /// is its own text drawn as a document (`run_doc`); anything else, and
 /// markdown that needs one, a page.
 pub fn run_lens(socket: &Path, session: &str, file: &str, base: impl Into<FaceRef>) -> Result<(), String> {
-    run_with(socket, session, file, None, None, Some(base.into()), false)
+    run_with(socket, session, file, None, None, Some(base.into()), None, false)
 }
 
 /// The face `me` put on `window` last: the one a `Face` proposal of ours
@@ -94,7 +101,7 @@ fn face_by(node: &Node, window: WindowId, me: AttachmentId) -> Option<FaceRef> {
     node.state.window(window).ok()?.faces.iter().rev().find(|f| f.by == me).map(|f| FaceRef::of(window, f.id))
 }
 
-fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<FaceRef>, alone: bool) -> Result<(), String> {
+fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: Option<WindowId>, lens: Option<FaceRef>, asked: Option<FaceRef>, alone: bool) -> Result<(), String> {
     let file = std::path::absolute(file).map_err(|e| format!("{file}: {e}"))?.display().to_string();
     if debug() {
         eprintln!("preview: {file}");
@@ -126,7 +133,7 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
             return run_doc(remote, base);
         }
     }
-    let mut t = Tool { remote, socket: socket.to_path_buf(), session: session.to_string(), file, line, via, alone, converter, source: None, tied: false, disk: None, page: None, dirty: true, last_edit: Instant::now(), rendered: String::new(), followed: None, linked: Vec::new(), lens, top: None };
+    let mut t = Tool { asked, remote, socket: socket.to_path_buf(), session: session.to_string(), file, line, via, alone, converter, source: None, tied: false, disk: None, page: None, dirty: true, last_edit: Instant::now(), rendered: String::new(), followed: None, linked: Vec::new(), lens, top: None };
     t.start()?;
     let r = t.main_loop();
     // the previews its links opened go on: this one is not done till they are
@@ -147,9 +154,6 @@ fn run_doc(mut remote: Remote, base: FaceRef) -> Result<(), String> {
     let me = remote.attachment();
     let node = &remote.node;
     let buf = node.pane(base).ok_or_else(|| format!("no window {base}"))?.body_buffer().ok_or("not a text window")?;
-    // the buffer's own name and kind: what `Face` finds its body by, so
-    // the face is on this buffer and no file is read (text and hash unused)
-    let (name, kind) = (node.path_of(base), node.kind_of(base));
     let origin = |r: &Remote, at: FaceRef| r.node.state.buffer(buf).ok().and_then(|b| b.views.get(&at.view()).map(|v| v.origin));
     let showing = origin(&remote, base);
     // the document's outline, its headings: ours to give while it is
@@ -158,8 +162,8 @@ fn run_doc(mut remote: Remote, base: FaceRef) -> Result<(), String> {
     // there is no state with the document in it and its stops not
     let mut outlined = None;
     keep_outline(&mut remote, buf, me, &mut outlined);
-    let body = FaceBody::File { name, kind, text: String::new(), hash: String::new(), select_line: None };
-    remote.propose(Proposal::Face { window: base.window, by: me, body, name: "preview".into() }, TIMEOUT)?;
+    // the window's own text, by the window: no name is looked up
+    remote.propose(Proposal::Face { window: base.window, by: me, body: FaceBody::Own, name: "preview".into() }, TIMEOUT)?;
     let face = face_by(&remote.node, base.window, me).ok_or("no lens")?;
     if remote.node.pane(face).and_then(|w| w.body_buffer()) != Some(buf) {
         // another buffer of the name (it should not be): not the file's
@@ -369,6 +373,9 @@ struct Tool {
     /// The body the page is a lens on, when it is one (`View`): the page
     /// a face of that body's window.
     lens: Option<FaceRef>,
+    /// The body Preview was asked in, when it was asked in one: the
+    /// source, by its window and not by the file's name.
+    asked: Option<FaceRef>,
     /// The source line at the page's top, as the client last said.
     top: Option<u32>,
 }
@@ -450,7 +457,8 @@ impl Tool {
             self.tied = true;
             self.take_source(base)?;
         } else if !self.alone {
-            let src = match self.window_named(&self.file) {
+            let asked = self.asked.filter(|at| self.remote.node.pane(*at).is_some() && self.remote.node.kind_of(*at) != WinKind::Page);
+            let src = match asked.or_else(|| self.window_named(&self.file)) {
                 Some(w) => w,
                 None => {
                     let loc = Loc { session: None, name: self.file.clone(), pos: Pos::Keep };
@@ -884,11 +892,15 @@ pub fn run_resident(socket: &Path, session: &str) -> Result<(), String> {
                 let (socket, session, open) = (socket.to_path_buf(), session.to_string(), open.clone());
                 // ⌘↩: the preview a lens on the body it was asked in
                 let lens = p.body().filter(|_| p.verb == "View" || unnamed);
+                let asked_in = p.body();
                 open.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
                     let r = match lens {
                         Some(base) => run_lens(&socket, &session, &file, base),
-                        None => run(&socket, &session, &file),
+                        None => match asked_in {
+                            Some(at) => run_from(&socket, &session, &file, at),
+                            None => run(&socket, &session, &file),
+                        },
                     };
                     if let Err(e) = r {
                         if e != "shown" {

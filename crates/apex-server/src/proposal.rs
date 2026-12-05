@@ -277,6 +277,11 @@ pub enum FaceBody {
     /// `ClientMsg::EditFace`): a view of its own, on the file's buffer if
     /// it is open already.
     File { name: String, kind: WinKind, text: String, hash: String, select_line: Option<usize> },
+    /// The window's own text, seen again: another view of the buffer
+    /// its own body holds (a document drawn of its source). The window
+    /// is the one the face is put on, by its id: no name is looked up,
+    /// a name not being one window's alone.
+    Own,
     /// A page (a preview, a conversation), as `OpenPage` opens one.
     Page(apex_core::NewPage),
     /// Text of the tool's, in a scratch buffer called `name`: nothing
@@ -310,17 +315,17 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 // a view of its own on the buffer open already (as Zerox
                 // makes one) or a new one
                 FaceBody::File { name: file, kind, text, hash, select_line } => {
-                    // the window's own text first, where it is of that
-                    // name: a name is not one buffer's alone (a tool's
-                    // windows about a directory are all named by it),
-                    // and a lens on a window is on what that window holds
-                    let own = node.state.window(window).ok().and_then(|w| w.body_buffer()).filter(|b| node.state.buffer(*b).is_ok_and(|x| x.name == file && x.kind == kind));
-                    let b = match own.or_else(|| node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer())) {
+                    let b = match node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer()) {
                         Some(b) => b,
                         None => node.create_buffer_as(log, &file, &text, Some(hash), kind, false)?,
                     };
                     let at = node.face_text(log, window, &name, b, by)?;
                     select(node, log, at, select_line)?;
+                    node.seltext = Some(at.view());
+                }
+                FaceBody::Own => {
+                    let b = node.state.window(window)?.body_buffer().ok_or(CoreError::Missing("a lens on a window's own text: not a text window".into()))?;
+                    let at = node.face_text(log, window, &name, b, by)?;
                     node.seltext = Some(at.view());
                 }
                 FaceBody::Page(page) => {
