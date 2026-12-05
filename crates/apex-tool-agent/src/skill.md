@@ -28,8 +28,8 @@ write it as Markdown and pipe it to a new window drawn as a document:
   from the current directory.
 - It prints the window's name, `%ID`. The window is scratch: never saved, never dirty.
 - To change what it shows later, write to that name: `apex text write %ID <<'EOF' … EOF` (only the lines that differ change, so the reader is not scrolled away); `apex text append %ID` adds to its end.
-- **To change what is shown, run it again with the same NAME.md**: the window
-  is used again and what it shows is replaced. Use a new name for a new thing.
+- **`apex new` always makes a new window**, even at a name already open. To
+  change what one shows, keep its `%ID` and write to that; do not run `new` again.
 - The document draws headings, lists and task lists, tables, block quotes,
   fenced code (name the language: it is shown, and a block has a copy handle),
   `diff` fences with their added and removed lines tinted, footnotes, links

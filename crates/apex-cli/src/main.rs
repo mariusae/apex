@@ -264,8 +264,9 @@ after (apex text write, a tool) is said in a toast while it is stashed.
 For a script's report on how things stand.
 
 With -scratch the window is a scratch one, never saved and never dirty,
-at PATH (a name for it: /man/cat(1)); a window at PATH already open is
-used again, what it shows replaced, and shown. Output to read, as
+at PATH (a name for it: /man/cat(1)). It is always a new window, even
+where one of that name is open: to change what a window shows, write
+to the %ID this printed (apex text write %ID). Output to read, as
 acme's plumber shows a manual page:
 
 	man 1 cat | col -b | apex new -scratch '/man/cat(1)'
@@ -1792,32 +1793,24 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
             std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
             text
         };
-        // the window at the path again, else a new one
-        let open = c.node.state.windows.keys().copied().find(|w| c.node.path_of(*w) == path);
-        let w = match open {
-            Some(w) => w,
-            None => {
-                let col = c.node.state.layout.cols.last().map(|c| c.id).ok_or("no column")?;
-                let w = c.propose(Proposal::NewWindow { col, name: path.clone(), label: p.get("label").map(String::from), scratch: true, diagnostic: false }, TIMEOUT)?.ok_or("no window made")?;
-                wait(&mut c, |r| r.node.state.window(w).is_ok())?;
-                w
-            }
-        };
+        // always a new window: its name is the %ID printed, which is
+        // what writes to it again (apex text write). A path names many
+        // things -- a directory its errors window, its listing, every
+        // tool's window about it -- so none is taken for this one
+        let col = c.node.state.layout.cols.last().map(|c| c.id).ok_or("no column")?;
+        let w = c.propose(Proposal::NewWindow { col, name: path.clone(), label: p.get("label").map(String::from), scratch: true, diagnostic: false }, TIMEOUT)?.ok_or("no window made")?;
+        wait(&mut c, |r| r.node.state.window(w).is_ok())?;
         let b = c.node.state.window(w).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
         let buf = c.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (version, len) = (buf.version, buf.text.len());
         c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 0, q1: len, text }, TIMEOUT)?;
-        // shown: a new one from its top; one written again where it is
-        // showing, so that whoever is reading it is not scrolled away
-        let at = open.and_then(|_| c.node.state.buffer(b).ok().and_then(|x| x.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin))).unwrap_or(0);
-        c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at }, TIMEOUT)?;
+        c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at: 0 }, TIMEOUT)?;
         // (what is said of it first: its type is what View goes by,
         // where its name has no suffix to say it)
         said(&mut c, w.into(), p)?;
         // -view: its View, where a rule makes one of it (Preview's: a
-        // document for Markdown, a page for HTML) -- unless it is one
-        // already (the window used again: View there would take it away)
-        if p.is("view") && c.node.state.window(w).is_ok_and(|x| x.faces.is_empty()) {
+        // document for Markdown, a page for HTML)
+        if p.is("view") {
             c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "View".into() }, TIMEOUT)?;
         }
         println!("%{}", w.0);

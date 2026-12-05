@@ -111,10 +111,11 @@ fn scripts_drive_a_headless_session() {
     ok(&sock, &["status", "-win=notes.txt", "clear"]);
     assert_eq!(status(&sock), "");
 
-    // a scratch window at a path: made once, used again after
+    // a scratch window at a path: a new one each time it is asked for
     let first = ok(&sock, &["new", "-scratch", "/man/cat(1)"]);
     let again = ok(&sock, &["new", "-scratch", "/man/cat(1)"]);
-    assert_eq!(first, again, "the window at the path again");
+    assert_ne!(first, again, "new is always new");
+    ok(&sock, &["win", "del", again.trim()]);
     let line = ok(&sock, &["win", "list"]).lines().find(|l| l.contains("/man/cat(1)")).map(String::from).unwrap_or_default();
     assert!(line.split('\t').nth(2).is_some_and(|m| m.contains('+')), "scratch: {line}");
 
@@ -2331,11 +2332,11 @@ fn a_mark_follows_the_text_and_is_read_named_listed_and_gone_to() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `apex new -scratch -view PATH` again at the same PATH: the same
-/// window, what it shows replaced, and its View left up -- one preview,
-/// a face of the one window.
+/// A scratch view is written again by its `%ID`, its View left up -- one
+/// preview, a face of the one window; `apex new` at the same PATH is
+/// another window, never that one.
 #[test]
-fn a_scratch_view_made_again_is_the_same_window_and_its_one_preview() {
+fn a_scratch_view_is_written_again_by_its_id_and_new_is_always_new() {
     use std::io::Write;
     let sock = daemon();
     let dir = std::env::temp_dir().join(format!("apex-cli-scratch-view-{}", std::process::id()));
@@ -2357,15 +2358,22 @@ fn a_scratch_view_made_again_is_the_same_window_and_its_one_preview() {
     }
     let preview = c.node.shown(w);
     assert_eq!(c.node.name_of(preview), format!("%{}%preview", w.0));
-    // again: the window found by its own path, under the preview, and
-    // View not run a second time (which would take the preview away)
-    assert_eq!(show("# Two\n"), first);
+    // written again by its name: the same window, its preview left up
+    {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "text", "write", &first]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"# Two\n").unwrap();
+        assert!(child.wait().unwrap().success());
+    }
     let deadline = Instant::now() + Duration::from_millis(700);
     while Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(50));
     }
     assert_eq!(c.node.shown(w), preview, "the preview still up");
     assert_eq!((c.node.state.windows.len(), c.node.state.window(w).unwrap().faces.len()), (1, 1));
+    // and new at the same path is another window
+    let other = show("# Three\n");
+    assert_ne!(other, first);
+    ok(&sock, &["win", "del", &other]);
     assert_eq!(ok(&sock, &["text", "read", &format!("%{}%preview", w.0)]), "# Two\n");
     assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().collect::<Vec<_>>(), vec![format!("%{}\tfile\t+\t{path}\t\t\t%{}\t%{}%preview", w.0, w.0, w.0)]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -2428,6 +2436,16 @@ fn a_window_says_its_type_and_more_and_is_viewed_and_found_by_it() {
         let _ = c.step(Duration::from_millis(50));
     }
     assert_eq!(c.node.name_of(c.node.shown(id)), format!("{w}%preview"), "viewed by its type");
+    // the directory names other windows too, its errors window among
+    // them: none is taken for a new one, which is always new
+    let errors = fed(&["new", "-diagnostic", &at], "an error\n");
+    let again = fed(&["new", "-scratch", "-type=md", "-label=monitor.rs", &at], "# Other\n");
+    assert!(again != w && again != errors);
+    assert_eq!(ok(&sock, &["text", "read", &errors]), "an error\n");
+    assert_eq!(ok(&sock, &["text", "read", &w]), "# Monitor\n\nwords\n");
+    for x in [&again, &errors] {
+        ok(&sock, &["win", "del", x]);
+    }
     // said again, taken back; what is no key is refused
     ok(&sock, &["win", "set", &w, "pseudo.depth=3", "pseudo.of="]);
     assert_eq!(ok(&sock, &["win", "get", &w, "pseudo.depth"]), "3\n");
