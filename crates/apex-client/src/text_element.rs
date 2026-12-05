@@ -91,10 +91,11 @@ pub fn tag_row_height() -> Pixels {
 
 /// The radius of a card's corners (a window on the ground).
 pub const CARD_RADIUS: f32 = 7.;
-/// How far the point at the end of a window tag's head reaches each
-/// side of where the head ends, as a part of the row's height: the
-/// point's angle a wide one (about 140 degrees).
-const HEAD_TIP: f32 = 0.095;
+/// Where a window tag's head ends its ground fades into the one the
+/// user's words are on: over this far before the head's end, and this
+/// far past it (short of the words).
+const HEAD_FADE: f32 = 28.;
+const HEAD_FADE_PAST: f32 = 4.;
 
 
 /// The icons: apex's verbs in a window's tag (`Node::window_verbs`), each
@@ -1487,15 +1488,16 @@ impl Head {
                 ins.push_str("| ");
             }
         }
+        // (the × that takes it away is its `%`, drawn as a × while the
+        // pointer is on the tag: no cell kept for it, so no gap where
+        // it is not, and nothing moves when it comes)
         let a = at + ins.len();
         ins.push('%');
-        ins.push_str(name);
-        atoms.push((a, at + ins.len(), Atom::Lens));
         if kill {
-            let a = at + ins.len();
-            ins.push(ICON_CELL);
-            atoms.push((a, at + ins.len(), Atom::LensKill));
+            atoms.push((a, a + 1, Atom::LensKill));
         }
+        ins.push_str(name);
+        atoms.push((a + usize::from(kill), at + ins.len(), Atom::Lens));
         if at == 0 {
             ins.push(' ');
         }
@@ -2095,7 +2097,10 @@ fn shape(
                 .iter()
                 .filter_map(|&(a, _, x)| match x {
                     Atom::Verb(i) => Some((a, i)),
-                    Atom::ProcKill(_) | Atom::LensKill => Some((a, del)),
+                    Atom::ProcKill(_) => Some((a, del)),
+                    // a lens's ×, in its `%`'s place while the pointer
+                    // is on the tag
+                    Atom::LensKill if tint.is_some_and(|t| t.hovered) => Some((a, del)),
                     _ => None,
                 })
                 .chain(h.glyphs.iter().copied())
@@ -2207,12 +2212,12 @@ fn shape(
                 Some(Atom::Word(_)) => tint.map(|t| t.text).unwrap_or(black),
                 // a process's pill, quiet: its name in the secondary ink,
                 // its × as faint as the verbs
-                // (a lens's ×, beside the window's own: only while the
-                // pointer is on the tag -- there to be pressed all the same)
-                Some(Atom::LensKill) if tint.is_some_and(|t| !t.hovered) => gpui::transparent_black(),
-                Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
+                // a lens's `%`: clear while the pointer is on the tag,
+                // the × that takes the lens away drawn in its place
+                Some(Atom::LensKill) if tint.is_some_and(|t| t.hovered) => gpui::transparent_black(),
+                Some(Atom::Verb(_) | Atom::ProcKill(_)) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
                 // the lens: said plainly, as the words after the head are
-                Some(Atom::Lens) => tint.map(|t| t.text).unwrap_or(black),
+                Some(Atom::Lens | Atom::LensKill) => tint.map(|t| t.text).unwrap_or(black),
                 Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
                 // on a chip, which takes some of the ink's contrast
                 Some(Atom::Proc(_)) => on_chip,
@@ -2222,7 +2227,7 @@ fn shape(
             tint.map(|t| t.text).unwrap_or(black)
         };
         let color = if swept && fade < 1. && !is_bar { blend(color, sweep_ink, fade) } else { color };
-        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill)) || glyph_cell(a) {
+        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_))) || glyph_cell(a) {
             cell_face.clone()
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
@@ -4008,24 +4013,19 @@ impl Element for TextElement {
                             bottom_left: if i + 1 == rows { radii.bottom_left } else { px(0.) },
                             bottom_right: if i + 1 == rows && whole { radii.bottom_right } else { px(0.) },
                         };
-                        // where the head ends short of the row, it ends
-                        // in a point, wide and shallow, toward the user's
-                        // words: the two tones meet along a slant and not
-                        // down a wall
-                        let tip = if whole { px(0.) } else { ((bottom - top) * HEAD_TIP).min(x1 - bounds.left()) };
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1 - tip, bottom)), tone).corner_radii(corners));
-                        if tip > px(0.) {
-                            // (under the quad's edge by half a point, so no seam shows)
-                            let x0 = x1 - tip - px(0.5);
-                            let mut p = gpui::PathBuilder::fill();
-                            p.move_to(point(x0, top));
-                            p.line_to(point(x1 + tip, (top + bottom) / 2.));
-                            p.line_to(point(x0, bottom));
-                            p.close();
-                            if let Ok(path) = p.build() {
-                                window.paint_path(path, tone);
-                            }
+                        // where the head ends short of the row, its
+                        // ground fades into the lighter one the user's
+                        // words are on: no edge between the two, and
+                        // done by where the words start
+                        if whole {
+                            window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1, bottom)), tone).corner_radii(corners));
+                            continue;
                         }
+                        let from = (x1 - px(HEAD_FADE)).max(bounds.left());
+                        let to = (x1 + px(HEAD_FADE_PAST)).min(bounds.right());
+                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(from + px(0.5), bottom)), tone).corner_radii(corners));
+                        let clear: Hsla = tone.into();
+                        window.paint_quad(fill(Bounds::from_corners(point(from, top), point(to, bottom)), gpui::linear_gradient(90., gpui::linear_color_stop(tone, 0.), gpui::linear_color_stop(clear.opacity(0.), 1.))));
                     }
                 }
             }
@@ -4423,7 +4423,10 @@ impl Element for TextElement {
                     for &(d, i) in &line.icons {
                         let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                         let (ds, _) = line.subs[sub];
-                        let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
+                        // (its cell: an icon's own, or the one character
+                        // a lens's × stands in for)
+                        let de = line.atoms.iter().find(|a| a.0 == d && a.2 == Atom::LensKill).map_or(d + ICON_CELL.len_utf8(), |a| a.1);
+                        let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(de) - x(ds));
                         let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
                         let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
                         let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
@@ -5169,8 +5172,8 @@ mod head_tests {
         let plain = Head::build_in("/a/b/docs/notes.md", None, None, &["Del"], true, true, "/a/b/");
         let h = plain.clone().with_lens("preview", true);
         // as a reference writes it, the × joined to it, before the verbs
-        assert_eq!(drawn(&h), format!("./docs/notes.md %preview{ICON_CELL} {ICON_CELL} | "));
-        assert_eq!(said(&h)[3..], [("%preview", Atom::Lens), (&*ICON_CELL.to_string(), Atom::LensKill), (&*ICON_CELL.to_string(), Atom::Verb(0))]);
+        assert_eq!(drawn(&h), format!("./docs/notes.md %preview {ICON_CELL} | "));
+        assert_eq!(said(&h)[3..], [("%", Atom::LensKill), ("preview", Atom::Lens), (&*ICON_CELL.to_string(), Atom::Verb(0))]);
         // the path as it was, its name still the one thing bright
         assert_eq!((said(&h)[..3].to_vec(), h.place), (said(&plain)[..3].to_vec(), None));
         assert_eq!(&h.text[h.bar.unwrap()..], "| ");
@@ -5179,9 +5182,9 @@ mod head_tests {
         assert!(own.text.starts_with("./docs/notes.md %preview ") && !own.atoms.iter().any(|a| a.2 == Atom::LensKill), "{:?}", own.text);
         // after a label and its path, and kept when the tag is cut to fit
         let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lens("conversation", true);
-        assert!(drawn(&t).starts_with(&format!("airy > ./ %conversation{ICON_CELL} ")), "{:?}", t.text);
+        assert!(drawn(&t).starts_with(&format!("airy > ./ %conversation {ICON_CELL} ")), "{:?}", t.text);
         let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lens("preview", true).elided(3);
-        assert!(e.text.starts_with(&format!("⋯/c/notes.md %preview{ICON_CELL} ")), "{:?}", e.text);
+        assert!(e.text.starts_with(&format!("⋯/c/notes.md %preview {ICON_CELL} ")), "{:?}", e.text);
     }
 
     /// A head's path in its parts as it is drawn.

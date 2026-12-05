@@ -1827,13 +1827,14 @@ left of the connection mark, the heartbeat's round trip and the log's
   The head is what the window is called, a small `›` at the middle of
   the row (`Atom::Sep`), where it is and through what lens, and its
   verbs with nothing before them -- icons need no mark to be told
-  from words. A lens's × shows while the pointer is on the tag, the
-  window's own × beside it being enough to look at. The head ends in
-  a point the row high, wide-angled, toward the user's words, and
-  there the tag's ground changes: the head on the tag's own, the
-  words on a lighter one (`Theme::tag_head`) -- lighter is what is
-  written on, as the body's paper and an input's box are. That point
-  is the one tall shape in a tag.
+  from words. A lens's × is its own `%`, drawn as a × while the
+  pointer is on the tag: no cell is kept for it, so there is no gap
+  where it is not and nothing moves when it comes. Where the head
+  ends, its ground fades into a lighter one the user's words are on
+  (`Theme::tag_head`), over the last of the head and done by where
+  the words start: the head on the tag's own, the words on the
+  lighter -- lighter is what is written on, as the body's paper and
+  an input's box are -- and no edge between the two.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
   not the window's to say, and its mark does not: what is behind it
