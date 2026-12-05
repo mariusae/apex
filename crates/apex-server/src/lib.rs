@@ -1211,7 +1211,7 @@ impl Server {
                             props.push(Proposal::SetPath { window: w.into(), path: now.0 });
                         }
                         if now.1 != was.1 {
-                            props.push(Proposal::SetLabel { window: w.into(), label: Some(now.1) });
+                            props.push(Proposal::label(w, Some(now.1)));
                         }
                     }
                 }

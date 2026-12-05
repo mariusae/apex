@@ -1374,7 +1374,7 @@ impl Tool {
         self.tag_of(w)?;
         let label = label.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
         self.ours.entry(w).and_modify(|(_, l)| *l = label.clone());
-        self.propose(Proposal::SetLabel { window: w, label })?;
+        self.propose(Proposal::label(w, label))?;
         Ok(())
     }
 
@@ -1475,7 +1475,7 @@ impl Tool {
         if self.remote.node.window_start(w) == start {
             return Ok(());
         }
-        self.propose(Proposal::Start { window: w, start: start.map(String::from) })?;
+        self.propose(Proposal::start(w, start.map(String::from)))?;
         Ok(())
     }
 
@@ -1486,7 +1486,7 @@ impl Tool {
         if self.remote.node.window_note(w) == note {
             return Ok(());
         }
-        self.propose(Proposal::Note { window: w, note: note.map(String::from) })?;
+        self.propose(Proposal::note(w, note.map(String::from)))?;
         Ok(())
     }
 

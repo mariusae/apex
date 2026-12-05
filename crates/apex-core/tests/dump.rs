@@ -243,8 +243,13 @@ fn a_tools_window_is_made_again_waiting_for_the_tool_with_its_note() {
     let _ = e;
     let w = node.new_window_as(&mut log, col, "/w/", "1 ▾ hello\n", &Spec::scratch(Some("hello [Default]".into()))).unwrap();
     node.append(&mut log, Shard::Window(w), Op::Window(WindowOp::Own { by: Some(tool), name: Some("agent".into()) })).unwrap();
-    node.append(&mut log, Shard::Window(w), Op::Window(WindowOp::Note { note: Some("thread 0b1c".into()) })).unwrap();
-    node.append(&mut log, Shard::Window(w), Op::Window(WindowOp::Start { start: Some("apex tool agent".into()) })).unwrap();
+    node.append(&mut log, Shard::Window(w), Op::Window(WindowOp::note(Some("thread 0b1c".into())))).unwrap();
+    node.append(&mut log, Shard::Window(w), Op::Window(WindowOp::start(Some("apex tool agent".into())))).unwrap();
+    // and what else is said of it, by keys of anyone's: its type, a
+    // tool's own word
+    node.set_meta(&mut log, w, apex_core::meta::TYPE, Some("md".into())).unwrap();
+    node.set_meta(&mut log, w, "agent.thread", Some("0b1c".into())).unwrap();
+    assert!(node.set_meta(&mut log, w, "not a key", Some("x".into())).is_err());
     file(&mut log, &mut node, col, "/w/a.txt", "a\n");
     let d = again(&dump::dump(&node.state, &mut |_| None));
     let (mut log2, mut node2) = bare();
@@ -252,6 +257,11 @@ fn a_tools_window_is_made_again_waiting_for_the_tool_with_its_note() {
     node2.load_dump(&mut log2, &d, &mut disk).unwrap();
     let tools: Vec<WindowId> = node2.state.windows.keys().copied().filter(|&x| node2.window_owner(x).is_some()).collect();
     let [t] = tools.as_slice() else { panic!("one tool's window: {tools:?}") };
+    assert_eq!((node2.meta(*t, apex_core::meta::TYPE), node2.meta(*t, "agent.thread"), node2.window_label(*t).as_deref()), (Some("md"), Some("0b1c"), Some("hello [Default]")));
+    assert_eq!(node2.type_of(*t).as_deref(), Some("md"), "its type is what it says, its name having no suffix");
+    // taken back, it is not said
+    node2.set_meta(&mut log2, *t, "agent.thread", None).unwrap();
+    assert_eq!(node2.meta(*t, "agent.thread"), None);
     assert_eq!((node2.window_owner(*t), node2.window_waiting(*t), node2.window_note(*t)), (Some("agent"), Some("agent"), Some("thread 0b1c")));
     assert_eq!(node2.window_status(*t).and_then(|s| s.msg).as_deref(), Some("agent not running"));
     assert_eq!(node2.window_start(*t), Some("apex tool agent"), "and how the tool is started again");
@@ -316,9 +326,26 @@ fn a_session_saved_before_faces_with_a_lens_up_loads_as_one_window() {
     let was: serde_json::Value = serde_json::from_str(BEFORE_FACES).unwrap();
     let is = serde_json::to_value(&now).unwrap();
     assert_eq!(keys(&is), keys(&was));
-    // (but for how a window's tool is started again, which a dump has
-    // had since that one was written: `DumpWindow::start`)
-    let since: Vec<String> = keys(&is["windows"][0]).into_iter().filter(|k| k != "start").collect();
-    assert_eq!(since, keys(&was["windows"][0]));
+    // (but for what is said of a window by a key, which that one wrote
+    // a field each -- its label, its tool and that tool's note, whether
+    // it is diagnostic -- and this one a table: `DumpWindow::meta`)
+    let table = ["diagnostic", "label", "note", "owner"];
+    let mut then: Vec<String> = keys(&was["windows"][0]).into_iter().filter(|k| !table.contains(&k.as_str())).collect();
+    then.push("meta".into());
+    then.sort();
+    assert_eq!(keys(&is["windows"][0]), then);
     assert_eq!(keys(&is["layout"]), keys(&was["layout"]));
+}
+
+#[test]
+fn what_an_older_dump_said_of_a_window_in_fields_is_in_its_table() {
+    // a window as a dump of version 1 wrote it: its label, its tool and
+    // that tool's note, how the tool is started, that it is diagnostic
+    let w: dump::DumpWindow = serde_json::from_str(r#"{"id":3,"tag":"","body":{"kind":"text","buffer":6},"label":"Plan","owner":"agent","note":"thread 0b1c","start":"apex tool agent","diagnostic":true}"#).expect("an older window reads");
+    let said = w.said();
+    let got: Vec<(&str, &str)> = said.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(got, vec![("diagnostic", "on"), ("label", "Plan"), ("note", "thread 0b1c"), ("start", "apex tool agent"), ("tool", "agent")]);
+    // (and what this build writes has the table and none of the fields)
+    let v = serde_json::to_value(&w).unwrap();
+    assert!(v.get("label").is_none() && v.get("owner").is_none() && v.get("meta").is_some());
 }

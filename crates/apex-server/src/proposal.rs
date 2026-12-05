@@ -101,9 +101,11 @@ pub enum Proposal {
     /// Where a window is, set: a text window renamed (`Put newname`, a
     /// rename in its tag, a tool's), a terminal's directory changed.
     SetPath { window: FaceRef, path: String },
-    /// A window's label, set (a terminal's title, a tool's window's name;
-    /// none to take it away).
-    SetLabel { window: FaceRef, label: Option<String> },
+    /// Something said of a window's body by a key (`apex_core::meta`),
+    /// or, with no value, taken back: its label (a terminal's title, a
+    /// tool's window's name), its type, its tool's note and how that
+    /// tool is started again, and whatever else anyone has to say.
+    Set { window: FaceRef, key: String, value: Option<String> },
     /// How the work behind a window stands (a tool's word, a terminal
     /// program's), as OSC 7501 says a program's: at work, its handle
     /// turning; done, blocked or failed; its message beside the label.
@@ -175,11 +177,6 @@ pub enum Proposal {
     /// (`None`): it made it and writes it, so it is no file. Which tool
     /// that is, by name, is the attachment's, said where it is applied.
     Own { window: FaceRef, by: Option<AttachmentId> },
-    /// The owning tool's note on the window (`WindowOp::Note`).
-    Note { window: WindowId, note: Option<String> },
-    /// How the owning tool is started to serve the window again, as a
-    /// session made from a dump does (`WindowOp::Start`).
-    Start { window: WindowId, start: Option<String> },
     /// A tool's process is behind this window (`by` its attachment), or
     /// no longer is (`None`).
     Live { window: FaceRef, by: Option<AttachmentId> },
@@ -234,6 +231,19 @@ pub enum Proposal {
 }
 
 impl Proposal {
+    /// A window's label, set; none to take it away.
+    pub fn label(window: impl Into<FaceRef>, label: Option<String>) -> Proposal {
+        Proposal::Set { window: window.into(), key: apex_core::meta::LABEL.into(), value: label }
+    }
+    /// The owning tool's note on the window (`meta::NOTE`).
+    pub fn note(window: WindowId, note: Option<String>) -> Proposal {
+        Proposal::Set { window: window.into(), key: apex_core::meta::NOTE.into(), value: note }
+    }
+    /// How the owning tool is started to serve the window again, as a
+    /// session made from a dump does (`meta::START`).
+    pub fn start(window: WindowId, start: Option<String>) -> Proposal {
+        Proposal::Set { window: window.into(), key: apex_core::meta::START.into(), value: start }
+    }
     /// A page at `url` in `col`, fetched through the host.
     pub fn open_url(col: ColumnId, url: &str) -> Proposal {
         Proposal::OpenPage { col, page: apex_core::NewPage { content: apex_core::NewContent::Url(url.to_string()), via: apex_core::Via::Host, base: String::new(), label: None } }
@@ -395,8 +405,13 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.set_window_path(log, window, &path)?;
             Ok(None)
         }
-        Proposal::SetLabel { window, label } => {
-            node.set_window_label(log, window, label.as_deref())?;
+        // (a label is trimmed, and an empty one is none)
+        Proposal::Set { window, key, value } if key == apex_core::meta::LABEL => {
+            node.set_window_label(log, window, value.as_deref())?;
+            Ok(None)
+        }
+        Proposal::Set { window, key, value } => {
+            node.set_meta(log, window, &key, value)?;
             Ok(None)
         }
         Proposal::SetStatus { window, status } => {
@@ -511,14 +526,6 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Own { window, by } => {
             node.set_owner(log, window, by)?;
-            Ok(None)
-        }
-        Proposal::Note { window, note } => {
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Note { note }))?;
-            Ok(None)
-        }
-        Proposal::Start { window, start } => {
-            node.append(log, Shard::Window(window), Op::Window(WindowOp::Start { start }))?;
             Ok(None)
         }
         Proposal::Live { window, by } => {

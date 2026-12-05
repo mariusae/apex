@@ -25,7 +25,7 @@ use crate::text::Text;
 use crate::tiling::{self, Rect};
 
 /// The dump format this build writes; a dump of a later one is refused.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A session as `dump` writes it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -119,8 +119,12 @@ pub struct DumpWindow {
     /// A terminal's directory, a page's address.
     #[serde(default)]
     pub path: String,
+    /// What is said of it by a key (`Pane::meta`): its label, its
+    /// type, the tool that owned it and that tool's note on it -- made
+    /// again, it waits for a tool of that name to take it back -- and
+    /// whatever else was set.
     #[serde(default)]
-    pub label: Option<String>,
+    pub meta: BTreeMap<String, String>,
     #[serde(default)]
     pub mono: bool,
     #[serde(default = "tabstop")]
@@ -129,8 +133,6 @@ pub struct DumpWindow {
     pub autoindent: bool,
     #[serde(default)]
     pub tagexpand: bool,
-    #[serde(default)]
-    pub diagnostic: bool,
     #[serde(default)]
     pub via: Via,
     #[serde(default)]
@@ -142,15 +144,34 @@ pub struct DumpWindow {
     pub sel: (usize, usize),
     #[serde(default)]
     pub origin: usize,
-    /// The tool that owned it, by name, and that tool's note on it: made
-    /// again, it waits for a tool of that name to take it back; and how
-    /// that tool is started to.
-    #[serde(default)]
-    pub owner: Option<String>,
-    #[serde(default)]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub start: Option<String>,
+    /// As a dump said these before there was the table: read from one,
+    /// never written (`said`).
+    #[serde(default, skip_serializing)]
+    label: Option<String>,
+    #[serde(default, skip_serializing)]
+    diagnostic: bool,
+    #[serde(default, skip_serializing)]
+    owner: Option<String>,
+    #[serde(default, skip_serializing)]
+    note: Option<String>,
+    #[serde(default, skip_serializing)]
+    start: Option<String>,
+}
+
+impl DumpWindow {
+    /// What is said of the window: its table, and what an older dump
+    /// said in fields of its own.
+    pub fn said(&self) -> BTreeMap<String, String> {
+        use crate::meta;
+        let mut m = self.meta.clone();
+        let old = [(meta::LABEL, self.label.clone()), (meta::TOOL, self.owner.clone()), (meta::NOTE, self.note.clone()), (meta::START, self.start.clone()), (meta::DIAGNOSTIC, self.diagnostic.then(|| "on".to_string()))];
+        for (k, v) in old {
+            if let Some(v) = v {
+                m.entry(k.to_string()).or_insert(v);
+            }
+        }
+        m
+    }
 }
 
 fn tabstop() -> u32 {
@@ -234,20 +255,21 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
             tag: text(w.tag),
             body,
             path: w.path.clone(),
-            label: w.label.clone(),
+            meta: w.meta.clone(),
             mono: w.mono,
             tabstop: w.tabstop,
             autoindent: w.autoindent,
             tagexpand: w.tagexpand,
-            diagnostic: w.diagnostic,
             via: w.via.clone(),
             base: w.base.clone(),
             scroll: w.scroll.clone(),
             sel: (view.q0, view.q1),
             origin: view.origin,
-            owner: w.owner_name.clone(),
-            note: w.note.clone(),
-            start: w.start.clone(),
+            label: None,
+            diagnostic: false,
+            owner: None,
+            note: None,
+            start: None,
         });
     }
     for b in shown.iter().filter_map(|b| state.buffers.get(b)) {
@@ -352,7 +374,8 @@ impl Node {
                 DumpBody::Term { history, resume } => host.term(log, &w.path, history, resume.as_ref()).map(Body::Term),
             };
             let Some(body) = body else { continue };
-            let id = self.make_window_shards(log, body, w.path.clone(), w.label.clone(), w.diagnostic, w.via.clone(), w.base.clone())?;
+            let said = w.said();
+            let id = self.make_window_shards(log, body, w.path.clone(), said.get(crate::meta::LABEL).cloned(), said.contains_key(crate::meta::DIAGNOSTIC), w.via.clone(), w.base.clone())?;
             let sh = Shard::Window(id);
             let x = self.state.window(id)?.clone();
             if w.mono != x.mono {
@@ -371,14 +394,15 @@ impl Node {
                 self.append(log, sh, Op::Window(WindowOp::PageScroll { scroll: w.scroll.clone() }))?;
             }
             // a tool's: its again, waiting for it, with what it noted
-            if w.owner.is_some() {
-                self.append(log, sh, Op::Window(WindowOp::Own { by: None, name: w.owner.clone() }))?;
+            if let Some(tool) = said.get(crate::meta::TOOL) {
+                self.append(log, sh, Op::Window(WindowOp::Own { by: None, name: Some(tool.clone()) }))?;
             }
-            if w.note.is_some() {
-                self.append(log, sh, Op::Window(WindowOp::Note { note: w.note.clone() }))?;
-            }
-            if w.start.is_some() {
-                self.append(log, sh, Op::Window(WindowOp::Start { start: w.start.clone() }))?;
+            // and the rest of what was said of it (its label and whether
+            // it is diagnostic it was made with)
+            for (k, v) in &said {
+                if ![crate::meta::LABEL, crate::meta::TOOL, crate::meta::DIAGNOSTIC].contains(&k.as_str()) {
+                    self.append(log, sh, Op::Window(WindowOp::set(k, Some(v.clone()))))?;
+                }
             }
             if !w.tag.is_empty() && self.state.buffer(x.tag)?.text.to_string() != w.tag {
                 self.set_content(log, x.tag, &w.tag)?;

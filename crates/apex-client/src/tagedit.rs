@@ -512,7 +512,7 @@ impl Acme {
             Part::Path => self.rename_to(e.window, &text, e.base.as_deref()),
             Part::Label => {
                 let label = Some(text).filter(|t| !t.is_empty());
-                (label != self.node.window_label(e.window)).then_some(Proposal::SetLabel { window: self.node.shown(e.window), label })
+                (label != self.node.window_label(e.window)).then_some(Proposal::label(self.node.shown(e.window), label))
             }
         };
         if let Some(p) = proposal {

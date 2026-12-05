@@ -577,7 +577,7 @@ impl Win {
                 let _ = self.propose(Proposal::SetPath { window: self.window.into(), path: now.0.clone() }, TIMEOUT);
             }
             if now.1 != was.1 {
-                let _ = self.propose(Proposal::SetLabel { window: self.window.into(), label: Some(now.1) }, TIMEOUT);
+                let _ = self.propose(Proposal::label(self.window, Some(now.1)), TIMEOUT);
             }
         }
     }

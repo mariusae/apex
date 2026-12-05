@@ -525,7 +525,7 @@ windows put away out of the tiling, which is the core's
   that says the command to bring it back -- signed with the token, so
   output from a file or a remote host cannot -- is kept with the
   terminal in the session's dump (the user's alone), when the session's
-  `Resume.programs` names it (claude and codex unless set; off keeps
+  `Resume.programs` names it (claude, codex and agy unless set; off keeps
   none). A genuine report of another, or of a process not the user's or
   not on that terminal, clears it; its process gone when the shell
   prompts again clears it, and so does the program saying so. When the
@@ -534,12 +534,13 @@ windows put away out of the tiling, which is the core's
   typed there: the ticket, the user's alone, holds the command and its
   directory, and `apex resume` goes there, says what it resumes, takes
   the record as its own, and becomes the program, its arguments never a
-  shell's to read. apex's hooks report Claude Code and Codex at their
+  shell's to read. apex's hooks report Claude Code, Codex and Antigravity at their
   session's start and as prompts are sent -- `claude [its options]
-  --resume ID`, `codex resume [its options] ID`, once the agent has
+  --resume ID`, `codex resume [its options] ID`, `agy [its options]
+  --resume ID`, once the agent has
   written the session down (at its first prompt; till then the agent
   started afresh, its options as they were) -- a prompt, a resume or a worktree it was started
-  with left off, print mode and `codex exec` not reported -- and clear
+  with left off, print mode, `codex exec` and `agy` subcommands not reported -- and clear
   when the user ends the session, not when its terminal goes. The record
   is said in the terminal's own state as well (`TermOp::Resume`, as it
   changes), so a client knows it of a terminal it closes: its recently

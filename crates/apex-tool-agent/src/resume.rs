@@ -6,10 +6,11 @@
 //! What the terminal does with it is its own (`apex_server::resume`).
 //!
 //! Claude Code: `claude [options] --resume SESSION`. Codex: `codex resume
-//! [options] SESSION`. A prompt given on the command line, a session to
-//! resume or fork, a worktree to make, files or images to send: once, not
-//! again. A run that is no interactive session (print mode, Codex's exec
-//! and its kin, one kept off disk) is not reported.
+//! [options] SESSION`. Antigravity: `agy [options] --resume SESSION`. A
+//! prompt given on the command line, a session to resume or fork, a
+//! worktree to make, files or images to send: once, not again. A run
+//! that is no interactive session (print mode, Codex's exec or
+//! Antigravity's subcommands, one kept off disk) is not reported.
 
 use std::io::Write;
 
@@ -100,6 +101,30 @@ const CODEX: &[Opt] = &[
 /// Codex's subcommands that are still an interactive session.
 const CODEX_SESSIONS: [&str; 2] = ["resume", "fork"];
 
+/// Antigravity's options, as `agy --help` has them: those that take a
+/// value and how, and those not to be kept. One not here is a flag,
+/// kept.
+const AGY: &[Opt] = &[
+    opt(&["-p", "--print", "--prompt"], Nothing, NotASession),
+    opt(&["-c", "--continue", "--new-project", "--disable-slash-commands"], Nothing, Drop),
+    opt(
+        &[
+            "-r",
+            "--resume",
+            "--conversation",
+            "-i",
+            "--prompt-interactive",
+            "--input-format",
+            "--output-format",
+            "--json-schema",
+            "--print-timeout",
+        ],
+        One,
+        Drop,
+    ),
+    opt(&["--add-dir", "--agent", "--effort", "--log-file", "--mode", "--model", "--project", "--settings"], One, Keep),
+];
+
 /// The options of `args` (the agent's arguments, its program gone) kept
 /// by `table`; None when they are no session to resume. Positional
 /// arguments -- a prompt, a subcommand's words -- go, but `positional`
@@ -123,7 +148,7 @@ fn kept(table: &[Opt], args: &[String], positional: &mut dyn FnMut(&str, bool) -
             continue;
         }
         let (name, inline) = match a.split_once('=') {
-            Some((n, _)) if n.starts_with("--") => (n, true),
+            Some((n, _)) if n.starts_with('-') => (n, true),
             _ => (a.as_str(), false),
         };
         let o = table.iter().find(|o| o.names.contains(&name));
@@ -175,7 +200,7 @@ fn after_program(argv: &[String]) -> &[String] {
 }
 
 /// The command that resumes session `session` of `agent` (claude,
-/// codex), started as `argv` -- or, `session` none (a session with
+/// codex, agy), started as `argv` -- or, `session` none (a session with
 /// nothing in it yet, which the agent has not written down and cannot
 /// resume), that starts the agent afresh as it was started; None for an
 /// agent not known here, or a run that is no session.
@@ -207,8 +232,25 @@ pub fn command(agent: &str, argv: &[String], session: Option<&str>) -> Option<Ve
             }
             Some(out)
         }
+        "agy" => {
+            let mut sub_ok = |w: &str, first: bool| !first || !is_agy_subcommand(w);
+            let mut out = vec!["agy".to_string()];
+            out.extend(kept(AGY, args, &mut sub_ok)?);
+            if let Some(id) = session {
+                out.extend(["--resume".to_string(), id.to_string()]);
+            }
+            Some(out)
+        }
         _ => None,
     }
+}
+
+/// Antigravity's subcommands: none of them is an interactive session.
+fn is_agy_subcommand(w: &str) -> bool {
+    [
+        "acp", "agent", "agents", "changelog", "conversations", "help", "install", "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
+    ]
+    .contains(&w)
 }
 
 /// Codex's subcommands that are not a session: the rest of what a first
@@ -330,6 +372,31 @@ mod tests {
     }
 
     #[test]
+    fn agy_keeps_its_options_and_resumes_the_session() {
+        let argv = v(&["/Users/me/.local/bin/agy", "--model", "auto", "--effort=high", "--mode", "auto", "--add-dir", "/a", "--add-dir", "/b", "--sandbox", "--remote-agent"]);
+        assert_eq!(
+            command("agy", &argv, Some("ec33ebf9-0cba")),
+            Some(v(&["agy", "--model", "auto", "--effort=high", "--mode", "auto", "--add-dir", "/a", "--add-dir", "/b", "--sandbox", "--remote-agent", "--resume", "ec33ebf9-0cba"]))
+        );
+    }
+
+    #[test]
+    fn agy_drops_what_was_for_once() {
+        assert_eq!(command("agy", &v(&["agy", "--resume", "old", "--model", "auto"]), Some("new")), Some(v(&["agy", "--model", "auto", "--resume", "new"])));
+        assert_eq!(command("agy", &v(&["agy", "-r=old", "-i", "fix the bug", "-c", "--new-project", "--dangerously-skip-permissions"]), Some("s")), Some(v(&["agy", "--dangerously-skip-permissions", "--resume", "s"])));
+        assert_eq!(command("agy", &v(&["agy", "--conversation", "old", "--prompt-interactive=go"]), Some("s")), Some(v(&["agy", "--resume", "s"])));
+    }
+
+    #[test]
+    fn agy_in_print_mode_or_subcommands_are_no_session() {
+        assert_eq!(command("agy", &v(&["agy", "-p", "hello"]), Some("s")), None);
+        assert_eq!(command("agy", &v(&["agy", "--print=hello"]), Some("s")), None);
+        assert_eq!(command("agy", &v(&["agy", "--prompt", "hello"]), Some("s")), None);
+        assert_eq!(command("agy", &v(&["agy", "acp"]), Some("s")), None);
+        assert_eq!(command("agy", &v(&["agy", "mcp", "list"]), Some("s")), None);
+    }
+
+    #[test]
     fn an_agent_not_known_here_is_not_reported() {
         assert_eq!(command("muse", &v(&["muse"]), Some("s")), None);
     }
@@ -338,7 +405,9 @@ mod tests {
     fn a_session_with_nothing_in_it_yet_starts_afresh_as_it_was() {
         assert_eq!(command("claude", &v(&["claude", "--model", "opus", "fix it"]), None), Some(v(&["claude", "--model", "opus"])));
         assert_eq!(command("codex", &v(&["codex", "-m", "o3", "do it"]), None), Some(v(&["codex", "-m", "o3"])));
+        assert_eq!(command("agy", &v(&["agy", "--model", "auto", "-i", "fix it"]), None), Some(v(&["agy", "--model", "auto"])));
         assert_eq!(command("claude", &v(&["claude", "-p", "x"]), None), None, "still no session");
+        assert_eq!(command("agy", &v(&["agy", "-p", "x"]), None), None, "still no session");
     }
 
     #[test]

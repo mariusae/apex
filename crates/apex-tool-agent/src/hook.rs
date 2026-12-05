@@ -52,7 +52,8 @@ pub fn run(agent: &str) -> i32 {
     // nothing has been written of it yet (the viewer may have cleaned
     // the log away, or the hooks may have been put in mid-session);
     // and so is where the repository stands
-    if ev.event == "SessionStart" || !event::log_path(&dir, &ev.session).exists() {
+    let first = !event::log_path(&dir, &ev.session).exists();
+    if ev.event == "SessionStart" || first {
         ev.pid = agent_pid(agent);
         (ev.apex, ev.win) = here(std::env::var("apexsession").ok().as_deref(), std::env::var("winid").ok().as_deref(), ev.pid);
         if !ev.cwd.is_empty() {
@@ -62,7 +63,7 @@ pub fn run(agent: &str) -> i32 {
     // program resume (OSC 7577): the terminal told how to bring this
     // session back when it starts and as prompts are sent; when the user
     // ends it, that there is nothing to bring back
-    if matches!(agent, "claude" | "codex") {
+    if matches!(agent, "claude" | "codex" | "agy") {
         // (a session the agent has written down -- resumed, or one that
         // has had a prompt -- is resumed; till then the agent starts afresh)
         let written = ev.transcript.as_deref().is_some_and(|t| Path::new(t).exists());
@@ -73,6 +74,13 @@ pub fn run(agent: &str) -> i32 {
                 }
             }
             "UserPromptSubmit" => {
+                if let Some(pid) = ev.pid.or_else(|| agent_pid(agent)) {
+                    crate::resume::report(agent, pid, Some(&ev.session), &ev.cwd);
+                }
+            }
+            // Antigravity has no UserPromptSubmit: PreInvocation fires before
+            // every model call in a turn, with invocationNum == 1 on the first
+            "PreInvocation" if agent == "agy" && (first || v.get("invocationNum").and_then(Value::as_u64).is_none_or(|n| n <= 1)) => {
                 if let Some(pid) = ev.pid.or_else(|| agent_pid(agent)) {
                     crate::resume::report(agent, pid, Some(&ev.session), &ev.cwd);
                 }

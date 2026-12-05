@@ -299,7 +299,7 @@ fn a_tool_works_a_window_and_answers_its_verb() {
     other.propose(apex_server::Proposal::SetPath { window: w.into(), path: "/tmp/shout-renamed".into() }, Duration::from_secs(5)).unwrap();
     let ev = t.next_event(Some(Duration::from_secs(5))).unwrap().expect("a rename");
     assert_eq!(ev, Event::Renamed { window: w, path: "/tmp/shout-renamed".into() });
-    other.propose(apex_server::Proposal::SetLabel { window: w.into(), label: None }, Duration::from_secs(5)).unwrap();
+    other.propose(apex_server::Proposal::label(w, None), Duration::from_secs(5)).unwrap();
     let ev = t.next_event(Some(Duration::from_secs(5))).unwrap().expect("a relabel");
     assert_eq!(ev, Event::Relabeled { window: w, label: None });
     other.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "Del".into() }, Duration::from_secs(5)).unwrap();

@@ -501,7 +501,7 @@ impl Tool {
         let alone = if self.alone { "-alone " } else { "" };
         let start = format!("apex tool preview {alone}{}", apex_server::shell_quote(&self.file));
         if self.lens.is_none() && self.remote.node.window_start(page.window) != Some(start.as_str()) {
-            let _ = self.propose(Proposal::Start { window: page.window, start: Some(start) }, TIMEOUT);
+            let _ = self.propose(Proposal::start(page.window, Some(start)), TIMEOUT);
         }
         // the page ours, and where its links go ours to say
         let _ = self.propose(Proposal::Own { window: page, by: Some(me) }, TIMEOUT);

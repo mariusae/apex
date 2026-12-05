@@ -52,7 +52,7 @@ impl Acme {
     /// first looks say nothing of what they already held; one made since
     /// is new from its first line.
     pub fn diagnostic_news(&mut self) {
-        let ws: Vec<WindowId> = self.node.state.windows.values().filter(|w| w.diagnostic).map(|w| w.id).collect();
+        let ws: Vec<WindowId> = self.node.state.windows.values().filter(|w| w.diagnostic()).map(|w| w.id).collect();
         self.diag_seen.retain(|w, _| ws.contains(w));
         // the file being typed in: the window the keys go to, unsaved
         let typing = self.node.seltext.and_then(|v| v.window()).filter(|&w| self.node.window_unsaved(w)).map(|w| self.node.window_path(w));

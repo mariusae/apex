@@ -545,7 +545,7 @@ impl Node {
         self.create_shard(log, Shard::Window(id))?;
         self.append(log, Shard::Window(id), Op::Window(WindowOp::Create { tag, body, path, label, via, base }))?;
         if diagnostic {
-            self.append(log, Shard::Window(id), Op::Window(WindowOp::Diagnostic { on: true }))?;
+            self.append(log, Shard::Window(id), Op::Window(WindowOp::diagnostic(true)))?;
         }
         self.append(log, Shard::Buffer(tag), Op::Buffer(BufferOp::ViewAdd { view: ViewId::Tag(id) }))?;
         if let Body::Text(b) | Body::Page(Source::Buffer(b)) = body {
@@ -850,8 +850,8 @@ impl Node {
     pub fn set_window_label(&mut self, log: &mut Log, w: impl Into<FaceRef>, label: Option<&str>) -> Result<()> {
         let w = w.into();
         let label = label.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
-        if self.state.pane(w)?.label != label {
-            self.append_pane(log, w, WindowOp::Label { label })?;
+        if self.state.pane(w)?.label() != label.as_deref() {
+            self.append_pane(log, w, WindowOp::label(label))?;
         }
         Ok(())
     }
@@ -1410,7 +1410,7 @@ impl Node {
 
     /// The tool that owns body `at` (`window_owner`, of one body).
     pub fn owner_of(&self, at: impl Into<FaceRef>) -> Option<&str> {
-        self.pane(at)?.owner_name.as_deref()
+        self.pane(at)?.owner_name()
     }
 
     /// The tool this window waits for: it owns what the window shows,
@@ -1425,7 +1425,7 @@ impl Node {
     pub fn waiting_of(&self, at: impl Into<FaceRef>) -> Option<&str> {
         let x = self.pane(at)?;
         let here = x.owner.is_some_and(|a| self.state.meta.attachments.contains_key(&a));
-        x.owner_name.as_deref().filter(|_| !here)
+        x.owner_name().filter(|_| !here)
     }
 
     /// Is a process behind what this window shows: a terminal whose
@@ -1458,7 +1458,7 @@ impl Node {
 
     /// Is it a diagnostic window (`WindowOp::Diagnostic`)?
     pub fn window_diagnostic(&self, w: WindowId) -> bool {
-        self.state.window(w).is_ok_and(|x| x.diagnostic)
+        self.state.window(w).is_ok_and(|x| x.diagnostic())
     }
 
     /// The session's notifications, oldest first, of the windows still
@@ -1535,7 +1535,7 @@ impl Node {
 
     /// Body `at`'s label (`window_label`, of one body).
     pub fn label_of(&self, at: impl Into<FaceRef>) -> Option<String> {
-        self.pane(at)?.label.clone()
+        self.pane(at)?.label().map(String::from)
     }
 
     /// How the work behind one body stands, while whoever said so is
@@ -1560,14 +1560,39 @@ impl Node {
         w.bodies().filter_map(|(at, _)| self.status_of(at)).max_by_key(|s| s.state.rank())
     }
 
-    /// The owning tool's note on a window (`WindowOp::Note`).
+    /// What is said of body `at` under `key` (`meta`).
+    pub fn meta(&self, at: impl Into<FaceRef>, key: &str) -> Option<&str> {
+        self.pane(at)?.get(key)
+    }
+
+    /// `value` said of body `at` under `key`, or nothing said there any
+    /// more; nothing done where that is how it stands.
+    pub fn set_meta(&mut self, log: &mut Log, at: impl Into<FaceRef>, key: &str, value: Option<String>) -> Result<()> {
+        let at = at.into();
+        if !crate::meta::valid_key(key) {
+            return Err(CoreError::Missing(format!("{key:?}: not a key (a word of letters, digits, . - and _)")));
+        }
+        if self.state.pane(at)?.get(key) != value.as_deref() {
+            self.append_pane(log, at, WindowOp::set(key, value))?;
+        }
+        Ok(())
+    }
+
+    /// What kind of text body `at` holds: what it says (`meta::TYPE`),
+    /// else its name's suffix.
+    pub fn type_of(&self, at: impl Into<FaceRef>) -> Option<String> {
+        let at = at.into();
+        self.pane(at)?.kind(&self.path_of(at))
+    }
+
+    /// The owning tool's note on a window (`meta::NOTE`).
     pub fn window_note(&self, window: WindowId) -> Option<&str> {
-        self.state.window(window).ok()?.note.as_deref()
+        self.state.window(window).ok()?.note()
     }
 
     /// How a window's tool is started again (`WindowOp::Start`).
     pub fn window_start(&self, window: WindowId) -> Option<&str> {
-        self.state.window(window).ok()?.start.as_deref()
+        self.state.window(window).ok()?.start()
     }
 
     /// Is what a window shows scratch: no file behind it (a transcript,
@@ -1640,10 +1665,10 @@ impl Node {
         // a page's copy is the page again (a preview's, its document the
         // same buffer, kept up as the preview is), not its HTML as text
         if let Body::Page(_) = w.body {
-            return self.open_window_via(log, col, w.body, w.path, w.label, None, false, w.via, w.base);
+            return self.open_window_via(log, col, w.body, w.path.clone(), w.label().map(String::from), None, false, w.via.clone(), w.base.clone());
         }
         let body = w.body_buffer().ok_or_else(|| CoreError::Missing("no body buffer".into()))?;
-        self.open_window_as(log, col, Body::Text(body), String::new(), w.label, None, false)
+        self.open_window_as(log, col, Body::Text(body), String::new(), w.label().map(String::from), None, false)
     }
 
     /// Close a window (acme's `colclose`), all of it: its faces go with

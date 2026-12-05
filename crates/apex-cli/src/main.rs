@@ -430,9 +430,9 @@ resumes, tells the terminal it is now that program's process, and
 becomes the program, its arguments as they were, never read by a shell.
 
 Which programs a terminal keeps a resume record for is the session's
-Resume.programs setting: names, space-separated, claude and codex unless
-set (apex set Resume.programs 'claude codex nvim' in the profile); off
-keeps none, and resumes none." },
+Resume.programs setting: names, space-separated, claude, codex and agy
+unless set (apex set Resume.programs 'claude codex agy nvim' in the
+profile); off keeps none, and resumes none." },
     Cmd { name: "term", usage: "apex term new [CMD...] | apex term send TERM TEXT | apex term read TERM | apex term clear TERM", short: "terminals", flags: &[], run: term, long: "\
 Term new makes a terminal window running the user's shell (the
 Newterm.shell setting, else the daemon's $SHELL), or CMD through it (as
@@ -1870,7 +1870,7 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
                 _ => return Err("usage".into()),
             };
             let w = find_body(&c, spec)?;
-            c.propose(Proposal::SetLabel { window: w, label }, TIMEOUT)?;
+            c.propose(Proposal::label(w, label), TIMEOUT)?;
             Ok(())
         }
         Some("status") => {
@@ -2359,13 +2359,13 @@ fn editor(ctx: &Ctx, p: &Parsed) -> R {
         Some(p) => format!("$EDITOR for {p}"),
         None => "$EDITOR".to_string(),
     };
-    let _ = c.propose(Proposal::SetLabel { window: w, label: Some(label) }, TIMEOUT);
+    let _ = c.propose(Proposal::label(w, Some(label)), TIMEOUT);
     loop {
         if c.node.pane(w).is_none() {
             return Ok(());
         }
         if apex_server::INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = c.propose(Proposal::SetLabel { window: w, label: was }, TIMEOUT);
+            let _ = c.propose(Proposal::label(w, was), TIMEOUT);
             return Err("interrupted".into());
         }
         match c.step(Duration::from_millis(100)) {

@@ -826,16 +826,16 @@ pub fn closed_of(node: &Node, w: WindowId, title: Option<&str>) -> Option<Closed
             let term = node.state.terms.get(&t);
             // its last command that said what it was, from its outline
             let last = node.outline(w).and_then(|o| o.into_iter().rev().find(|it| !it.title.is_empty())).map(|it| crate::card::one_line(&it.title, crate::card::LINE)).filter(|c| !c.is_empty());
-            Some(Closed::Term { dir: path, label: win.label.clone().filter(|l| !l.is_empty()), last, resume: term.and_then(|t| t.resume.clone()) })
+            Some(Closed::Term { dir: path, label: win.label().map(String::from).filter(|l| !l.is_empty()), last, resume: term.and_then(|t| t.resume.clone()) })
         }
-        Body::Page(Source::Url) => Some(Closed::Web { url: path, title: title.map(str::to_string).or_else(|| win.label.clone()).filter(|t| !t.trim().is_empty()) }).filter(|_| apex_core::is_url(&win.path)),
+        Body::Page(Source::Url) => Some(Closed::Web { url: path, title: title.map(str::to_string).or_else(|| win.label().map(String::from)).filter(|t| !t.trim().is_empty()) }).filter(|_| apex_core::is_url(&win.path)),
         Body::Page(Source::Buffer(_)) => None,
         Body::Text(b) => {
             let buf = node.state.buffer(b).ok()?;
             match buf.kind {
                 // win's transcript: a scratch text named for a directory,
                 // with its shell's commands for an outline
-                WinKind::File if buf.scratch && path.ends_with('/') && (buf.outline.is_some() || win.label.is_some()) => Some(Closed::Win { dir: path }),
+                WinKind::File if buf.scratch && path.ends_with('/') && (buf.outline.is_some() || win.label().is_some()) => Some(Closed::Win { dir: path }),
                 WinKind::File if !buf.scratch && path.starts_with('/') && !path.ends_with('/') => {
                     let origin = buf.views.get(&ViewId::Body(w)).map_or(0, |v| v.origin);
                     Some(Closed::File { path, line: buf.text.line_of(origin) + 1 })

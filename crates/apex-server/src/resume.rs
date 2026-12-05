@@ -272,7 +272,7 @@ impl Record {
 
 /// The programs resumed unless the session says otherwise
 /// (`Resume.programs`).
-pub const DEFAULT_PROGRAMS: &str = "claude codex";
+pub const DEFAULT_PROGRAMS: &str = "claude codex agy";
 
 /// Whether a command may be resumed, by `programs` (the session's
 /// `Resume.programs`: names, space-separated, or `off`): its program's
@@ -475,6 +475,7 @@ mod tests {
     fn only_the_programs_listed_are_resumed() {
         assert!(allowed(DEFAULT_PROGRAMS, "claude"));
         assert!(allowed(DEFAULT_PROGRAMS, "/opt/homebrew/bin/codex"));
+        assert!(allowed(DEFAULT_PROGRAMS, "agy"));
         assert!(!allowed(DEFAULT_PROGRAMS, "nvim"));
         assert!(!allowed("claude off", "claude"), "off is off");
         assert!(!allowed("", "claude"));

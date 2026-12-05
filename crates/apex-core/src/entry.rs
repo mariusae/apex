@@ -232,8 +232,11 @@ pub enum WindowOp {
     Reload,
     /// A buffer page scrolled (a preview following its file's caret).
     PageScroll { scroll: Option<Scroll> },
-    /// The window's label (a terminal's title, a tool's window's name).
-    Label { label: Option<String> },
+    /// Something said of the body, by a key: `value` under `key` in
+    /// its `Pane::meta`, or, `None`, nothing under it any more. What
+    /// apex itself reads there is in `meta` (its label, its type, its
+    /// tool's note); the rest is whoever set it's to read.
+    Set { key: String, value: Option<String> },
     /// How the work behind the window stands, as a program says its own
     /// (OSC 7501): its state (at work, its handle turning, as far along
     /// as it says; done, blocked, failed), and what it says beside the
@@ -268,24 +271,10 @@ pub enum WindowOp {
         #[serde(default)]
         name: Option<String>,
     },
-    /// The owning tool's note on the window: what it needs to take the
-    /// window back, in its own words, kept with the window and in a
-    /// dump. Apex reads nothing in it.
-    Note { note: Option<String> },
-    /// How the owning tool is started to serve the window again: a
-    /// command, as a rule's `start` is, kept with the window and in a
-    /// dump. A session made again from a dump runs it for a window that
-    /// waits, once each; a tool that goes in a session is not started
-    /// again behind the user's back.
-    Start { start: Option<String> },
     /// A process is behind this window (a win tool's shell): live, a
     /// state beside clean and dirty. `by` is the attachment that keeps
     /// it so; the state ends with that attachment, or with `None`.
     Live { by: Option<AttachmentId> },
-    /// The window is a diagnostic one, as an +Errors window is: a tool's
-    /// report on how things stand (its errors, a language server's
-    /// diagnostics and state), made stashed, its news said in toasts.
-    Diagnostic { on: bool },
     /// The window is a draft: text of the user's that no file holds (a
     /// tool's window they write in), unsaved while it is dirty -- its
     /// handle says so and Del asks -- though no Put saves it.
@@ -327,7 +316,7 @@ pub enum WindowOp {
     /// that put it on went and it holds text not yet put.
     FaceBy { face: FaceId, by: AttachmentId },
     /// An op on a face's pane rather than the window's own: one of
-    /// those a body has (`Path`, `Reload`, `PageScroll`, `Label`,
+    /// those a body has (`Path`, `Reload`, `PageScroll`, `Set`,
     /// `ProgramStatus`, `Own`, `Live`, `Draft`, `Doc`, `Input`,
     /// `Outline`); any other is refused.
     In { face: FaceId, op: Box<WindowOp> },
@@ -695,4 +684,27 @@ pub enum ProcOut {
     /// Nowhere apex sees.
     #[default]
     None,
+}
+
+impl WindowOp {
+    /// `value` under `key` of the body (`meta`), or nothing there.
+    pub fn set(key: &str, value: Option<String>) -> WindowOp {
+        WindowOp::Set { key: key.to_string(), value }
+    }
+    /// The body's label (`meta::LABEL`).
+    pub fn label(label: Option<String>) -> WindowOp {
+        WindowOp::set(crate::meta::LABEL, label)
+    }
+    /// The owning tool's note on the window (`meta::NOTE`).
+    pub fn note(note: Option<String>) -> WindowOp {
+        WindowOp::set(crate::meta::NOTE, note)
+    }
+    /// How the owning tool is started again (`meta::START`).
+    pub fn start(start: Option<String>) -> WindowOp {
+        WindowOp::set(crate::meta::START, start)
+    }
+    /// The window is a diagnostic one, or is not (`meta::DIAGNOSTIC`).
+    pub fn diagnostic(on: bool) -> WindowOp {
+        WindowOp::set(crate::meta::DIAGNOSTIC, on.then(|| "on".to_string()))
+    }
 }

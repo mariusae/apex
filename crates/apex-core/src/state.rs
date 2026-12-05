@@ -63,9 +63,6 @@ pub struct Pane {
     /// The attachment of the tool that owns this body
     /// (`WindowOp::Own`): it made it and writes it.
     pub owner: Option<AttachmentId>,
-    /// Which tool that is, by name: kept when the attachment goes, so
-    /// the window waits for a tool of that name to take it back.
-    pub owner_name: Option<String>,
     /// The attachment whose process is behind this body (`WindowOp::Live`).
     pub live: Option<AttachmentId>,
     /// A draft (`WindowOp::Draft`): the user's text, unsaved while
@@ -88,9 +85,11 @@ pub struct Pane {
     /// Where a body with no text of its own is: a terminal's
     /// directory, a page's address. (A text's is its buffer's name.)
     pub path: String,
-    /// A name beside the path: a terminal's title, a tool's window's, a
-    /// conversation's.
-    pub label: Option<String>,
+    /// What is said of this body by a key (`meta`, `WindowOp::Set`): its
+    /// label, its type, its tool's name and note, and whatever else was
+    /// set on it. A window's own are its own body's.
+    #[serde(default)]
+    pub meta: BTreeMap<String, String>,
     /// How the work behind this body stands (`WindowOp::ProgramStatus`):
     /// a tool's word, or a terminal program's (OSC 7501's). The window's
     /// status is the most pressing of its panes' (`Node::window_status`).
@@ -120,8 +119,34 @@ pub struct Pane {
 }
 
 impl Pane {
+    /// What is said of this body under `key`.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.meta.get(key).map(String::as_str)
+    }
+    fn set(&mut self, key: &str, value: Option<String>) {
+        match value {
+            Some(v) => self.meta.insert(key.to_string(), v),
+            None => self.meta.remove(key),
+        };
+    }
+    /// A name beside the path: a terminal's title, a tool's window's, a
+    /// conversation's.
+    pub fn label(&self) -> Option<&str> {
+        self.get(crate::meta::LABEL)
+    }
+    /// The tool that owns this body, by name: kept when the attachment
+    /// goes, so the window waits for a tool of that name to take it back.
+    pub fn owner_name(&self) -> Option<&str> {
+        self.get(crate::meta::TOOL)
+    }
+    /// What kind of text it holds: what it says, else its name's suffix
+    /// (`meta::kind_of`).
+    pub fn kind(&self, path: &str) -> Option<String> {
+        crate::meta::kind_of(self.get(crate::meta::TYPE), path)
+    }
     fn new(tag: BufferId, body: Body, path: String, label: Option<String>, via: Via, base: String) -> Pane {
-        Pane { tag, body, owner: None, owner_name: None, live: None, draft: false, doc: false, diff: false, path, label, status: None, via, base, reload: 0, scroll: None, scrolls: 0, input: None, outline: None }
+        let meta = label.map(|l| (crate::meta::LABEL.to_string(), l)).into_iter().collect();
+        Pane { tag, body, owner: None, live: None, draft: false, doc: false, diff: false, path, meta, status: None, via, base, reload: 0, scroll: None, scrolls: 0, input: None, outline: None }
     }
 
     pub fn body_buffer(&self) -> Option<BufferId> {
@@ -154,11 +179,11 @@ impl Pane {
                 self.scroll = *scroll;
                 self.scrolls += 1;
             }
-            WindowOp::Label { label } => self.label = label.clone(),
+            WindowOp::Set { key, value } => self.set(key, value.clone()),
             WindowOp::ProgramStatus { status } => self.status = status.clone(),
             WindowOp::Own { by, name } => {
                 self.owner = *by;
-                self.owner_name = name.clone();
+                self.set(crate::meta::TOOL, name.clone());
             }
             WindowOp::Live { by } => self.live = *by,
             WindowOp::Draft { on } => self.draft = *on,
@@ -220,14 +245,22 @@ pub struct Window {
     /// acme's `tagexpand`: false after Up in the tag, true after Down.
     pub tagexpand: bool,
     pub execs: BTreeMap<Seq, ExecRecord>,
-    /// The owning tool's note on the window (`WindowOp::Note`).
-    pub note: Option<String>,
-    /// How the owning tool is started again (`WindowOp::Start`).
-    #[serde(default)]
-    pub start: Option<String>,
-    /// A diagnostic window (`WindowOp::Diagnostic`): made stashed, its
-    /// news said in toasts, as an +Errors window's are.
-    pub diagnostic: bool,
+}
+
+impl Window {
+    /// The owning tool's note on the window (`meta::NOTE`).
+    pub fn note(&self) -> Option<&str> {
+        self.pane.get(crate::meta::NOTE)
+    }
+    /// How the owning tool is started again (`meta::START`).
+    pub fn start(&self) -> Option<&str> {
+        self.pane.get(crate::meta::START)
+    }
+    /// A diagnostic window (`meta::DIAGNOSTIC`): made stashed, its news
+    /// said in toasts, as an +Errors window's are.
+    pub fn diagnostic(&self) -> bool {
+        self.pane.get(crate::meta::DIAGNOSTIC).is_some()
+    }
 }
 
 impl std::ops::Deref for Window {
@@ -823,7 +856,7 @@ impl State {
                     return Err(ApplyError::Exists(format!("window {id}")));
                 }
                 let pane = Pane::new(*tag, *body, path.clone(), label.clone(), via.clone(), base.clone());
-                self.windows.insert(id, Window { id, pane, faces: Vec::new(), faces_made: 0, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new(), note: None, start: None, diagnostic: false });
+                self.windows.insert(id, Window { id, pane, faces: Vec::new(), faces_made: 0, mono: false, tabstop: 4, autoindent: true, tagexpand: true, execs: BTreeMap::new() });
             }
             WindowOp::Face { id: face, name, by, tag, body, path, label, via, base } => {
                 let w = self.window_mut(id)?;
@@ -851,16 +884,13 @@ impl State {
                     return Err(ApplyError::WrongShard { shard: Shard::Window(id), op: format!("{op:?} in a face") });
                 }
             }
-            WindowOp::Path { .. } | WindowOp::Reload | WindowOp::PageScroll { .. } | WindowOp::Label { .. } | WindowOp::ProgramStatus { .. } | WindowOp::Own { .. } | WindowOp::Live { .. } | WindowOp::Draft { .. } | WindowOp::Doc { .. } | WindowOp::Diff { .. } | WindowOp::Input { .. } | WindowOp::Outline { .. } => {
+            WindowOp::Path { .. } | WindowOp::Reload | WindowOp::PageScroll { .. } | WindowOp::Set { .. } | WindowOp::ProgramStatus { .. } | WindowOp::Own { .. } | WindowOp::Live { .. } | WindowOp::Draft { .. } | WindowOp::Doc { .. } | WindowOp::Diff { .. } | WindowOp::Input { .. } | WindowOp::Outline { .. } => {
                 self.window_mut(id)?.pane.apply(op);
             }
             WindowOp::Font { mono } => self.window_mut(id)?.mono = *mono,
             WindowOp::Tab { n } => self.window_mut(id)?.tabstop = (*n).max(1),
             WindowOp::Indent { on } => self.window_mut(id)?.autoindent = *on,
             WindowOp::TagExpand { on } => self.window_mut(id)?.tagexpand = *on,
-            WindowOp::Note { note } => self.window_mut(id)?.note = note.clone(),
-            WindowOp::Start { start } => self.window_mut(id)?.start = start.clone(),
-            WindowOp::Diagnostic { on } => self.window_mut(id)?.diagnostic = *on,
             WindowOp::Exec(x) => {
                 self.window_mut(id)?.execs.insert(seq, ExecRecord::new(x));
             }
@@ -1141,13 +1171,12 @@ impl State {
             h.update(&w.tabstop.to_le_bytes());
             h.update(w.path.as_bytes());
             h.update(&[0]);
-            h.update(w.label.as_deref().unwrap_or("").as_bytes());
-            h.update(&[w.label.is_some() as u8]);
+            h.update(&postcard::to_stdvec(&w.meta).unwrap_or_default());
             h.update(&postcard::to_stdvec(&w.status).unwrap_or_default());
             // who owns it, keeps it live; whether it is diagnostic:
             // replicated, so compared (its status above)
-            h.update(&postcard::to_stdvec(&(w.owner, w.live, w.diagnostic, w.draft)).unwrap_or_default());
-            h.update(&postcard::to_stdvec(&(&w.owner_name, &w.note, w.input)).unwrap_or_default());
+            h.update(&postcard::to_stdvec(&(w.owner, w.live, w.draft)).unwrap_or_default());
+            h.update(&postcard::to_stdvec(&w.input).unwrap_or_default());
             // its faces, whole: their order is which shows
             h.update(&postcard::to_stdvec(&(&w.faces, w.faces_made)).unwrap_or_default());
             for (seq, e) in &w.execs {
