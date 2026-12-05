@@ -280,7 +280,6 @@ fn dock() -> (DockSide, f64) {
 /// to (`restore`), or out of it; out of the Mac's own, from its green
 /// button, too.
 pub fn toggle(acme: &mut crate::app::Acme, window: &mut Window) {
-    acme.full_away = false;
     if window.is_fullscreen() {
         window.toggle_fullscreen();
         return;
