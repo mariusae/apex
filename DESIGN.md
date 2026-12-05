@@ -1830,7 +1830,12 @@ left of the connection mark, the heartbeat's round trip and the log's
   one of a pile do -- one edge for one hidden, two for two, three for
   more, each in from the one over it and fainter -- in six points the
   tiling keeps for them (`tiling::BEHIND`), and a click on them gives
-  the hidden back, as B1 on the grown one's box does. A column grown
+  the hidden back, as B1 on the grown one's box does. And the window
+  is the column for as long: it has the column's tag's row, its own
+  tag where that was and the column's not drawn (nor its grip, nor its
+  commands, until the hidden are given back), its top square where a
+  card's is round. A window merely alone in its column stays a card
+  below the column's tag. A column grown
   to the whole row has the same at its right, of the columns behind
   it (and its grip squared). A handle that stands alone, with no name beside
   it to move -- down a column put away, on a sketch's tile, a page's

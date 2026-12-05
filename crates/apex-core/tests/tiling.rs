@@ -128,8 +128,9 @@ fn button_3_grows_a_window_to_the_whole_column_in_its_place() {
     assert!(l.cols[0].hiding());
     assert!(l.cols[0].hides(WindowId(1)) && l.cols[0].hides(WindowId(3)) && !l.cols[0].hides(WindowId(2)));
     let s = l.cols[0].wins[1];
-    // (short of the column's foot, where those behind it show)
-    assert_eq!((s.r.y0, s.r.y1), (FONT + BORDER + FONT + BORDER, 700 - BEHIND));
+    // (the column's tag's row its own, and short of the column's foot,
+    // where those behind it show)
+    assert_eq!((s.r.y0, s.r.y1), (FONT + BORDER, 700 - BEHIND));
     assert_eq!(l.cols[0].wins[0].frmax, 0);
     // B3 again: every window back where it was
     click(&mut l, 1, 3);
@@ -163,7 +164,7 @@ fn a_column_resized_keeps_its_window_grown_to_the_whole_of_it() {
     colresize(&mut l, 0, r, &info());
     assert_eq!(l.cols[0].full.map(|f| f.window), Some(WindowId(3)));
     let s = l.cols[0].wins[2];
-    assert_eq!((s.r.y0, s.r.y1, s.r.x1), (FONT + BORDER + FONT + BORDER, 600 - BEHIND, 800));
+    assert_eq!((s.r.y0, s.r.y1, s.r.x1), (FONT + BORDER, 600 - BEHIND, 800));
     // and gives the others back laid out in the new rectangle
     unfull(&mut l, 0, &info());
     assert_eq!(l.cols[0].wins.last().unwrap().r.y1, 600);

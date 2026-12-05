@@ -441,7 +441,12 @@ impl Render for Acme {
                 area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), col.r.dy(), el));
                 continue;
             }
-            area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
+            // (a window grown to the whole column with others behind it
+            // is the column: its tag where the column's was, which is
+            // not drawn until they are given back)
+            if !col.hiding() {
+                area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
+            }
             // what is hidden behind: under the foot of a window grown to
             // the whole column, the edges of the windows behind it; at
             // the right of a column grown to the whole row, of the
@@ -482,8 +487,12 @@ impl Render for Acme {
                 // the tag its top (and all of it when folded), the body
                 // the rest
                 let folded = s.body.dy() <= 0;
-                let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + CARD_Y, s.r.dx() - 2 * CARD_X);
-                let th = if folded { tag_h - 2 * CARD_Y } else { tag_h - CARD_Y };
+                // (the window that is the column, others behind it: its
+                // top the column's, square and with no ground over it)
+                let whole = col.hiding();
+                let over = if whole { 0 } else { CARD_Y };
+                let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + over, s.r.dx() - 2 * CARD_X);
+                let th = if folded { tag_h - over - CARD_Y } else { tag_h - over };
                 let (bx, bw, bh) = (s.body.x0 + CARD_X, s.body.dx() - 2 * CARD_X, s.body.dy() - CARD_Y);
                 // an input strip (DESIGN.md "Lenses"): a box at the body's
                 // foot, rounded, apart from what is under it -- so it reads
@@ -601,7 +610,7 @@ impl Render for Acme {
                     // is where it is looked for: at 0.55 it was under 3:1 on
                     // every paper but Acme's, whose own ink is left as it is)
                     let strong = if theme::palette() == theme::Palette::Acme { 0.55 } else { 0.9 };
-                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
+                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).when(whole, |d| d.rounded_t(px(0.))).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
                     rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
                 }
                 if s.body.dy() > 0 && strip {
