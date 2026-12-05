@@ -4429,7 +4429,10 @@ impl Element for TextElement {
                         let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(de) - x(ds));
                         let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
                         let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
-                        let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
+                        // (a lens's ×: its `%` is clear under it, so in
+                        // the ink of the lens's name after it)
+                        let inked = if de == d + ICON_CELL.len_utf8() { d } else { de };
+                        let ink = line.colors.iter().find(|&&(a, b, _)| inked >= a && inked < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
                         if i == here {
                             // the session's directory's mark: at the
                             // left of its cell, its middle the middle
