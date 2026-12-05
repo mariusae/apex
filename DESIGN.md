@@ -1838,11 +1838,12 @@ left of the connection mark, the heartbeat's round trip and the log's
   window came or went. The tag is as wide either way,
   and that it is there before it is ever put on says the window has
   another way to be seen. Where the head
-  ends, its ground fades into a lighter one the user's words are on
-  (`Theme::tag_head`), over the last of the head and done by where
-  the words start: the head on the tag's own, the words on the
+  ends, the lighter ground the user's words are on begins
+  (`Theme::tag_head`): the head on the tag's own, the words on the
   lighter -- lighter is what is written on, as the body's paper and
-  an input's box are -- and no edge between the two. At rest the
+  an input's box are. It begins as it ends, with the card's own
+  corner at its top, and is square at its foot: a leaf of the paper
+  under it come up into the bar. At rest the
   step between the two is small (three tenths of it), there for one
   who looks; it is whole exactly while what is typed would go to the
   tag's words (the keys' view is the tag), which is when where to

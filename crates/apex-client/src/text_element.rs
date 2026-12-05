@@ -91,11 +91,10 @@ pub fn tag_row_height() -> Pixels {
 
 /// The radius of a card's corners (a window on the ground).
 pub const CARD_RADIUS: f32 = 7.;
-/// Where a window tag's head ends its ground fades into the one the
-/// user's words are on: over this far before the head's end, and this
-/// far past it (short of the words).
-const HEAD_FADE: f32 = 28.;
-const HEAD_FADE_PAST: f32 = 4.;
+/// How far before the head's end (the middle of its divider's cell)
+/// the lighter ground the user's words are on begins: room in it
+/// before the first of them, the corner it begins with turned by then.
+const HEAD_LEAD: f32 = 3.;
 
 
 /// The icons: apex's verbs in a window's tag (`Node::window_verbs`), each
@@ -4010,42 +4009,41 @@ impl Element for TextElement {
             // while what is typed would go to the tag's words: the
             // keys' view is this tag)
             let head_tone = crate::theme::theme().tag_head_as(pp.key_caret.is_some()).filter(|_| pp.kind == Kind::WinTag);
-            window.paint_quad(fill(bounds, head_tone.map_or(bg, |t| rgb(t))).corner_radii(radii));
-            // a window tag's head on ground of its own, raised: from the
-            // bar's left to where the user's words start -- every row
-            // before that one whole, where the head itself wraps
-            if let (Some(_), Some(line)) = (head_tone, pp.lines.first()) {
-                let tone = bg;
-                if let Some(d) = line.bar {
-                    let lay = &line.layout.unwrapped_layout;
-                    let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
-                    let ds = line.subs[sub].0;
-                    let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(ds);
-                    for i in 0..=sub.min(rows - 1) {
-                        let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
-                        let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
-                        let x1 = if i == sub { end.min(bounds.right()) } else { bounds.right() };
-                        let whole = x1 >= bounds.right();
-                        let corners = gpui::Corners {
-                            top_left: if i == 0 { radii.top_left } else { px(0.) },
-                            top_right: if i == 0 && whole { radii.top_right } else { px(0.) },
-                            bottom_left: if i + 1 == rows { radii.bottom_left } else { px(0.) },
-                            bottom_right: if i + 1 == rows && whole { radii.bottom_right } else { px(0.) },
-                        };
-                        // where the head ends short of the row, its
-                        // ground fades into the lighter one the user's
-                        // words are on: no edge between the two, and
-                        // done by where the words start
-                        if whole {
-                            window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1, bottom)), tone).corner_radii(corners));
-                            continue;
-                        }
-                        let from = (x1 - px(HEAD_FADE)).max(bounds.left());
-                        let to = (x1 + px(HEAD_FADE_PAST)).min(bounds.right());
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(from + px(0.5), bottom)), tone).corner_radii(corners));
-                        let clear: Hsla = tone.into();
-                        window.paint_quad(fill(Bounds::from_corners(point(from, top), point(to, bottom)), gpui::linear_gradient(90., gpui::linear_color_stop(tone, 0.), gpui::linear_color_stop(clear.opacity(0.), 1.))));
+            if head_tone.is_none() || pp.lines.is_empty() {
+                window.paint_quad(fill(bounds, bg).corner_radii(radii));
+            }
+            // the lighter ground: from where the head ends to the row's
+            // right, and every row after that one whole. It begins as it
+            // ends, with the card's own corner at its top -- so it is a
+            // shape of its own in the tag, a leaf of the paper under it
+            // come up into the bar, square at its foot where it meets
+            // the body. (A head that takes its rows whole leaves none.)
+            if let (Some(light), Some(line)) = (head_tone, pp.lines.first()) {
+                window.paint_quad(fill(bounds, bg).corner_radii(radii));
+                let (from, sub) = match line.bar {
+                    Some(d) => {
+                        let lay = &line.layout.unwrapped_layout;
+                        let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                        let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
+                        ((end - px(HEAD_LEAD)).clamp(bounds.left(), bounds.right()), sub)
                     }
+                    None => (bounds.left(), 0),
+                };
+                for i in sub.min(rows - 1)..rows {
+                    let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
+                    let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
+                    let x0 = if i == sub { from } else { bounds.left() };
+                    if x0 >= bounds.right() {
+                        continue;
+                    }
+                    let first = x0 <= bounds.left();
+                    let corners = gpui::Corners {
+                        top_left: if i == sub && !first { r } else if i == 0 { radii.top_left } else { px(0.) },
+                        top_right: if i == 0 { radii.top_right } else { px(0.) },
+                        bottom_left: if i + 1 == rows && first { radii.bottom_left } else { px(0.) },
+                        bottom_right: if i + 1 == rows { radii.bottom_right } else { px(0.) },
+                    };
+                    window.paint_quad(fill(Bounds::from_corners(point(x0, top), point(bounds.right(), bottom)), rgb(light)).corner_radii(corners));
                 }
             }
             // between what a window is called and where it is, a small
