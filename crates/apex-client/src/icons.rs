@@ -146,6 +146,11 @@ pub const ICONS: &[Icon] = &[
     // dozen points
     drawn!("lens:preview", "apex/LensPreview"),
     drawn!("lens:preview/fill", "apex/LensPreview", "fill"),
+    // ... and for a conversation, a speech bubble: on, filled with two
+    // lines of it left clear, as the eye's pupil is -- a bubble filled
+    // whole was the one black thing in its tag
+    drawn!("lens:conversation", "apex/LensConversation"),
+    drawn!("lens:conversation/fill", "apex/LensConversation", "fill"),
     drawn!("up", "IconArrowUp"),
     drawn!("down", "IconArrowDown"),
     drawn!("go", "IconArrowRight"),
@@ -221,7 +226,7 @@ pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bo
     }
     let own = match name {
         "preview" => "lens:preview",
-        "conversation" => "kind:agent",
+        "conversation" => "lens:conversation",
         _ => return None,
     };
     Some((Mark::Own(if on { index(&format!("{own}/fill")) } else { index(own) }), on))
