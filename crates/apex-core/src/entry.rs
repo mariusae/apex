@@ -465,6 +465,15 @@ pub struct PlumbRule {
     /// others, where a name pattern would be guessing.
     #[serde(default)]
     pub owner: Option<String>,
+    /// What the window must say of itself (`meta`): under each key, a
+    /// value this regexp names whole -- nothing said being the empty
+    /// one, as with `owner`, which is the key `tool` by another flag.
+    /// The key `type` is asked of what kind of text the window holds:
+    /// what it says, else its name's suffix (`meta::kind_of`), so that
+    /// one rule is about every Markdown there is, a file `notes.md` and
+    /// a tool's window that says `type=md` alike.
+    #[serde(default)]
+    pub says: Vec<(String, String)>,
     /// Whether the verb is no word in the menu. It still runs when B2
     /// takes it -- from the tag, from the window's own text, from
     /// `apex exec` -- so it is for verbs that want a place or an

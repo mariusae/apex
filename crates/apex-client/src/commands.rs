@@ -322,7 +322,7 @@ impl Acme {
                     }
                 }
             }
-            for v in apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(self.node.shown(w)), self.node.window_owner(w)) {
+            for v in apex_core::plumb::verbs_for(&self.node.state.meta.rules, &self.node.window_path(w), self.node.window_kind(w), Some(self.node.shown(w)), self.node.window_says(w)) {
                 add(&mut items, &v, Origin::Tool);
             }
             for v in self.node.window_verbs(w) {
@@ -348,7 +348,7 @@ impl Acme {
     /// says of it.
     fn rules_say(&self, w: Option<WindowId>, items: &[(String, Origin)]) -> std::collections::HashMap<String, String> {
         let Some(w) = w else { return Default::default() };
-        let (path, kind, owner) = (self.node.window_path(w), self.node.window_kind(w), self.node.window_owner(w));
+        let (path, kind, owner) = (self.node.window_path(w), self.node.window_kind(w), self.node.window_says(w));
         items
             .iter()
             .filter(|(_, from)| *from == Origin::Tool)

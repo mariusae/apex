@@ -81,10 +81,10 @@ fn typed_lines_reach_the_shell_and_its_output_the_window() {
     assert!(c.node.state.buffer(b).unwrap().dirty());
     // the tools menu offers Interrupt and EOF here (exec is no word),
     // and Outline, as every window's does
-    let verbs = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, Some(w.into()), None);
+    let verbs = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, Some(w.into()), apex_core::plumb::Said::none());
     assert_eq!(verbs, vec!["Interrupt", "EOF", "Outline"]);
     // they are the window's, not its name's: another window of that name has none
-    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, None, None), vec!["Outline"]);
+    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &name, WinKind::File, None, apex_core::plumb::Said::none()), vec!["Outline"]);
     // B2 over an old command line types it to the shell again, at the end
     assert!(until(&mut c, |n| text(n).ends_with("$ ")), "prompt:\n{}", text(&c.node));
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "echo win-$((6*7))".into() }, Duration::from_secs(5)).unwrap();
@@ -96,7 +96,7 @@ fn typed_lines_reach_the_shell_and_its_output_the_window() {
     let renamed = format!("{}/elsewhere/", dir.display());
     c.propose(Proposal::SetPath { window: w.into(), path: renamed.clone() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| n.window_path(w) == renamed));
-    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &renamed, WinKind::File, Some(w.into()), None), vec!["Interrupt", "EOF", "Outline"]);
+    assert_eq!(apex_core::plumb::verbs_for(&c.node.state.meta.rules, &renamed, WinKind::File, Some(w.into()), apex_core::plumb::Said::none()), vec!["Interrupt", "EOF", "Outline"]);
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "echo win-$((6*7))".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| text(n).matches("win-42\n").count() == 3), "output:\n{}", text(&c.node));
     let _ = std::fs::remove_dir_all(&dir);

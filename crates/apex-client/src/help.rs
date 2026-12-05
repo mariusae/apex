@@ -112,7 +112,7 @@ impl Acme {
             return;
         };
         let path = path.to_string_lossy().to_string();
-        let web = apex_core::plumb::offers_verb(&self.node.state.meta.rules, "Web", "", WinKind::File, None, None);
+        let web = apex_core::plumb::offers_verb(&self.node.state.meta.rules, "Web", "", WinKind::File, None, apex_core::plumb::Said::none());
         if self.here() && web && !path.contains(char::is_whitespace) {
             self.execute(ExecCtx::Top, &format!("Web {path}"), cx);
             cx.notify();

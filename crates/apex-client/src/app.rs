@@ -1716,7 +1716,7 @@ impl Acme {
     /// The rules are its own, gone when it detaches.
     pub(crate) fn arm(link: &mut Link) {
         link.send(&ClientMsg::ClientConfig { term: crate::theme::term_colors() });
-        let urls = PlumbRule { start: None,
+        let urls = PlumbRule { says: Vec::new(), start: None,
             verb: "plumb".into(),
             owner: None,
             unlisted: false,
@@ -1734,7 +1734,7 @@ impl Acme {
         // output. A win window says it is win's (`Own`); it is not
         // guessed at by the shape of its name
         for (kind, owner) in [(WinKind::Term, None), (WinKind::File, Some("win-.*".to_string()))] {
-            let rule = PlumbRule { start: None,
+            let rule = PlumbRule { says: Vec::new(), start: None,
                 verb: "Snarfout".into(),
                 owner,
                 unlisted: false,
@@ -1750,7 +1750,7 @@ impl Acme {
             link.send(&ClientMsg::RuleAdd { rule, priority: -10, mine: true });
             // and Snarfcmd: the command the pointer is in and its output,
             // copied as its dot copies them (`runs`)
-            let rule = PlumbRule { start: None,
+            let rule = PlumbRule { says: Vec::new(), start: None,
                 verb: "Snarfcmd".into(),
                 owner: if kind == WinKind::File { Some("win-.*".to_string()) } else { None },
                 unlisted: false,
@@ -3982,7 +3982,7 @@ impl Acme {
             })
             .collect();
         // and the tools' words for it, which the user cannot erase
-        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), kind, Some(shown), n.window_owner(w));
+        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), kind, Some(shown), n.window_says(w));
         let label = n.window_label(w).or_else(|| match kind {
             WinKind::Errors => Some("Errors".into()),
             WinKind::Page if n.is_buffer_page(w) => Some("Preview".into()),

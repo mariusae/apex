@@ -285,7 +285,7 @@ fn rules_are_installed_walked_and_tools_may_refuse() {
     let tool_sock = sock.clone();
     let tool = std::thread::spawn(move || {
         let mut c = Remote::connect_as(&tool_sock, "main", "t", AttachmentKind::Tool).unwrap();
-        let rule = PlumbRule { start: None, verb: "plumb".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("t".into()), win: None, to: None };
+        let rule = PlumbRule { says: Vec::new(), start: None, verb: "plumb".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("t".into()), win: None, to: None };
         c.rule_add(rule, 10, true, Duration::from_secs(5)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut refused = 0;
@@ -320,7 +320,7 @@ fn rules_are_installed_walked_and_tools_may_refuse() {
     let other = dir.join("other.md").display().to_string();
     let tool = std::thread::spawn(move || {
         let mut c = Remote::connect_as(&tool_sock, "main", "t", AttachmentKind::Tool).unwrap();
-        let rule = PlumbRule { start: None, verb: "plumb".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("t".into()), win: None, to: None };
+        let rule = PlumbRule { says: Vec::new(), start: None, verb: "plumb".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("t".into()), win: None, to: None };
         c.rule_add(rule, 10, true, Duration::from_secs(5)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut refused = 0;
@@ -1060,7 +1060,7 @@ fn only_a_rules_owner_removes_it() {
     assert!(has(&preview), "a tool removed the session's rule");
     assert!(tool.link.error.as_deref().is_some_and(|e| e.contains("only its owner")), "{:?}", tool.link.error);
     // its own: the tool's
-    let rule = PlumbRule { start: None, verb: "Shout".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("meddler".into()), win: None, to: None };
+    let rule = PlumbRule { says: Vec::new(), start: None, verb: "Shout".into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("meddler".into()), win: None, to: None };
     let own = tool.rule_add(rule, 0, true, Duration::from_secs(5)).unwrap().to_string();
     assert!(has(&own));
     // not the session's either, so not apex plumb rule rm's
@@ -1145,7 +1145,7 @@ fn a_previews_links_open_previews_or_plumb_the_file() {
     // the jump was from a's page to b's; Back in b's page goes to a's,
     // and b's page is what Fwd returns to
     assert_eq!(ui.node.state.layout.nav_back.last().map(|l| l.name.clone()), Some(page.0.to_string()), "the jump from a's page");
-    assert!(until(&mut ui, &|r| apex_core::plumb::verbs_for(&r.node.state.meta.rules, &r.node.window_path(pb), WinKind::Page, Some(pb.into()), r.node.window_owner(pb)).iter().any(|v| v == "Back")), "Back offered in b's preview");
+    assert!(until(&mut ui, &|r| apex_core::plumb::verbs_for(&r.node.state.meta.rules, &r.node.window_path(pb), WinKind::Page, Some(pb.into()), r.node.window_says(pb)).iter().any(|v| v == "Back")), "Back offered in b's preview");
     ui.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(pb), text: "Back".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut ui, &|r| r.node.state.layout.nav_forward.last().is_some_and(|l| l.name == pb.0.to_string())), "Back from b's page: {:?} / {:?}", ui.node.state.layout.nav_back, ui.node.state.layout.nav_forward);
     ui.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(page), text: "Fwd".into() }, Duration::from_secs(5)).unwrap();
@@ -1358,7 +1358,7 @@ fn preview_is_a_live_pipe_through_a_converter() {
     // start the tool that answers it; nothing for .txt until a setting
     // names a converter and the tool has run
     let rules = ok(&sock, &["plumb", "rule", "ls"]);
-    assert!(rules.contains("-verb=Preview") && rules.contains(r"html?|svg)$") && rules.contains("-tool=preview") && rules.contains("-start='apex tool preview'"), "{rules}");
+    assert!(rules.contains("-verb=Preview") && rules.contains("-says='type=md|markdown|html?|svg'") && rules.contains("-tool=preview") && rules.contains("-start='apex tool preview'"), "{rules}");
     assert!(!rules.contains(r"\.txt$"), "{rules}");
     ok(&sock, &["set", "Preview.txt", "sed 's/one/ONE/; s/^/<p>/; s/$/<\\/p>/'"]);
     let dir = std::env::temp_dir().join(format!("apex-cli-preview-{}", std::process::id()));
@@ -1387,7 +1387,7 @@ fn preview_is_a_live_pipe_through_a_converter() {
     assert!(txt.contains("-start='apex tool preview'") && txt.contains("\tsession\t"), "{rules}");
     assert_eq!(rules.matches(r"\.txt$").count(), 1, "{rules}");
     // and the session's own Preview rule is still there: no tool removes it
-    assert!(rules.contains(r"html?|svg)$"), "the default Preview rule went: {rules}");
+    assert!(rules.contains("-says='type=md|markdown|html?|svg'"), "the default Preview rule went: {rules}");
     drop(c);
     // a file, not open: the tool opens it, makes a preview of it beside it
     // with the converter's output, live
@@ -2397,4 +2397,62 @@ fn a_window_is_written_by_the_name_new_printed() {
     assert_eq!(ok(&sock, &["text", "read", &w]), "one\ntwo\nthree\n4\nfive\n");
     // the list has it by the same name
     assert!(ok(&sock, &["win", "list"]).lines().any(|l| l.starts_with(&format!("{w}\t"))));
+}
+
+/// A tool's window named by a directory, with no file's name to say what
+/// it holds: what is said of it says so (`-type`, `-set`), `View` goes by
+/// that, and the window is found again by what it says.
+#[test]
+fn a_window_says_its_type_and_more_and_is_viewed_and_found_by_it() {
+    use std::io::Write;
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-said-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = format!("{}/", dir.display());
+    let fed = |args: &[&str], text: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).arg("-session=main").args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "apex {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let w = fed(&["new", "-scratch", "-view", "-label=monitor.rs", "-type=md", "-set", "pseudo.of=src/monitor.rs", "-set", "pseudo.depth=2", &at], "# Monitor\n\nwords\n");
+    let id = WindowId(w.trim_start_matches('%').parse().unwrap());
+    // all that is said of it, and one thing
+    assert_eq!(ok(&sock, &["win", "get", &w]), "label=monitor.rs\npseudo.depth=2\npseudo.of=src/monitor.rs\ntype=md\n");
+    assert_eq!(ok(&sock, &["win", "get", &w, "pseudo.of"]), "src/monitor.rs\n");
+    // its View: Preview's document, a face on it, though no name says Markdown
+    let mut c = Remote::connect_as(&sock, "main", "watcher", AttachmentKind::Tool).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && c.node.shown(id).face.is_none() {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert_eq!(c.node.name_of(c.node.shown(id)), format!("{w}%preview"), "viewed by its type");
+    // said again, taken back; what is no key is refused
+    ok(&sock, &["win", "set", &w, "pseudo.depth=3", "pseudo.of="]);
+    assert_eq!(ok(&sock, &["win", "get", &w, "pseudo.depth"]), "3\n");
+    let (success, _, err) = apex(&sock, &["win", "get", &w, "pseudo.of"]);
+    assert!(!success && err.contains("nothing said under pseudo.of"), "{err}");
+    let (success, _, err) = apex(&sock, &["win", "set", &w, "no key=1"]);
+    assert!(!success && err.contains("not a key"), "{err}");
+    // found by what it says, among others
+    let other = fed(&["new", "-scratch", &format!("{}/b.txt", dir.display())], "b\n");
+    let listed = |args: &[&str]| ok(&sock, args).lines().map(|l| l.split('\t').next().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(listed(&["win", "list", "-where", "pseudo.depth=3"]), vec![w.clone()]);
+    assert_eq!(listed(&["win", "list", "-where", "type="]), vec![other.clone()], "those that say nothing of their type");
+    assert!(listed(&["win", "list", "-where", "pseudo.depth=2"]).is_empty());
+    let json: serde_json::Value = serde_json::from_str(ok(&sock, &["win", "list", "-json", "-where", "type=md"]).lines().next().unwrap()).unwrap();
+    assert_eq!(json["meta"]["pseudo.depth"], "3");
+    // and a rule may be about what a window says
+    ok(&sock, &["plumb", "rule", "add", "-verb=Deeper", "-says=pseudo.depth=[0-9]+", "-run=true"]);
+    let ls = ok(&sock, &["plumb", "rule", "ls"]);
+    assert!(ls.contains("-says=") && ls.contains("pseudo.depth=[0-9]+"), "{ls}");
+    let verbs = |c: &Remote, x: WindowId| apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(x), c.node.window_kind(x), Some(x.into()), c.node.says_of(x));
+    let o = WindowId(other.trim_start_matches('%').parse().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !verbs(&c, id).iter().any(|v| v == "Deeper") {
+        let _ = c.step(Duration::from_millis(50));
+    }
+    assert!(verbs(&c, id).iter().any(|v| v == "Deeper") && !verbs(&c, o).iter().any(|v| v == "Deeper"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -57,7 +57,7 @@ fn tag_of(c: &Remote, w: WindowId) -> String {
 /// The words offered in body `w`.
 fn words_of(c: &Remote, w: impl Into<FaceRef>) -> Vec<String> {
     let w = w.into();
-    apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.path_of(w), c.node.kind_of(w), Some(w), c.node.owner_of(w))
+    apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.path_of(w), c.node.kind_of(w), Some(w), c.node.says_of(w))
 }
 
 fn window_named(c: &Remote, name: &str) -> Option<WindowId> {
@@ -331,7 +331,7 @@ fn an_agents_log_is_a_block_and_b3_on_it_opens_the_transcript() {
         let mut v = Vec::new();
         while Instant::now() < deadline {
             let _ = c.step(Duration::from_millis(20));
-            v = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w.into()), c.node.window_owner(w));
+            v = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(w), c.node.window_kind(w), Some(w.into()), c.node.window_says(w));
             if (want.is_empty() && !v.iter().any(|x| x == "Allow")) || (!want.is_empty() && want.iter().all(|x| v.iter().any(|y| y == x))) {
                 break;
             }
@@ -575,7 +575,7 @@ fn with_no_pane_a_ready_agent_raises_a_notification_at_its_own_window() {
     let mut menu = Vec::new();
     while Instant::now() < deadline && !["Transcript", "Preview", "Changes"].iter().all(|x| menu.iter().any(|y| y == x)) {
         let _ = c.step(Duration::from_millis(20));
-        menu = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(tw), c.node.window_kind(tw), Some(tw.into()), c.node.window_owner(tw));
+        menu = apex_core::plumb::verbs_for(&c.node.state.meta.rules, &c.node.window_path(tw), c.node.window_kind(tw), Some(tw.into()), c.node.window_says(tw));
     }
     assert!(["Transcript", "Preview", "Changes"].iter().all(|x| menu.iter().any(|y| y == x)), "{menu:?}");
     assert!(window_named(&c, &format!("{}/ (agent)", tmp.display())).is_none(), "no pane was asked for");
@@ -727,7 +727,7 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     });
     // View on the terminal, once the agent's words are offered there
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), None) && Instant::now() < deadline {
+    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), apex_core::plumb::Said::none()) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     let lensed = |c: &Remote| conversation(c, tw).filter(|l| c.node.pane(*l).is_some_and(|p| p.input.is_some()));
@@ -1026,7 +1026,7 @@ fn a_resumed_sessions_lens_is_its_whole_transcript() {
         }
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), None) && Instant::now() < deadline {
+    while !apex_core::plumb::claims_verb(&c.node.state.meta.rules, "View", &c.node.window_path(tw), c.node.window_kind(tw), tw.into(), apex_core::plumb::Said::none()) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(tw), text: "View".into() }, Duration::from_secs(5)).unwrap();

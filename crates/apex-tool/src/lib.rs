@@ -187,6 +187,13 @@ pub struct WindowInfo {
     pub waiting: bool,
     /// Its owner's note on it (`set_note`).
     pub note: Option<String>,
+    /// All that is said of it, a value under a key (`set_meta`): its
+    /// label, its tool and note among them, and whatever else anyone
+    /// said.
+    pub meta: std::collections::BTreeMap<String, String>,
+    /// What kind of text it holds: what it says (`type`), else its
+    /// name's suffix.
+    pub text_type: Option<String>,
     /// The faces on the window, as they were put on, each with its
     /// name: the last is the one showing. What is said above is the
     /// window's own body's (or, from `Tool::window` given a face, that
@@ -331,6 +338,7 @@ pub const EXEC: &str = apex_core::plumb::EXEC;
 pub struct Rule {
     verb: Option<String>,
     owner: Option<String>,
+    says: Vec<(String, String)>,
     unlisted: bool,
     tag: bool,
     text: Option<String>,
@@ -376,6 +384,16 @@ impl Rule {
     /// no others, where a name pattern would be guessing.
     pub fn owner(mut self, re: &str) -> Rule {
         self.owner = Some(re.to_string());
+        self
+    }
+
+    /// What the window says of itself under `key` (`set_meta`) must be
+    /// named by this regexp, whole; nothing said is the empty word.
+    /// `type` is the kind of text it holds: what it says, else its
+    /// name's suffix, so `.says("type", "md")` is every Markdown there
+    /// is. May be asked of more than one key.
+    pub fn says(mut self, key: &str, re: &str) -> Rule {
+        self.says.push((key.to_string(), re.to_string()));
         self
     }
 
@@ -745,6 +763,8 @@ impl Tool {
             owner: node.owner_of(w).map(String::from),
             waiting: node.waiting_of(w).is_some(),
             note: node.window_note(w.window).map(String::from),
+            meta: node.pane(w).map(|p| p.meta.clone()).unwrap_or_default(),
+            text_type: node.type_of(w),
             faces,
         }
     }
@@ -1479,6 +1499,20 @@ impl Tool {
         Ok(())
     }
 
+    /// Say `value` of a window under `key` (`apex_core::meta`: a word
+    /// of letters, digits, `.`, `-` and `_`; a tool's own keys best
+    /// under its name, `agent.thread`), or take back what was said
+    /// (`None`). Kept with the window and in a dump; read back by
+    /// `WindowInfo::meta`, by `apex win get`, and by a rule's `-says`.
+    pub fn set_meta(&mut self, w: impl Into<FaceRef>, key: &str, value: Option<&str>) -> Result<()> {
+        let w = w.into();
+        if self.remote.node.meta(w, key) == value {
+            return Ok(());
+        }
+        self.propose(Proposal::Set { window: w, key: key.to_string(), value: value.map(String::from) })?;
+        Ok(())
+    }
+
     /// Note on a window of ours what we need to take it back -- after
     /// we went, or the session was made again from a dump -- in our own
     /// words; kept with the window, and in a dump. `None` drops it.
@@ -1635,6 +1669,7 @@ impl Tool {
 
     fn offer_as(&mut self, r: Rule, mine: bool) -> Result<RuleId> {
         let rule = PlumbRule {
+            says: r.says,
             start: r.start,
             verb: r.verb.unwrap_or_else(|| "plumb".to_string()),
             owner: r.owner,

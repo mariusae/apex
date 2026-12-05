@@ -99,11 +99,14 @@ fn run_with(socket: &Path, session: &str, file: &str, line: Option<usize>, via: 
     if debug() {
         eprintln!("preview: {file}");
     }
-    let ext = Path::new(&file).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // its own attachment, not the resident tool's name: the Preview verb's
     // rules name that one, and a plumb must go to it alone
     let remote = Remote::connect_as(socket, session, "preview-file", AttachmentKind::Tool).map_err(|e| format!("{}: {e}", socket.display()))?;
     remote.announce("preview");
+    // what kind of text: the body's own word for it where it was asked
+    // in one (a window that says `type=md`, whatever its name), else
+    // the file's suffix
+    let ext = lens.and_then(|at| remote.node.type_of(at)).unwrap_or_else(|| Path::new(&file).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default());
     let Some(converter) = converters::converter(&remote.node.state.meta, &ext) else {
         return Err(format!("Preview: no converter for .{ext} files: apex set Preview.{ext} CMD (a command reading the file on stdin, writing HTML)"));
     };
@@ -178,7 +181,7 @@ fn run_doc(mut remote: Remote, base: FaceRef) -> Result<(), String> {
     // View in the face ours (over the session's rule, which the face,
     // a body on the file, matches too), and only while it shows. No
     // Source, Back or Fwd: those are a page's, and the source is this
-    let rule = PlumbRule { start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(face), to: None };
+    let rule = PlumbRule { says: Vec::new(), start: None, verb: "View".into(), owner: None, unlisted: true, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(face), to: None };
     let _ = remote.rule_add(rule, 0, true, TIMEOUT);
     if debug() {
         eprintln!("preview: document face {face} on {base}");
@@ -523,7 +526,7 @@ impl Tool {
         // Source, its file
         let verbs: &[&str] = if self.lens.is_some() { &["Back", "Fwd", "Source", "View"] } else { &["Back", "Fwd", "Source"] };
         for &verb in verbs {
-            let rule = PlumbRule { start: None, verb: verb.into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(page), to: None };
+            let rule = PlumbRule { says: Vec::new(), start: None, verb: verb.into(), owner: None, unlisted: false, tag: false, text: None, file: None, kind: None, isfile: None, isdir: None, action: RuleAction::Tool("preview-file".into()), win: Some(page), to: None };
             let _ = self.remote.rule_add(rule, 0, true, TIMEOUT);
         }
         self.render_or_say();
@@ -866,8 +869,13 @@ pub fn run_resident(socket: &Path, session: &str) -> Result<(), String> {
             Ok(Some(Event::Plumb(p))) => {
                 // the body it was asked in: the file's window's own, or
                 // a face showing a file
-                let file = p.body().and_then(|at| t.window(at)).map(|w| w.path).unwrap_or_default();
-                let ext = Path::new(&file).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let asked = p.body().and_then(|at| t.window(at));
+                let file = asked.as_ref().map(|w| w.path.clone()).unwrap_or_default();
+                let ext = asked.as_ref().and_then(|w| w.text_type.clone()).unwrap_or_default();
+                // a window that says its type and has no file's name: its
+                // preview is of that body and no other of the name, so a
+                // lens on it whichever word asked
+                let unnamed = Path::new(&file).extension().is_none_or(|e| e.to_string_lossy().to_lowercase() != ext);
                 if file.is_empty() || converters::converter(t.meta(), &ext).is_none() {
                     let _ = t.answer(&p, false);
                     continue;
@@ -875,7 +883,7 @@ pub fn run_resident(socket: &Path, session: &str) -> Result<(), String> {
                 let _ = t.answer(&p, true);
                 let (socket, session, open) = (socket.to_path_buf(), session.to_string(), open.clone());
                 // ⌘↩: the preview a lens on the body it was asked in
-                let lens = p.body().filter(|_| p.verb == "View");
+                let lens = p.body().filter(|_| p.verb == "View" || unnamed);
                 open.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
                     let r = match lens {

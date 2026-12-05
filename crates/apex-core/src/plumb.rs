@@ -76,13 +76,28 @@ fn whole(re: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!("^(?:{re})$")).ok()
 }
 
+/// What a window says of itself (`Pane::meta`), as a rule asks it;
+/// nothing, of no window or one that says nothing.
+#[derive(Clone, Copy, Default)]
+pub struct Said<'a>(pub Option<&'a std::collections::BTreeMap<String, String>>);
+
+impl<'a> Said<'a> {
+    pub fn none() -> Said<'static> {
+        Said(None)
+    }
+    pub fn get(&self, key: &str) -> Option<&'a str> {
+        self.0?.get(key).map(String::as_str)
+    }
+}
+
 impl PlumbRule {
     /// Does this rule apply to a window of this name and kind (the parts
     /// of the predicate that do not need the text)?
     /// Whether the rule is about this window: its id, its kind, its
     /// name, and the tool that owns it (`Node::window_owner`, `None`
     /// when no tool does).
-    pub fn applies_to(&self, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> bool {
+    pub fn applies_to(&self, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> bool {
+        let owner = said.get(crate::meta::TOOL);
         // a rule for one window is for one body of it: the window's own,
         // or a face (a word in a conversation is not one in the terminal
         // under it)
@@ -97,6 +112,13 @@ impl PlumbRule {
             // real files and not a tool's windows
             match whole(o) {
                 Some(re) if re.is_match(owner.unwrap_or("")) => {}
+                _ => return false,
+            }
+        }
+        for (key, re) in &self.says {
+            let value = if key == crate::meta::TYPE { crate::meta::kind_of(said.get(key), name) } else { said.get(key).map(String::from) };
+            match whole(re) {
+                Some(re) if re.is_match(value.as_deref().unwrap_or("")) => {}
                 _ => return false,
             }
         }
@@ -172,6 +194,9 @@ impl PlumbRule {
         }
         if let Some(o) = &self.owner {
             out.push(format!("-owner={}", word(o)));
+        }
+        for (k, re) in &self.says {
+            out.push(format!("-says={}", word(&format!("{k}={re}"))));
         }
         if self.unlisted {
             out.push("-unlisted".to_string());
@@ -249,27 +274,27 @@ pub fn is_builtin(word: &str) -> bool {
 /// or a kind -- because a claim on a word apex has its own meaning for
 /// is a claim to be that meaning, and a rule that says nothing about
 /// where it applies would be making it everywhere.
-pub fn claims_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: FaceRef, owner: Option<&str>) -> bool {
+pub fn claims_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: FaceRef, said: Said) -> bool {
     rules.values().any(|r| {
-        let scoped = r.rule.win.is_some() || r.rule.file.is_some() || r.rule.kind.is_some() || r.rule.owner.is_some();
-        r.rule.verb == verb && scoped && r.rule.applies_to(name, kind, Some(w), owner)
+        let scoped = r.rule.win.is_some() || r.rule.file.is_some() || r.rule.kind.is_some() || r.rule.owner.is_some() || !r.rule.says.is_empty();
+        r.rule.verb == verb && scoped && r.rule.applies_to(name, kind, Some(w), said)
     })
 }
 
-pub fn offers_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> bool {
+pub fn offers_verb(rules: &BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> bool {
     rules
         .values()
-        .any(|r| r.rule.verb == verb && r.rule.applies_to(name, kind, w, owner))
+        .any(|r| r.rule.verb == verb && r.rule.applies_to(name, kind, w, said))
 }
 
 /// The verbs a window shows in its tools menu: every rule that applies
 /// to it and answers something other than `plumb`, once each, in order.
 /// An `unlisted` rule is left out, and so is `exec`, which is every
 /// word and so no word.
-pub fn verbs_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Vec<String> {
+pub fn verbs_for(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, r) in ordered(rules) {
-        if r.rule.verb != "plumb" && r.rule.verb != EXEC && !r.rule.unlisted && r.rule.applies_to(name, kind, w, owner) && !out.contains(&r.rule.verb) {
+        if r.rule.verb != "plumb" && r.rule.verb != EXEC && !r.rule.unlisted && r.rule.applies_to(name, kind, w, said) && !out.contains(&r.rule.verb) {
             out.push(r.rule.verb.clone());
         }
     }
@@ -291,16 +316,16 @@ pub fn says(rule: &PlumbRule) -> String {
 
 /// The rule that offers `verb` in a window: the first that applies, in
 /// the order the server tries them.
-pub fn rule_of<'a>(rules: &'a BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Option<&'a PlumbRule> {
-    ordered(rules).into_iter().map(|(_, r)| &r.rule).find(|r| r.verb == verb && r.applies_to(name, kind, w, owner))
+pub fn rule_of<'a>(rules: &'a BTreeMap<RuleId, Rule>, verb: &str, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> Option<&'a PlumbRule> {
+    ordered(rules).into_iter().map(|(_, r)| &r.rule).find(|r| r.verb == verb && r.applies_to(name, kind, w, said))
 }
 
 /// The words a window's tag always has after apex's own: every `tag`
 /// rule that applies to it, once each, in order.
-pub fn tag_words(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, owner: Option<&str>) -> Vec<String> {
+pub fn tag_words(rules: &BTreeMap<RuleId, Rule>, name: &str, kind: WinKind, w: Option<FaceRef>, said: Said) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, r) in ordered(rules) {
-        if r.rule.tag && r.rule.verb != "plumb" && r.rule.verb != EXEC && r.rule.applies_to(name, kind, w, owner) && !out.contains(&r.rule.verb) {
+        if r.rule.tag && r.rule.verb != "plumb" && r.rule.verb != EXEC && r.rule.applies_to(name, kind, w, said) && !out.contains(&r.rule.verb) {
             out.push(r.rule.verb.clone());
         }
     }
@@ -318,7 +343,7 @@ mod tests {
     use crate::entry::RuleAction;
 
     fn rule(text: Option<&str>, file: Option<&str>) -> PlumbRule {
-        PlumbRule { start: None, verb: "plumb".into(), owner: None, unlisted: false, tag: false, text: text.map(String::from), file: file.map(String::from), kind: None, isfile: None, isdir: None, action: RuleAction::Edit("$0".into()), win: None, to: None }
+        PlumbRule { start: None, verb: "plumb".into(), owner: None, says: Vec::new(), unlisted: false, tag: false, text: text.map(String::from), file: file.map(String::from), kind: None, isfile: None, isdir: None, action: RuleAction::Edit("$0".into()), win: None, to: None }
     }
 
     #[test]
@@ -352,9 +377,33 @@ mod tests {
     #[test]
     fn windows_are_matched_by_name_and_kind() {
         let mut r = rule(None, Some(r"\.md$"));
-        assert!(r.applies_to("/a/notes.md", WinKind::File, None, None));
-        assert!(!r.applies_to("/a/notes.txt", WinKind::File, None, None));
+        assert!(r.applies_to("/a/notes.md", WinKind::File, None, Said::none()));
+        assert!(!r.applies_to("/a/notes.txt", WinKind::File, None, Said::none()));
         r.kind = Some(WinKind::Dir);
-        assert!(!r.applies_to("/a/notes.md", WinKind::File, None, None));
+        assert!(!r.applies_to("/a/notes.md", WinKind::File, None, Said::none()));
+    }
+
+    #[test]
+    fn windows_are_matched_by_what_they_say_of_themselves() {
+        let said = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<std::collections::BTreeMap<_, _>>();
+        let mut r = rule(None, None);
+        r.says = vec![("type".into(), "md|markdown".into())];
+        // its type: what its name's suffix says, or what it says itself
+        assert!(r.applies_to("/a/notes.md", WinKind::File, None, Said::none()));
+        assert!(!r.applies_to("/a/notes.txt", WinKind::File, None, Said::none()));
+        let md = said(&[("type", "md")]);
+        assert!(r.applies_to("/a/", WinKind::File, None, Said(Some(&md))));
+        assert!(!r.applies_to("/a/notes.md", WinKind::File, None, Said(Some(&said(&[("type", "html")])))), "what it says, over its name");
+        // any other key: what is said under it, nothing being the empty word
+        r.says = vec![("pseudo.of".into(), "monitor\\.rs".into())];
+        assert!(r.applies_to("/a/", WinKind::File, None, Said(Some(&said(&[("pseudo.of", "monitor.rs")])))));
+        assert!(!r.applies_to("/a/", WinKind::File, None, Said(Some(&md))));
+        r.says = vec![("label".into(), "".into())];
+        assert!(r.applies_to("/a/", WinKind::File, None, Said(Some(&md))) && !r.applies_to("/a/", WinKind::File, None, Said(Some(&said(&[("label", "x")])))));
+        // the tool that owns it is said so too
+        let mut r = rule(None, None);
+        r.owner = Some("agent".into());
+        assert!(r.applies_to("/a/", WinKind::File, None, Said(Some(&said(&[("tool", "agent")])))) && !r.applies_to("/a/", WinKind::File, None, Said::none()));
+        assert_eq!(PlumbRule { says: vec![("type".into(), "md".into())], ..rule(None, None) }.to_flags().contains("-says=type=md"), true);
     }
 }

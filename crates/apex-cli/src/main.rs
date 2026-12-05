@@ -97,6 +97,11 @@ fn parse(defs: &[Flag], args: &[String]) -> Result<Parsed, String> {
             },
         };
         if value != "false" {
+            // (-set may be given again and again: each on a line)
+            let value = match flags.get(def.name) {
+                Some(was) if def.name == "set" => format!("{was}\n{value}"),
+                _ => value,
+            };
             flags.insert(def.name, value);
         }
         i += 1;
@@ -132,6 +137,7 @@ const RULE_FLAGS: &[Flag] = &[
     flag("text", "the plumbed text (a verb's arguments) must match this regexp, whole; groups bind $0..$9"),
     flag("file", "the window's name must match this regexp"),
     flag("owner", "a tool of this name (a regexp) owns the window; empty for one no tool owns"),
+    flag("says", "KEY=RE: what the window says of itself under KEY (apex win set) must match this regexp, whole; type is its text's kind, said or by its name's suffix"),
     flag("win", "the rule is for the window with this id alone (ids are never reused)"),
     flag("face", "with -win: for that face of the window alone, by its number there (as apex plumb rule ls prints it)"),
     flag("kind", "the window must be: file, dir, term or errors"),
@@ -240,7 +246,7 @@ With -stdio, attach instead copies bytes between the daemon's socket and
 its own stdin and stdout, starting the daemon if none answers. That is
 what runs on a host: `ssh host apex -session=NAME attach -stdio` is the
 whole remote story." },
-    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path")], run: new, long: "\
+    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [-type=TYPE] [-set KEY=VALUE]... [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path"), flag("type", "what kind of text it holds, as a file's suffix says (md, html, diff): -set type=TYPE"), flag("set", "KEY=VALUE said of the window (apex win set); may be given more than once")], run: new, long: "\
 New makes a new, empty window in the session and prints its name,
 %ID, which is what any command takes for a window. When
 stdin is not a terminal, its content goes into the window:
@@ -276,7 +282,7 @@ to read:
 Open opens each FILE (relative to the current directory) in the first
 column, as B2 on `New FILE` would, and prints the id and name of each
 window. A file already open gets no second window." },
-    Cmd { name: "win", usage: "apex win list [-json] [-names] | del WIN | rename WIN PATH | label WIN [TEXT] | status WIN STATE [kind=K] [progress=N] [MSG] | tag WIN [TEXT]", short: "list windows; delete, rename, label, status or tag one", flags: &[], run: win, long: "\
+    Cmd { name: "win", usage: "apex win list [-json] [-names] [-where KEY=VALUE] | del WIN | rename WIN PATH | label WIN [TEXT] | set WIN KEY=VALUE... | get WIN [KEY] | status WIN STATE [kind=K] [progress=N] [MSG] | tag WIN [TEXT]", short: "list windows; delete, rename, label, status or tag one; say things of one", flags: &[], run: win, long: "\
 Win list prints every window, column by column, a line each, the
 fields separated by tabs: its id, its kind (file, dir, term, errors,
 web, preview), its marks (* for unsaved text; > for a live window, a
@@ -877,6 +883,12 @@ Predicates (all given must hold):
 	              windows and no others, where a name would guess. A
 	              window no tool owns is owned by nobody, its name the
 	              empty one, so -owner='' means a real file
+	-says=KEY=RE  what the window says of itself under KEY (apex win set,
+	              apex new -set) is named by RE, whole; nothing said is the
+	              empty word, so -says=KEY= means it says nothing there.
+	              type is the kind of text it holds -- what it says, else
+	              its name's suffix: -says=type=md is every Markdown, a
+	              file notes.md and a tool's window that says type=md alike
 	-win=ID       the window is the one with this id, whatever its name
 	              (ids are never reused: a tool's rules for its own window),
 	              in its own body
@@ -1699,6 +1711,30 @@ fn body_text(c: &Remote, w: FaceRef) -> Result<String, String> {
 
 /// `apex new [PATH]`: a new window, always; stdin's content in it when
 /// stdin is not a terminal; PATH as its file.
+/// `KEY=VALUE` as `-set` and `apex win set` take it: a key (`meta::
+/// valid_key`), and what is said under it -- nothing, for `KEY=`, which
+/// takes back what was.
+fn key_value(arg: &str) -> Result<(String, Option<String>), String> {
+    let (k, v) = arg.split_once('=').ok_or(format!("{arg}: KEY=VALUE"))?;
+    if !apex_core::meta::valid_key(k) {
+        return Err(format!("{k:?}: not a key (a word of letters, digits, . - and _)"));
+    }
+    Ok((k.to_string(), Some(v.to_string()).filter(|v| !v.is_empty())))
+}
+
+/// What `apex new`'s flags say of the window it made: `-type`, and each
+/// `-set`.
+fn said(c: &mut Remote, w: FaceRef, p: &Parsed) -> R {
+    let mut sets: Vec<(String, Option<String>)> = p.get("type").map(|t| (apex_core::meta::TYPE.to_string(), Some(t.to_string()))).into_iter().collect();
+    for arg in p.get("set").unwrap_or("").lines() {
+        sets.push(key_value(arg)?);
+    }
+    for (key, value) in sets {
+        c.propose(Proposal::Set { window: w, key, value }, TIMEOUT)?;
+    }
+    Ok(())
+}
+
 fn new(ctx: &Ctx, p: &Parsed) -> R {
     let label = match p.args.as_slice() {
         [] => None,
@@ -1723,6 +1759,7 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
                 c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 0, q1: 0, text }, TIMEOUT)?;
             }
         }
+        said(&mut c, w.into(), p)?;
         println!("%{}", w.0);
         return Ok(());
     }
@@ -1755,6 +1792,9 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         // showing, so that whoever is reading it is not scrolled away
         let at = open.and_then(|_| c.node.state.buffer(b).ok().and_then(|x| x.views.get(&apex_core::ViewId::Body(w)).map(|v| v.origin))).unwrap_or(0);
         c.propose(Proposal::Show { view: apex_core::ViewId::Body(w), at }, TIMEOUT)?;
+        // (what is said of it first: its type is what View goes by,
+        // where its name has no suffix to say it)
+        said(&mut c, w.into(), p)?;
         // -view: its View, where a rule makes one of it (Preview's: a
         // document for Markdown, a page for HTML) -- unless it is one
         // already (the window used again: View there would take it away)
@@ -1787,7 +1827,8 @@ fn new(ctx: &Ctx, p: &Parsed) -> R {
         let path = absolute(&l)?;
         c.propose(Proposal::SetPath { window: w.into(), path }, TIMEOUT)?;
     }
-    println!("%{}", w.0);
+    said(&mut c, w.into(), p)?;
+        println!("%{}", w.0);
     Ok(())
 }
 
@@ -1820,7 +1861,7 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     match p.args.first().map(|s| s.as_str()) {
         Some("list") | None => {
-            let f = parse(&[switch("json", "one JSON object a line"), switch("names", "each window's name after its other fields")], &p.args[p.args.len().min(1)..]).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
+            let f = parse(&[switch("json", "one JSON object a line"), switch("names", "each window's name after its other fields"), flag("where", "only the windows that say KEY=VALUE of themselves")], &p.args[p.args.len().min(1)..]).map_err(|e| if e == "help" { "usage".to_string() } else { e })?;
             let (json, names) = (f.is("json"), f.is("names"));
             let l = &c.node.state.layout;
             // the stashed ones too: where they stood in their columns, and
@@ -1832,7 +1873,15 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
             // its faces after it, as they were put on, the last the one
             // showing
             let all: Vec<WindowId> = order.chain(orphans).collect();
+            // -where KEY=VALUE: those that say so of their own body, whatever
+            // is shown over it (KEY= : those that say nothing under it)
+            let asked = f.get("where").map(key_value).transpose()?;
             for w in all {
+                if let Some((k, v)) = &asked {
+                    if !c.node.state.window(w).is_ok_and(|x| x.pane.get(k) == v.as_deref()) {
+                        continue;
+                    }
+                }
                 let n = &c.node;
                 // (unsaved in any of its bodies: a file `apex editor` shows over it)
                 let dirty = n.state.window(w).is_ok_and(|x| x.bodies().any(|(at, p)| at.face.is_some() && !n.scratch_of(at) && !n.live_of(at) && p.body_buffer().and_then(|b| n.state.buffer(b).ok()).is_some_and(|b| b.dirty())));
@@ -1845,7 +1894,8 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
                 let faces: Vec<FaceRef> = n.state.window(w).map(|x| x.faces.iter().map(|f| FaceRef::of(w, f.id)).collect()).unwrap_or_default();
                 if json {
                     let faces: Vec<serde_json::Value> = faces.iter().map(|f| serde_json::json!({"face": n.face_name(*f), "name": n.name_of(*f), "kind": n.kind_of(*f).name(), "path": n.path_of(*f), "label": n.label_of(*f), "showing": *f == shown})).collect();
-                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty, "name": name, "faces": faces});
+                    let meta = n.state.window(w).map(|x| x.pane.meta.clone()).unwrap_or_default();
+                    let v = serde_json::json!({"id": w.0, "kind": kind.name(), "path": path, "label": label, "meta": meta, "status": status.as_ref().map(|s| serde_json::json!({"state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg})), "scratch": scratch, "live": live, "dirty": dirty, "name": name, "faces": faces});
                     println!("{v}");
                 } else {
                     let marks: String = [(dirty, '*'), (live, '>'), (scratch, '+')].iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect();
@@ -1871,6 +1921,40 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
             };
             let w = find_body(&c, spec)?;
             c.propose(Proposal::label(w, label), TIMEOUT)?;
+            Ok(())
+        }
+        Some("set") => {
+            let [_, spec, rest @ ..] = p.args.as_slice() else { return Err("usage".into()) };
+            if rest.is_empty() {
+                return Err("usage".into());
+            }
+            let w = find_body(&c, spec)?;
+            for arg in rest {
+                let (key, value) = key_value(arg)?;
+                c.propose(Proposal::Set { window: w, key, value }, TIMEOUT)?;
+            }
+            Ok(())
+        }
+        Some("get") => {
+            let (spec, key) = match p.args.as_slice() {
+                [_, spec] => (spec, None),
+                [_, spec, key] => (spec, Some(key)),
+                _ => return Err("usage".into()),
+            };
+            let w = find_body(&c, spec)?;
+            let pane = c.node.pane(w).ok_or(format!("no window {spec}"))?;
+            match key {
+                // one key: its value, and failure where nothing is said
+                Some(k) => match pane.get(k) {
+                    Some(v) => println!("{v}"),
+                    None => return Err(format!("{}: nothing said under {k}", c.node.name_of(w))),
+                },
+                None => {
+                    for (k, v) in &pane.meta {
+                        println!("{k}={v}");
+                    }
+                }
+            }
             Ok(())
         }
         Some("status") => {
@@ -2474,9 +2558,20 @@ fn rule_of(f: &Parsed) -> Result<(PlumbRule, i32, bool), String> {
         Some(v) => v.parse().map_err(|_| format!("-priority={v}: not a number"))?,
         None => 0,
     };
+    let says = match f.get("says") {
+        Some(v) => {
+            let (k, re) = v.split_once('=').ok_or(format!("-says={v}: KEY=RE"))?;
+            if !apex_core::meta::valid_key(k) {
+                return Err(format!("-says={v}: {k:?} is not a key"));
+            }
+            vec![(k.to_string(), re.to_string())]
+        }
+        None => Vec::new(),
+    };
     let r = PlumbRule { start: None,
         verb: f.get("verb").unwrap_or("plumb").to_string(),
         owner: f.get("owner").map(String::from),
+        says,
         unlisted: f.is("unlisted"),
         tag: false,
         text: f.get("text").map(String::from),

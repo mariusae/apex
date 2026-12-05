@@ -1560,6 +1560,16 @@ impl Node {
         w.bodies().filter_map(|(at, _)| self.status_of(at)).max_by_key(|s| s.state.rank())
     }
 
+    /// What body `at` says of itself, as a rule asks it (`plumb::Said`).
+    pub fn says_of(&self, at: impl Into<FaceRef>) -> crate::plumb::Said<'_> {
+        crate::plumb::Said(self.pane(at).map(|p| &p.meta))
+    }
+
+    /// What the body window `w` shows says of itself.
+    pub fn window_says(&self, w: WindowId) -> crate::plumb::Said<'_> {
+        self.says_of(self.shown(w))
+    }
+
     /// What is said of body `at` under `key` (`meta`).
     pub fn meta(&self, at: impl Into<FaceRef>, key: &str) -> Option<&str> {
         self.pane(at)?.get(key)
@@ -2814,7 +2824,7 @@ impl Node {
         let Some(at) = ctx.at() else { return false };
         let text = look_spaced(text.trim_start());
         let Some(verb) = text.split_whitespace().next() else { return false };
-        crate::plumb::claims_verb(&self.state.meta.rules, verb, &self.path_of(at), self.kind_of(at), at, self.owner_of(at))
+        crate::plumb::claims_verb(&self.state.meta.rules, verb, &self.path_of(at), self.kind_of(at), at, self.says_of(at))
     }
 
     /// Which handler a command resolves to here: the rules first, so a

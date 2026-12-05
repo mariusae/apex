@@ -136,7 +136,7 @@ fn get_rule_overrides_filesystem_get_and_stays_scoped() {
     let w_file = open(&server, &mut log, &mut node, col, &dir, "f.txt");
     let smartlog = format!("{}/+smartlog", dir.display());
     let w_live = node.new_window(&mut log, col, &smartlog, "generated\n").unwrap();
-    let rule = PlumbRule { start: None,
+    let rule = PlumbRule { says: Vec::new(), start: None,
         verb: "Get".into(),
         owner: None,
         unlisted: false,
@@ -152,8 +152,8 @@ fn get_rule_overrides_filesystem_get_and_stays_scoped() {
     let (_, e) = log.install_rule(SERVER, 0, rule);
     node.state.apply(Shard::Meta, &e).unwrap();
 
-    assert_eq!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_live), node.window_kind(w_live), Some(w_live.into()), None), vec!["Get"]);
-    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_file), node.window_kind(w_file), Some(w_file.into()), None).is_empty());
+    assert_eq!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_live), node.window_kind(w_live), Some(w_live.into()), apex_core::plumb::Said::none()), vec!["Get"]);
+    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w_file), node.window_kind(w_file), Some(w_file.into()), apex_core::plumb::Said::none()).is_empty());
 
     node.exec(&mut log, ExecCtx::Window(w_live), "Get").unwrap();
     assert_eq!(poll(&mut server, &mut log, &mut node), 0);
@@ -185,7 +185,7 @@ fn dirty_get_rule_reaches_the_tool_on_first_invocation() {
     std::fs::create_dir_all(&dir).unwrap();
     let smartlog = format!("{}/+smartlog", dir.display());
     let w = node.new_window(&mut log, col, &smartlog, "generated\n").unwrap();
-    let rule = PlumbRule { start: None,
+    let rule = PlumbRule { says: Vec::new(), start: None,
         verb: "Get".into(),
         owner: None,
         unlisted: false,
@@ -223,7 +223,7 @@ fn timed_out_get_rule_fails_without_reloading_generated_content() {
     std::fs::create_dir_all(&dir).unwrap();
     let smartlog = format!("{}/+smartlog", dir.display());
     let w = node.new_window(&mut log, col, &smartlog, "generated\n").unwrap();
-    let rule = PlumbRule { start: None,
+    let rule = PlumbRule { says: Vec::new(), start: None,
         verb: "Get".into(),
         owner: None,
         unlisted: false,
@@ -652,7 +652,7 @@ fn a_rules_verb_shows_in_the_tag_and_b2_runs_it() {
     let md = dir.join("notes.md");
     std::fs::write(&md, "# hi\n").unwrap();
     // a rule offering Preview on .md files, run as a command
-    let rule = PlumbRule { start: None,
+    let rule = PlumbRule { says: Vec::new(), start: None,
         verb: "Preview".into(),
         owner: None,
         unlisted: false,
@@ -671,7 +671,7 @@ fn a_rules_verb_shows_in_the_tag_and_b2_runs_it() {
     let w = perform(&mut node, &mut log, vec![p]).expect("window");
     // the verb is offered in the window's tools menu (B4), not its tag
     // (Outline, every window's, aside)
-    let verbs = |n: &Node, w: WindowId| apex_core::plumb::verbs_for(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(w.into()), None).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
+    let verbs = |n: &Node, w: WindowId| apex_core::plumb::verbs_for(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(w.into()), apex_core::plumb::Said::none()).into_iter().filter(|v| v != "Outline").collect::<Vec<_>>();
     assert_eq!(verbs(&node, w), vec!["Preview"]);
     assert!(!node.window_verbs(w).contains(&"Preview"), "{:?}", node.window_verbs(w));
     // a .txt window does not offer it
@@ -1411,7 +1411,7 @@ fn clear_drops_a_terminals_scrollback_and_keeps_its_screen() {
     prompt(&mut log, &mut node, &mut server, &mut rx, t);
     let w = node.state.windows.values().find(|x| x.body == Body::Term(t)).map(|x| x.id).expect("its window");
     // the verb is offered in a terminal, by the server's rule
-    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w), node.window_kind(w), Some(w.into()), None).contains(&"Clear".to_string()));
+    assert!(apex_core::plumb::verbs_for(&node.state.meta.rules, &node.window_path(w), node.window_kind(w), Some(w.into()), apex_core::plumb::Said::none()).contains(&"Clear".to_string()));
     for c in "for i in $(seq 1 100); do echo line-$i; done\r".chars() {
         server.term_key(&mut log, t, &apex_server::TermKey { key: c.to_string(), text: Some(c.to_string()), shift: false, control: false, alt: false });
     }
@@ -1524,7 +1524,7 @@ fn b2_in_a_terminal_types_the_text_to_the_program_there() {
     // and nothing was run beside it: no shell of its own, no +Errors
     assert!(errors_text(&node).is_empty(), "{}", errors_text(&node));
     // a verb offered here is still the rules': it is not typed
-    let rule = PlumbRule { start: None,
+    let rule = PlumbRule { says: Vec::new(), start: None,
         verb: "Zap".into(),
         owner: None,
         unlisted: false,

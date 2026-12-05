@@ -230,7 +230,12 @@ pub struct Running {
 /// The files Preview converts with no setting saying more: the default
 /// Preview rule's (`install_default_rules`). One for another a setting
 /// names (`Preview.EXT`) is Preview's to add.
-pub const PREVIEWED: &str = r"(?i)\.(md|markdown|html?|svg)$";
+pub const PREVIEWED: &str = "md|markdown|html?|svg";
+
+/// A rule's word for what Preview shows: a body of one of those types.
+fn previewed() -> Vec<(String, String)> {
+    vec![(apex_core::meta::TYPE.to_string(), PREVIEWED.to_string())]
+}
 
 pub struct Server {
     pub node: Node,
@@ -2035,7 +2040,7 @@ impl Server {
     pub fn install_default_rules(&mut self, log: &mut Log) {
         let r = |text: &str, isfile: Option<&str>, isdir: Option<&str>, edit: &str| PlumbRule { start: None,
             verb: "plumb".into(),
-            owner: None,
+            owner: None, says: Vec::new(),
             unlisted: false,
             tag: false,
             text: Some(text.into()),
@@ -2060,7 +2065,7 @@ impl Server {
         // its own at /man/cat(1), as plan9port's plumbing shows one
         let man = PlumbRule { start: None,
             verb: "plumb".into(),
-            owner: None,
+            owner: None, says: Vec::new(),
             unlisted: false,
             tag: false,
             text: Some(r"([A-Za-z0-9_.+\-]+)\(([0-9][A-Za-z0-9]*)\)".into()),
@@ -2077,7 +2082,7 @@ impl Server {
         // scrollback dropped, through the CLI
         let clear = PlumbRule { start: None,
             verb: "Clear".into(),
-            owner: None,
+            owner: None, says: Vec::new(),
             unlisted: false,
             tag: false,
             text: None,
@@ -2095,7 +2100,7 @@ impl Server {
         // things are, Web and Newweb anywhere
         let tool = |verb: &str, file: Option<&str>, kind: Option<WinKind>, unlisted: bool, name: &str| PlumbRule {
             verb: verb.into(),
-            owner: None,
+            owner: None, says: Vec::new(),
             unlisted,
             tag: false,
             text: None,
@@ -2109,12 +2114,14 @@ impl Server {
             start: Some(format!("apex tool {name}")),
         };
         for rule in [
-            tool("Preview", Some(PREVIEWED), Some(WinKind::File), false, "preview"),
+            // (what Preview shows is known by its type: a file's suffix,
+            // or what a window with no such name says its text is)
+            PlumbRule { says: previewed(), ..tool("Preview", None, Some(WinKind::File), false, "preview") },
             // ⌘↩ on such a file: its preview a lens on it (a claim on the
             // word, so scoped to the files and kind Preview's are)
             // -- and drawn in those files' tags, so that it is seen that
             // there is another way to see them
-            PlumbRule { tag: true, ..tool("View", Some(PREVIEWED), Some(WinKind::File), true, "preview") },
+            PlumbRule { tag: true, says: previewed(), ..tool("View", None, Some(WinKind::File), true, "preview") },
             tool("Web", None, None, true, "web"),
             tool("Newweb", None, None, true, "web"),
             // any window's outline, a lens on it to filter and go to
@@ -2374,7 +2381,7 @@ impl Server {
             let owner = if rule.attachment == SERVER { "session".to_string() } else { view.state.meta.attachments.get(&rule.attachment).map(|a| a.name.clone()).unwrap_or_else(|| rule.attachment.to_string()) };
             let who = format!("{rid} ({owner}, p{})", rule.priority);
             let pw = p.req.ctx.at();
-            if !r.applies_to(&p.name, p.kind, pw, pw.and_then(|w| view.owner_of(w))) {
+            if !r.applies_to(&p.name, p.kind, pw, pw.map_or(apex_core::plumb::Said::none(), |w| view.says_of(w))) {
                 p.trace.push(format!("{who}: not this window"));
                 continue;
             }
@@ -2555,7 +2562,7 @@ impl Server {
             Some(w) => (view.path_of(w), view.kind_of(w)),
             None => (String::new(), WinKind::File),
         };
-        let owner = cw.and_then(|w| view.owner_of(w));
+        let owner = cw.map_or(apex_core::plumb::Said::none(), |w| view.says_of(w));
         let offered = apex_core::plumb::offers_verb(&view.state.meta.rules, verb, &name, kind, cw, owner);
         // no rule offers the word: a rule for every command here (win's
         // exec) takes the whole line
