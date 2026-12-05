@@ -2,7 +2,7 @@
 
 Besides acme's tiled windows, the apex client draws a set of short-lived overlays. They are list pickers and one-line fields that take the keyboard for a moment and then go away. There are seven of them: the windows' menu (⌘⇧A, ⌘P), the finder across all tabs (⌘⇧O), ⌘O quick open, the ⌘P command palette, ^F inline file-name completion, the editing and folder picker on a window tag's head, and the folder picker under the title bar's working-directory crumbs. The session selector (⌘T) is built from the same parts but belongs on [Sessions, Tabs and Window Chrome](client-chrome.md).
 
-None of these overlays is replicated state. Each is an `Option<…>` field on the `Acme` app (see [The UI Client](client.md)), and none of them shows up in the log until the user picks something. A pick then goes through the normal paths: a `Proposal::Goto`, `Acme::goto`, `Acme::execute` (B2), `apex_server::perform` with `SetPath`/`SetLabel`, or a `cd`. Some overlays get their contents from the host. Quick open streams results from a find job, and the folder pickers and ^F use the server's `candidates` listing. That way a remote session's file system is listed where it lives (see [The Server](server.md) and [The Attach Protocol](attach-protocol.md)). Mouse and keyboard handling outside the overlays is covered on [Mouse, Keyboard and Look](client-input.md).
+None of these overlays is replicated state. Each is an `Option<…>` field on the `Acme` app (see [The UI Client](client.md)), and none of them shows up in the log until the user picks something. A pick then goes through the normal paths: a `Proposal::Goto`, `Acme::goto`, `Acme::execute` (B2), `apex_server::perform` with `SetPath`/`Set` (the key `label`), or a `cd`. Some overlays get their contents from the host. Quick open streams results from a find job, and the folder pickers and ^F use the server's `candidates` listing. That way a remote session's file system is listed where it lives (see [The Server](server.md) and [The Attach Protocol](attach-protocol.md)). Mouse and keyboard handling outside the overlays is covered on [Mouse, Keyboard and Look](client-input.md).
 
 ## The overlays at a glance
 
@@ -13,7 +13,7 @@ None of these overlays is replicated state. Each is an `Option<…>` field on th
 | Quick open | ⌘O (`OpenPath`) | `quick: Option<QuickOpen>` | host-side `find::Job` walk of the session's cwd | `apex_core::fuzzy`, run on the host | `Acme::goto` on the file, or the folder with its slash |
 | Command palette | ⌘P (`Commands`) | `commands: Option<Commands>` | `Acme::rows_for`: tag words, rule verbs, the window's own words, recent execs, apex's words that apply (`words::WORDS`) | `apex_core::fuzzy` (through `commands::rows`) | `Acme::execute` as B2 in the target window |
 | ^F completion | ^F or Insert in text | `completion: Option<Completion>` | `Server::candidates` for the fragment | prefix (`starts_with`) | replaces the name, adding `/` after a folder or a space after a file |
-| Tag field | double-click on path or label | `tag_edit: Option<TagEdit>` | none | none | `Proposal::SetPath` / `SetLabel` |
+| Tag field | double-click on path or label | `tag_edit: Option<TagEdit>` | none | none | `Proposal::SetPath` / `Set` (the key `label`) |
 | Tag path picker | click on a folder or name in the tag | `picker: Option<tagedit::Picker>` | associated windows plus `candidates` folder listing | `apex_core::fuzzy` | goto window or entry; ⌥↩ replaces in place |
 | cwd picker | click on a title-bar crumb | `cwd_picker: Option<CwdPicker>` | `candidates` listing, folders only | `apex_core::fuzzy` | `Acme::cd` |
 
@@ -324,7 +324,7 @@ flowchart LR
 
 `tag_edit_start` places a `TagEdit` over the bounds of the path or label. For the path, it pre-selects the file name without its extension, since that is what a rename usually changes. For the label, it selects everything ([tagedit.rs:218-254](crates/apex-client/src/tagedit.rs#L218-L254)).
 
-When Return is pressed, `tag_edit_key` calls `apex_server::perform` with either `Proposal::SetPath { path: absolute_for(w, text) }` (an empty path does nothing) or `Proposal::SetLabel` (an empty label clears it) ([tagedit.rs:256-281](crates/apex-client/src/tagedit.rs#L256-L281)). `absolute_for` resolves what was typed the way acme resolves names: absolute paths and URLs are kept, `~/` means home, and anything else is relative to the window's own folder (a directory window's parent) or to its error directory ([tagedit.rs:283-305](crates/apex-client/src/tagedit.rs#L283-L305)).
+When Return is pressed, `tag_edit_key` calls `apex_server::perform` with either `Proposal::SetPath { path: absolute_for(w, text) }` (an empty path does nothing) or `Proposal::Set label` (an empty label clears it) ([tagedit.rs:256-281](crates/apex-client/src/tagedit.rs#L256-L281)). `absolute_for` resolves what was typed the way acme resolves names: absolute paths and URLs are kept, `~/` means home, and anything else is relative to the window's own folder (a directory window's parent) or to its error directory ([tagedit.rs:283-305](crates/apex-client/src/tagedit.rs#L283-L305)).
 
 ### The path picker
 

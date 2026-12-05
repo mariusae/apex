@@ -204,6 +204,7 @@ Sources: [go/apex/apex.go:151-232](go/apex/apex.go#L151-L232), [go/apex/apex.go:
 | `w.Replace`, `w.Append` (`Replace(End, End, s)`), `w.Select` | `write`, `select` |
 | `w.Show`, `w.ShowLine` | `show` with `at` / `line` |
 | `w.Rename`, `w.SetLabel` (`""` sends none) | `rename`, `label` |
+| `w.Set(key, value)` (`""` sends no value: taken back); `Info().Meta`, `Info().Type` | `set`; `meta` and `type` in a window's description |
 | `w.Tag`, `w.SetTag` | `tag`, `settag` |
 | `w.SetStatus(Status)`, `w.ClearStatus()` | `status` (with / without `state`) |
 | `w.SetLive`, `w.SetOwner`, `w.SetClean` | `live`, `own`, `clean` |

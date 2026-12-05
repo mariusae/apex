@@ -285,6 +285,12 @@ type WindowInfo struct {
 	Dirty bool `json:"dirty"`
 	// Put away in the stash: open, and in no column.
 	Stashed bool `json:"stashed"`
+	// All that is said of it, a value under a key (Window.Set): its
+	// label and the tool that owns it among them.
+	Meta map[string]string `json:"meta"`
+	// What kind of text it holds: what it says under "type", else its
+	// name's suffix; "" for neither.
+	Type string `json:"type"`
 	// The faces on it, as they were put on: the last is the one
 	// showing. What is said above is the window's own body's, whatever
 	// shows.
@@ -730,6 +736,20 @@ func (w *Window) Line(n int) (q0, q1 int, err error) {
 // (nothing is written until Put), a terminal's directory.
 func (w *Window) Rename(path string) error {
 	return w.t.call("rename", w.at(map[string]any{"path": path}), nil)
+}
+
+// Set says value of the window under key (a word of letters, digits,
+// ".", "-" and "_"; a tool's own keys best under its name, "agent.thread");
+// "" takes back what was said. "type" says what kind of text the window
+// holds where its name has no suffix to say it ("md": View draws it as a
+// document). Kept with the window; read back in Info().Meta, by apex win
+// get, and asked by a rule (apex plumb rule add -says).
+func (w *Window) Set(key, value string) error {
+	args := w.at(map[string]any{"key": key})
+	if value != "" {
+		args["value"] = value
+	}
+	return w.t.call("set", args, nil)
 }
 
 // SetLabel gives the window words beside its path; "" takes them away.

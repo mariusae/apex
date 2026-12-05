@@ -338,7 +338,7 @@ The node provides read-only views over replicated window flags ([node.rs:1160-12
 | `window_live(w)` | A terminal whose program has not exited, or a text window kept live (`WindowOp::Live`) by an attachment still here |
 | `window_status(w)` | The window's `WindowStatus`, while whoever said it is here: the session's own (`SERVER`) always counts as present, a tool's goes with its attachment |
 | `window_working(w)`, `window_progress(w)` | Derived from the status: its state is `Working`, and its percentage while it is |
-| `window_diagnostic(w)` | `WindowOp::Diagnostic` |
+| `window_diagnostic(w)` | `WindowOp::Set`, the key `diagnostic` |
 | `window_kind`, `window_path`, `window_label`, `window_scratch` | What the window is, where, and whether a file is behind it |
 
 **Status.** A window's status replaced the older working flag. `set_window_status` ([node.rs:713](crates/apex-core/src/node.rs#L713)) appends `WindowOp::ProgramStatus { status }` ([entry.rs:216](crates/apex-core/src/entry.rs#L216)), and `State::apply` stores it in `Window.status` ([state.rs:675](crates/apex-core/src/state.rs#L675)). A `WindowStatus` carries `state`, `kind`, `progress`, `msg`, `by` and `since` ([state.rs:88-102](crates/apex-core/src/state.rs#L88-L102)). Before appending, the node trims the message and, if state, kind and message are the same as what is there, keeps the old `since`, so only the progress moves and the age is not reset. It appends nothing if nothing changed. Others reach it through `Proposal::SetStatus` ([proposal.rs:264-267](crates/apex-server/src/proposal.rs#L264-L267)). What the states mean, and where reports come from, is on [Program Status Protocol (OSC 7501)](program-status.md).

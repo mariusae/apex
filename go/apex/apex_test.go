@@ -52,6 +52,16 @@ func TestAgainstASession(t *testing.T) {
 	if info, err := w.Info(); err != nil || info.ID != w.ID || info.Path != "/tmp/gotest-window" || info.Label == nil || *info.Label != "shouter" || info.Kind != "file" {
 		t.Fatalf("info: %+v, %v", info, err)
 	}
+	// and whatever else is said of it
+	if err := w.Set("type", "md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Set("gotest.n", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := w.Info(); err != nil || info.Type != "md" || info.Meta["gotest.n"] != "1" || info.Meta["label"] != "shouter" {
+		t.Fatalf("said: %+v, %v", info, err)
+	}
 	got := make(chan Plumb, 1)
 	if _, err := tool.Offer(Rule{Verb: "Shout", Window: w, Unlisted: true}, func(p Plumb) bool {
 		got <- p

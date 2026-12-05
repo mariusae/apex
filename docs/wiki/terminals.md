@@ -14,7 +14,7 @@ flowchart LR
         VT -->|"events: WritePty, Title, Clipboard, Bell, Progress"| Loop
         Loop -->|"Report to TermEvent"| Srv["Server::pump"]
         Srv -->|"changed_ops"| Shard["term shard (TermOps)"]
-        Srv -->|"SetPath, SetLabel, Snarf, SetStatus"| Props["Proposals"]
+        Srv -->|"SetPath, Set label, Snarf, SetStatus"| Props["Proposals"]
     end
     Shard -->|"Entries over the attach protocol"| Client["apex-ui Node state.terms"]
     Client --> Paint["TermElement paints the grid"]
@@ -303,7 +303,7 @@ pub fn place(cwd: Option<&Path>, title: Option<&str>, initial_dir: &Path, initia
 
 The **path** is the OSC 7 directory once one has been reported, and after that nothing else ever sets it. Until then it is the directory the terminal started in. It always ends with a slash. The **label** is the title (an xterm title or a plan9port label), trimmed only at its ends. A coding agent's title, spinner and bars included, is kept as written. Without a title, the label is the starting label: the command's name for `Newterm cmd`, otherwise `sysname()` (`$sysname`, else the hostname up to the first dot, else `gnot`, as in win.c).
 
-`pump` computes `window_place()` before and after each event. If the path changed it proposes `SetPath`, and if the label changed it proposes `SetLabel`. So `apex label TEXT` and `apex awd`, which only write these escape sequences to their terminal (see [The apex Command](cli.md)), rename the window through this path.
+`pump` computes `window_place()` before and after each event. If the path changed it proposes `SetPath`, and if the label changed it proposes `Set` (the key `label`). So `apex label TEXT` and `apex awd`, which only write these escape sequences to their terminal (see [The apex Command](cli.md)), rename the window through this path.
 
 `crates/apex-cli/README.md` says that with no directory reported the name is `-TITLE`. The code instead falls back to the starting directory, as the `name_tests` test checks.
 

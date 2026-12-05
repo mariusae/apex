@@ -409,6 +409,11 @@ impl Bridge {
                 self.tool.set_label(self.body(v)?, v["label"].as_str()).map_err(e)?;
                 Ok(json!({}))
             }
+            // said of the window under a key; no value takes it back
+            "set" => {
+                self.tool.set_meta(self.body(v)?, v["key"].as_str().ok_or("key")?, v["value"].as_str()).map_err(e)?;
+                Ok(json!({}))
+            }
             "status" => {
                 // a record's keys, as OSC 7501 has them; no state, none
                 let status = match v["state"].as_str() {
@@ -593,7 +598,7 @@ fn window_json(w: &apex_tool::WindowInfo) -> Value {
     // its faces as they were put on, the last the one showing: each its
     // number on the window and its name
     let faces: Vec<Value> = w.faces.iter().map(|(at, name)| json!({ "face": at.face.map(|f| f.0), "name": name })).collect();
-    json!({ "id": w.id.0, "path": w.path, "label": w.label, "status": w.status.as_ref().map(|s| json!({ "state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg })), "kind": w.kind.name(), "scratch": w.scratch, "live": w.live, "dirty": w.dirty, "stashed": w.stashed, "faces": faces })
+    json!({ "id": w.id.0, "path": w.path, "label": w.label, "status": w.status.as_ref().map(|s| json!({ "state": s.state.name(), "kind": s.kind.map(|k| k.name()), "progress": s.progress, "msg": s.msg })), "kind": w.kind.name(), "scratch": w.scratch, "live": w.live, "dirty": w.dirty, "stashed": w.stashed, "meta": w.meta, "type": w.text_type, "faces": faces })
 }
 
 /// `v` with `"face"`, the face's number on its window, when what it is

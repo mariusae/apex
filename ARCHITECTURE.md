@@ -262,7 +262,7 @@ builtin.
 Collapse to `Flag{window, kind: Owner | Live | Working{at} | Notify, on}`.
 
 **Plain "append one op" proposals.** `Clean`, `Stale`, `Snarf`,
-`SetLabel`, `SetPath` and `WebNavigate` (which is `SetPath` plus a
+`Set` (the key `label`), `SetPath` and `WebNavigate` (which is `SetPath` plus a
 `Visit`) each append a single op under its own name
 (`proposal.rs:217-345`). One allowlisted `Ops(Vec<(Shard, Op)>)` covers
 them.

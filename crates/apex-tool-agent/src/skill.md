@@ -37,6 +37,12 @@ write it as Markdown and pipe it to a new window drawn as a document:
   that are files on this host, and `mermaid` fences of the kinds flowchart,
   sequenceDiagram, stateDiagram-v2 and classDiagram, drawn as diagrams. Math
   is shown as its TeX. Images at web addresses are not fetched.
+- For a tool that shows many such windows, do not make up file names: name
+  the window by the directory it is about, say what it holds and what it is
+  called, and keep the `%ID` it prints:
+  `apex new -scratch -view -type=md -label='monitor.rs' -set mytool.of=src/monitor.rs "$PWD/"`.
+  `apex win set %ID KEY=VALUE` and `apex win get %ID [KEY]` write and read what
+  is said of a window; `apex win list -where mytool.of=src/monitor.rs` finds it again.
 - Leave out `-view` to show the text as plain text to edit; leave out
   `-scratch` and give a real path to make a file's window (`Put` writes it).
 

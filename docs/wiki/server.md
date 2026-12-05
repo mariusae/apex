@@ -38,7 +38,7 @@ The server reads the rest of the session through a `view: &Node` that the caller
 
 | `ServerEvent` | Sent by | `pump` turns it into |
 |---|---|---|
-| `Term(id, ev)` | terminal reader, forwarded by a thread in `Server::new` | term-shard entries (progress, marks, exit); `SetPath`/`SetLabel`/`Snarf` proposals, plus window status from OSC 9;4 working and OSC 7501 reports |
+| `Term(id, ev)` | terminal reader, forwarded by a thread in `Server::new` | term-shard entries (progress, marks, exit); `SetPath`/`Set` (the key `label`)/`Snarf` proposals, plus window status from OSC 9;4 working and OSC 7501 reports |
 | `ProcStarted { pid, … }` | a shell thread, once the child has a pid | a `MetaOp::ProcStart` |
 | `Shell { out, err, exit, mode, … }` | a shell thread, when the child exits | `Errors`, `ReplaceRange`, `Status` proposals and a `ProcExit` |
 | `File(path)` | the `notify` watcher | `SetContent` or `Stale`; a directory relisted |

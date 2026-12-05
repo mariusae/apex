@@ -271,8 +271,17 @@ acme's plumber shows a manual page:
 	man 1 cat | col -b | apex new -scratch '/man/cat(1)'
 
 With -view as well, the window is shown as its View, as ⌘E or View in
-its tag would: Markdown at a PATH ending .md drawn as a document (its
-headings, lists, tables, code and diagrams), HTML and SVG as pages.
+its tag would: Markdown drawn as a document (its headings, lists,
+tables, code and diagrams), HTML and SVG as pages. What it is, is said
+by PATH's suffix (.md) or by -type:
+
+	./report | apex new -scratch -view -type=md -label=Report $PWD/
+
+is a window at the directory it is about, with words beside it for
+what it is, and no file's name made up. -set KEY=VALUE (as often as
+needed) says anything else of the window, to find it again by (apex
+win list -where KEY=VALUE) or for a rule to ask (apex plumb rule add
+-says); see apex help win. The name printed, %ID, is what to keep.
 The same command again at the same PATH replaces what is shown, and
 it stays a View. For a script or an agent to show the user something
 to read:
@@ -308,7 +317,17 @@ with it; WIN with a face (%12%preview) takes that face away and
 leaves the window. Win rename WIN PATH moves the
 window to another file (relative to the current directory); nothing is
 written until Put. Win label WIN TEXT sets the window's label, the
-words shown beside its path; no TEXT clears it. Win status WIN STATE
+words shown beside its path; no TEXT clears it. Win set WIN KEY=VALUE...
+says VALUE of the window under KEY, and KEY= takes it back; win get WIN
+prints all that is said, KEY=VALUE a line, and win get WIN KEY the one
+value (failing where nothing is said). A key is a word of letters,
+digits, ., - and _. Apex's own are label, tool (the tool that owns the
+window), note, start, diagnostic, and type: what kind of text the
+window holds, as a file's suffix would say (md, html), which is what
+View goes by where the name has no suffix. Any other key is yours: put
+a tool's under its name (mytool.source=...). Win list -where KEY=VALUE
+lists only the windows that say so (KEY= : those that say nothing
+there), and -json has it all under meta. Win status WIN STATE
 sets its status, how the work behind it stands, as apex status says a
 terminal's (which see), and win status WIN clear takes it away. Win tag WIN prints the
 user's text in the tag, the words after the path, label and verbs; with

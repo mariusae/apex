@@ -1823,7 +1823,7 @@ left of the connection mark, the heartbeat's round trip and the log's
   its window's handle so too, and still has the bar across the
   terminal's top that other terminals draw, the terminal's own state;
   the two are one thing in two places, which may yet become one.
-- *As built:* a window may be **diagnostic** (`WindowOp::Diagnostic`,
+- *As built:* a window may be **diagnostic** (`WindowOp::Set`, the key `diagnostic`,
   `Tool::new_diagnostic`, `apex new -diagnostic`): a tool's report on
   how things stand -- its errors, a language server's diagnostics and
   what it says, its state -- that is not the user's work and is not
@@ -2671,9 +2671,26 @@ name typed there was taken up when the pointer left (`commit_tag`).
   page's own (`Window.path`, `WindowOp::Path`): the file, the
   directory (with its slash), the terminal's directory, the URL.
   `Node::set_window_path` sets it; `SetPath` proposes it.
-- The **label** is words beside the path (`Window.label`,
-  `WindowOp::Label`): a terminal's title or host, a tool's name for
-  its pane (`agents`, `claude 0b1c1425`). `SetLabel` proposes it.
+- The **label** is words beside the path: a terminal's title or
+  host, a tool's name for its pane (`agents`, `claude 0b1c1425`). It
+  is one of the things said of the body, under the key `label`.
+- **What is said of a body** is a table, a value under a key
+  (`Pane.meta`, `apex_core::meta`, `WindowOp::Set{key, value}`;
+  `Proposal::Set` proposes it, `apex win set`, `Tool::set_meta`). A
+  key is a word of letters, digits, `.`, `-` and `_`. Apex's own:
+  `label`; `tool`, the name of the tool that owns it (set by `Own`);
+  `note` and `start`, that tool's words for taking the window back
+  and for being started again; `diagnostic`; and `type`, what kind
+  of text the body holds, as a file's suffix says it (`md`, `html`).
+  Anything else is whoever said it's, a tool's keys best under its
+  name (`agent.thread`). A body's type is what it says, else its
+  name's suffix (`Node::type_of`): it is what View and Preview go by,
+  so a tool's window is named by the directory it is about, labelled,
+  and says `type=md`, with no file's name made up for it. A rule asks
+  what a window says with `says` (`-says=KEY=RE`), `type` being that
+  same reading; `apex win list -where KEY=VALUE` finds windows by it.
+  The table is in a dump (version 2; the fields a dump before it had
+  are read into it).
 - The **kind** is stored (`Buffer.kind`): File, Dir, Term, Errors,
   Web, Preview; an errors window is one at its directory, a preview one
   at its file, found by path and kind (`Node::window_of`).
@@ -3558,7 +3575,7 @@ faces, from 1 as each is put on, never another's), its name
   Wherever a `WindowId` meant "the lens" there is a `FaceRef`:
   `Node::resolve_name` answers `Named::Window(FaceRef)`, `name_of`
   writes one, a proposal that acts on a body (`Input`, `Doc`,
-  `PageScroll`, `SetLabel`, `SetStatus`, `EditDone`, ...) names one,
+  `PageScroll`, `Set` (the key `label`), `SetStatus`, `EditDone`, ...) names one,
   and a tool holds one for its face.
 - **Views.** `ViewId::Body(w)` and `ViewId::Input(w)` stay the
   window's own body and strip; a face's are `ViewId::Face(w, f)` and

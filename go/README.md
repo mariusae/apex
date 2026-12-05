@@ -33,6 +33,8 @@ What a tool can do:
   windows, a new one, a file shown.
 - `w.Read()`, `w.Replace(q0, q1, text)`, `w.Append(text)`,
   `w.Select(q0, q1)`, `w.Selection()`, `w.Rename(name)`,
+  `w.Set(key, value)` (what is said of it: `type`, a tool's own keys;
+  read back in `Info().Meta`),
   `w.SetLive(on)`, `w.Delete()`, `w.Exec(text)`: a window's text and
   state. Offsets count characters, not bytes.
 - `w.SetOwner(on)`: the window is this tool's, not a file — no file
