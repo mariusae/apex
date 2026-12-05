@@ -684,10 +684,18 @@ impl Acme {
         // what one that wants the user says, in the stale gold, as its pill is
         let gold = crate::text_element::mix(t.stale, t.text, 0.45);
         let kind = |k: Kind| crate::icons::element(k.icon(), 16., t.text_dim).into_any_element();
+        // the icon its tool gave the window, where it has one: the one
+        // its tag has in its handle's place, so a window is the same
+        // drawing in both -- in outline, and filled (or, its set having
+        // no filled drawing, its outline in the full ink) when modified
+        let given = |dirty: bool| match crate::icons::of_window(&self.node, w, dirty) {
+            Some(crate::icons::HandleIcon { mark: mark @ crate::icons::Mark::Given { .. }, .. }) => Some(crate::icons::mark_element(mark, 16., if dirty { t.text } else { t.text_dim }).into_any_element()),
+            _ => None,
+        };
         let glyph = match r.glyph {
-            Glyph::Kind(k) => kind(k),
+            Glyph::Kind(k) => given(false).unwrap_or_else(|| kind(k)),
             // (in the full ink, a step over a clean one's: solid and darker)
-            Glyph::Modified(k) => crate::icons::element(k.icon_modified(), 16., t.text).into_any_element(),
+            Glyph::Modified(k) => given(true).unwrap_or_else(|| crate::icons::element(k.icon_modified(), 16., t.text).into_any_element()),
             // (the wave asks for its own frames while it is drawn)
             Glyph::Look(l) => crate::activity::glyph(Some(l), t.text, &t).unwrap_or_else(|| kind(crate::card::kind(&self.node, w))),
         };

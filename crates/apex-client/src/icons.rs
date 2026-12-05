@@ -221,6 +221,12 @@ pub fn paint_mark(window: &mut Window, mark: &Mark, bounds: Bounds<Pixels>, ink:
     }
 }
 
+/// `mark` as an element, `side` across, in `ink`.
+pub fn mark_element(mark: Mark, side: f32, ink: u32) -> gpui::Canvas<()> {
+    let ink = crate::text_element::rgb(ink);
+    gpui::canvas(|_, _, _| {}, move |b, _, window, cx| paint_mark(window, &mark, b, ink.into(), cx)).flex_none().size(px(side))
+}
+
 /// Where an icon is in `ICONS`.
 pub fn index(name: &str) -> usize {
     ICONS.iter().position(|i| i.name == name).unwrap_or(0)
