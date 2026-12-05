@@ -245,61 +245,15 @@ pub fn waiting_rows(node: &Node) -> Vec<WinRow> {
     crate::activity::places(node).filter(|w| crate::activity::look(node, *w).is_some_and(|l| l.wants())).map(|w| WinRow { stashed: node.state.layout.is_stashed(w), ..row_of(node, w, None) }).collect()
 }
 
-/// A window as its row names it, in `room` runes: a page by what it
-/// calls itself; a file or a directory by its path from the session's
-/// directory, its folders given up before its name is (`fit_path`) --
-/// the session's directory itself by its last part (`apex/`); a
-/// window with a label by the label -- a terminal's or a transcript's
-/// with its directory's last part after it, which tells one shell from
-/// the next.
-pub(crate) fn title(node: &Node, w: WindowId, page: Option<&str>, room: usize) -> String {
+/// A window as its row names it: what it is called, as its tag says it
+/// first -- a page by what it calls itself, a file by its name, a
+/// directory by its last folder, a window with a label by the label.
+/// Never where it is: that is its tag's to say, after its name.
+pub(crate) fn title(node: &Node, w: WindowId, page: Option<&str>, _room: usize) -> String {
     if let Some(t) = page.filter(|t| !t.trim().is_empty() && node.is_url_page(w)) {
         return crate::card::one_line(t, crate::card::TITLE);
     }
-    let (what, place) = names(node, w);
-    let path = node.window_path(w);
-    // (its own label, or the one its kind gives it: `names`)
-    let labelled = node.window_label(w).is_some() || node.window_kind(w) == apex_core::WinKind::Errors || node.is_buffer_page(w);
-    match labelled {
-        // (the session's directory itself by its own name: its mark is a
-        // tag's, where a path follows it -- alone in a row, beside the
-        // row's own folder, it named nothing)
-        false if path.starts_with('/') => match shown(&path, &node.state.meta.cwd) {
-            here if here == "./" => split_name(&path).0,
-            said => fit_path(&said, room),
-        },
-        true if path.ends_with('/') && place != "./" => {
-            let folder = split_name(&path).0;
-            if what.chars().count() + folder.chars().count() + 3 <= room { format!("{what} · {folder}") } else { what }
-        }
-        _ => what,
-    }
-}
-
-/// A path in `room` runes, cut in its middle so its name survives: its
-/// first folder kept, as an address keeps its host, and the folders
-/// after it put away behind `/⋯`, the fewest that make it fit
-/// (`webbar::fit`, an address's fitting); its name alone when even that
-/// is too long.
-pub(crate) fn fit_path(path: &str, room: usize) -> String {
-    if path.chars().count() <= room {
-        return path.to_string();
-    }
-    let trimmed = path.trim_end_matches('/');
-    let slash = if path.ends_with('/') && !trimmed.is_empty() { "/" } else { "" };
-    let (root, rest) = match trimmed.strip_prefix('/') {
-        Some(r) => ("/", r),
-        None => ("", trimmed),
-    };
-    let steps: Vec<&str> = rest.split('/').collect();
-    let n = steps.len();
-    let parts: Vec<crate::webbar::Part> = steps
-        .iter()
-        .enumerate()
-        .map(|(i, s)| crate::webbar::Part { text: format!("{}{s}{}", if i == 0 { root } else { "/" }, if i + 1 == n { slash } else { "" }), bright: i == 0, to: String::new() })
-        .collect();
-    let fitted: String = crate::webbar::fit(parts, room).iter().map(|p| p.text.as_str()).collect();
-    if n > 1 && fitted.chars().count() <= room { fitted } else { format!("{}{slash}", steps[n - 1]) }
+    names(node, w).0
 }
 
 /// A session not shown, as its row and what comes out from under it
@@ -1289,7 +1243,7 @@ mod tests {
         // since when -- the one working stays in
         node.set_window_status(&mut log, agent, Some(WindowStatus { since: 1_000, ..status(State::Blocked, "Wants to run\nmake") })).unwrap();
         let rs = waiting_rows(&node);
-        assert_eq!(rs.iter().map(|r| (r.w, r.name.as_str(), r.waits.as_deref(), r.since)).collect::<Vec<_>>(), [(agent, "claude · proj/", Some("Wants to run make"), 1_000)]);
+        assert_eq!(rs.iter().map(|r| (r.w, r.name.as_str(), r.waits.as_deref(), r.since)).collect::<Vec<_>>(), [(agent, "claude", Some("Wants to run make"), 1_000)]);
         assert_eq!(rs[0].glyph, Glyph::Look(Look::NeedsYou(None)));
         assert!(!rs[0].chosen && !rs[0].away);
         assert_eq!(waiting(&node), Some((Look::NeedsYou(None), "claude — Wants to run make".to_string())));
@@ -1324,11 +1278,11 @@ mod tests {
     fn the_rows_are_every_window_in_the_tilings_order_then_those_out_of_it() {
         let (mut log, mut node, col) = session();
         let a = node.new_window(&mut log, col, "/tmp/proj/a.rs", "fn a() {}\n").unwrap();
-        let b = node.new_window(&mut log, col, "/tmp/proj/b.rs", "").unwrap();
+        let b = node.new_window(&mut log, col, "b.rs", "").unwrap();
         let col2 = node.new_column(&mut log, None).unwrap();
-        let c = node.new_window(&mut log, col2, "/tmp/proj/c.rs", "").unwrap();
-        let d = node.new_window(&mut log, col2, "/tmp/proj/d.rs", "").unwrap();
-        let e = node.new_window(&mut log, col2, "/tmp/proj/e.rs", "").unwrap();
+        let c = node.new_window(&mut log, col2, "c.rs", "").unwrap();
+        let d = node.new_window(&mut log, col2, "d.rs", "").unwrap();
+        let e = node.new_window(&mut log, col2, "e.rs", "").unwrap();
         // a face on a: a's one row, named for what it shows
         let by = node.attachment;
         let buf = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
@@ -1339,7 +1293,7 @@ mod tests {
         node.grow_window(&mut log, d, 3).unwrap();
         let rs = rows(&node, Some(a), |_| None);
         let said: Vec<(WindowId, &str, bool, bool, bool)> = rs.iter().map(|r| (r.w, r.name.as_str(), r.away, r.stashed, r.column)).collect();
-        assert_eq!(said, vec![(a, "claude: fix it", false, false, false), (b, "/tmp/proj/b.rs", false, false, false), (d, "/tmp/proj/d.rs", false, false, true), (c, "/tmp/proj/c.rs", true, false, false), (e, "/tmp/proj/e.rs", true, true, false)]);
+        assert_eq!(said, vec![(a, "claude: fix it", false, false, false), (b, "b.rs", false, false, false), (d, "d.rs", false, false, true), (c, "c.rs", true, false, false), (e, "e.rs", true, true, false)]);
         // the ringed window's is the chosen row, whatever it shows
         assert_eq!(rs.iter().map(|r| r.chosen).collect::<Vec<_>>(), [true, false, false, false, false]);
         assert_eq!(rows(&node, None, |_| None).iter().filter(|r| r.chosen).count(), 0);
@@ -1348,7 +1302,7 @@ mod tests {
         assert_eq!((over(&node, a).as_deref(), over(&node, b)), (Some("over a.rs"), None));
         // the face gone: the row is the window's own again
         node.take_face(&mut log, face).unwrap();
-        assert_eq!(rows(&node, None, |_| None)[0].name, "/tmp/proj/a.rs");
+        assert_eq!(rows(&node, None, |_| None)[0].name, "a.rs");
     }
 
     #[test]
@@ -1392,7 +1346,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_names_a_page_by_its_title_a_file_by_its_path_and_a_shell_with_its_folder() {
+    fn a_row_names_a_page_by_its_title_a_file_by_its_name_and_a_shell_by_its_label() {
         let (mut log, mut node, col) = session();
         let web = node.open_web_window(&mut log, col, "https://example.com/docs").unwrap();
         let file = node.new_window(&mut log, col, "/tmp/proj/crates/apex-client/src/sidebar.rs", "").unwrap();
@@ -1400,33 +1354,16 @@ mod tests {
         let rs = rows(&node, None, |w| (w == web).then(|| "Example\nDomain".to_string()));
         let name = |w: WindowId| rs.iter().find(|r| r.w == w).unwrap().name.clone();
         assert_eq!(name(web), "Example Domain");
-        assert_eq!(name(file), "/tmp/⋯/src/sidebar.rs");
-        assert_eq!(name(shell), "zsh · proj/");
+        assert_eq!(name(file), "sidebar.rs");
+        assert_eq!(name(shell), "zsh");
         // the session's directory's own window: its name, not the mark
         // a tag starts a path with; a file in it from there on, as ever
         let dir = node.new_window_as(&mut log, col, "/tmp/proj/", "a.rs\n", &apex_core::node::Spec { kind: WinKind::Dir, ..Default::default() }).unwrap();
         node.state.meta.cwd = "/tmp/proj/".into();
         assert_eq!(title(&node, dir, None, 24), "proj/");
-        assert_eq!(title(&node, file, None, 40), "crates/apex-client/src/sidebar.rs");
+        assert_eq!(title(&node, file, None, 40), "sidebar.rs");
     }
 
-    #[test]
-    fn a_path_cut_in_its_middle_keeps_its_name() {
-        // whole when it fits
-        assert_eq!(fit_path("src/main.rs", 26), "src/main.rs");
-        // its first folder kept, the fewest after it put away
-        assert_eq!(fit_path("crates/apex-client/src/sidebar.rs", 26), "crates/⋯/src/sidebar.rs");
-        assert_eq!(fit_path("crates/apex-client/src/text_element.rs", 26), "crates/⋯/text_element.rs");
-        assert_eq!(fit_path("/Users/me/src/apex/notes.md", 20), "/Users/⋯/notes.md");
-        // a folder keeps its slash
-        assert_eq!(fit_path("crates/apex-client/assets/icons/", 20), "crates/⋯/icons/");
-        // the name alone when nothing else fits, never cut here
-        assert_eq!(fit_path("a-very-long-folder-name/another/main.rs", 12), "main.rs");
-        assert_eq!(fit_path("dir/a-file-with-a-very-long-name.rs", 12), "a-file-with-a-very-long-name.rs");
-        for (p, room) in [("crates/apex-client/src/sidebar.rs", 26), ("/a/b/c/d/e/f/g.rs", 10), ("x/y/z/", 4)] {
-            assert!(fit_path(p, room).ends_with(split_name(p).0.as_str()), "{p} in {room}: {}", fit_path(p, room));
-        }
-    }
 }
 
 /// How long a host is left alone after `fails` askings in a row went

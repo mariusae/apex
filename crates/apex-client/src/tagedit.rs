@@ -1,10 +1,12 @@
-//! A window tag's head at work. Its path double-clicked becomes a field
-//! (return, or going on to anything else, moves the window there, as
-//! `apex win rename` does; escape leaves it where it was; a new
-//! window's Untitled is one click); its label double-clicked, the same.
-//! The field holds the path as the tag shows it (from the session's
-//! directory on, when it is in it), runs along the tag's row as far as
-//! the window's edge and no further, scrolling to keep its caret in
+//! A window tag's head at work. It says what the window is called -- its
+//! file's name, or its label, or both -- and then, quiet, where it is:
+//! its directory, from the session's on as `./`. Each double-clicked
+//! becomes a field of its own: the name (return, or going on to anything
+//! else, renames the file where it is, as `apex win rename` does), the
+//! directory (the window moved there, called what it was), the label;
+//! escape leaves it as it was; a new window's Untitled is one click, and
+//! its field takes a whole path. A field runs along the tag's row as far
+//! as the window's edge and no further, scrolling to keep its caret in
 //! sight, and B1 in it clicks, sweeps and double-clicks as in text.
 //! A folder of the path, or its name, clicked brings a picker down under
 //! it, as VS Code's breadcrumbs do: the folder's entries (the name's
@@ -73,8 +75,54 @@ const TEXT_IN: f32 = crate::shell::POPOVER_TEXT_IN;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
+    /// The whole path: a window with none yet (Untitled), a page's
+    /// address.
     Path,
+    /// The file's name, in the directory it is in.
+    Name,
+    /// The directory the window is in (or, a directory's window, is).
+    Dir,
     Label,
+}
+
+/// The part of a window's path a double-click on `atom` of its head
+/// makes a field: a file's name its name, a folder (or a directory's own
+/// name) the directory, and all of it where the path is not in parts.
+pub fn part_of(path: &str, atom: Atom, split: bool) -> Part {
+    match atom {
+        _ if !split || path.is_empty() => Part::Path,
+        Atom::Name if !path.ends_with('/') => Part::Name,
+        Atom::Dir(_) | Atom::Name => Part::Dir,
+        _ => Part::Path,
+    }
+}
+
+/// A directory as its field holds it and as the tag draws it: from the
+/// session's directory `cwd` on (with its slash) as `./`, else whole.
+pub fn field_dir(dir: &str, cwd: &str) -> String {
+    match dir.strip_prefix(cwd).filter(|_| cwd.ends_with('/')) {
+        Some(rest) => format!("./{rest}"),
+        None => dir.to_string(),
+    }
+}
+
+/// The directory typed in its field, absolute and with its slash: `./`
+/// and any other relative one in the session's directory `cwd`, `~/` in
+/// `home`. None for nothing typed.
+pub fn typed_dir(typed: &str, cwd: &str, home: Option<&str>) -> Option<String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let abs = if t.starts_with('/') {
+        t.to_string()
+    } else if let (Some(rest), Some(h)) = (t.strip_prefix("~/").or((t == "~").then_some("")), home) {
+        format!("{}/{rest}", h.trim_end_matches('/'))
+    } else {
+        let rest = t.strip_prefix("./").unwrap_or(if t == "." { "" } else { t });
+        format!("{}/{rest}", cwd.trim_end_matches('/'))
+    };
+    Some(format!("{}/", abs.trim_end_matches('/')))
 }
 
 /// The path or the label being typed.
@@ -248,7 +296,8 @@ impl Acme {
             (MouseButton::Left, Atom::Dir(_) | Atom::Name | Atom::Untitled) if clicks >= 2 => {
                 self.picker_due = None;
                 self.picker = None;
-                self.tag_edit_start(w, Part::Path, cx);
+                let part = part_of(&self.node.window_path(w), atom, !self.node.is_url_page(w));
+                self.tag_edit_start(w, part, cx);
             }
             (MouseButton::Left, Atom::Untitled) => self.tag_edit_start(w, Part::Path, cx),
             (MouseButton::Left, Atom::Label) if clicks >= 2 => self.tag_edit_start(w, Part::Label, cx),
@@ -260,7 +309,7 @@ impl Acme {
             // to the snarf buffer: `paste_head`)
             (MouseButton::Left, Atom::Dir(_) | Atom::Name) => {
                 self.open_path_picker(w, atom, cx);
-                self.picker_opened = Some((w, Instant::now()));
+                self.picker_opened = Some((w, Instant::now(), atom));
                 self.head_b1 = Some((w, atom));
             }
             // B2 on the path: the name runs when the button comes up on
@@ -349,6 +398,8 @@ impl Acme {
         let layout = self.layouts.get(&ViewId::Tag(w));
         let at = match part {
             Part::Path => layout.and_then(|l| l.path_bounds()),
+            Part::Name => layout.and_then(|l| l.atom_bounds(Atom::Name)),
+            Part::Dir => layout.and_then(|l| l.place_bounds()),
             Part::Label => layout.and_then(|l| l.atom_bounds(Atom::Label)),
         };
         let Some(mut at) = at.or_else(|| layout.map(|l| Bounds::new(l.text_origin, gpui::size(px(200.), l.line_height)))) else { return };
@@ -369,11 +420,6 @@ impl Acme {
                     base = from;
                     path
                 };
-                // (after the directory's mark, which stays in sight: the
-                // field is the text, and the mark is not text)
-                if let Some(mark) = base.as_ref().and_then(|b| layout.and_then(|l| l.atom_bounds(Atom::Dir(b.len())))).filter(|m| m.right() < at.right() && m.top() == at.top()) {
-                    at = Bounds::from_corners(point(mark.right(), at.top()), at.bottom_right());
-                }
                 field.set(path);
                 // the name chosen, its extension left: what a rename
                 // changes most
@@ -390,6 +436,26 @@ impl Acme {
                 } else {
                     field.select_all();
                 }
+            }
+            Part::Name => {
+                // the name alone, its extension left unchosen: what a
+                // rename changes most
+                let full = self.node.window_path(w);
+                let name = &full[full.rfind('/').map_or(0, |i| i + 1)..];
+                field.set(name);
+                match name.rfind('.') {
+                    Some(d) if d > 0 => {
+                        field.anchor = Some(0);
+                        field.cursor = name[..d].chars().count();
+                    }
+                    _ => field.select_all(),
+                }
+            }
+            Part::Dir => {
+                let full = self.node.window_path(w);
+                let dir = &full[..full.rfind('/').map_or(0, |i| i + 1)];
+                field.set(&field_dir(dir, &self.node.state.meta.cwd));
+                field.select_all();
             }
             Part::Label => {
                 field.set(&self.node.window_label(w).unwrap_or_default());
@@ -510,6 +576,20 @@ impl Acme {
         let text = e.field.trim().to_string();
         let proposal = match e.part {
             Part::Path => self.rename_to(e.window, &text, e.base.as_deref()),
+            // a name: in the directory the window is in (a path typed
+            // there goes where it says, as one typed for the whole would)
+            Part::Name => {
+                let full = self.node.window_path(e.window);
+                let dir = full[..full.rfind('/').map_or(0, |i| i + 1)].to_string();
+                self.rename_to(e.window, &text, Some(&dir).filter(|d| !d.is_empty()).map(String::as_str))
+            }
+            // a directory: the window there, called what it was
+            Part::Dir => {
+                let full = self.node.window_path(e.window);
+                let name = &full[full.rfind('/').map_or(0, |i| i + 1)..];
+                let home = std::env::var("HOME").ok();
+                typed_dir(&text, &self.node.state.meta.cwd, home.as_deref()).map(|d| format!("{d}{name}")).filter(|p| *p != full).map(|path| Proposal::SetPath { window: self.node.shown(e.window), path })
+            }
             Part::Label => {
                 let label = Some(text).filter(|t| !t.is_empty());
                 (label != self.node.window_label(e.window)).then_some(Proposal::label(self.node.shown(e.window), label))
@@ -577,7 +657,8 @@ impl Acme {
         // where what is typed will start, from the first frame: after a
         // folder (or a directory listed as itself), where a file's name
         // was -- so the panel is in its place as it comes
-        let typed_x = Some(f32::from(if matches!(atom, Atom::Name) && !path.ends_with('/') { b.left() } else { b.right() }));
+        // (what is typed is where the name is, at the head's start)
+        let typed_x = self.layouts.get(&ViewId::Tag(w)).and_then(|l| l.path_bounds()).map(|p| f32::from(p.left()));
         let at = point(px(left), px(top));
         let folder = !self.lists_itself(w, &dir);
         self.picker = Some(Picker { window: w, windows, dir: dir.clone(), folder, filter: LineEdit::new(), names: None, cursor: 0, at, rows, typed_x, caret_since: Instant::now(), current, warned: false });
@@ -812,6 +893,8 @@ impl Acme {
         if let Some(e) = &self.tag_edit {
             let hint = match e.part {
                 Part::Path => "A path",
+                Part::Name => "A name",
+                Part::Dir => "A directory",
                 Part::Label => "A label",
             };
             // its text where the path's was (the border and padding to
@@ -825,7 +908,7 @@ impl Acme {
             let left = e.at.left() - px(5.);
             let room = f32::from(e.right - left) - 2.;
             let least = match e.part {
-                Part::Path => f32::from(e.at.size.width) + 48.,
+                Part::Path | Part::Name | Part::Dir => f32::from(e.at.size.width) + 48.,
                 Part::Label => 200.,
             };
             let width = (text_w + 32.).max(least).min(room).max(40.);
@@ -977,7 +1060,7 @@ fn field_line(text: &str, window: &mut Window) -> gpui::ShapedLine {
 
 #[cfg(test)]
 mod tests {
-    use super::{field_path, folder_of, folder_said, path_to, Choice, Picker};
+    use super::{field_dir, field_path, folder_of, folder_said, part_of, path_to, typed_dir, Choice, Part, Picker};
     use crate::text_element::Atom;
     use apex_core::WindowId;
 
@@ -1060,11 +1143,11 @@ mod tests {
         let h = Head::build_in(path, None, None, &["Del"], true, true, cwd);
         // B3 on the mark plumbs the session's directory, as B3 on `src/`
         // of `src/main.rs` plumbs that folder: the same kind of part
-        let (_, _, mark) = h.atoms[0];
-        assert_eq!(mark, Atom::Dir(cwd.len()));
+        let (_, _, mark) = h.atoms[1];
+        assert_eq!((mark, h.from_here()), (Atom::Dir(cwd.len()), true));
         assert_eq!(path_to(path, mark), cwd);
         let deep = Head::build_in("/a/b/src/main.rs", None, None, &[], true, true, cwd);
-        assert_eq!((path_to("/a/b/src/main.rs", deep.atoms[0].2), path_to("/a/b/src/main.rs", deep.atoms[1].2)), (cwd.to_string(), "/a/b/src/".to_string()));
+        assert_eq!((path_to("/a/b/src/main.rs", deep.atoms[1].2), path_to("/a/b/src/main.rs", deep.atoms[2].2)), (cwd.to_string(), "/a/b/src/".to_string()));
         // and B1 lists it, the file the path goes through chosen
         assert_eq!(folder_of(path, mark), Some((cwd.into(), Some("README.md".into()))));
         // the name is the whole path still, to B3, to B2 and to the chord
@@ -1076,6 +1159,19 @@ mod tests {
         assert_eq!(field_path("/etc/hosts", cwd), (None, "/etc/hosts"));
         // (the directory itself is typed whole: there is nothing after it)
         assert_eq!(field_path(cwd, cwd), (None, cwd));
+        // a double-click makes a field of the part it is on: a file's
+        // name, the directory (a directory's window is all directory),
+        // all of a path that is not in parts
+        assert_eq!(part_of(path, Atom::Name, true), Part::Name);
+        assert_eq!((part_of(path, mark, true), part_of("/a/b/src/", Atom::Name, true)), (Part::Dir, Part::Dir));
+        assert_eq!((part_of("https://x.org/a", Atom::Name, false), part_of("", Atom::Untitled, true)), (Part::Path, Part::Path));
+        // the directory's field holds it as the tag draws it, and what
+        // is typed there is taken from the session's directory
+        assert_eq!((field_dir("/a/b/src/", cwd), field_dir(cwd, cwd), field_dir("/etc/", cwd)), ("./src/".into(), "./".into(), "/etc/".into()));
+        let typed = |t: &str| typed_dir(t, cwd, Some("/home/u"));
+        assert_eq!(typed("./src"), Some("/a/b/src/".into()));
+        assert_eq!((typed("src/deep/"), typed("."), typed("./")), (Some("/a/b/src/deep/".into()), Some("/a/b/".into()), Some("/a/b/".into())));
+        assert_eq!((typed("/etc"), typed("~/notes"), typed("~"), typed("  ")), (Some("/etc/".into()), Some("/home/u/notes/".into()), Some("/home/u/".into()), None));
     }
 
     #[test]

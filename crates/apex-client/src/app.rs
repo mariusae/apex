@@ -822,7 +822,7 @@ pub struct Acme {
     pub picker_due: Option<(WindowId, Atom, std::time::Instant)>,
     /// The window whose path's picker a click just brought down, and
     /// when: a second click on its tag soon after is a double-click.
-    pub picker_opened: Option<(WindowId, std::time::Instant)>,
+    pub picker_opened: Option<(WindowId, std::time::Instant, Atom)>,
     /// A verb in a tag's head pressed: it runs if the button comes up on it.
     pub atom_down: Option<(WindowId, Atom, MouseButton)>,
     /// B1 pressed on a folder of a tag's path or its name, and still
@@ -4702,10 +4702,12 @@ impl Acme {
         // the second click of a double-click on a tag whose picker the
         // first brought down: the path a field, wherever it lands (the
         // tag shows the folder being typed in by now, not the name)
-        if let Some((pw, at)) = self.picker_opened.take() {
+        if let Some((pw, at, on)) = self.picker_opened.take() {
             if e.click_count >= 2 && button == MouseButton::Left && at.elapsed() < crate::tagedit::DOUBLE && target == Target::View(ViewId::Tag(pw)) {
+                // (the part the first click was on: the picker's own)
+                let part = crate::tagedit::part_of(&self.node.window_path(pw), on, !self.node.is_url_page(pw));
                 self.picker = None;
-                self.tag_edit_start(pw, crate::tagedit::Part::Path, cx);
+                self.tag_edit_start(pw, part, cx);
                 return;
             }
         }

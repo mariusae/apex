@@ -1112,7 +1112,14 @@ impl TextLayout {
     /// Where an atom of the head is drawn, in window coordinates.
     pub fn atom_bounds(&self, atom: Atom) -> Option<Bounds<Pixels>> {
         let line = self.lines.first()?;
-        let &(a, b, _) = line.atoms.iter().find(|x| x.2 == atom)?;
+        let &(a, _, _) = line.atoms.iter().find(|x| x.2 == atom)?;
+        self.atom_bounds_at(a)
+    }
+
+    /// The bounds of the head's part that starts at display byte `a`.
+    fn atom_bounds_at(&self, a: usize) -> Option<Bounds<Pixels>> {
+        let line = self.lines.first()?;
+        let &(a, b, _) = line.atoms.iter().find(|x| x.0 == a)?;
         let row = line.subs.iter().position(|&(ds, de)| a >= ds && a < de)?;
         let ds = line.subs[row].0;
         let xs = |d: usize| line.layout.unwrapped_layout.x_for_index(d) - line.layout.unwrapped_layout.x_for_index(ds);
@@ -1122,8 +1129,18 @@ impl TextLayout {
 
     /// Where the head's path is drawn, its folders and name together.
     pub fn path_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.parts_bounds(|_, _| true)
+    }
+
+    /// The directory's parts' bounds as one (`Head::place`): its folders,
+    /// and its own last folder when the path is a directory's.
+    pub fn place_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.parts_bounds(|a, text| matches!(a, Atom::Dir(_)) || (a == Atom::Name && text.ends_with('/')))
+    }
+
+    fn parts_bounds(&self, want: impl Fn(Atom, &str) -> bool) -> Option<Bounds<Pixels>> {
         let line = self.lines.first()?;
-        let parts: Vec<Bounds<Pixels>> = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name | Atom::Untitled)).filter_map(|x| self.atom_bounds(x.2)).collect();
+        let parts: Vec<Bounds<Pixels>> = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name | Atom::Untitled) && want(x.2, line.disp.get(x.0..x.1).unwrap_or(""))).filter_map(|x| self.atom_bounds_at(x.0)).collect();
         let first = parts.first()?;
         Some(parts.iter().fold(*first, |u, b| Bounds::from_corners(point(u.left().min(b.left()), u.top().min(b.top())), point(u.right().max(b.right()), u.bottom().max(b.bottom())))))
     }
@@ -1132,6 +1149,9 @@ impl TextLayout {
 /// A part of what a window's tag shows ahead of the user's words, none
 /// of it the tag's text: the window's path (its folders and its name),
 /// its label, apex's verbs as icons.
+/// The session's directory at the head of a path drawn from it.
+pub const HERE_TEXT: &str = "./";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Atom {
     /// A folder of the path: the path up to and with its `/`, this many
@@ -1164,14 +1184,20 @@ fn inside(path: &str, base: &str) -> Option<usize> {
 }
 
 /// The head of a window's tag, laid out before its text on its first
-/// line: the path, a gap, the label, the verbs, the divider (and, apart
-/// from them at the row's right, the status).
+/// line: what the window is called (its file's name, its label), a gap,
+/// where it is (its directory, quiet), the verbs, the divider (and,
+/// apart from them at the row's right, the status, the one thing on a
+/// pill).
 #[derive(Clone, Default, Debug)]
 pub struct Head {
     pub text: String,
     pub atoms: Vec<(usize, usize, Atom)>,
     /// The gap after the path, set in the mono face's wider space.
     pub gap: Option<usize>,
+    /// Where the window is, after what it is called: the display bytes
+    /// of its directory, drawn quiet whatever parts it is made of (a
+    /// directory's own last folder is its name, and is here too).
+    pub place: Option<(usize, usize)>,
     /// The divider's cell, a hairline drawn in it.
     pub bar: Option<usize>,
     /// Where the path's picker's caret is, in what is typed.
@@ -1210,8 +1236,8 @@ impl Head {
     #[allow(clippy::too_many_arguments)]
     pub fn build_in(path: &str, label: Option<&str>, status: Option<StatusChip>, verbs: &[&str], split: bool, untitled: bool, base: &str) -> Head {
         let mut h = Head::default();
-        h.path(path, split, untitled, base);
-        h.rest(label, status, verbs);
+        h.path(path, label, split, untitled, base);
+        h.rest(status, verbs);
         h
     }
 
@@ -1228,7 +1254,21 @@ impl Head {
     #[allow(clippy::too_many_arguments)]
     pub fn picking_in(dir: &str, typed: &str, cursor: usize, caret: bool, label: Option<&str>, status: Option<StatusChip>, verbs: &[&str], base: &str) -> Head {
         let mut h = Head::default();
-        // every part a folder: the name is being typed
+        // what is typed first, where the name is: the name is being
+        // chosen; then the folder it is chosen in, every part a folder
+        let a = h.text.len();
+        h.text.push_str(typed);
+        h.atoms.push((a, h.text.len(), Atom::Typed));
+        if caret {
+            h.caret = Some(a + typed.char_indices().nth(cursor).map_or(typed.len(), |(i, _)| i));
+        }
+        if let Some(l) = label.filter(|l| !l.is_empty()) {
+            h.push(" ", None);
+            h.push(l, Some(Atom::Label));
+        }
+        h.gap = Some(h.text.len());
+        h.push(" ", None);
+        let from_place = h.text.len();
         let start = inside(dir, base);
         if let Some(k) = start {
             h.here(Atom::Dir(k));
@@ -1241,13 +1281,8 @@ impl Head {
                 from = i + 1;
             }
         }
-        let a = h.text.len();
-        h.text.push_str(typed);
-        h.atoms.push((a, h.text.len(), Atom::Typed));
-        if caret {
-            h.caret = Some(a + typed.char_indices().nth(cursor).map_or(typed.len(), |(i, _)| i));
-        }
-        h.rest(label, status, verbs);
+        h.place = Some((from_place, h.text.len()));
+        h.rest(status, verbs);
         h
     }
 
@@ -1285,30 +1320,20 @@ impl Head {
         self.push(" ", None);
     }
 
-    /// The session's directory as a part of a path: its mark alone, a
-    /// small folder in outline on a cell (`HERE`, in the middle of the line's
-    /// height: `here_box`) -- no slash after it, the folder being one:
-    /// [mark]README.md, [mark]src/main.rs, [mark] for the directory.
-    /// `atom` is what it is in this path: the folder a path inside it
-    /// starts from (`Atom::Dir`, of the directory's length), or the name,
-    /// the path being the directory itself. The mark is a drawing only:
-    /// no text of the window's has it, and what is typed, copied or
-    /// plumbed is the path.
+    /// The session's directory as a part of a path: `./`, as a shell
+    /// writes it -- `./README.md`, `./src/main.rs`, `./` for the
+    /// directory. `atom` is what it is in this path: the folder a path
+    /// inside it starts from (`Atom::Dir`, of the directory's length), or
+    /// the name, the path being the directory itself. Only drawn so: what
+    /// is copied or plumbed from it is the path.
     fn here(&mut self, atom: Atom) {
-        let a = self.text.len();
-        self.glyphs.push((a, icon_index(HERE)));
-        self.text.push(ICON_CELL);
-        // (a hair of room more before the path: the mark is a box, and
-        // a letter set against a box's edge looks to touch it)
-        self.text.push('\u{200a}');
-        self.atoms.push((a, self.text.len(), atom));
+        self.push(HERE_TEXT, Some(atom));
     }
 
-    /// Whether the path starts from the session's directory's mark, as a
+    /// Whether the directory starts from the session's (`./`), as a
     /// folder of it.
     pub fn from_here(&self) -> bool {
-        let here = icon_index(HERE);
-        self.atoms.first().is_some_and(|a| matches!(a.2, Atom::Dir(_)) && self.glyphs.iter().any(|g| *g == (a.0, here)))
+        self.atoms.iter().find(|a| matches!(a.2, Atom::Dir(_))).is_some_and(|a| &self.text[a.0..a.1] == HERE_TEXT)
     }
 
     fn push(&mut self, t: &str, atom: Option<Atom>) {
@@ -1325,7 +1350,7 @@ impl Head {
         if self.atoms.iter().any(|a| a.2 == Atom::Typed) {
             return Vec::new();
         }
-        self.atoms.iter().take_while(|a| matches!(a.2, Atom::Dir(_))).copied().collect()
+        self.atoms.iter().filter(|a| matches!(a.2, Atom::Dir(_))).copied().collect()
     }
 
     /// The path shortened to a suffix: its first `n` folders put away
@@ -1348,43 +1373,77 @@ impl Head {
         h.atoms.sort_by_key(|a| a.0);
         h.glyphs = self.glyphs.iter().filter(|g| g.0 < start || g.0 >= end).map(|&(p, i)| (at(p), i)).collect();
         h.gap = self.gap.map(at);
+        h.place = self.place.map(|(a, b)| (at(a), at(b.max(end))));
         h.bar = self.bar.map(at);
         h.caret = self.caret.map(at);
         h
     }
 
-    /// The path: its folders each a part when `split`, then its name --
-    /// from `base` on, after its mark, when it is inside it; the mark
-    /// alone when it is `base`.
-    fn path(&mut self, path: &str, split: bool, untitled: bool, base: &str) {
+    /// What the window is called, then where it is. Called: its file's
+    /// name, and its label (a terminal's title, a tool's name for its
+    /// window) -- either, or both, the name first. Where: the directory,
+    /// its folders each a part when `split`, from `base` on as `./` when
+    /// it is inside it. A directory's own path is all where, with nothing
+    /// before it but a label: its last folder is still its name
+    /// (`Atom::Name`: what a click lists and B3 plumbs), drawn as the
+    /// folders are. A path not `split` (a URL) is a name whole.
+    fn path(&mut self, path: &str, label: Option<&str>, split: bool, untitled: bool, base: &str) {
+        let label = label.filter(|l| !l.is_empty());
+        let dir = split && path.ends_with('/');
+        let name_at = if !split || path.is_empty() {
+            0
+        } else if dir {
+            path.len()
+        } else {
+            path.rfind('/').map_or(0, |i| i + 1)
+        };
+        // what it is called
         if path.is_empty() {
             if untitled {
                 self.push("Untitled", Some(Atom::Untitled));
             }
-        } else if !split {
-            self.push(path, Some(Atom::Name));
-        } else if inside(path, base) == Some(path.len()) {
-            self.here(Atom::Name);
-        } else {
-            let name = path.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
-            // inside the session's directory: its mark, the folder the
-            // path is drawn from, and from there on
-            let mut from = 0;
-            if let Some(k) = inside(path, base) {
+        } else if name_at < path.len() {
+            self.push(&path[name_at..], Some(Atom::Name));
+        }
+        if let Some(l) = label {
+            if !self.text.is_empty() {
+                self.push(" ", None);
+            }
+            self.push(l, Some(Atom::Label));
+        }
+        // where it is
+        let place = &path[..name_at];
+        if place.is_empty() {
+            return;
+        }
+        if !self.text.is_empty() {
+            self.gap = Some(self.text.len());
+            self.push(" ", None);
+        }
+        let a = self.text.len();
+        // (a directory's last folder is its name)
+        let last = if dir { place.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1) } else { place.len() };
+        let mut from = 0;
+        match inside(place, base) {
+            Some(k) if dir && k == place.len() => {
+                self.here(Atom::Name);
+                from = k;
+            }
+            Some(k) => {
                 self.here(Atom::Dir(k));
                 from = k;
             }
-            let skip = from;
-            for (i, c) in path[..name].char_indices().skip_while(|(i, _)| *i < skip) {
-                if c == '/' {
-                    self.push(&path[from..=i], Some(Atom::Dir(i + 1)));
-                    from = i + 1;
-                }
-            }
-            if name < path.len() {
-                self.push(&path[name..], Some(Atom::Name));
+            None => {}
+        }
+        let skip = from;
+        for (i, c) in place.char_indices().skip_while(|(i, _)| *i < skip) {
+            if c == '/' {
+                let atom = if dir && from >= last { Atom::Name } else { Atom::Dir(i + 1) };
+                self.push(&place[from..=i], Some(atom));
+                from = i + 1;
             }
         }
+        self.place = Some((a, self.text.len()));
     }
 
     /// The tools' words for the window after apex's verbs, before the
@@ -1403,20 +1462,11 @@ impl Head {
         self
     }
 
-    /// After the path: a gap, the label, the verbs, the divider; the
-    /// status kept for its pill.
-    fn rest(&mut self, label: Option<&str>, status: Option<StatusChip>, verbs: &[&str]) {
-        let label = label.filter(|l| !l.is_empty());
+    /// After what it is called and where it is: the verbs, the divider;
+    /// the status kept for its pill.
+    fn rest(&mut self, status: Option<StatusChip>, verbs: &[&str]) {
         self.status = status.filter(|s| !s.text.is_empty());
-        // after the path, the gap a label's chip has before the × after
-        // it: a space and a hair before a chip, as drawn, and one space
-        // before an icon (whose inset in its cell makes up the rest)
         if !self.text.is_empty() {
-            self.push(if label.is_some() { " \u{200a}" } else { " " }, None);
-        }
-        // on its chip, with its chip's room inside it
-        if let Some(l) = label {
-            self.push(&format!(" {l} "), Some(Atom::Label));
             self.push(" ", None);
         }
         for v in verbs {
@@ -1852,10 +1902,11 @@ fn shortened(window: &Window, text: &apex_core::text::Text, fontspec: &FontSpec,
     if whole.subs.len() <= 1 {
         return None;
     }
-    // the path: from its first folder to its name's end
-    let end = head.atoms.iter().find(|a| a.2 == Atom::Name).map_or(dirs.last().unwrap().1, |a| a.1);
+    // the name and the directory: from the head's start to the
+    // directory's end
+    let end = head.place.map_or(dirs.last().unwrap().1, |p| p.1);
     let lay = &whole.layout.unwrapped_layout;
-    if lay.x_for_index(end) - lay.x_for_index(dirs[0].0) <= wrap / 2. {
+    if lay.x_for_index(end) - lay.x_for_index(0) <= wrap / 2. {
         return None;
     }
     // the fewest put away for one line; none enough (more icons, a long
@@ -2061,6 +2112,8 @@ fn shape(
         let selected = chosen.is_some_and(|(lo, hi)| a >= lo && b <= hi);
         let is_bar = bar.is_some_and(|(p, q)| a >= p && b <= q);
         let atom = atom_of(a);
+        // where the window is: quiet, whatever part of it this is
+        let placed = head.and_then(|h| h.place).is_some_and(|(p, q)| a >= p && b <= q);
         let color = if is_bar {
             gpui::transparent_black()
         } else if swept && fade >= 1. {
@@ -2069,7 +2122,8 @@ fn shape(
             black
         } else if a < hn {
             match atom {
-                Some(Atom::Name | Atom::Typed) => black,
+                _ if placed => dimmed,
+                Some(Atom::Name | Atom::Typed | Atom::Label) => black,
                 // a tool's word: as the words after it are, to be read
                 Some(Atom::Word(_)) => tint.map(|t| t.text).unwrap_or(black),
                 // a process's pill, quiet: its name in the secondary ink,
@@ -2077,7 +2131,7 @@ fn shape(
                 Some(Atom::Verb(_) | Atom::ProcKill(_)) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
                 Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
                 // on a chip, which takes some of the ink's contrast
-                Some(Atom::Label | Atom::Proc(_)) => on_chip,
+                Some(Atom::Proc(_)) => on_chip,
             }
         } else {
             tint.map(|t| t.text).unwrap_or(black)
@@ -2087,7 +2141,7 @@ fn shape(
             cell_face.clone()
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
-        } else if matches!(atom, Some(Atom::Name)) {
+        } else if matches!(atom, Some(Atom::Name | Atom::Label)) && !placed {
             strong.clone()
         } else {
             fontspec.font.clone()
@@ -4112,12 +4166,6 @@ impl Element for TextElement {
                         let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
                         chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
                     }
-                    // the label on a chip of its own
-                    for &(a, b, atom) in &line.atoms {
-                        if atom == Atom::Label {
-                            chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, LABEL_CHIP)));
-                        }
-                    }
                     // the status on its pill at the right of the first row,
                     // in the accent's tint (the stale gold's, when it wants
                     // the user): how its work stands (the dots, or a dot in
@@ -4775,15 +4823,25 @@ mod ligature_tests {
 mod head_tests {
     use super::{icon_index, Atom, Head, HERE, ICON_CELL};
 
+    fn said(h: &Head) -> Vec<(&str, Atom)> {
+        h.atoms.iter().map(|&(a, b, x)| (&h.text[a..b], x)).collect()
+    }
+
     #[test]
-    fn a_head_is_the_path_in_parts_the_label_and_the_verbs() {
+    fn a_head_is_what_it_is_called_then_where_it_is_and_the_verbs() {
+        // the name first, a label after it, then the directory in its
+        // folders, quiet; no chip under anything
         let h = Head::build("/a/b/notes.md", Some("mine"), &["Del", "Nothing", "Put"], true, true);
-        // (a space and a hair before the chip, a space after it: with the
-        // ×'s inset, the same gap each side)
-        assert_eq!(h.text, format!("/a/b/notes.md \u{200a} mine  {ICON_CELL} {ICON_CELL} | "));
-        let parts: Vec<(&str, Atom)> = h.atoms.iter().map(|&(a, b, x)| (&h.text[a..b], x)).collect();
-        assert_eq!(parts, vec![("/", Atom::Dir(1)), ("a/", Atom::Dir(3)), ("b/", Atom::Dir(5)), ("notes.md", Atom::Name), (" mine ", Atom::Label), (&*ICON_CELL.to_string(), Atom::Verb(0)), (&*ICON_CELL.to_string(), Atom::Verb(4))]);
+        assert_eq!(h.text, format!("notes.md mine /a/b/ {ICON_CELL} {ICON_CELL} | "));
+        assert_eq!(said(&h), vec![("notes.md", Atom::Name), ("mine", Atom::Label), ("/", Atom::Dir(1)), ("a/", Atom::Dir(3)), ("b/", Atom::Dir(5)), (&*ICON_CELL.to_string(), Atom::Verb(0)), (&*ICON_CELL.to_string(), Atom::Verb(4))]);
+        assert_eq!(h.place.map(|(a, b)| &h.text[a..b]), Some("/a/b/"));
+        assert_eq!(h.gap.map(|g| &h.text[..g]), Some("notes.md mine"));
         assert_eq!(&h.text[h.bar.unwrap()..], "| ");
+        // a window called by its label alone, at the directory it is
+        // about (a terminal, a tool's window): the label where a name is
+        let t = Head::build_in("/a/b/src/", Some("monitor.rs"), None, &[], true, false, "/a/b/");
+        assert_eq!(said(&t), vec![("monitor.rs", Atom::Label), ("./", Atom::Dir(5)), ("src/", Atom::Name)]);
+        assert_eq!(t.place.map(|(a, b)| &t.text[a..b]), Some("./src/"));
         // a status is not in the head's text but kept for its pill, at
         // the row's right; a path shortened keeps it
         let working = super::status_icon(apex_core::status::State::Working, None);
@@ -4806,44 +4864,43 @@ mod head_tests {
         let d = Head::build("/a/b/", None, &[], true, true);
         assert_eq!(d.atoms.iter().map(|&(a, b, _)| &d.text[a..b]).collect::<Vec<_>>(), vec!["/", "a/", "b/"]);
         assert_eq!(d.atoms.last().unwrap().2, Atom::Name);
+        // (a directory's window is all where: nothing before it)
+        assert_eq!((d.place, d.gap), (Some((0, 5)), None));
         let u = Head::build("https://x.org/a", None, &[], false, true);
         assert_eq!(u.atoms, vec![(0, 15, Atom::Name)]);
         assert_eq!(Head::build("", None, &[], true, true).atoms, vec![(0, 8, Atom::Untitled)]);
-        // picking: the folder, what is typed, the caret in it
+        // picking: what is typed where the name is, the caret in it,
+        // then the folder it is chosen in
         let p = Head::picking("/a/", "no", 1, true, None, &["Del"]);
-        assert_eq!(p.atoms[..3], [(0, 1, Atom::Dir(1)), (1, 3, Atom::Dir(3)), (3, 5, Atom::Typed)]);
-        assert_eq!(p.caret, Some(4));
+        assert_eq!(p.atoms[..3], [(0, 2, Atom::Typed), (3, 4, Atom::Dir(1)), (4, 6, Atom::Dir(3))]);
+        assert_eq!(p.caret, Some(1));
         // the session's errors window: its label alone
-        // inside the session's directory: from its mark on -- the parts
-        // still the whole path's
+        // inside the session's directory: from `./` on -- the parts
+        // still the whole path's, and no drawing stands for any of it
         let r = Head::build_in("/a/b/src/x.rs", None, None, &[], true, true, "/a/b/");
-        let parts: Vec<(&str, Atom)> = r.atoms.iter().map(|&(a, b, x)| (&r.text[a..b], x)).collect();
-        assert_eq!(&parts[1..3], &[("src/", Atom::Dir(9)), ("x.rs", Atom::Name)]);
-        assert_eq!(r.glyphs, vec![(0, icon_index(HERE))]);
-        // the directory itself: its mark, the name
+        assert_eq!(said(&r), vec![("x.rs", Atom::Name), ("./", Atom::Dir(5)), ("src/", Atom::Dir(9))]);
+        assert!(r.glyphs.is_empty() && r.from_here());
+        // the directory itself: `./`, its name
         let d = Head::build_in("/a/b/", None, None, &[], true, true, "/a/b/");
-        assert_eq!(d.atoms[0].2, Atom::Name);
-        assert_eq!(d.glyphs[0], (0, icon_index(HERE)));
-        let here = d.text[d.atoms[0].0..d.atoms[0].1].to_string();
-        assert_eq!(parts[0], (&*here, Atom::Dir(5)));
+        assert_eq!(said(&d), vec![("./", Atom::Name)]);
         let out = Head::build_in("/a/c/x.rs", None, None, &[], true, true, "/a/b/");
-        assert!(out.text.starts_with("/a/c/x.rs"), "{:?}", out.text);
-        // picking: the folder listed after the mark, as the path was
+        assert!(out.text.starts_with("x.rs /a/c/"), "{:?}", out.text);
+        // picking: the folder listed from `./`, as the path was
         let p = Head::picking_in("/a/b/", "s", 1, false, None, None, &[], "/a/b/");
-        assert!(p.text.starts_with(&format!("{here}s")), "{:?}", p.text);
-        assert_eq!(p.atoms[0].2, Atom::Dir(5));
+        assert!(p.text.starts_with("s ./"), "{:?}", p.text);
+        assert_eq!(p.atoms[1].2, Atom::Dir(5));
         let p = Head::picking_in("/a/b/src/", "", 0, false, None, None, &[], "/a/b/");
-        assert!(p.text.starts_with(&format!("{here}src/")), "{:?}", p.text);
-        assert_eq!((p.atoms[0].2, p.atoms[1].2, p.glyphs.len()), (Atom::Dir(5), Atom::Dir(9), 1));
+        assert!(p.text.starts_with(" ./src/"), "{:?}", p.text);
+        assert_eq!((p.atoms[1].2, p.atoms[2].2, p.glyphs.len()), (Atom::Dir(5), Atom::Dir(9), 0));
         // shortened to a suffix: the first folders behind `⋯/`, itself the
         // last of them put away (B1 lists it, B3 plumbs it); the rest, the
         // label and the verbs as they were, further along by the difference
         let h = Head::build("/a/bb/c/notes.md", Some("mine"), &["Del"], true, true);
         // (its folders `/`, `a/`, `bb/`, `c/`: three put away)
         let e = h.elided(3);
-        let parts: Vec<(&str, Atom)> = e.atoms.iter().map(|&(a, b, x)| (&e.text[a..b], x)).collect();
-        assert_eq!(&parts[..3], &[("⋯/", Atom::Dir(6)), ("c/", Atom::Dir(8)), ("notes.md", Atom::Name)]);
-        assert!(e.text.starts_with("⋯/c/notes.md"), "{:?}", e.text);
+        assert_eq!(&said(&e)[..4], &[("notes.md", Atom::Name), ("mine", Atom::Label), ("⋯/", Atom::Dir(6)), ("c/", Atom::Dir(8))]);
+        assert!(e.text.starts_with("notes.md mine ⋯/c/ "), "{:?}", e.text);
+        assert_eq!(e.place.map(|(a, b)| &e.text[a..b]), Some("⋯/c/"), "still where it is, and quiet");
         let (bar, ebar) = (h.bar.unwrap(), e.bar.unwrap());
         assert_eq!(&h.text[bar..], &e.text[ebar..], "what follows the path, as it was");
         assert_eq!(h.text.len() - bar, e.text.len() - ebar);
@@ -4857,25 +4914,15 @@ mod head_tests {
         assert!(Head::procs(&[], false).text.is_empty());
         assert_eq!(p.atoms.iter().map(|x| x.2).collect::<Vec<_>>(), vec![Atom::Proc(7), Atom::ProcKill(7)]);
         let e = Head::build("", Some("Errors"), &["Del"], true, false);
-        assert_eq!(e.atoms[0], (0, 8, Atom::Label));
+        assert_eq!(e.atoms[0], (0, 6, Atom::Label));
     }
 
-    /// A head's path in its parts, the session's directory's mark as `^/`.
+    /// A head's path in its parts as it is drawn: the name, then the
+    /// directory's.
     fn parts(path: &str, base: &str) -> Vec<(String, Atom)> {
         let h = Head::build_in(path, None, None, &["Del"], true, true, base);
-        let here = format!("{ICON_CELL}{}", '\u{200a}');
-        let marks: Vec<usize> = h.glyphs.iter().filter(|g| g.1 == icon_index(HERE)).map(|g| g.0).collect();
-        h.atoms
-            .iter()
-            .filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name))
-            .map(|&(a, b, x)| {
-                let said = &h.text[a..b];
-                // the mark is a cell with the folder drawn on it, and no
-                // other part has one
-                assert_eq!(marks.contains(&a), said == here, "{said:?} of {path}");
-                (if said == here { "^/".to_string() } else { said.to_string() }, x)
-            })
-            .collect()
+        assert!(h.glyphs.is_empty(), "no drawing in a path");
+        h.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|&(a, b, x)| (h.text[a..b].to_string(), x)).collect()
     }
 
     #[test]
@@ -4884,20 +4931,20 @@ mod head_tests {
         let p = |said: &str, atom| (said.to_string(), atom);
         // a file in the session's directory itself: the mark is its
         // directory, a folder of the path as any other
-        assert_eq!(parts("/a/b/README.md", base), vec![p("^/", Atom::Dir(5)), p("README.md", Atom::Name)]);
+        assert_eq!(parts("/a/b/README.md", base), vec![p("README.md", Atom::Name), p("./", Atom::Dir(5))]);
         // deeper: the mark, then its folders
-        assert_eq!(parts("/a/b/src/main.rs", base), vec![p("^/", Atom::Dir(5)), p("src/", Atom::Dir(9)), p("main.rs", Atom::Name)]);
+        assert_eq!(parts("/a/b/src/main.rs", base), vec![p("main.rs", Atom::Name), p("./", Atom::Dir(5)), p("src/", Atom::Dir(9))]);
         // a folder in it, as its own window names it
-        assert_eq!(parts("/a/b/src/", base), vec![p("^/", Atom::Dir(5)), p("src/", Atom::Name)]);
+        assert_eq!(parts("/a/b/src/", base), vec![p("./", Atom::Dir(5)), p("src/", Atom::Name)]);
         // the directory itself: the mark is its name
-        assert_eq!(parts(base, base), vec![p("^/", Atom::Name)]);
+        assert_eq!(parts(base, base), vec![p("./", Atom::Name)]);
         // outside it: whole, and no mark
-        assert_eq!(parts("/etc/hosts", base), vec![p("/", Atom::Dir(1)), p("etc/", Atom::Dir(5)), p("hosts", Atom::Name)]);
-        assert_eq!(parts("~/notes/todo.md", base), vec![p("~/", Atom::Dir(2)), p("notes/", Atom::Dir(8)), p("todo.md", Atom::Name)]);
+        assert_eq!(parts("/etc/hosts", base), vec![p("hosts", Atom::Name), p("/", Atom::Dir(1)), p("etc/", Atom::Dir(5))]);
+        assert_eq!(parts("~/notes/todo.md", base), vec![p("todo.md", Atom::Name), p("~/", Atom::Dir(2)), p("notes/", Atom::Dir(8))]);
         // (a neighbour whose name starts as the directory's does is outside)
-        assert_eq!(parts("/a/bc/x", base)[0], p("/", Atom::Dir(1)));
+        assert_eq!(parts("/a/bc/x", base)[1], p("/", Atom::Dir(1)));
         // no session's directory known: whole
-        assert_eq!(parts("/a/b/README.md", "")[0], p("/", Atom::Dir(1)));
+        assert_eq!(parts("/a/b/README.md", "")[1], p("/", Atom::Dir(1)));
         // every folder's length is of the whole path, the mark's the
         // directory's: what is listed, plumbed or snarfed from a part is
         // the path to there, and the path is nowhere changed
@@ -4940,14 +4987,14 @@ mod head_tests {
             assert_eq!(f32::from(b.size.width), side, "{text}");
             assert!(side < text && (f32::from(b.origin.y) + side / 2. - 50.).abs() <= 0.5, "{text}");
         }
-        // shortened to fit: the mark alone is not what is put away -- it
+        // shortened to fit: `./` alone is not what is put away -- it
         // is no wider than the `⋯/` that would stand for it
         let h = Head::build_in("/a/b/src/deep/x.rs", None, None, &[], true, true, "/a/b/");
         assert!(h.from_here());
         assert_eq!(super::elide_from(&h), 2);
         let e = h.elided(2);
-        assert!(e.text.starts_with("⋯/deep/x.rs") && e.glyphs.is_empty() && !e.from_here(), "{:?}", e.text);
-        assert_eq!(e.atoms[0].2, Atom::Dir(9), "the folder put away last: B3 on the dots plumbs it");
+        assert!(e.text.starts_with("x.rs ⋯/deep/") && e.glyphs.is_empty() && !e.from_here(), "{:?}", e.text);
+        assert_eq!(e.atoms[1].2, Atom::Dir(9), "the folder put away last: B3 on the dots plumbs it");
         // a file in the directory itself has nothing to put away
         let root = Head::build_in("/a/b/README.md", None, None, &[], true, true, "/a/b/");
         assert!(super::elide_from(&root) > root.path_dirs().len());
