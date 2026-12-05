@@ -3912,7 +3912,13 @@ impl Element for TextElement {
         // Text wrapped to more rows than its tag has room for (a narrow
         // column's tag) keeps its top where it was, as acme's does: only
         // spare room is shared out, and a single line clipped evenly.
+        // A tag wrapped to rows with room for one alone (a folded
+        // window's): its first row is all of it, drawn as a tag of one
+        // row is -- centred, its head's ground and its bands to the
+        // card's foot -- and nothing of the next under it.
         let rows: usize = pp.lines.iter().map(|l| l.subs.len().max(1)).sum::<usize>().max(1);
+        let first_only = pp.kind != Kind::Body && rows > 1 && bounds.size.height < lh * 2.;
+        let rows = if first_only { 1 } else { rows };
         // a tag's line past its row, each way: what is drawn the height of
         // a line reaches into the card's pad (`tag_row_height`)
         let ext = if pp.kind != Kind::Body { (tag_line_height() - lh) / 2. } else { px(0.) };
@@ -3951,7 +3957,7 @@ impl Element for TextElement {
                     let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                     let ds = line.subs[sub].0;
                     let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(ds);
-                    for i in 0..=sub {
+                    for i in 0..=sub.min(rows - 1) {
                         let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
                         let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
                         let x1 = if i == sub { end.min(bounds.right()) } else { bounds.right() };
@@ -4079,6 +4085,7 @@ impl Element for TextElement {
             // wash still reaching its three pixels into it)
             let origin = point(origin.x - pp.hscroll, origin.y);
             let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
+            let clip = if first_only { Bounds::from_corners(clip.origin, point(clip.right(), (first_y + lh).min(clip.bottom()))) } else { clip };
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 // (a diff's row is its line and the one set beside it)
                 // where what was just copied is drawn, a box a row of it:
