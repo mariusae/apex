@@ -902,7 +902,7 @@ impl Acme {
                     Choice::Folder => {
                         let (here, rest) = folder_said(&p.dir, &self.node.state.meta.cwd);
                         if here {
-                            row = row.child(dim(div().id(("here", i)).flex_none().flex().items_center().mr(px(2.))).child(crate::text_element::here_mark(f32::from(fs.size))));
+                            row = row.child(dim(div().id(("here", i)).flex_none()).child(crate::text_element::HERE_TEXT));
                         }
                         row = row.child(div().flex_shrink(1.).min_w_0().truncate().child(rest.to_string())).child(div().flex_1()).child(dim(div().id(("kind", i)).flex_none().pl(px(8.)).text_size(px(11.))).child("this folder"));
                     }

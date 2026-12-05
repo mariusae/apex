@@ -1990,34 +1990,12 @@ fn shortened(window: &Window, text: &apex_core::text::Text, fontspec: &FontSpec,
     Some(bare.cropped(lo))
 }
 
-/// The session's directory's mark as an element, beside text `text`
-/// high that is not a tag's (a row of the path's picker): the size the
-/// tag draws it, in the ink of the text about it.
-pub fn here_mark(text: f32) -> impl IntoElement {
-    let side = f32::from(here_box(px(0.), px(0.), px(text)).size.width);
-    crate::icons::glyph(HERE, side)
-}
-
-/// What comes before the session's directory in words that end with
-/// it as `sidebar::shown` says it: `./`, alone or after a space (a
-/// terminal's place, `pid 7  ·  ./`). None for any other words.
-pub fn here_in(text: &str) -> Option<&str> {
-    let before = text.strip_suffix("./")?;
-    (before.is_empty() || before.ends_with(' ')).then_some(before)
-}
-
 /// Words that may say the session's directory (`sidebar::shown`: a
-/// row's name, a card's place), drawn `size` high: the directory as a
-/// tag draws it, its mark, where the words have `./`; any
-/// other words as they are. Only the drawing: what is matched, cut to
-/// fit or sent to a notification is the words.
-pub fn said(text: impl Into<SharedString>, size: f32) -> gpui::AnyElement {
-    use gpui::{ParentElement, Styled};
+/// row's name, a card's place), drawn as they are written: the
+/// directory is `./`, as a tag writes it, and no mark stands for it.
+pub fn said(text: impl Into<SharedString>, _size: f32) -> gpui::AnyElement {
     let text: SharedString = text.into();
-    match here_in(&text) {
-        Some(before) => gpui::div().flex().items_center().child(before.to_string()).child(here_mark(size)).into_any_element(),
-        None => text.into_any_element(),
-    }
+    text.into_any_element()
 }
 
 /// The fewest folders worth putting away behind `⋯/`: one, but two for a
@@ -5088,19 +5066,6 @@ mod head_tests {
         // a URL is not a path: whole, one part
         let u = Head::build_in("https://x.org/a", None, None, &[], false, true, base);
         assert!(u.glyphs.is_empty() && !u.from_here());
-    }
-
-    #[test]
-    fn the_sessions_directory_in_words_is_found_to_be_drawn_as_its_mark() {
-        use super::here_in;
-        // as `sidebar::shown` says it: alone, or after other words
-        assert_eq!(here_in("./"), Some(""));
-        assert_eq!(here_in("pid 7  ·  ./"), Some("pid 7  ·  "));
-        // not a path that merely ends so, nor one inside it, nor up
-        for other in ["../", "a./", "src/", "./src/", "README.md", "", "/", "."] {
-            assert_eq!(here_in(other), None, "{other:?}");
-        }
-        assert_eq!(crate::sidebar::shown("/a/b/", "/a/b/"), "./", "the words are as they were");
     }
 
     #[test]
