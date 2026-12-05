@@ -1485,22 +1485,19 @@ impl Head {
         self.atoms.iter().find(|x| x.2 == Atom::Label).map_or(0, |&(a, b, _)| self.text[a..b].chars().count())
     }
 
-    /// The lenses the window has, after its path and before the verbs:
-    /// each its icon in a cell, or its name where it has none. They are
-    /// states of the one window -- on, or not -- and change nothing
-    /// else of its tag. With no path, a part of their own after what
-    /// the window is called.
+    /// The lenses the window has, beside what it is called -- its label,
+    /// or with none its path, whose name is that: each its icon in a
+    /// cell, or its name where it has none. A lens is a way of seeing
+    /// the thing named, not a part of where it is. They are states of
+    /// the one window -- on, or not -- and change nothing else of its
+    /// tag.
     pub fn with_lenses(mut self, lenses: &[LensChip]) -> Head {
         let Some(bar) = self.bar.filter(|_| !lenses.is_empty()) else { return self };
+        let label = self.atoms.iter().filter(|a| a.2 == Atom::Label).map(|a| a.1).max();
         let path = self.atoms.iter().filter(|a| matches!(a.2, Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed)).map(|a| a.1).max();
-        let at = path.or_else(|| self.atoms.iter().filter(|a| a.2 == Atom::Label).map(|a| a.1).max()).unwrap_or(0);
+        let at = label.or(path).unwrap_or(0);
         let mut ins = String::new();
         let mut atoms = Vec::new();
-        if at > 0 && path.is_none() {
-            ins.push(' ');
-            atoms.push((at + 1, at + 2, Atom::Sep));
-            ins.push('|');
-        }
         for (i, l) in lenses.iter().enumerate() {
             if at > 0 || i > 0 {
                 ins.push(' ');
@@ -5089,8 +5086,8 @@ mod head_tests {
         assert_eq!(drawn(&Head::build("/a/notes.md", None, &["Del"], true, true)), format!("/a/notes.md {c} | "));
         // a label and no path: nothing after it to part it from ...
         assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false)), format!("mine {c} | "));
-        // ... but a lens there is
-        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lenses(&[super::LensChip { name: "conversation".into(), mark: None, filled: false, on: true, toggles: true }])), format!("mine > conversation {c} | "));
+        // ... and a lens is beside it
+        assert_eq!(drawn(&Head::build("", Some("mine"), &["Del"], true, false).with_lenses(&[super::LensChip { name: "conversation".into(), mark: None, filled: false, on: true, toggles: true }])), format!("mine conversation {c} | "));
         // whatever a status says -- wanting the user or at work -- it
         // is kept for its pill at the right, the head as without it
         for look in [crate::activity::Look::Failed { read: false }, crate::activity::Look::Working(None)] {
@@ -5226,9 +5223,10 @@ mod head_tests {
         let two = plain.clone().with_lenses(&[chip("preview", true, true), chip("outline", false, false)]);
         assert_eq!(drawn(&two), format!("./docs/notes.md {c} outline {c} | "));
         assert_eq!(said(&two)[3..5], [(&*c.to_string(), Atom::Lens(0)), ("outline", Atom::Lens(1))]);
-        // after a label and its path, and kept when the tag is cut to fit
+        // beside the label where there is one, before its path; and
+        // kept when the tag is cut to fit
         let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lenses(&[chip("conversation", true, true)]);
-        assert!(drawn(&t).starts_with(&format!("airy > ./ {c} {c} ")), "{:?}", t.text);
+        assert!(drawn(&t).starts_with(&format!("airy {c} > ./ {c} ")), "{:?}", t.text);
         let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lenses(&[chip("preview", false, true)]).elided(3);
         assert!(e.text.starts_with("⋯/c/notes.md preview ") && e.lenses.len() == 1, "{:?}", e.text);
         // none: the head as it is

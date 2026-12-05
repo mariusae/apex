@@ -1827,7 +1827,8 @@ left of the connection mark, the heartbeat's round trip and the log's
   The head is what the window is called, a small `›` at the middle of
   the row (`Atom::Sep`), where it is and through what lens, and its
   verbs with nothing before them -- icons need no mark to be told
-  from words. The lenses the window has are after its path, each its
+  from words. The lenses the window has are beside what it is called
+  -- its label, or with none its path, whose name is that -- each its
   icon (or its name, where it has none): **a lens is a state of the
   window, not a thing on it to dismiss** -- its icon filled and in
   the full ink while it is on, in outline and quiet while it is not,
