@@ -91,6 +91,10 @@ pub fn tag_row_height() -> Pixels {
 
 /// The radius of a card's corners (a window on the ground).
 pub const CARD_RADIUS: f32 = 7.;
+/// How far the point at the end of a window tag's head reaches each
+/// side of where the head ends, as a part of the row's height: the
+/// point's angle a wide one (about 125 degrees).
+const HEAD_TIP: f32 = 0.125;
 
 
 /// The icons: apex's verbs in a window's tag (`Node::window_verbs`), each
@@ -3958,7 +3962,24 @@ impl Element for TextElement {
                             bottom_left: if i + 1 == rows { radii.bottom_left } else { px(0.) },
                             bottom_right: if i + 1 == rows && whole { radii.bottom_right } else { px(0.) },
                         };
-                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1, bottom)), rgb(tone)).corner_radii(corners));
+                        // where the head ends short of the row, it ends
+                        // in a point, wide and shallow, toward the user's
+                        // words: the two tones meet along a slant and not
+                        // down a wall
+                        let tip = if whole { px(0.) } else { ((bottom - top) * HEAD_TIP).min(x1 - bounds.left()) };
+                        window.paint_quad(fill(Bounds::from_corners(point(bounds.left(), top), point(x1 - tip, bottom)), rgb(tone)).corner_radii(corners));
+                        if tip > px(0.) {
+                            // (under the quad's edge by half a point, so no seam shows)
+                            let x0 = x1 - tip - px(0.5);
+                            let mut p = gpui::PathBuilder::fill();
+                            p.move_to(point(x0, top));
+                            p.line_to(point(x1 + tip, (top + bottom) / 2.));
+                            p.line_to(point(x0, bottom));
+                            p.close();
+                            if let Ok(path) = p.build() {
+                                window.paint_path(path, rgb(tone));
+                            }
+                        }
                     }
                 }
             }
