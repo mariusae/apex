@@ -406,11 +406,13 @@ three). acme's show after addr=." },
 Exec runs COMMAND as B2 on it would: in the context of window WIN, or of
 the top row when no window is given. Built-ins (Put, Del, Look, ...),
 rule verbs and shell commands alike. WIN is the body the command is
-run in: a window's own, or with a face after it that face, so Del in
-%12 closes the window and Del in %12%preview takes the preview away:
+run in: a window's own, or with a face after it that face, so View in
+notes.md%preview takes the preview away. Del closes the window wherever
+it is run, whatever lens is on it (apex win del WIN%FACE takes a face
+away and leaves the window):
 
 	apex exec main.go Put
-	apex exec notes.md%preview Del
+	apex exec notes.md%preview View
 	apex exec 'Newterm'" },
     Cmd { name: "events", usage: "apex events [-shard=S]", short: "stream the session's entries", flags: &[flag("shard", "only shards whose name starts with S (buffer, window, layout, term, meta)")], run: events, long: "\
 Events prints every entry appended to the session, as it happens, one
@@ -2001,8 +2003,13 @@ fn win(ctx: &Ctx, p: &Parsed) -> R {
         Some("del") => {
             // a window, all of it; a face of one (`%12%preview`), the
             // face alone
+            // (the face by name is what is asked for: the word Del, run
+            // anywhere in a window, closes the window)
             let w = find_body(&c, p.args.get(1).ok_or("usage")?)?;
-            c.propose(Proposal::Exec { ctx: w.ctx(), text: "Del".into() }, TIMEOUT)?;
+            match w.face {
+                Some(_) => c.propose(Proposal::Unface { face: w }, TIMEOUT)?,
+                None => c.propose(Proposal::Exec { ctx: w.ctx(), text: "Del".into() }, TIMEOUT)?,
+            };
             Ok(())
         }
         _ => Err("usage".into()),

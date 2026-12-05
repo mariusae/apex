@@ -1400,7 +1400,6 @@ impl Pane {
         // `w` is the face from here on, `base` the window)
         let w = self.t.lens_text(base, "conversation", &path, &doc.md)?;
         let _ = self.t.set_doc(w, true);
-        let _ = self.t.set_label(w, Some(&self.lens_label(base, &a)));
         let _ = self.t.set_owner(w, true);
         let _ = self.t.set_live(w, true);
         let _ = self.t.set_tag(w, &lens_tag(false));
@@ -1445,22 +1444,6 @@ impl Pane {
         let Some(l) = self.lenses.get(&w) else { return };
         let Some(at) = self.t.origin(w) else { return };
         self.spots.insert(l.session.clone(), at);
-    }
-
-    /// What a conversation's lens is called: what its terminal is, when
-    /// that has a name -- the title its program gives it, which for an
-    /// agent is what it calls the session ("Apex performance audit"), and
-    /// says more than which agent it is -- else the agent's kind and the
-    /// start of its id.
-    fn lens_label(&self, base: WindowId, a: &agent::Agent) -> String {
-        let kind = if a.kind.is_empty() { "agent" } else { &a.kind };
-        // (a terminal nothing has named is called by its host, or by the
-        // command it was started with: neither says what the session is)
-        let named = |l: &String| !l.trim().is_empty() && *l != apex_server::term::sysname() && l != kind;
-        match self.t.window(base).and_then(|i| i.label).filter(named) {
-            Some(l) => l,
-            None => format!("{kind} {}", a.short()),
-        }
     }
 
     /// A conversation's lens with its end in view.
@@ -1593,13 +1576,6 @@ impl Pane {
             let now_ms = event::now_ms();
             self.lens_asking(w, a.answerable(now_ms))?;
             let Some(l) = self.lenses.get(&w) else { continue };
-            // called what its terminal is called now (an agent names its
-            // session once it knows what it is about, and again as that
-            // changes)
-            let label = self.lens_label(base, &a);
-            if self.t.window(w).and_then(|i| i.label).as_deref() != Some(label.as_str()) {
-                let _ = self.t.set_label(w, Some(&label));
-            }
             // its transcript: read from its start the first time, as it
             // grows after; another file (a session's own), afresh
             // (as the transcript window finds it: Muse's hooks name none)

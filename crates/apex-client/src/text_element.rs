@@ -97,7 +97,7 @@ pub const CARD_RADIUS: f32 = 7.;
 /// on one em space with its icon painted over it (B1 or B2 on one runs
 /// it), a status's state, the session's directory's mark. All of them
 /// are `icons`'s, with every other icon the client draws.
-pub use crate::icons::{index as icon_index, verb_command, COPIED, DEL_TO_PAGE, DEL_TO_TERM, HERE, OPEN_OUT};
+pub use crate::icons::{index as icon_index, verb_command, COPIED, HERE, OPEN_OUT};
 
 /// The icon a status in `state` is drawn with (none for idle), as an
 /// index in `icons::ICONS`.
@@ -1156,6 +1156,11 @@ pub enum Atom {
     /// A window with no path yet.
     Untitled,
     Label,
+    /// The lens the window is seen through, after its path: `%preview`,
+    /// as a reference writes it.
+    Lens,
+    /// ... and the × joined to it, which takes the lens away.
+    LensKill,
     /// A verb, by its icon in `icons::ICONS`.
     Verb(usize),
     /// A tool's word for the window (`Head::words`), drawn as the word.
@@ -1444,6 +1449,47 @@ impl Head {
     /// How many characters the label has.
     pub fn label_len(&self) -> usize {
         self.atoms.iter().find(|x| x.2 == Atom::Label).map_or(0, |&(a, b, _)| self.text[a..b].chars().count())
+    }
+
+    /// The lens the window is seen through, said after its path as a
+    /// reference says it (`%preview`), and with `kill` the × that takes
+    /// it away, joined to it: a lens is a way of seeing the window, and
+    /// changes nothing else of its tag. Before the verbs.
+    pub fn with_lens(mut self, name: &str, kill: bool) -> Head {
+        let Some(bar) = self.bar else { return self };
+        // after the label and the path, before the first verb
+        let at = self.atoms.iter().filter(|a| matches!(a.2, Atom::Label | Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed)).map(|a| a.1).max().unwrap_or(0);
+        let mut ins = String::new();
+        let mut atoms = Vec::new();
+        if at > 0 {
+            ins.push(' ');
+        }
+        let a = at + ins.len();
+        ins.push('%');
+        ins.push_str(name);
+        atoms.push((a, at + ins.len(), Atom::Lens));
+        if kill {
+            let a = at + ins.len();
+            ins.push(ICON_CELL);
+            atoms.push((a, at + ins.len(), Atom::LensKill));
+        }
+        if at == 0 {
+            ins.push(' ');
+        }
+        let by = ins.len();
+        let after = |p: usize| if p >= at { p + by } else { p };
+        self.text.insert_str(at, &ins);
+        for x in self.atoms.iter_mut().filter(|x| x.0 >= at) {
+            *x = (x.0 + by, x.1 + by, x.2);
+        }
+        self.atoms.extend(atoms);
+        self.atoms.sort_by_key(|a| a.0);
+        for g in self.glyphs.iter_mut() {
+            g.0 = after(g.0);
+        }
+        self.bar = Some(bar + by);
+        self.caret = self.caret.map(after);
+        self
     }
 
     /// The tools' words for the window after apex's verbs, before the
@@ -2042,7 +2088,7 @@ fn shape(
                 .iter()
                 .filter_map(|&(a, _, x)| match x {
                     Atom::Verb(i) => Some((a, i)),
-                    Atom::ProcKill(_) => Some((a, del)),
+                    Atom::ProcKill(_) | Atom::LensKill => Some((a, del)),
                     _ => None,
                 })
                 .chain(h.glyphs.iter().copied())
@@ -2153,7 +2199,9 @@ fn shape(
                 Some(Atom::Word(_)) => tint.map(|t| t.text).unwrap_or(black),
                 // a process's pill, quiet: its name in the secondary ink,
                 // its × as faint as the verbs
-                Some(Atom::Verb(_) | Atom::ProcKill(_)) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
+                Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill) | None => tint.map(|t| t.rest).unwrap_or(dimmed),
+                // the lens: said plainly, as the words after the head are
+                Some(Atom::Lens) => tint.map(|t| t.text).unwrap_or(black),
                 Some(Atom::Dir(_) | Atom::Untitled) => dimmed,
                 // on a chip, which takes some of the ink's contrast
                 Some(Atom::Proc(_)) => on_chip,
@@ -2162,7 +2210,7 @@ fn shape(
             tint.map(|t| t.text).unwrap_or(black)
         };
         let color = if swept && fade < 1. && !is_bar { blend(color, sweep_ink, fade) } else { color };
-        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_))) || glyph_cell(a) {
+        let face = if matches!(atom, Some(Atom::Verb(_) | Atom::ProcKill(_) | Atom::LensKill)) || glyph_cell(a) {
             cell_face.clone()
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
@@ -4979,6 +5027,26 @@ mod head_tests {
         assert_eq!(p.atoms.iter().map(|x| x.2).collect::<Vec<_>>(), vec![Atom::Proc(7), Atom::ProcKill(7)]);
         let e = Head::build("", Some("Errors"), &["Del"], true, false);
         assert_eq!(e.atoms[0], (0, 6, Atom::Label));
+    }
+
+    #[test]
+    fn a_lens_is_said_after_the_path_with_its_x_and_changes_nothing_else() {
+        let plain = Head::build_in("/a/b/docs/notes.md", None, None, &["Del"], true, true, "/a/b/");
+        let h = plain.clone().with_lens("preview", true);
+        // as a reference writes it, the × joined to it, before the verbs
+        assert_eq!(h.text, format!("./docs/notes.md %preview{ICON_CELL} {ICON_CELL} | "));
+        assert_eq!(said(&h)[3..], [("%preview", Atom::Lens), (&*ICON_CELL.to_string(), Atom::LensKill), (&*ICON_CELL.to_string(), Atom::Verb(0))]);
+        // the path as it was, its name still the one thing bright
+        assert_eq!((said(&h)[..3].to_vec(), h.place), (said(&plain)[..3].to_vec(), None));
+        assert_eq!(&h.text[h.bar.unwrap()..], "| ");
+        // a preview in a window of its own: said the same, with no ×
+        let own = plain.clone().with_lens("preview", false);
+        assert!(own.text.starts_with("./docs/notes.md %preview ") && !own.atoms.iter().any(|a| a.2 == Atom::LensKill), "{:?}", own.text);
+        // after a label and its path, and kept when the tag is cut to fit
+        let t = Head::build_in("/a/b/", Some("airy"), None, &["Del"], true, false, "/a/b/").with_lens("conversation", true);
+        assert!(t.text.starts_with(&format!("airy ./ %conversation{ICON_CELL} ")), "{:?}", t.text);
+        let e = Head::build("/a/bb/c/notes.md", None, &["Del"], true, true).with_lens("preview", true).elided(3);
+        assert!(e.text.starts_with(&format!("⋯/c/notes.md %preview{ICON_CELL} ")), "{:?}", e.text);
     }
 
     /// A head's path in its parts as it is drawn.

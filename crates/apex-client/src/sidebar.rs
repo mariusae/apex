@@ -939,7 +939,8 @@ pub(crate) fn shortened(text: &str, n: usize) -> String {
 /// as `shown` says a path: from the session's directory's chevron when
 /// it is in it, else whole.
 pub(crate) fn names(node: &apex_core::Node, w: apex_core::WindowId) -> (String, String) {
-    names_of(node, node.shown(w))
+    // (the window's own, whatever lens is on it: `Node::named_by`)
+    names_of(node, node.named_by(w))
 }
 
 /// `names`, of one body of a window: the one it shows names the window.
@@ -1283,7 +1284,8 @@ mod tests {
         let c = node.new_window(&mut log, col2, "c.rs", "").unwrap();
         let d = node.new_window(&mut log, col2, "d.rs", "").unwrap();
         let e = node.new_window(&mut log, col2, "e.rs", "").unwrap();
-        // a face on a: a's one row, named for what it shows
+        // a face on a: a's one row, named as the window is whatever
+        // shows on it
         let by = node.attachment;
         let buf = node.create_buffer_as(&mut log, "/tmp/proj/+claude", "", None, WinKind::File, true).unwrap();
         let face = node.face_text(&mut log, a, "conversation", buf, by).unwrap();
@@ -1293,7 +1295,7 @@ mod tests {
         node.grow_window(&mut log, d, 3).unwrap();
         let rs = rows(&node, Some(a), |_| None);
         let said: Vec<(WindowId, &str, bool, bool, bool)> = rs.iter().map(|r| (r.w, r.name.as_str(), r.away, r.stashed, r.column)).collect();
-        assert_eq!(said, vec![(a, "claude: fix it", false, false, false), (b, "b.rs", false, false, false), (d, "d.rs", false, false, true), (c, "c.rs", true, false, false), (e, "e.rs", true, true, false)]);
+        assert_eq!(said, vec![(a, "a.rs", false, false, false), (b, "b.rs", false, false, false), (d, "d.rs", false, false, true), (c, "c.rs", true, false, false), (e, "e.rs", true, true, false)]);
         // the ringed window's is the chosen row, whatever it shows
         assert_eq!(rs.iter().map(|r| r.chosen).collect::<Vec<_>>(), [true, false, false, false, false]);
         assert_eq!(rows(&node, None, |_| None).iter().filter(|r| r.chosen).count(), 0);

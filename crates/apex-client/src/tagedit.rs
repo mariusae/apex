@@ -240,6 +240,12 @@ pub fn folder_of(path: &str, atom: Atom) -> Option<(String, Option<String>)> {
 }
 
 impl Acme {
+    /// Whether what window `w`'s tag names (`Node::named_by`) is a page
+    /// at an address: a path that is not one of folders.
+    pub fn url_named(&self, w: WindowId) -> bool {
+        self.node.pane(self.node.named_by(w)).is_some_and(|p| p.body == apex_core::Body::Page(apex_core::Source::Url))
+    }
+
     /// A press on a part of a tag's head.
     pub fn press_atom(&mut self, w: WindowId, atom: Atom, button: MouseButton, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         let _ = window;
@@ -253,6 +259,15 @@ impl Acme {
             }
             (MouseButton::Left, Atom::Untitled) => self.tag_edit_start(w, Part::Path, cx),
             (MouseButton::Left, Atom::Label) if clicks >= 2 => self.tag_edit_start(w, Part::Label, cx),
+            // the × joined to a lens's name: the lens taken away, and what
+            // is under it shows (the window stays: closing it is Del's)
+            (MouseButton::Left | MouseButton::Middle, Atom::LensKill) => {
+                let shown = self.node.shown(w);
+                if shown.face.is_some() {
+                    apex_server::perform(&mut self.node, &mut self.log, vec![Proposal::Unface { face: shown }]);
+                    self.after();
+                }
+            }
             // the picker, unless this is the first of a double-click
             // the picker at once; a second click, a double-click, takes it
             // away for the field (`mouse_down`, `picker_opened`)
@@ -269,7 +284,7 @@ impl Acme {
             (MouseButton::Middle, Atom::Dir(_) | Atom::Name) => self.head_b2 = Some((w, atom)),
             // B3 on the path: plumbed, as far as the part
             (MouseButton::Right, Atom::Dir(_) | Atom::Name) => {
-                let to = path_to(&self.node.window_path(w), atom);
+                let to = path_to(&self.node.path_of(self.node.named_by(w)), atom);
                 self.look(self.node.ctx_of(w), &to);
             }
             _ => {}
@@ -286,7 +301,7 @@ impl Acme {
     pub fn snarf_head(&mut self, w: WindowId, atom: Atom, cx: &mut Context<Self>) {
         self.picker = None;
         self.picker_opened = None;
-        let text = path_to(&self.node.window_path(w), atom);
+        let text = path_to(&self.node.path_of(self.node.named_by(w)), atom);
         if text.is_empty() {
             return;
         }
@@ -358,12 +373,12 @@ impl Acme {
         let mut base = None;
         match part {
             Part::Path => {
-                let full = self.node.window_path(w);
+                let full = self.node.path_of(self.node.named_by(w));
                 // as the tag shows it: from the session's directory on
                 // when it is in it (`Head::build_in`), so what was
                 // clicked stays put
                 let cwd = &self.node.state.meta.cwd;
-                let path = if self.node.is_url_page(w) {
+                let path = if self.url_named(w) {
                     full.as_str()
                 } else {
                     let (from, path) = field_path(&full, cwd);
@@ -392,7 +407,7 @@ impl Acme {
                 }
             }
             Part::Label => {
-                field.set(&self.node.window_label(w).unwrap_or_default());
+                field.set(&self.node.label_of(self.node.named_by(w)).unwrap_or_default());
                 field.select_all();
             }
         }
@@ -512,7 +527,7 @@ impl Acme {
             Part::Path => self.rename_to(e.window, &text, e.base.as_deref()),
             Part::Label => {
                 let label = Some(text).filter(|t| !t.is_empty());
-                (label != self.node.window_label(e.window)).then_some(Proposal::label(self.node.shown(e.window), label))
+                (label != self.node.label_of(self.node.named_by(e.window))).then_some(Proposal::label(self.node.named_by(e.window), label))
             }
         };
         if let Some(p) = proposal {
@@ -532,7 +547,7 @@ impl Acme {
             Some(b) if !text.starts_with('/') && !text.starts_with("~/") && !apex_core::is_url(text) => format!("{b}{}", text.strip_prefix(crate::text_element::HERE_TEXT).unwrap_or(text)),
             _ => self.absolute_for(w, text),
         };
-        (path != self.node.window_path(w)).then_some(Proposal::SetPath { window: self.node.shown(w), path })
+        (path != self.node.path_of(self.node.named_by(w))).then_some(Proposal::SetPath { window: self.node.named_by(w), path })
     }
 
     /// A path typed for window `w`, absolute: a relative one is in the
@@ -547,8 +562,8 @@ impl Acme {
                 return format!("{}/{rest}", home.trim_end_matches('/'));
             }
         }
-        let path = self.node.window_path(w);
-        let base = match self.node.window_kind(w) {
+        let path = self.node.path_of(self.node.named_by(w));
+        let base = match self.node.kind_of(self.node.named_by(w)) {
             WinKind::Dir => path.trim_end_matches('/').rfind('/').map(|i| path[..=i].to_string()),
             _ => path.rfind('/').map(|i| path[..=i].to_string()),
         };
@@ -560,8 +575,8 @@ impl Acme {
     }
 
     pub fn open_path_picker(&mut self, w: WindowId, atom: Atom, cx: &mut Context<Self>) {
-        let path = self.node.window_path(w);
-        if self.node.is_url_page(w) {
+        let path = self.node.path_of(self.node.named_by(w));
+        if self.url_named(w) {
             return;
         }
         let Some((dir, current)) = folder_of(&path, atom) else { return };
@@ -606,7 +621,7 @@ impl Acme {
     /// Whether window `w` is folder `dir`'s own: a directory's window,
     /// on that directory. Its picker has no row for the folder it shows.
     fn lists_itself(&self, w: WindowId, dir: &str) -> bool {
-        self.node.window_kind(w) == WinKind::Dir && self.node.window_path(w) == dir
+        self.node.kind_of(self.node.named_by(w)) == WinKind::Dir && self.node.path_of(self.node.named_by(w)) == dir
     }
 
     /// Ask the host for a folder's entries, as ^F asks (`Acme::complete`).

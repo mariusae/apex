@@ -1560,6 +1560,20 @@ impl Node {
         w.bodies().filter_map(|(at, _)| self.status_of(at)).max_by_key(|s| s.state.rank())
     }
 
+    /// The body a window's tag names -- whose path and label it shows,
+    /// and a rename or a Put is of: the window's own, whatever lens is on
+    /// it (a lens is a way of seeing the window, and does not rename
+    /// it) -- but for a face that holds another file's text (`apex
+    /// editor` run in a terminal), which is then what the tag is about.
+    pub fn named_by(&self, w: WindowId) -> FaceRef {
+        let (own, shown) = (FaceRef::from(w), self.shown(w));
+        let other_file = shown.face.is_some()
+            && self.kind_of(shown) == WinKind::File
+            && !self.scratch_of(shown)
+            && matches!((self.pane(shown).and_then(|p| p.body_buffer()), self.pane(own).and_then(|p| p.body_buffer())), (Some(a), b) if Some(a) != b);
+        if other_file { shown } else { own }
+    }
+
     /// What body `at` says of itself, as a rule asks it (`plumb::Said`).
     pub fn says_of(&self, at: impl Into<FaceRef>) -> crate::plumb::Said<'_> {
         crate::plumb::Said(self.pane(at).map(|p| &p.meta))
@@ -3019,10 +3033,14 @@ impl Node {
             W::Del | W::Delete => {
                 // acme's del: Delete forces; another view on the file, or a
                 // clean window, goes at once; a dirty one warns first
-                // In a face it takes the face away, and what was under
-                // it shows; in the window itself it closes the window,
-                // all of it (⌘W's Del, whatever shows)
+                // Del has one meaning, wherever it is run: what the tag
+                // names is closed (`named_by`). That is the window, all
+                // of it, whatever lens shows on it -- a lens is taken
+                // away by its own × in the tag (`Unface`), or by the word
+                // that put it there (View). Only a face holding another
+                // file's text is what the tag names, and it alone goes
                 let at = body.ok_or_else(|| CoreError::Missing("Del needs a window".into()))?;
+                let at = self.named_by(at.window);
                 if word == W::Delete || !self.last_view(at) || self.winclean(log, at, false)? {
                     match at.face {
                         Some(_) => self.take_face(log, at)?,

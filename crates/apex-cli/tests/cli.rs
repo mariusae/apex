@@ -2142,9 +2142,9 @@ fn windows_are_taken_by_name_and_references_whole() {
     assert_eq!(ok(&sock, &["sel", &cn]).trim(), "8 14");
     let (success, _, err) = apex(&sock, &["plumb", "%9999:3"]);
     assert!(!success && err.contains("no window %9999"), "{err}");
-    // and a word run in a face by its name: Del takes the face away,
-    // and what was under it shows
-    ok(&sock, &["exec", &format!("{cn}%outline"), "Del"]);
+    // a face taken away by its name, and what was under it shows (the
+    // word Del, run in it, would close the window: see below)
+    ok(&sock, &["win", "del", &format!("{cn}%outline")]);
     let deadline = Instant::now() + Duration::from_secs(5);
     while c.node.pane(outline).is_some() && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
@@ -2255,8 +2255,8 @@ fn a_previewed_documents_headings_are_sections_to_read_and_name() {
     // one window, listed once, its preview on its line
     let wins = ok(&sock, &["win", "list", "-names"]);
     assert_eq!(wins.lines().filter(|l| l.contains(&path)).collect::<Vec<_>>(), vec![format!("%{}\tfile\t-\t{path}\t\t\t{path}\t{preview}", w.0)], "{wins}");
-    // Del in the preview takes it away and leaves the file's window
-    ok(&sock, &["exec", &preview, "Del"]);
+    // the preview taken away by its name leaves the file's window
+    ok(&sock, &["win", "del", &preview]);
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && c.node.pane(lens).is_some() {
         let _ = c.step(Duration::from_millis(50));

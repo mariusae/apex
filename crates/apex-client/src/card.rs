@@ -602,7 +602,7 @@ mod tests {
     /// (What ⌘W and a tag's × run, `Acme::menu_command` and
     /// `Acme::ctx_of`, here for the session this module's tests make.)
     #[test]
-    fn the_key_that_closes_a_window_closes_its_faces_too_and_del_in_a_face_takes_only_it() {
+    fn del_closes_the_window_and_its_faces_wherever_it_is_run_and_a_face_goes_alone_by_name() {
         let (mut log, mut node, col) = session();
         let w = node.new_window(&mut log, col, "/tmp/proj/a.md", "# a\n").unwrap();
         let plain = node.new_window(&mut log, col, "/tmp/proj/b.rs", "").unwrap();
@@ -615,12 +615,14 @@ mod tests {
         // face that shows, and the key that closes names the window
         assert_eq!((one.window, two.window, node.shown(w)), (w, w, two));
         assert_eq!((node.ctx_of(w), node.ctx_of(plain)), (two.ctx(), apex_core::ExecCtx::Window(plain)));
-        // Del in the face that shows (its tag's ×) takes it away, and
-        // what was under it shows
-        node.exec(&mut log, node.ctx_of(w), "Del").unwrap();
+        // the face that shows taken away (its × in the tag), and what
+        // was under it shows; the tag names the window through it all
+        assert_eq!(node.named_by(w), FaceRef::body(w));
+        node.take_face(&mut log, two).unwrap();
         assert_eq!((node.shown(w), node.under(one)), (one, Some(FaceRef::body(w))));
-        // Del in the window itself (⌘W) closes it, all of it
-        node.exec(&mut log, apex_core::ExecCtx::Window(w), "Del").unwrap();
+        // Del, run in the face that shows as anywhere, closes the window,
+        // all of it
+        node.exec(&mut log, node.ctx_of(w), "Del").unwrap();
         assert!(node.state.window(w).is_err() && node.pane(one).is_none());
         assert!(node.state.window(plain).is_ok());
     }

@@ -245,12 +245,13 @@ fn a_document_lens_is_the_files_text_as_it_is_edited_and_goes_though_the_file_is
 
 #[test]
 fn the_tool_goes_when_its_document_lens_or_the_file_under_it_is_deleted() {
-    // the face deleted (Del in it)
+    // the face taken away (its × in the tag: Del in it would close the
+    // window)
     let (sock, mut c, path, w) = open("a.md", "# A\n");
     let tool = view(&sock, &path, w);
     assert!(until(&mut c, |c| document(c, w).is_some()), "a document face");
     let face = document(&c, w).unwrap();
-    c.propose(Proposal::Exec { ctx: face.ctx(), text: "Del".into() }, T).unwrap();
+    c.propose(Proposal::Unface { face }, T).unwrap();
     assert!(until(&mut c, |c| c.node.face(face).is_none()), "the face deleted");
     assert_eq!(ended(&mut c, &tool), Some(Ok(())), "the tool goes with its face");
     assert!(bare(&c, w) && buffer_of(&c, w).is_some(), "the file's window stays");

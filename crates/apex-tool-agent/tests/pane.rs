@@ -756,12 +756,14 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
     // named in the agent's directory for the agent, labelled as its
     // transcript is
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !(c.node.pane(lens).is_some_and(|w| w.doc && w.live.is_some()) && c.node.label_of(lens).is_some()) && Instant::now() < deadline {
+    while !c.node.pane(lens).is_some_and(|w| w.doc && w.live.is_some()) && Instant::now() < deadline {
         let _ = c.step(Duration::from_millis(20));
     }
     let lw = c.node.pane(lens).unwrap();
     assert!(matches!(lw.body, Body::Text(_)) && lw.doc && lw.live.is_some() && lw.owner.is_some(), "a document, the tool's");
-    assert_eq!(name_of(&c, lens), format!("{}/ (claude 0b1c1425)", proj.display()));
+    // (called nothing of its own: the tag is the terminal's, and says
+    // the lens after its path)
+    assert_eq!((name_of(&c, lens), c.node.label_of(lens)), (format!("{}/", proj.display()), None));
     assert_eq!(text_of(&c, lens), ":::prompt\nwhat is in hosts?\n:::\n\nIt names localhost.\n");
     // its words: the terminal's Changes among them, in its tag to be
     // B2'd, which is the agent's changes in a window of their own

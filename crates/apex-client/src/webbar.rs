@@ -510,15 +510,7 @@ impl Acme {
         // or B2 on it is Del in what the window shows -- the face taken
         // away, or the window closed
         let me = cx.entity();
-        let under = self.node.under(at).and_then(|u| self.node.pane(u)).map(|u| matches!(u.body, apex_core::Body::Term(_)));
-        let close = icon(
-            "web-del",
-            match under {
-                Some(true) => crate::text_element::DEL_TO_TERM,
-                Some(false) => crate::text_element::DEL_TO_PAGE,
-                None => "Del",
-            },
-        );
+        let close = icon("web-del", "Del");
         let close = [MouseButton::Left, MouseButton::Middle].into_iter().fold(close, |d, b| {
             d.on_mouse_down(
                 b,

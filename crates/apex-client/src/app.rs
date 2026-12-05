@@ -3229,8 +3229,7 @@ impl Acme {
                 // movetodel: onto the next window's Del icon, so a click
                 // closes that one too -- as the last frame drew it
                 let del = crate::text_element::icon_index("Del");
-                let lensed = [crate::text_element::DEL_TO_TERM, crate::text_element::DEL_TO_PAGE].map(crate::text_element::icon_index);
-                self.layouts.get(&ViewId::Tag(w)).and_then(|tl| tl.atom_bounds(Atom::Verb(del)).or_else(|| lensed.iter().find_map(|i| tl.atom_bounds(Atom::Verb(*i))))).map(|b| b.center())
+                self.layouts.get(&ViewId::Tag(w)).and_then(|tl| tl.atom_bounds(Atom::Verb(del))).map(|b| b.center())
             }
             Pending::Warp(Warp::Closed { next: None, .. }) => None,
             Pending::Warp(Warp::Sel(v)) => {
@@ -3967,27 +3966,27 @@ impl Acme {
     /// and apex's verbs for it.
     pub fn tag_head(&self, w: WindowId) -> Head {
         let n = &self.node;
-        let kind = n.window_kind(w);
-        // a face showing: its Del takes it away only, back to what is
-        // under it, and its icon says what that is
-        let shown = n.shown(w);
-        let under = n.under(shown).and_then(|u| n.pane(u)).map(|u| matches!(u.body, Body::Term(_)));
-        let verbs: Vec<&str> = n
-            .window_verbs(w)
-            .into_iter()
-            .map(|v| match (v, under) {
-                ("Del", Some(true)) => crate::text_element::DEL_TO_TERM,
-                ("Del", Some(false)) => crate::text_element::DEL_TO_PAGE,
-                _ => v,
-            })
-            .collect();
+        // what the tag names: the window's own body, whatever lens is on
+        // it (`Node::named_by`); the lens is said after the path
+        let (shown, at) = (n.shown(w), n.named_by(w));
+        let kind = n.kind_of(at);
+        let verbs = n.window_verbs(w);
         // and the tools' words for it, which the user cannot erase
-        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), kind, Some(shown), n.window_says(w));
-        let label = n.window_label(w).or_else(|| match kind {
-            WinKind::Errors => Some("Errors".into()),
-            WinKind::Page if n.is_buffer_page(w) => Some("Preview".into()),
-            _ => None,
-        });
+        let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(shown), n.window_says(w));
+        let label = n.label_of(at).or_else(|| (kind == WinKind::Errors).then(|| "Errors".into()));
+        // the lens it is seen through, by its name, with the × that takes
+        // it away; a preview in a window of its own is said the same,
+        // with none (Del closes it)
+        let lens = match shown.face {
+            // (a face the tag itself names is no lens on it: Del closes it)
+            Some(_) if shown == at => None,
+            Some(_) => n.face_name(shown).map(|name| (name.to_string(), true)),
+            None => n.is_buffer_page(w).then(|| ("preview".to_string(), false)),
+        };
+        let lensed = |h: Head| match &lens {
+            Some((name, kill)) => h.with_lens(name, *kill),
+            None => h,
+        };
         // its status, for its pill at the row's right (cut short there
         // as the room it has asks)
         // how its work stands before its words (`activity`): wanting the
@@ -3996,10 +3995,10 @@ impl Acme {
         let chip = n.window_status(w).and_then(|s| Some(crate::text_element::StatusChip::of(s.text()?, crate::activity::look(n, w))));
         // the path's picker down: the path being chosen, typed in place
         if let Some(p) = self.picker.as_ref().filter(|p| p.window == w) {
-            return Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd).with_words(&words);
+            return lensed(Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd)).with_words(&words);
         }
         // a path in the session's directory from there on (only drawn so)
-        Head::build_in(&n.window_path(w), label.as_deref(), chip, &verbs, !n.is_url_page(w), kind == WinKind::File && !n.window_scratch(w), &n.state.meta.cwd).with_words(&words)
+        lensed(Head::build_in(&n.path_of(at), label.as_deref(), chip, &verbs, !self.url_named(w), kind == WinKind::File && !n.scratch_of(at), &n.state.meta.cwd)).with_words(&words)
     }
 
     /// Body `at` as a diff, when it is drawn as one (`Pane::diff`): read
