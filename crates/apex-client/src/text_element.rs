@@ -1829,6 +1829,8 @@ pub struct Prepaint {
     here: Option<f32>,
     hiding: bool,
     key_caret: Option<bool>,
+    /// The pointer is on it.
+    hovered: bool,
     bare: bool,
     /// A document's (`TextLayout`'s), and the status drawn at its foot.
     doc: bool,
@@ -3927,6 +3929,7 @@ impl Element for TextElement {
                 here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
                 hiding: src.hiding,
                 key_caret: src.key_caret,
+                hovered: src.hovered,
                 bare: src.bare,
                 doc: src.doc.is_some() || src.diff.is_some(),
                 row_px,
@@ -4006,7 +4009,9 @@ impl Element for TextElement {
             // a window's tag has two grounds: the head on the tag's own,
             // and where the user's words are typed a lighter one, as
             // paper is -- lighter is what is written on
-            let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag);
+            // (the step between them small at rest, and whole while the
+            // pointer is on the tag or the keys are in it)
+            let head_tone = crate::theme::theme().tag_head_as(pp.hovered || pp.key_caret.is_some()).filter(|_| pp.kind == Kind::WinTag);
             window.paint_quad(fill(bounds, head_tone.map_or(bg, |t| rgb(t))).corner_radii(radii));
             // a window tag's head on ground of its own, raised: from the
             // bar's left to where the user's words start -- every row

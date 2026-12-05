@@ -1842,7 +1842,10 @@ left of the connection mark, the heartbeat's round trip and the log's
   (`Theme::tag_head`), over the last of the head and done by where
   the words start: the head on the tag's own, the words on the
   lighter -- lighter is what is written on, as the body's paper and
-  an input's box are -- and no edge between the two.
+  an input's box are -- and no edge between the two. At rest the
+  step between the two is small (three tenths of it), there for one
+  who looks; it is whole while the pointer is on the tag or the keys
+  are in it, which is when where to write is asked.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
   not the window's to say, and its mark does not: what is behind it
