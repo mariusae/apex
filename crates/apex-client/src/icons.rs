@@ -329,7 +329,8 @@ mod tests {
     use std::collections::HashMap;
 
     /// The agent tool's icons are drawings this client can draw, each
-    /// with ink in it, and more of it filled than in outline.
+    /// with ink in it, and more of it filled than in outline where it
+    /// has a filled one.
     #[test]
     fn the_agents_icons_are_drawn_and_their_filled_ones_are_heavier() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apex-tool-agent/src/icons");
@@ -341,8 +342,13 @@ mod tests {
         let mut n = 0;
         for name in ["claude", "codex", "muse", "pi", "agy", "agent"] {
             let read = |f: String| std::fs::read_to_string(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}"));
-            let (outline, filled) = (ink(&read(format!("{name}.svg"))), ink(&read(format!("{name}-fill.svg"))));
-            assert!(outline > 0 && filled > outline, "{name}: {outline} in outline, {filled} filled");
+            let outline = ink(&read(format!("{name}.svg")));
+            assert!(outline > 0, "{name}: no ink");
+            // (a maker's mark is solid, and has no filled drawing)
+            if dir.join(format!("{name}-fill.svg")).exists() {
+                let filled = ink(&read(format!("{name}-fill.svg")));
+                assert!(filled > outline, "{name}: {outline} in outline, {filled} filled");
+            }
             n += 1;
         }
         assert_eq!(n, 6);

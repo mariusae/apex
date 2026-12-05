@@ -445,7 +445,7 @@ impl Pane {
         let (session, _) = t.session();
         // the agents' icons, the session's from here on
         for (name, outline, filled) in ICONS {
-            let _ = t.offer_icon(name, outline, Some(filled));
+            let _ = t.offer_icon(name, outline, filled);
         }
         let mut pane = Pane { t, w, opts, agents: Agents::default(), logs: HashMap::new(), header: String::new(), blocks: Vec::new(), starts: Vec::new(), footer: String::new(), details: HashMap::new(), pages: HashMap::new(), diffs: HashMap::new(), lenses: HashMap::new(), drafts: HashMap::new(), sent: HashMap::new(), spots: HashMap::new(), hist: None, past: HashMap::new(), verbs, look, look_any, pulsing: false, dirty: false, last_slow: Instant::now(), last_render: Instant::now(), home, watcher, woken, watched: BTreeMap::new(), presence, session, targets: HashMap::new(), copy, flags: HashMap::new(), said: HashMap::new(), iconed: HashMap::new() };
         let dir = pane.opts.dir.clone();
@@ -1928,18 +1928,21 @@ impl Drop for Pane {
 /// A conversation's tag: its words, and while its agent asks a
 /// permission apex can answer, those that answer it.
 /// The agents' icons, each a set the tool gives the session
-/// (`Tool::offer_icon`): its name, its drawing in outline and filled.
-/// One a kind of agent, told apart by shape, and as plain as will do
-/// -- a mark a dozen points across, not a logo: Claude's splat, a
-/// hexagon, a star, a letter, a triangle; and a speech bubble for any
-/// agent with none of its own.
-pub const ICONS: [(&str, &str, &str); 6] = [
-    ("agent-claude", include_str!("icons/claude.svg"), include_str!("icons/claude-fill.svg")),
-    ("agent-codex", include_str!("icons/codex.svg"), include_str!("icons/codex-fill.svg")),
-    ("agent-muse", include_str!("icons/muse.svg"), include_str!("icons/muse-fill.svg")),
-    ("agent-pi", include_str!("icons/pi.svg"), include_str!("icons/pi-fill.svg")),
-    ("agent-agy", include_str!("icons/agy.svg"), include_str!("icons/agy-fill.svg")),
-    ("agent", include_str!("icons/agent.svg"), include_str!("icons/agent-fill.svg")),
+/// (`Tool::offer_icon`): its name, its drawing, and its drawing filled
+/// where it has one. One a kind of agent: its maker's mark, in one
+/// ink -- Claude's, Codex's, Meta AI's for Muse, Pi's, Antigravity's
+/// -- as Manifold has them (Lobe Icons', MIT: `icons/LobeIcons-LICENSE`;
+/// Pi's from pi.dev). A mark is solid and has no filled drawing: what
+/// is typed in its window and not sent is said by the dot at its
+/// corner. A speech bubble, hollow and filled, for any agent with no
+/// mark of its own.
+pub const ICONS: [(&str, &str, Option<&str>); 6] = [
+    ("agent-claude", include_str!("icons/claude.svg"), None),
+    ("agent-codex", include_str!("icons/codex.svg"), None),
+    ("agent-muse", include_str!("icons/muse.svg"), None),
+    ("agent-pi", include_str!("icons/pi.svg"), None),
+    ("agent-agy", include_str!("icons/agy.svg"), None),
+    ("agent", include_str!("icons/agent.svg"), Some(include_str!("icons/agent-fill.svg"))),
 ];
 
 /// The icon of an agent of `kind`: its own, else any agent's.
@@ -2148,16 +2151,16 @@ mod tests {
     fn each_kind_of_agent_has_an_icon_of_its_own_and_any_other_the_agents() {
         use super::{icon_of, ICONS};
         assert_eq!((icon_of("claude"), icon_of("codex"), icon_of("agy"), icon_of("goose"), icon_of("")), ("agent-claude", "agent-codex", "agent-agy", "agent", "agent"));
-        // each kind the hooks know has one, each a name and two
-        // drawings that are not one another's, small
+        // each kind the hooks know has one, each a name and a drawing
+        // (two, where it has a filled one) that is no other's, small
         for kind in crate::install::AGENTS {
             assert_eq!(icon_of(kind).strip_prefix("agent-"), Some(kind));
         }
         let mut seen = std::collections::HashSet::new();
         for (name, outline, filled) in ICONS {
             assert!(apex_tool::meta::valid_icon(name), "{name}");
-            for svg in [outline, filled] {
-                assert!(svg.starts_with("<svg") && svg.len() < 1200 && seen.insert(svg), "{name}");
+            for svg in std::iter::once(outline).chain(filled) {
+                assert!(svg.starts_with("<svg") && svg.len() <= apex_tool::meta::ICON_MOST && seen.insert(svg), "{name}");
             }
         }
     }
