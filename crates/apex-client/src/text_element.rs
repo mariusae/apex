@@ -197,15 +197,9 @@ pub struct Dot {
     /// ring ripples out of the handle and leaves a pale halo round it,
     /// there while the notification waits (`paint_note`).
     pub note: Option<f32>,
-    /// Grown to the whole column, others hidden behind it: square, not
-    /// round.
-    pub square: bool,
 }
 
 impl Dot {
-    pub fn squared(self, square: bool) -> Dot {
-        Dot { square, ..self }
-    }
     /// How far along the work is, when it says (only while it works).
     pub fn at(self, at: Option<u8>) -> Dot {
         Dot { at: at.filter(|_| self.spin.is_some()), ..self }
@@ -226,7 +220,6 @@ pub fn dot(th: &crate::theme::Theme, stale: bool, dirty: bool, working: bool, no
         spin: working.then_some(th.accent),
         note,
         at: None,
-        square: false,
     }
 }
 
@@ -277,8 +270,7 @@ pub fn paint_dot(window: &mut Window, d: &Dot, c: Point<Pixels>) {
         paint_note(window, age, c);
     }
     let circle = |r: f32| Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(2. * r), px(2. * r)));
-    // square: the same size, its corners barely rounded
-    let round = |r: f32| if d.square { px(r.min(1.25)) } else { px(r) };
+    let round = |r: f32| px(r);
     if let Some(f) = d.fill {
         window.paint_quad(fill(circle(DOT_R), rgb(f)).corner_radii(round(DOT_R)));
     }
@@ -1685,8 +1677,8 @@ pub struct Source {
     /// ink), and when it is to be drawn again, if it is
     /// (`Acme::scroller`).
     pub scroller: (bool, Option<std::time::Instant>),
-    /// A window grown to the whole column, others hidden behind it: its
-    /// handle square.
+    /// A column grown to the whole row, others hidden behind it: its
+    /// grip squared.
     pub hiding: bool,
     /// The keys go here: its caret is the blue one, and whether it shows
     /// just now (it blinks). None for any other view, whose caret is the
@@ -4016,7 +4008,9 @@ impl Element for TextElement {
                     let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
                     // (its shape and its fill, no more: the work is
                     // the name's to say, and the pill's)
-                    let d = dot(&th, pp.stale, pp.dirty, false, None).squared(pp.hiding);
+                    // (nor that it has grown to its column: what is
+                    // behind it shows its edges under its foot)
+                    let d = dot(&th, pp.stale, pp.dirty, false, None);
                     // in from the card's rounded corner, over the bar
                     let c = point(b.left() + px(SPINE), b.top() + b.size.height / 2.);
                     match &pp.icon {
@@ -4035,13 +4029,6 @@ impl Element for TextElement {
                                 let at = point(r.right() - pr, r.bottom() - pr);
                                 let pip = Bounds::new(point(at.x - pr, at.y - pr), size(pr * 2., pr * 2.));
                                 window.paint_quad(gpui::quad(pip, pr, rgb(ink), px(1.), header_bg, gpui::BorderStyle::Solid));
-                            }
-                            if pp.hiding {
-                                // grown to its column, others behind
-                                // it: squared, as the circle is -- a
-                                // frame about it
-                                let f = Bounds::from_corners(point(r.left() - px(1.), r.top() - px(1.)), point(r.right() + px(1.), r.bottom() + px(1.)));
-                                window.paint_quad(gpui::quad(f, px(2.), gpui::transparent_black(), px(1.), rgb(th.text_dim), gpui::BorderStyle::Solid));
                             }
                         }
                         None => paint_dot(window, &d, c),

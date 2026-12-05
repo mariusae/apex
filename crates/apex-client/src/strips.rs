@@ -118,6 +118,49 @@ impl Acme {
             .into_any_element()
     }
 
+    /// What is hidden behind a window grown to its column (`under`: its
+    /// edges under the window's foot), or behind a column grown to the
+    /// row (at its right): the edges of the sheets under the top one of
+    /// a pile -- one for one hidden, two for two, three for more -- each
+    /// in from the one over it and fainter. It fills the room the
+    /// tiling keeps for it (`tiling::BEHIND`); a click anywhere on it
+    /// gives back what is hidden, as B1 on the grown one's box does.
+    pub fn behind_element(&self, what: Behind, hidden: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = crate::theme::theme();
+        let ground = crate::text_element::ground(&t);
+        let under = matches!(what, Behind::Window(_));
+        let mut el = div().id(match what {
+            Behind::Window(w) => ("behind-window", w.0),
+            Behind::Column(c) => ("behind-column", c.0),
+        });
+        el = el.size_full().relative().cursor(gpui::CursorStyle::PointingHand);
+        for k in 0..hidden.min(SHEETS) {
+            // (each a step nearer the ground it lies on)
+            let ink = crate::text_element::mix(t.body_bg, ground, 0.3 * (k + 1) as f32);
+            let (step, inset) = (px(k as f32 * SHEET), px((k + 1) as f32 * SHEET_IN));
+            let sheet = div().absolute().bg(rgb(ink));
+            el = el.child(if under { sheet.top(step).left(inset).right(inset).h(px(SHEET)).rounded_b(px(SHEET)) } else { sheet.left(step).top(inset).bottom(inset).w(px(SHEET)).rounded_r(px(SHEET)) });
+        }
+        let me = cx.entity();
+        [MouseButton::Left, MouseButton::Right]
+            .into_iter()
+            .fold(el, |d, b| {
+                let me = me.clone();
+                d.on_mouse_down(b, move |ev, _, cx| {
+                    me.update(cx, |this, cx| match what {
+                        Behind::Window(w) => {
+                            let _ = this.node.grow_window(&mut this.log, w, 1);
+                            this.after();
+                            cx.notify();
+                        }
+                        Behind::Column(c) => this.bring_back_column(c, ev.position, cx),
+                    });
+                    cx.stop_propagation();
+                })
+            })
+            .into_any_element()
+    }
+
     /// Window `w`'s handle as its tag shows it.
     pub(crate) fn window_dot(&self, w: apex_core::WindowId) -> crate::text_element::Dot {
         dot_in(&self.node, w, self.note_age(w))
@@ -218,6 +261,20 @@ impl Acme {
         Some(slice.into_any_element())
     }
 }
+
+/// What has others hidden behind it (`Acme::behind_element`): a window
+/// grown to its column, or a column grown to the row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Behind {
+    Window(apex_core::WindowId),
+    Column(apex_core::ColumnId),
+}
+
+/// The most sheets' edges shown, how thick each is and how far in from
+/// the one over it: three of two points fill `tiling::BEHIND`.
+const SHEETS: usize = 3;
+const SHEET: f32 = 2.;
+const SHEET_IN: f32 = 8.;
 
 /// Window `w`'s handle as its tag in `node`'s session shows it, its
 /// notification `note` seconds old.

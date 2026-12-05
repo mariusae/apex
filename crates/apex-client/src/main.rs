@@ -442,6 +442,20 @@ impl Render for Acme {
                 continue;
             }
             area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
+            // what is hidden behind: under the foot of a window grown to
+            // the whole column, the edges of the windows behind it; at
+            // the right of a column grown to the whole row, of the
+            // columns behind it -- in the room the tiling keeps
+            let behind = apex_core::tiling::BEHIND;
+            if let Some(s) = col.full.filter(|_| col.hiding()).and_then(|f| col.wins.iter().find(|s| s.window == f.window)) {
+                let el = self.behind_element(crate::strips::Behind::Window(s.window), col.wins.len() - 1, cx);
+                area = area.child(at(s.r.x0 + CARD_X, s.r.y1 - CARD_Y, s.r.dx() - 2 * CARD_X, behind, el));
+            }
+            if l.full == Some(col.id) && l.cols.len() > 1 {
+                area = area.child(fill(col.r.x1 as f32, col.r.y0 as f32, behind as f32, col.r.dy() as f32, ground));
+                let el = self.behind_element(crate::strips::Behind::Column(col.id), l.cols.len() - 1, cx);
+                area = area.child(at(col.r.x1 - CARD_X, col.r.y0 + font, behind, col.r.dy() - font, el));
+            }
             // a column with no windows: a faint word on what to do there,
             // where there is room for it (it takes no clicks: the ground's
             // buttons are acme's as ever)

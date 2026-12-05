@@ -1825,8 +1825,14 @@ left of the connection mark, the heartbeat's round trip and the log's
     has.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
-  the column's to say and is still said by the handle's shape, squared
-  (an icon's, framed). A handle that stands alone, with no name beside
+  not the window's to say, and its mark does not: what is behind it
+  shows its edges under the window's foot, as the sheets under the top
+  one of a pile do -- one edge for one hidden, two for two, three for
+  more, each in from the one over it and fainter -- in six points the
+  tiling keeps for them (`tiling::BEHIND`), and a click on them gives
+  the hidden back, as B1 on the grown one's box does. A column grown
+  to the whole row has the same at its right, of the columns behind
+  it (and its grip squared). A handle that stands alone, with no name beside
   it to move -- down a column put away, on a sketch's tile, a page's
   bar -- carries the work as it did: an arc turning round it, or
   filling, and a halo while a notification waits.

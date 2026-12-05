@@ -568,12 +568,22 @@ pub fn colgrow(l: &mut Layout, ci: usize, wi: usize, but: i32, info: &dyn Info) 
 
 // ---- the whole column --------------------------------------------------------------------
 
+/// The room kept at the foot of a column one of whose windows has
+/// grown to the whole of it, and at the right of a row one of whose
+/// columns has: what is hidden behind shows its edges there, as the
+/// sheets under the top one of a pile do, and a click on them gives
+/// them back. The grown window, or column, is that much short.
+pub const BEHIND: i32 = 6;
+
 /// Window `wi` laid out in the whole of column rectangle `cr`, below its
 /// tag; the others obscured, as in acme (no lines fit; their rectangles
 /// go stale).
 fn lay_full(l: &mut Layout, ci: usize, wi: usize, cr: Rect, info: &dyn Info) {
     let font = info.font_height().max(1);
-    let r = Rect::new(cr.x0, cr.y0 + font + BORDER, cr.x1, cr.y1);
+    // (short of the column's foot by `BEHIND`, where the windows behind
+    // it show their edges -- when there are any)
+    let behind = if l.cols[ci].wins.len() > 1 { BEHIND.min((cr.dy() - font - BORDER).max(0)) } else { 0 };
+    let r = Rect::new(cr.x0, cr.y0 + font + BORDER, cr.x1, cr.y1 - behind);
     winresize_in(l, ci, wi, r, true, info);
     for (j, s) in l.cols[ci].wins.iter_mut().enumerate() {
         if j != wi {
@@ -1163,6 +1173,7 @@ pub fn rowresize(l: &mut Layout, r: Rect, info: &dyn Info) {
         l.r = r;
         let mut cr = r;
         cr.y0 += font + BORDER;
+        cr.x1 -= behind_row(l, cr);
         colresize(l, fi, cr, info);
         return;
     }
@@ -1510,7 +1521,18 @@ pub fn rowfull(l: &mut Layout, ci: usize, info: &dyn Info) {
     let mut r = l.cols[ci].r;
     r.x0 = row.x0;
     r.x1 = row.x1;
+    r.x1 -= behind_row(l, r);
     colresize(l, ci, r, info);
+}
+
+/// The room at the right of a row whose column, in `r`, has the whole
+/// of it and others behind it (`BEHIND`).
+fn behind_row(l: &Layout, r: Rect) -> i32 {
+    if l.cols.len() > 1 {
+        BEHIND.min((r.dx() - BEHIND).max(0))
+    } else {
+        0
+    }
 }
 
 /// The narrowest a column keeps for its text when it gives width to

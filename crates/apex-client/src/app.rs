@@ -2708,13 +2708,6 @@ impl Acme {
         cx.notify();
     }
 
-    /// Is the window grown to the whole of its column with others hidden
-    /// behind it (B3 on its box)? Its handle is square while it is.
-    pub fn hides_others(&self, w: WindowId) -> bool {
-        let l = &self.node.state.layout;
-        l.column_of(w).and_then(|c| l.column(c)).is_some_and(|c| c.hiding() && c.full.is_some_and(|f| f.window == w))
-    }
-
     /// Does the window carry a notification this client shows?
     pub fn window_notified(&self, w: WindowId) -> bool {
         self.shown_notifications().any(|n| n.window == w)
@@ -3929,7 +3922,6 @@ impl Acme {
             // a window grown to the whole column with others behind it:
             // its handle square
             hiding: match view {
-                ViewId::Tag(w) => self.hides_others(w),
                 // a column given the whole row, the others hidden
                 ViewId::ColTag(c) => layout.full == Some(c) && layout.cols.len() > 1,
                 _ => false,

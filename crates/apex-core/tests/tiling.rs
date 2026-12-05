@@ -128,7 +128,8 @@ fn button_3_grows_a_window_to_the_whole_column_in_its_place() {
     assert!(l.cols[0].hiding());
     assert!(l.cols[0].hides(WindowId(1)) && l.cols[0].hides(WindowId(3)) && !l.cols[0].hides(WindowId(2)));
     let s = l.cols[0].wins[1];
-    assert_eq!((s.r.y0, s.r.y1), (FONT + BORDER + FONT + BORDER, 700));
+    // (short of the column's foot, where those behind it show)
+    assert_eq!((s.r.y0, s.r.y1), (FONT + BORDER + FONT + BORDER, 700 - BEHIND));
     assert_eq!(l.cols[0].wins[0].frmax, 0);
     // B3 again: every window back where it was
     click(&mut l, 1, 3);
@@ -162,7 +163,7 @@ fn a_column_resized_keeps_its_window_grown_to_the_whole_of_it() {
     colresize(&mut l, 0, r, &info());
     assert_eq!(l.cols[0].full.map(|f| f.window), Some(WindowId(3)));
     let s = l.cols[0].wins[2];
-    assert_eq!((s.r.y0, s.r.y1, s.r.x1), (FONT + BORDER + FONT + BORDER, 600, 800));
+    assert_eq!((s.r.y0, s.r.y1, s.r.x1), (FONT + BORDER + FONT + BORDER, 600 - BEHIND, 800));
     // and gives the others back laid out in the new rectangle
     unfull(&mut l, 0, &info());
     assert_eq!(l.cols[0].wins.last().unwrap().r.y1, 600);
@@ -711,11 +712,14 @@ fn button_3_gives_a_column_the_row_and_again_gives_the_others_back_where_they_we
     let id = l.cols[1].id;
     rowgrow(&mut l, 1, 3, &info());
     assert_eq!(l.full, Some(id));
-    assert_eq!((l.cols[1].r.x0, l.cols[1].r.x1), (0, 1000));
+    // (short of the row's right, where the columns behind it show)
+    assert_eq!((l.cols[1].r.x0, l.cols[1].r.x1), (0, 1000 - BEHIND));
     assert!(l.shows(1) && !l.shows(0) && !l.shows(2));
     // the hidden columns are not there to be found, stale as they are
     assert_eq!(rowwhichcol(&l, (5, 300)), Some(1));
-    assert_eq!(rowwhichcol(&l, (995, 300)), Some(1));
+    assert_eq!(rowwhichcol(&l, (990, 300)), Some(1));
+    // (nor is the room at the right where their edges show any column's)
+    assert_eq!(rowwhichcol(&l, (997, 300)), None);
     // B3 again: every column back where it stood, at its width
     rowgrow(&mut l, 1, 3, &info());
     assert_eq!(l.full, None);
@@ -760,7 +764,7 @@ fn a_row_with_a_full_column_resizes_it_and_lays_out_before_it_adds_or_closes() {
     // the window grows: the full column is the row still
     rowresize(&mut l, Rect::new(0, 0, 1400, 900), &info());
     assert_eq!(l.full, Some(id));
-    assert_eq!((l.cols[0].r.x0, l.cols[0].r.x1, l.cols[0].r.y1), (0, 1400, 900));
+    assert_eq!((l.cols[0].r.x0, l.cols[0].r.x1, l.cols[0].r.y1), (0, 1400 - BEHIND, 900));
     // a new column: the row comes back first, every column with room
     let at = rowadd(&mut l, AddingCol::New { id: ColumnId(4), tag: BufferId(4) }, None, &info());
     assert!(at.is_some());
