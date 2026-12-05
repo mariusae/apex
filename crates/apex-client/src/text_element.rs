@@ -1665,6 +1665,9 @@ pub struct Source {
     /// A tag whose window is at work (a tool behind it, a page
     /// loading): its name shimmers.
     pub working: bool,
+    /// A tag whose window has an icon to stand where its handle does
+    /// (`icons::of_window`, where the user asks for icons).
+    pub icon: Option<crate::icons::HandleIcon>,
     /// A tag whose window's work says how far along it is, in percent
     /// (`Node::window_progress`): a line along the foot of its head,
     /// that far across.
@@ -1768,6 +1771,7 @@ pub struct Prepaint {
     dirty: bool,
     stale: bool,
     working: bool,
+    icon: Option<crate::icons::HandleIcon>,
     progress: Option<u8>,
     fenced: bool,
     round: (bool, bool),
@@ -3853,6 +3857,7 @@ impl Element for TextElement {
                 dirty: src.dirty,
                 stale: src.stale,
                 working: src.working,
+                icon: src.icon.clone(),
                 progress: src.progress,
                 fenced: src.fenced,
                 round: src.round,
@@ -4013,7 +4018,34 @@ impl Element for TextElement {
                     // the name's to say, and the pill's)
                     let d = dot(&th, pp.stale, pp.dirty, false, None).squared(pp.hiding);
                     // in from the card's rounded corner, over the bar
-                    paint_dot(window, &d, point(b.left() + px(SPINE), b.top() + b.size.height / 2.));
+                    let c = point(b.left() + px(SPINE), b.top() + b.size.height / 2.);
+                    match &pp.icon {
+                        // its icon where the circle would be, saying
+                        // what the circle does the same way: in outline
+                        // in the quiet ink, filled in the fill's
+                        Some(i) => {
+                            let side = px(crate::icons::HANDLE_SIDE).min(b.size.height);
+                            let r = Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side));
+                            let ink = d.fill.or(d.ring).unwrap_or(th.text_dim);
+                            crate::icons::paint_mark(window, &i.mark, r, rgb(ink).into(), cx);
+                            if i.pip {
+                                // a set with no filled drawing: the
+                                // circle's fill, small, at its corner
+                                let pr = px(2.25);
+                                let at = point(r.right() - pr, r.bottom() - pr);
+                                let pip = Bounds::new(point(at.x - pr, at.y - pr), size(pr * 2., pr * 2.));
+                                window.paint_quad(gpui::quad(pip, pr, rgb(ink), px(1.), header_bg, gpui::BorderStyle::Solid));
+                            }
+                            if pp.hiding {
+                                // grown to its column, others behind
+                                // it: squared, as the circle is -- a
+                                // frame about it
+                                let f = Bounds::from_corners(point(r.left() - px(1.), r.top() - px(1.)), point(r.right() + px(1.), r.bottom() + px(1.)));
+                                window.paint_quad(gpui::quad(f, px(2.), gpui::transparent_black(), px(1.), rgb(th.text_dim), gpui::BorderStyle::Solid));
+                            }
+                        }
+                        None => paint_dot(window, &d, c),
+                    }
                     layout_box = Some(b);
                 }
                 Kind::ColTag => {

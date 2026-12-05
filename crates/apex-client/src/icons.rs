@@ -150,6 +150,77 @@ pub const ICONS: &[Icon] = &[
     drawn!("file", "IconFile"),
 ];
 
+/// A drawing that stands where a window's handle does: one of the
+/// client's own, or one the session was given (a tool's icon set,
+/// `apex_core::meta::ICON`) -- its SVG, and a name for gpui's atlas
+/// that is its alone.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    Own(usize),
+    Given { key: SharedString, svg: std::sync::Arc<[u8]> },
+}
+
+/// A window's icon as its tag draws it in place of its handle: the
+/// drawing -- in outline, or filled for a window holding something
+/// not yet saved or sent -- and, where its set has no filled drawing
+/// to say that, a dot at its corner that does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandleIcon {
+    pub mark: Mark,
+    pub filled: bool,
+    pub pip: bool,
+}
+
+/// How far across an icon in a handle's place is: a drawing's own 12
+/// points, which is all the lane before a tag's text has room for.
+pub const HANDLE_SIDE: f32 = 12.;
+
+/// A drawing the session was given, to be painted: none for one that
+/// is no SVG the client can draw (found out once for each, and kept:
+/// what a window names is asked every frame).
+pub fn given(svg: &str) -> Option<Mark> {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<u64, Option<Mark>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    svg.hash(&mut h);
+    let id = h.finish();
+    SEEN.with(|s| {
+        s.borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                let draws = svg.len() <= apex_core::meta::ICON_MOST && gpui::SvgRenderer::new(std::sync::Arc::new(())).render_single_frame(svg.as_bytes(), 1.).is_ok();
+                draws.then(|| Mark::Given { key: format!("apex-icon/given/{id:016x}.svg").into(), svg: svg.as_bytes().into() })
+            })
+            .clone()
+    })
+}
+
+/// The icon window `w` has in place of its handle, holding something
+/// uncommitted or not (`dirty`): the set it names, as a tool gave it;
+/// else, for a directory, a folder. None for any other window, which
+/// keeps its handle -- and for one whose set cannot be drawn.
+pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) -> Option<HandleIcon> {
+    if let Some((_, outline, filled)) = node.window_icon(w) {
+        let fill = filled.filter(|_| dirty);
+        if let Some(mark) = given(fill.unwrap_or(outline)) {
+            return Some(HandleIcon { mark, filled: fill.is_some(), pip: dirty && fill.is_none() });
+        }
+    }
+    (node.kind_of(node.named_by(w)) == apex_core::WinKind::Dir).then(|| HandleIcon { mark: Mark::Own(index(if dirty { "kind:dir/fill" } else { "kind:dir" })), filled: dirty, pip: false })
+}
+
+/// `mark` painted in `bounds`, in `ink`.
+pub fn paint_mark(window: &mut Window, mark: &Mark, bounds: Bounds<Pixels>, ink: gpui::Hsla, cx: &gpui::App) {
+    match mark {
+        Mark::Own(i) => paint(window, *i, bounds, ink, cx),
+        Mark::Given { key, svg } => {
+            let _ = window.paint_svg(bounds, key.clone(), Some(svg), gpui::TransformationMatrix::unit(), ink, cx);
+        }
+    }
+}
+
 /// Where an icon is in `ICONS`.
 pub fn index(name: &str) -> usize {
     ICONS.iter().position(|i| i.name == name).unwrap_or(0)
@@ -250,6 +321,75 @@ pub fn glyph(name: &str, side: f32) -> gpui::Canvas<()> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// The agent tool's icons are drawings this client can draw, each
+    /// with ink in it, and more of it filled than in outline.
+    #[test]
+    fn the_agents_icons_are_drawn_and_their_filled_ones_are_heavier() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apex-tool-agent/src/icons");
+        let ink = |svg: &str| {
+            assert!(given(svg).is_some(), "drawn: {svg}");
+            let at = inked(svg.as_bytes(), 2.);
+            (0..24).flat_map(|y| (0..24).map(move |x| (x, y))).map(|(x, y)| u32::from(at(x as f32 / 2. + 0.25, y as f32 / 2. + 0.25))).sum::<u32>()
+        };
+        let mut n = 0;
+        for name in ["claude", "codex", "muse", "pi", "agy", "agent"] {
+            let read = |f: String| std::fs::read_to_string(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+            let (outline, filled) = (ink(&read(format!("{name}.svg"))), ink(&read(format!("{name}-fill.svg"))));
+            assert!(outline > 0 && filled > outline, "{name}: {outline} in outline, {filled} filled");
+            n += 1;
+        }
+        assert_eq!(n, 6);
+    }
+
+    #[test]
+    fn a_window_has_its_tools_icon_or_a_folder_in_its_handles_place_and_else_its_handle() {
+        use apex_core::{AttachmentKind, Log, Node, SERVER};
+        let mut log = Log::new();
+        let (a, _) = log.attach(AttachmentKind::Ui, "ui");
+        let mut node = Node::new(a);
+        node.catch_up(&log).unwrap();
+        let col = node.init_session(&mut log).unwrap();
+        let file = node.new_window(&mut log, col, "/tmp/proj/a.rs", "").unwrap();
+        let dir = node.new_window_as(&mut log, col, "/tmp/proj/", "a.rs\n", &apex_core::node::Spec { kind: apex_core::WinKind::Dir, ..Default::default() }).unwrap();
+        // a file has its handle; a directory, a folder -- solid with
+        // something typed under it and not sent
+        assert_eq!(of_window(&node, file, false), None);
+        assert_eq!(of_window(&node, dir, false), Some(HandleIcon { mark: Mark::Own(index("kind:dir")), filled: false, pip: false }));
+        assert_eq!(of_window(&node, dir, true).map(|i| (i.mark, i.filled)), Some((Mark::Own(index("kind:dir/fill")), true)));
+        // an icon set given to the session, and the window naming it:
+        // in outline, and filled when it holds something
+        let set = |log: &mut Log, node: &mut Node, key: &str, value: &str| {
+            log.set(SERVER, key, value);
+            node.catch_up(log).unwrap();
+        };
+        let (outline, filled) = (r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="black"/></svg>"#, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#);
+        set(&mut log, &mut node, "icon.ring", outline);
+        node.set_meta(&mut log, file, apex_core::meta::ICON, Some("ring".into())).unwrap();
+        let svg_of = |i: Option<HandleIcon>| match i.map(|i| (i.mark, i.filled, i.pip)) {
+            Some((Mark::Given { svg, .. }, filled, pip)) => Some((String::from_utf8(svg.to_vec()).unwrap(), filled, pip)),
+            _ => None,
+        };
+        assert_eq!(svg_of(of_window(&node, file, false)), Some((outline.to_string(), false, false)));
+        // no filled drawing: the outline, a dot at its corner
+        assert_eq!(svg_of(of_window(&node, file, true)), Some((outline.to_string(), false, true)));
+        set(&mut log, &mut node, "icon.ring.fill", filled);
+        assert_eq!(svg_of(of_window(&node, file, true)), Some((filled.to_string(), true, false)));
+        assert_eq!(svg_of(of_window(&node, file, false)), Some((outline.to_string(), false, false)));
+        // two drawings, two names in the atlas; one drawing, one
+        let key = |svg: &str| match given(svg) {
+            Some(Mark::Given { key, .. }) => key,
+            _ => panic!("drawn"),
+        };
+        assert!(key(outline) != key(filled) && key(outline) == key(outline));
+        // what is no drawing is no icon: the window keeps its handle
+        // (and a directory its folder)
+        set(&mut log, &mut node, "icon.bad", "not an svg at all");
+        node.set_meta(&mut log, file, apex_core::meta::ICON, Some("bad".into())).unwrap();
+        node.set_meta(&mut log, dir, apex_core::meta::ICON, Some("nobody-drew-this".into())).unwrap();
+        assert_eq!(of_window(&node, file, false), None);
+        assert_eq!(of_window(&node, dir, false).map(|i| i.mark), Some(Mark::Own(index("kind:dir"))));
+    }
 
     /// A drawing as the client's rasteriser makes it (gpui's, resvg under
     /// it), `scale` pixels a point: how much ink is at point `(x, y)`.

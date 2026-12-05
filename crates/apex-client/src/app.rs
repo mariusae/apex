@@ -3801,6 +3801,11 @@ impl Acme {
             ViewId::Tag(w) => self.node.window_progress(w),
             _ => None,
         };
+        // its icon in its handle's place, where the user has asked
+        let icon = match view {
+            ViewId::Tag(w) if crate::theme::tag_icons() => crate::icons::of_window(&self.node, w, dirty),
+            _ => None,
+        };
         let hl = self.hl.and_then(|(hv, lo, hi, k)| if hv == view { Some((lo, hi, k)) } else { None });
         // what B2 just ran, drawn as its sweep a moment more (none over
         // a sweep under way)
@@ -3863,6 +3868,7 @@ impl Acme {
                 dirty,
                 stale,
                 working,
+                icon: icon.clone(),
                 progress,
                 fenced: false,
                 hovered: false,
@@ -3902,6 +3908,7 @@ impl Acme {
             dirty,
             stale,
             working,
+            icon,
             progress,
             fenced: self.read_only(),
             scroller,

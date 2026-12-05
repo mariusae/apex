@@ -107,6 +107,13 @@ pub fn toggle_full_in_front(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ a window's icon in place of its handle, toggled: kept,
+/// every window drawn again.
+pub fn toggle_tag_icons(cx: &mut App) {
+    crate::theme::set_tag_icons(!crate::theme::tag_icons());
+    cx.refresh_windows();
+}
+
 /// View ▸ Layout Animations toggled: kept, the menus remade with the mark.
 pub fn toggle_layout_animations(cx: &mut App) {
     crate::theme::set_animate_layout(!crate::theme::animate_layout());

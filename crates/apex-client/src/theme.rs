@@ -800,6 +800,27 @@ pub fn smooth_caret() -> bool {
     SMOOTH_CARET.load(Ordering::Relaxed)
 }
 
+/// Settings ▸ Behaviour, a window's icon in place of its handle: a
+/// window that has an icon -- a tool's, for what its window is, and a
+/// folder for a directory -- has it drawn where its handle's circle
+/// is, in outline and filled as the circle is hollow and filled. Any
+/// other window keeps its handle. An experiment: off until chosen;
+/// kept in the `tagicons` state file.
+static TAG_ICONS: AtomicBool = AtomicBool::new(false);
+
+pub fn tag_icons() -> bool {
+    TAG_ICONS.load(Ordering::Relaxed)
+}
+
+pub fn set_tag_icons(on: bool) {
+    TAG_ICONS.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("tagicons");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 pub fn set_smooth_caret(on: bool) {
     SMOOTH_CARET.store(on, Ordering::Relaxed);
     let p = crate::shell::state_file().with_file_name("smoothcaret");
@@ -874,6 +895,8 @@ pub fn load() {
     NOTIFICATIONS.store(notifications, Ordering::Relaxed);
     let smooth = std::fs::read_to_string(crate::shell::state_file().with_file_name("smoothcaret")).map(|s| s.trim() == "on").unwrap_or(false);
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
+    let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
+    TAG_ICONS.store(icons, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
     ANIMATE_LAYOUT.store(layout, Ordering::Relaxed);
     let front = std::fs::read_to_string(crate::shell::state_file().with_file_name("fullfront")).map(|s| s.trim() == "on").unwrap_or(false);
