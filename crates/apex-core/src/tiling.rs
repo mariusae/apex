@@ -587,15 +587,15 @@ pub const BEHIND: i32 = 6;
 /// others obscured, as in acme (no lines fit; their rectangles go
 /// stale). With others behind it the window is the column: it has the
 /// column's tag's row too, its own tag where that was, until they are
-/// given back. Alone in the column it stands below the tag, as ever.
+/// given back. Alone in it or not, it takes the column's tag's row: it
+/// is the column.
 fn lay_full(l: &mut Layout, ci: usize, wi: usize, cr: Rect, info: &dyn Info) {
     let font = info.font_height().max(1);
     let hiding = l.cols[ci].wins.len() > 1;
     // (short of the column's foot by `BEHIND`, where the windows behind
     // it show their edges -- when there are any)
     let behind = if hiding { BEHIND.min((cr.dy() - font - BORDER).max(0)) } else { 0 };
-    let top = if hiding { cr.y0 } else { cr.y0 + font + BORDER };
-    let r = Rect::new(cr.x0, top, cr.x1, cr.y1 - behind);
+    let r = Rect::new(cr.x0, cr.y0, cr.x1, cr.y1 - behind);
     winresize_in(l, ci, wi, r, true, info);
     for (j, s) in l.cols[ci].wins.iter_mut().enumerate() {
         if j != wi {

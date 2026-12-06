@@ -451,10 +451,10 @@ impl Render for Acme {
                     area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), col.r.dy(), el));
                     continue;
                 }
-                // (a window grown to the whole column with others behind it
-                // is the column: its tag where the column's was, which is
-                // not drawn until they are given back)
-                if !col.hiding() {
+                // (a window grown to the whole column, alone in it or with
+                // others behind it, is the column: its tag where the
+                // column's was, which is not drawn until it gives it back)
+                if !col.taken() {
                     area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
                 }
                 // what is hidden behind: under the foot of a window grown to
@@ -497,9 +497,9 @@ impl Render for Acme {
                     // the tag its top (and all of it when folded), the body
                     // the rest
                     let folded = s.body.dy() <= 0;
-                    // (the window that is the column, others behind it: its
-                    // top the column's, square and with no ground over it)
-                    let whole = col.hiding();
+                    // (the window that is the column: its top the column's,
+                    // square and with no ground over it)
+                    let whole = col.taken();
                     let over = if whole { 0 } else { CARD_Y };
                     let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + over, s.r.dx() - 2 * CARD_X);
                     let th = if folded { tag_h - over - CARD_Y } else { tag_h - over };

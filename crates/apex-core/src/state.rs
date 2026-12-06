@@ -445,6 +445,11 @@ impl Column {
     pub fn hides(&self, w: WindowId) -> bool {
         self.full.is_some_and(|f| f.window != w)
     }
+    /// Whether a window is grown to the whole column, which it has
+    /// taken: its tag where the column's was, alone in it or not.
+    pub fn taken(&self) -> bool {
+        self.full.is_some()
+    }
     /// Whether a window is grown to the whole column with others hidden
     /// behind it (not merely alone in it).
     pub fn hiding(&self) -> bool {

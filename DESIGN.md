@@ -1872,9 +1872,12 @@ left of the connection mark, the heartbeat's round trip and the log's
   the hidden back, as B1 on the grown one's box does. And the window
   is the column for as long: it has the column's tag's row, its own
   tag where that was and the column's not drawn (nor its grip, nor its
-  commands, until the hidden are given back), its top square where a
-  card's is round. A window merely alone in its column stays a card
-  below the column's tag. A column grown
+  commands, until it gives the column back), its top square where a
+  card's is round. A window alone in its column is taken into it the
+  same way, by B3 on its box (and given back, under the column's tag,
+  by B3 or B1 again): the column is the window's, with nothing behind
+  it to show at its foot. A window merely alone in its column, not
+  grown, stays a card below the column's tag. A column grown
   to the whole row has the same at its right, of the columns behind
   it (and its grip squared). A handle that stands alone, with no name beside
   it to move -- down a column put away, on a sketch's tile, a page's

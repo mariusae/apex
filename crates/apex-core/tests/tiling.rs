@@ -128,9 +128,9 @@ fn button_3_grows_a_window_to_the_whole_column_in_its_place() {
     assert!(l.cols[0].hiding());
     assert!(l.cols[0].hides(WindowId(1)) && l.cols[0].hides(WindowId(3)) && !l.cols[0].hides(WindowId(2)));
     let s = l.cols[0].wins[1];
-    // (the column's tag's row its own, and short of the column's foot,
+    // (the column's tag's row its, and short of the column's foot,
     // where those behind it show)
-    assert_eq!((s.r.y0, s.r.y1), (FONT + BORDER, 700 - BEHIND));
+    assert_eq!((s.r.y0, s.r.y1), (l.cols[0].r.y0, 700 - BEHIND));
     assert_eq!(l.cols[0].wins[0].frmax, 0);
     // B3 again: every window back where it was
     click(&mut l, 1, 3);
@@ -145,12 +145,19 @@ fn button_3_grows_a_window_to_the_whole_column_in_its_place() {
 }
 
 #[test]
-fn a_window_alone_grown_to_its_column_hides_nothing() {
+fn a_window_alone_grown_to_its_column_takes_it_and_hides_nothing() {
     let mut l = row();
     add(&mut l, 0, 1, None);
+    let before = l.clone();
     click(&mut l, 0, 3);
-    assert!(l.cols[0].full.is_some());
-    assert!(!l.cols[0].hiding());
+    assert!(l.cols[0].taken() && !l.cols[0].hiding());
+    // the column's tag's row its, to the column's foot (none behind)
+    let s = l.cols[0].wins[0];
+    assert_eq!((s.r.y0, s.r.y1), (l.cols[0].r.y0, 700));
+    // B3 again: under the column's tag, as it was
+    click(&mut l, 0, 3);
+    assert!(!l.cols[0].taken());
+    assert_eq!(wins(&l, 0), wins(&before, 0));
 }
 
 #[test]
