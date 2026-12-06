@@ -51,6 +51,10 @@ use apex_server::remote::Remote;
 use apex_server::{FaceBody, Proposal};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The icon set of a preview in a window of its own, and its drawing.
+pub const ICON: &str = "preview";
+pub const ICON_SVG: &str = include_str!("icons/preview.svg");
 /// How long the source must be quiet before a render.
 const SETTLE: Duration = Duration::from_millis(250);
 
@@ -495,7 +499,17 @@ impl Tool {
             // fetches; the file's directory, and file:// links, the host's
             None => {
                 let page = NewPage { content: NewContent::Html { name: self.file.clone(), text: String::new() }, via: Via::Client, base: String::new(), label: None };
-                self.propose(Proposal::OpenPage { col, page }, TIMEOUT)?.ok_or("no preview window")?.into()
+                let w = self.propose(Proposal::OpenPage { col, page }, TIMEOUT)?.ok_or("no preview window")?;
+                // what it is, where windows say that by an icon: the
+                // eye a preview's lens has, a set given the session as
+                // any tool gives one (a lens says so in its window's
+                // tag, and leaves the window's own icon be)
+                let key = meta::icon_key(ICON, false);
+                if self.remote.node.state.meta.settings.get(&SERVER).and_then(|m| m.get(&key)).map(String::as_str) != Some(ICON_SVG) {
+                    self.remote.send(&ClientMsg::Set { key, value: ICON_SVG.to_string(), attachment: None });
+                }
+                let _ = self.propose(Proposal::Set { window: w.into(), key: meta::ICON.to_string(), value: Some(ICON.to_string()) }, TIMEOUT);
+                w.into()
             }
         };
         let page_buf = self.remote.node.pane(page).ok_or_else(|| format!("no window {page}"))?.body_buffer().ok_or("not a text window")?;

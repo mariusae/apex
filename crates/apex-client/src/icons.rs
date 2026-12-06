@@ -234,7 +234,8 @@ pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bo
 
 /// The icon window `w` has in place of its handle, holding something
 /// uncommitted or not (`dirty`): the set it names, as a tool gave it;
-/// else, for a directory, a folder, and for a terminal, one. None for any other window, which
+/// else apex's own for its own kinds: a directory, a terminal, errors
+/// and diagnostics, a page on the web. None for any other window, which
 /// keeps its handle -- and for one whose set cannot be drawn.
 pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) -> Option<HandleIcon> {
     if let Some((_, outline, filled)) = node.window_icon(w) {
@@ -245,10 +246,19 @@ pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) ->
     }
     // apex's own windows: a directory a folder, a terminal (Newterm's)
     // a terminal
+    // a triangle, what went wrong (errors, and a tool's diagnostics);
+    // a page at an address on the web a globe -- a tool's page, of its
+    // own text, is the tool's to say
+    let body = node.pane(node.shown(w)).map(|p| p.body);
     let own = if node.kind_of(node.named_by(w)) == apex_core::WinKind::Dir {
         "kind:dir"
-    } else if matches!(node.pane(node.shown(w)).map(|p| p.body), Some(apex_core::Body::Term(_))) {
+    } else if node.kind_of(node.named_by(w)) == apex_core::WinKind::Errors || node.window_diagnostic(w) {
+        "kind:errors"
+    } else if matches!(body, Some(apex_core::Body::Term(_))) {
         "kind:term"
+    } else if body == Some(apex_core::Body::Page(apex_core::Source::Url)) {
+        // (no filled drawing: a page holds nothing of the user's)
+        return Some(HandleIcon { mark: Mark::Own(index("kind:page")), filled: false, pip: dirty });
     } else {
         return None;
     };
