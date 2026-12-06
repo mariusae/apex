@@ -54,6 +54,11 @@ struct Host {
     holes: Vec<(f64, f64, f64, f64)>,
     /// The last Look: what, and where in its finds it is.
     look: Option<(String, usize)>,
+    /// How many pages the document has.
+    pages: usize,
+    /// Its table of contents, read when the document is made, not yet
+    /// said to the session (`take_outlines`).
+    outline: Option<Vec<apex_core::OutlineItem>>,
 }
 
 #[derive(Default)]
@@ -115,7 +120,7 @@ impl Pdfs {
                 let _: () = msg_send![view, setBackgroundColor: color(paper)];
                 let _: () = msg_send![parent, addSubview: view];
                 crate::web::hit::own(view, true);
-                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None });
+                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None, pages: 0, outline: None });
             }
             let h = self.hosts.get_mut(&at).expect("made");
             if h.doc != doc {
@@ -129,6 +134,8 @@ impl Pdfs {
                     let _: () = msg_send![d, release];
                 }
                 h.doc = doc;
+                h.pages = if d.is_null() { 0 } else { msg_send![d, pageCount] };
+                h.outline = Some(if d.is_null() { Vec::new() } else { contents(d) });
                 if let Some(n) = page {
                     go_to_page(h.view, n);
                 }
@@ -355,6 +362,22 @@ impl Pdfs {
         }
     }
 
+    /// The tables of contents read since this was last asked, each the
+    /// outline of the body whose PDF it is: none, an empty one.
+    pub fn take_outlines(&mut self) -> Vec<(FaceRef, Vec<apex_core::OutlineItem>)> {
+        self.hosts.iter_mut().filter_map(|(at, h)| h.outline.take().map(|o| (*at, o))).collect()
+    }
+
+    /// Where body `at`'s view is, in pages: the page at its top (and
+    /// how far into it), how many there are, how many show -- as its
+    /// outline reckons it, every page taken as high as the rest.
+    pub fn scroll(&self, at: FaceRef) -> Option<(f64, f64, f64)> {
+        let h = self.hosts.get(&at).filter(|h| h.pages > 0)?;
+        let (t0, t1) = self.thumb(at);
+        let n = h.pages as f64;
+        Some((f64::from(t0) * n, n, f64::from(t1 - t0) * n))
+    }
+
     /// The keyboard back to gpui's view when a PDF's view took it (a
     /// press in it makes it the window's first responder): keys are
     /// apex's, the window under the pointer's, as everywhere else.
@@ -412,6 +435,56 @@ impl Pdfs {
         #[cfg(not(target_os = "macos"))]
         let _ = holes;
     }
+}
+
+/// Document `d`'s table of contents as an outline: each entry at the
+/// page it goes to (from 1), as deep as it is (from 1), with its title
+/// for its id (`names::slugs`: `@introduction`, the second of a title
+/// `@results-1`). An entry that goes nowhere in it (a link out) is left
+/// out, and what is under it with it.
+#[cfg(target_os = "macos")]
+fn contents(d: *mut Object) -> Vec<apex_core::OutlineItem> {
+    // SAFETY: plain PDFKit queries on a live document, main thread
+    unsafe fn walk(d: *mut Object, node: *mut Object, level: u8, out: &mut Vec<(u8, String, usize)>) {
+        let n: usize = msg_send![node, numberOfChildren];
+        for i in 0..n {
+            let c: *mut Object = msg_send![node, childAtIndex: i];
+            if c.is_null() {
+                continue;
+            }
+            let mut dest: *mut Object = msg_send![c, destination];
+            if dest.is_null() {
+                let action: *mut Object = msg_send![c, action];
+                let goto: bool = !action.is_null() && msg_send![action, isKindOfClass: class!(PDFActionGoTo)];
+                if goto {
+                    dest = msg_send![action, destination];
+                }
+            }
+            let page: *mut Object = if dest.is_null() { std::ptr::null_mut() } else { msg_send![dest, page] };
+            if page.is_null() {
+                continue;
+            }
+            let at: usize = msg_send![d, indexForPage: page];
+            let title = string_of(msg_send![c, label]).unwrap_or_default();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            out.push((level, title, at + 1));
+            walk(d, c, level.saturating_add(1), out);
+        }
+    }
+    let mut out = Vec::new();
+    // SAFETY: as above
+    unsafe {
+        let root: *mut Object = msg_send![d, outlineRoot];
+        if root.is_null() {
+            return Vec::new();
+        }
+        walk(d, root, 1, &mut out);
+    }
+    let ids = apex_core::names::slugs(out.iter().map(|(_, t, _)| (None, t.as_str())));
+    out.into_iter()
+        .zip(ids)
+        .map(|((level, title, at), id)| apex_core::OutlineItem { level: level.clamp(1, 4), title, at, id: Some(id).filter(|id| apex_core::names::is_section_id(id)), ..Default::default() })
+        .collect()
 }
 
 /// The page the view shows the top of, 1-based.

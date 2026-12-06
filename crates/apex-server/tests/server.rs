@@ -2364,6 +2364,19 @@ fn a_file_that_is_not_text_opens_as_itself() {
     assert_eq!(body_text(&node, pdf), "");
     // a reference names it by its path
     assert_eq!(node.name_of(pdf), path);
+    // its table of contents, as its client read it: its outline, each
+    // entry at its page; `paper.pdf:@results` is that entry's page, and
+    // its row's reference says so
+    let item = |level: u8, title: &str, at: usize, id: &str| apex_core::OutlineItem { level, title: title.into(), at, id: Some(id.into()), ..Default::default() };
+    let by = node.attachment;
+    perform(&mut node, &mut log, vec![Proposal::PageOutline { window: pdf.into(), by, items: Some(vec![item(1, "Introduction", 1, "introduction"), item(1, "Results", 7, "results")]), show: Default::default() }]);
+    let entries = apex_server::outline::of(&node, pdf.into(), 0).unwrap();
+    assert_eq!(entries.iter().map(|e| e.at).collect::<Vec<_>>(), vec![apex_server::outline::At::Sheet(1), apex_server::outline::At::Sheet(7)]);
+    node.land(&mut log, &Loc { session: None, name: path.clone(), pos: Pos::Addr("@results".into()) }).unwrap();
+    assert_eq!(scroll(&node), Some(Scroll::Line(7)));
+    assert_eq!(node.reference_to(pdf, entries[1].id.as_deref()).as_deref(), Some(format!("{path}:@results").as_str()));
+    // (and what is written on it is no place its outline is)
+    assert!(node.sections(pdf).is_empty());
     // Get: the client reads it again (the window's reload moves on)
     let reloads = |node: &Node| node.state.window(pdf).unwrap().pane.reload;
     let before = reloads(&node);

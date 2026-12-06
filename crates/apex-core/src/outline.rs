@@ -148,6 +148,9 @@ impl Node {
         let w = w.into();
         let name = self.name_of(w);
         let text = match self.pane(w).map(|x| x.body) {
+            // (a file shown as itself: its outline is at its pages, not
+            // in the text written on it)
+            Some(Body::Text(_)) if self.kind_of(w) == crate::WinKind::Media => None,
             Some(Body::Text(b)) => self.state.buffer(b).ok().map(|b| b.text.len()),
             _ => None,
         };

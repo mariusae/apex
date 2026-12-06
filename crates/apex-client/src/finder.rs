@@ -1264,6 +1264,10 @@ impl Acme {
             (Some(Body::Page(_)), At::Page(i)) => {
                 let _ = apex_server::proposal::apply(&mut self.node, &mut self.log, apex_server::Proposal::PageScroll { window: s.window, scroll: Some(Scroll::Outline(i)) });
             }
+            // a PDF's entry: its page
+            (Some(Body::Text(_)), At::Sheet(n)) => {
+                let _ = apex_server::proposal::apply(&mut self.node, &mut self.log, apex_server::Proposal::PageScroll { window: s.window, scroll: Some(Scroll::Line(n)) });
+            }
             _ => {}
         }
         self.sync();

@@ -947,6 +947,10 @@ impl Tool {
             (Some(apex_core::Body::Page(_)), OutlineAt::Page(i)) => {
                 self.propose(Proposal::PageScroll { window: w, scroll: Some(Scroll::Outline(i)) })?;
             }
+            // a file shown as itself: its page, as `name:n` goes to it
+            (Some(apex_core::Body::Text(_)), OutlineAt::Sheet(n)) => {
+                self.propose(Proposal::PageScroll { window: w, scroll: Some(Scroll::Line(n)) })?;
+            }
             (None, _) => return Err(Error(format!("no window {w}"))),
             _ => return Err("not where that window's outline is".into()),
         }

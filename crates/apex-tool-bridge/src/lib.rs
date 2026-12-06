@@ -307,8 +307,10 @@ impl Bridge {
                     apex_tool::OutlineAt::Term(n)
                 } else if let Some(n) = at["page"].as_u64() {
                     apex_tool::OutlineAt::Page(n as u32)
+                } else if let Some(n) = at["sheet"].as_u64() {
+                    apex_tool::OutlineAt::Sheet(n as u32)
                 } else {
-                    return Err("at: {text|term|page: n}".into());
+                    return Err("at: {text|term|page|sheet: n}".into());
                 };
                 self.tool.reveal(self.body(v)?, at).map_err(e)?;
                 Ok(json!({}))
@@ -659,12 +661,14 @@ fn crop_name(c: apex_tool::Crop) -> &'static str {
 }
 
 /// Where an outline's entry is, as the bridge says it: `{"text": n}`,
-/// `{"term": n}`, `{"page": n}`.
+/// `{"term": n}`, `{"page": n}` (a page's nth entry), `{"sheet": n}` (a
+/// PDF's page n).
 fn at_json(at: apex_tool::OutlineAt) -> Value {
     match at {
         apex_tool::OutlineAt::Text(n) => json!({ "text": n }),
         apex_tool::OutlineAt::Term(n) => json!({ "term": n }),
         apex_tool::OutlineAt::Page(n) => json!({ "page": n }),
+        apex_tool::OutlineAt::Sheet(n) => json!({ "sheet": n }),
     }
 }
 

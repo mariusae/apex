@@ -23,6 +23,8 @@ pub enum At {
     Term(u64),
     /// The page's nth entry, as its outline counts them.
     Page(u32),
+    /// A page of a file shown as itself (a PDF's), from 1.
+    Sheet(u32),
 }
 
 /// One of a window's outline's entries.
@@ -53,6 +55,7 @@ pub struct Entry {
 pub fn of(node: &Node, w: FaceRef, now_ms: u64) -> Option<Vec<Entry>> {
     let win = node.pane(w)?;
     let items = node.outline(w)?;
+    let media = node.kind_of(w) == apex_core::WinKind::Media;
     let len = match win.body {
         Body::Text(b) => node.state.buffer(b).ok()?.text.len(),
         _ => 0,
@@ -64,6 +67,7 @@ pub fn of(node: &Node, w: FaceRef, now_ms: u64) -> Option<Vec<Entry>> {
             detail: crate::run_said_of(it.started, it.ended, it.exit, now_ms),
             failed: it.exit.is_some_and(|x| x != 0),
             at: match win.body {
+                Body::Text(_) if media => At::Sheet(it.at as u32),
                 Body::Text(_) => At::Text(it.at.min(len)),
                 Body::Term(_) => At::Term(it.at as u64),
                 Body::Page(_) => At::Page(it.at as u32),

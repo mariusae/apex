@@ -1937,7 +1937,9 @@ impl Node {
     pub fn set_page_outline_shown(&mut self, log: &mut Log, w: impl Into<FaceRef>, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>, show: crate::buffer::Show) -> Result<()> {
         let w = w.into();
         let win = self.state.pane(w)?;
-        if !win.is_page() {
+        // (a file shown as itself has its outline from its client too:
+        // a PDF's table of contents, each entry at its page)
+        if !win.is_page() && self.kind_of(w) != WinKind::Media {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
         let outline = items.map(|items| crate::buffer::Outline { by, items, show });
@@ -1960,8 +1962,11 @@ impl Node {
     /// which is what a reader of outlines wants; this has the Outline
     /// face's lines too (`OutlineItem::of`), which are no outline.
     pub fn said_outline(&self, w: impl Into<FaceRef>) -> Option<&crate::buffer::Outline> {
+        let w = w.into();
         let win = self.pane(w)?;
         let o = match win.body {
+            // (a file shown as itself: its client's, on the pane, at pages)
+            Body::Text(_) if self.kind_of(w) == WinKind::Media => win.outline.as_ref()?,
             Body::Text(b) => self.state.buffer(b).ok()?.outline.as_ref()?,
             Body::Page(_) => win.outline.as_ref()?,
             Body::Term(_) => return None,
@@ -2870,7 +2875,12 @@ impl Node {
         // as the client shows it; its text is what is written on it, not
         // what an address means
         if self.kind_of(at) == WinKind::Media {
-            if let Some(n) = page_of(&loc.pos) {
+            // (`@ID`, an entry of its outline: that entry's page)
+            let entry = match &loc.pos {
+                Pos::Addr(a) => self.page_entry(at, a).ok(),
+                _ => None,
+            };
+            if let Some(n) = entry.or_else(|| page_of(&loc.pos)) {
                 self.scroll_page(log, at, Some(Scroll::Line(n)))?;
             }
             self.reveal(log, w)?;

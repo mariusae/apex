@@ -2506,6 +2506,13 @@ impl Acme {
             }
             self.show_at.insert(v, (q, 1));
         }
+        // a PDF's table of contents, read as it came: its outline, said
+        // to the session as a page's headings are (`WebEvent::Toc`)
+        for (at, items) in self.pdfs.take_outlines() {
+            let by = self.node.attachment;
+            let items = (!items.is_empty()).then_some(items);
+            perform(&mut self.node, &mut self.log, vec![Proposal::PageOutline { window: at, by, items, show: Default::default() }]);
+        }
         // Looks in pages, found in their views, and in terminals, by the
         // host in their history
         for (w, text, reverse) in self.node.take_client_finds() {

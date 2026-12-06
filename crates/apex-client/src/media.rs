@@ -556,10 +556,15 @@ impl Acme {
             |_, _, _, _| {},
         )
         .size_full();
+        // the lane: where the view is, and the PDF's table of contents
+        // down it as a text's outline is (`lane_marks`)
         let bar = gpui::canvas(
-            move |_, _, cx| me_bar.read(cx).pdfs.thumb(at),
-            move |bounds, (t0, t1), window, _| {
-                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: paper, s0: t0, s1: t1, used: false, aimed: false, ticks: &[], here: None, marks: None, chosen: None });
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                me_bar.update(cx, |acme, _| (acme.pdfs.thumb(at), acme.lane_marks(at, f32::from(bounds.size.height), scale), acme.lane_chosen(at)))
+            },
+            move |bounds, ((t0, t1), marks, chosen), window, _| {
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: paper, s0: t0, s1: t1, used: false, aimed: false, ticks: &[], here: None, marks: marks.as_deref(), chosen });
             },
         )
         .flex_none()
