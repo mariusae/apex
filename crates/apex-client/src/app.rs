@@ -3773,11 +3773,16 @@ impl Acme {
                 let body = pane.body_buffer().and_then(|b| self.node.state.buffer(b).ok());
                 // dirty as Del asks about it: a transcript (a live, owned
                 // or scratch window's) is never unsaved, however it changed
-                let dirty = self.node.window_uncommitted(w);
+                // a directory typed in is dirty too, as acme's is: its
+                // handle says so, and no more -- there is nothing of
+                // it to put, and Del does not ask
+                let typed_dir = body.is_some_and(|b| b.kind == WinKind::Dir && b.dirty());
+                let dirty = self.node.window_uncommitted(w) || typed_dir;
                 // changed on disk under what is not saved: of any
-                // of its bodies, shown or not, as the fill is
-                let _ = body;
-                let stale = dirty && win.bodies().any(|(b, p)| self.node.unsaved_of(b) && p.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale));
+                // of its bodies, shown or not, as the fill is (a
+                // directory's only once typed in: clean, it is listed
+                // again itself)
+                let stale = dirty && (win.bodies().any(|(b, p)| self.node.unsaved_of(b) && p.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale)) || (typed_dir && body.is_some_and(|b| b.stale)));
                 // at work: a tool behind the window, or its page
                 // loading -- its tag's name shimmers
                 let web = pane.body == Body::Page(apex_core::Source::Url);
