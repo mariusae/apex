@@ -2961,9 +2961,9 @@ directory's own window has no such row.
 ## Files shown as themselves
 
 *Built: the model, images and SVG, the rest of a file shown as what it
-is and Open. Planned, in order: PDF in a PDFKit view (`file.pdf:12` its
-page 12, ⌘⇧C), its outline from its own table of contents, B2 and B3 on
-its text, the `%text` lens, and highlights and notes (`%notes`, Put).*
+is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
+on its text. Planned, in order: its outline from its own table of
+contents, the `%text` lens, and highlights and notes (`%notes`, Put).*
 
 A file that is not text -- a PDF, an image, an SVG, anything with a NUL
 in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
@@ -3001,6 +3001,34 @@ once however many windows show it, and let go when none does.
 
 Nothing typed goes into the window: it has no text to type in. Put of
 its text as the file is refused ("not text").
+
+**A PDF** is drawn by PDFKit (`pdf.rs`): a `PDFView` of its own for
+each body showing one, laid over gpui's view where the body is, as a
+page's WKWebView is, and cut where something is drawn over it (the
+outline, a menu: `set_holes`, the layer mask `web::mask`). Its pages
+run one after another, fitted to the window's width; ⌘+ ⌘− ⌘0 with the
+pointer over it are PDFKit's zoom. The lane down its left is a text's,
+its bar where the view is scrolled to.
+
+- **B1 is PDFKit's**: a selection in the PDF's text. Keys stay apex's:
+  a press in the view would make it the window's first responder, and
+  it is given back to gpui's view (`release_keys`).
+- **B2 and B3 are apex's.** The event monitor that routes presses in a
+  page's holes takes a B2 or B3 press over a PDF's view to gpui's view
+  under it (`web::hit::own`), and the body answers for the word under
+  the pointer, or the selection when the pointer is in it
+  (`selectionForWordAtPoint:`): B2 runs it, B3 looks for it and plumbs
+  it, from this window, as in any text.
+- **`paper.pdf:12` is page 12**, as a line is of text (`node::page_of`:
+  `:12`, `:12:5`'s line, an address that is a number). The window's
+  state says the page (`Pane::scroll`, `Scroll::Line`) and the view
+  goes to it: B3 on the reference, Goto, a window opened at it.
+  **⌘⇧C (Addr)** gives the name and the page the view shows the top
+  of; the name is the path, as a file's is (`Node::name_of`).
+- **Look** (⌘F, ⌘G) is PDFKit's search of its text, case aside, from
+  the last found, round from the end (`found_by_client`, as a page's
+  and a terminal's are); with nothing given, the selection.
+  **Snarf** (⌘C) copies what is selected.
 
 ## Lenses
 

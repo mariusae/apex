@@ -755,6 +755,9 @@ pub struct Acme {
     /// those drawn this frame.
     pub medias: std::cell::RefCell<crate::media::Medias>,
     pub media_drawn: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// PDFs' views (`pdf`), and the bodies drawn as one this frame.
+    pub pdfs: crate::pdf::Pdfs,
+    pub pdf_drawn: std::cell::RefCell<std::collections::HashSet<FaceRef>>,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
     /// `codes`), and whether it is on the block's copy handle: the handle
@@ -2303,6 +2306,8 @@ impl Acme {
             pictures: Default::default(),
             medias: Default::default(),
             media_drawn: Default::default(),
+            pdfs: Default::default(),
+            pdf_drawn: Default::default(),
             fold_press: None,
             code_hover: None,
             code_copied: None,
@@ -2506,6 +2511,12 @@ impl Acme {
         for (w, text, reverse) in self.node.take_client_finds() {
             if self.term_of(w).is_some() {
                 self.term_look(w, &text, reverse, None);
+            } else if self.node.kind_of(self.node.shown(w)) == WinKind::Media {
+                // a PDF's text, by PDFKit; an image has none
+                let at = self.node.shown(w);
+                if !self.pdfs.find(at, &text, reverse) {
+                    self.notice(&format!("Look: {} not found\n", if text.is_empty() { "nothing selected" } else { &text }));
+                }
             } else {
                 self.webs.find(self.node.shown(w), &text, reverse);
             }
@@ -8293,7 +8304,17 @@ impl Acme {
                     self.term_copy(w.window, cx);
                     true
                 }
-                None => false,
+                // a PDF: what is selected in it
+                None => match win.filter(|w| self.node.kind_of(*w) == WinKind::Media) {
+                    Some(w) => {
+                        if let Some(text) = self.pdfs.selection(w) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            self.snarf_text(text);
+                        }
+                        true
+                    }
+                    None => false,
+                },
             },
             // Paste: what the Mac's clipboard holds is the snarf buffer's
             // first, and the leader pastes that
@@ -8327,6 +8348,17 @@ impl Acme {
     pub fn addr(&mut self, at: FaceRef) -> bool {
         let Some(pane) = self.node.pane(at) else { return false };
         let w = at.window;
+        // a file shown as itself: its name, and the page shown, as a
+        // line is of text (`paper.pdf:12`)
+        if self.node.kind_of(at) == WinKind::Media {
+            let name = self.node.name_of(at);
+            let r = match self.pdfs.page(at) {
+                Some(n) => format!("{name}:{n}"),
+                None => name,
+            };
+            self.snarf_text(r);
+            return true;
+        }
         if !matches!(pane.body, Body::Term(_)) {
             return match self.node.addr(&mut self.log, at) {
                 Some(r) => {

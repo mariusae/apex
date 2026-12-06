@@ -2352,6 +2352,18 @@ fn a_file_that_is_not_text_opens_as_itself() {
     // B3 again finds the window there is
     let pdf = open(&server, &mut log, &mut node, col, &dir, "paper.pdf");
     assert_eq!(node.state.windows.values().filter(|w| node.window_path(w.id).ends_with("paper.pdf")).count(), 1);
+    // `paper.pdf:3` is its page 3, as the client shows it (`Pane::scroll`),
+    // however it is come to: opened at it, or gone to
+    let scroll = |node: &Node| node.state.window(pdf).unwrap().pane.scroll;
+    perform(&mut node, &mut log, vec![server.open_file(col, None, &dir, "paper.pdf", Some(3)).unwrap()]);
+    assert_eq!(scroll(&node), Some(Scroll::Line(3)));
+    let path = dir.join("paper.pdf").display().to_string();
+    node.land(&mut log, &Loc { session: None, name: path.clone(), pos: Pos::Line(12) }).unwrap();
+    assert_eq!(scroll(&node), Some(Scroll::Line(12)));
+    // and what is written on it is untouched by it
+    assert_eq!(body_text(&node, pdf), "");
+    // a reference names it by its path
+    assert_eq!(node.name_of(pdf), path);
     // Get: the client reads it again (the window's reload moves on)
     let reloads = |node: &Node| node.state.window(pdf).unwrap().pane.reload;
     let before = reloads(&node);

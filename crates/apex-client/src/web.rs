@@ -1371,22 +1371,8 @@ impl Webs {
     #[cfg(target_os = "macos")]
     pub fn set_holes(&mut self, holes: &[(Bounds<Pixels>, Pixels)]) {
         use objc::runtime::Object;
-        use objc::{class, msg_send, sel, sel_impl};
+        use objc::{msg_send, sel, sel_impl};
         use wry::WebViewExtMacOS;
-        #[repr(C)]
-        struct CGPoint { x: f64, y: f64 }
-        #[repr(C)]
-        struct CGSize { w: f64, h: f64 }
-        #[repr(C)]
-        struct CGRect { origin: CGPoint, size: CGSize }
-        #[link(name = "CoreGraphics", kind = "framework")]
-        extern "C" {
-            fn CGPathCreateMutable() -> *mut std::ffi::c_void;
-            fn CGPathAddRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: CGRect);
-            fn CGPathRelease(path: *mut std::ffi::c_void);
-        }
-        #[link(name = "QuartzCore", kind = "framework")]
-        extern "C" {}
         self.cut = holes.iter().map(|&(o, _)| o).collect();
         // the panels' shadows reach past their bounds, each its own way
         for h in self.hosts.values_mut() {
@@ -1424,7 +1410,7 @@ impl Webs {
             let wk = h.view.webview();
             let view = &*wk as *const _ as *mut Object;
             // SAFETY: the WKWebView is alive while its host is; CoreAnimation
-            // and CoreGraphics calls on the main thread.
+            // calls on the main thread.
             unsafe {
                 // the holes as they were, and the mask still on the layer:
                 // nothing to do. A layer not there yet (a page just made)
@@ -1437,29 +1423,9 @@ impl Webs {
                 if local == h.holes && (local.is_empty() || !mask.is_null()) {
                     continue;
                 }
-                h.holes = local.clone();
-                if local.is_empty() {
-                    let nil: *mut Object = std::ptr::null_mut();
-                    let _: () = msg_send![layer, setMask: nil];
-                    continue;
-                }
-                let bounds: CGRect = msg_send![layer, bounds];
-                let flipped: bool = msg_send![layer, isGeometryFlipped];
-                let path = CGPathCreateMutable();
-                CGPathAddRect(path, std::ptr::null(), CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { w: bounds.size.w, h: bounds.size.h } });
-                for (x, y, w, hh) in &local {
-                    // the layer's origin is top-left when flipped, else bottom-left
-                    let y = if flipped { *y } else { bounds.size.h - y - hh };
-                    CGPathAddRect(path, std::ptr::null(), CGRect { origin: CGPoint { x: *x, y }, size: CGSize { w: *w, h: *hh } });
-                }
-                let shape: *mut Object = msg_send![class!(CAShapeLayer), layer];
-                let _: () = msg_send![shape, setFrame: bounds];
-                let _: () = msg_send![shape, setPath: path];
-                let rule: *mut Object = msg_send![class!(NSString), stringWithUTF8String: b"even-odd\0".as_ptr()];
-                let _: () = msg_send![shape, setFillRule: rule];
-                let _: () = msg_send![layer, setMask: shape];
-                CGPathRelease(path);
             }
+            h.holes = local.clone();
+            mask(view, &local);
         }
     }
 
@@ -2651,6 +2617,59 @@ impl Fetcher {
     }
 }
 
+/// Native view `view`'s layer masked so that `holes` (its own
+/// coordinates from its top left: x, y, wide, high) are cut out of it,
+/// what gpui draws there seen through; none, and the mask goes. A view
+/// with no layer yet is left as it is.
+#[cfg(target_os = "macos")]
+pub fn mask(view: *mut objc::runtime::Object, holes: &[(f64, f64, f64, f64)]) {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    #[repr(C)]
+    struct CGPoint { x: f64, y: f64 }
+    #[repr(C)]
+    struct CGSize { w: f64, h: f64 }
+    #[repr(C)]
+    struct CGRect { origin: CGPoint, size: CGSize }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateMutable() -> *mut std::ffi::c_void;
+        fn CGPathAddRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: CGRect);
+        fn CGPathRelease(path: *mut std::ffi::c_void);
+    }
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {}
+    // SAFETY: the view is alive (its caller's); CoreAnimation and
+    // CoreGraphics calls on the main thread
+    unsafe {
+        let layer: *mut Object = msg_send![view, layer];
+        if layer.is_null() {
+            return;
+        }
+        if holes.is_empty() {
+            let nil: *mut Object = std::ptr::null_mut();
+            let _: () = msg_send![layer, setMask: nil];
+            return;
+        }
+        let bounds: CGRect = msg_send![layer, bounds];
+        let flipped: bool = msg_send![layer, isGeometryFlipped];
+        let path = CGPathCreateMutable();
+        CGPathAddRect(path, std::ptr::null(), CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { w: bounds.size.w, h: bounds.size.h } });
+        for (x, y, w, hh) in holes {
+            // the layer's origin is top-left when flipped, else bottom-left
+            let y = if flipped { *y } else { bounds.size.h - y - hh };
+            CGPathAddRect(path, std::ptr::null(), CGRect { origin: CGPoint { x: *x, y }, size: CGSize { w: *w, h: *hh } });
+        }
+        let shape: *mut Object = msg_send![class!(CAShapeLayer), layer];
+        let _: () = msg_send![shape, setFrame: bounds];
+        let _: () = msg_send![shape, setPath: path];
+        let rule: *mut Object = msg_send![class!(NSString), stringWithUTF8String: b"even-odd\0".as_ptr()];
+        let _: () = msg_send![shape, setFillRule: rule];
+        let _: () = msg_send![layer, setMask: shape];
+        CGPathRelease(path);
+    }
+}
+
 /// Give the keyboard back to gpui's own view: a click in acme's part of
 /// the window after a page had it. A web view that is the window's
 /// first responder keeps it until someone takes it, and keys then reach
@@ -3625,7 +3644,7 @@ mod fail {
 /// parent, and so does what follows a press until its button is up -- a
 /// toast, a menu, a page's outline over a page takes its own clicks.
 #[cfg(target_os = "macos")]
-mod hit {
+pub(crate) mod hit {
     use std::collections::HashMap;
     use std::sync::{Mutex, Once};
 
@@ -3679,6 +3698,47 @@ mod hit {
         set(view, Vec::new());
     }
 
+    /// Native views whose B2 and B3 are apex's, not their own (a PDF's:
+    /// `pdf.rs`): a press of either over one goes to gpui's view under it.
+    static OWN: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
+
+    /// View `view`'s B2 and B3 apex's (`on`), or its own again.
+    pub fn own(view: *mut Object, on: bool) {
+        watch();
+        let mut m = OWN.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        if on {
+            m.insert(view as usize);
+        } else {
+            m.remove(&(view as usize));
+        }
+    }
+
+    /// gpui's view under the view a B2 or B3 press `e` is over, when
+    /// that is one whose presses are apex's (`own`).
+    fn owned(e: *mut Object) -> Option<usize> {
+        let m = OWN.lock().unwrap();
+        let own = m.as_ref().filter(|m| !m.is_empty())?;
+        // SAFETY: plain AppKit queries on the event's own window, main thread
+        unsafe {
+            let win: *mut Object = msg_send![e, window];
+            if win.is_null() {
+                return None;
+            }
+            let content: *mut Object = msg_send![win, contentView];
+            let at: P = msg_send![e, locationInWindow];
+            let mut v: *mut Object = msg_send![content, hitTest: at];
+            while !v.is_null() && v != content {
+                if own.contains(&(v as usize)) {
+                    let sup: *mut Object = msg_send![v, superview];
+                    return (!sup.is_null()).then_some(sup as usize);
+                }
+                v = msg_send![v, superview];
+            }
+        }
+        None
+    }
+
     /// The app's mouse events looked at before they are sent on.
     pub fn watch() {
         WATCHING.call_once(|| {
@@ -3709,7 +3769,8 @@ mod hit {
             return e;
         }
         let to = match t {
-            1 | 3 | 25 | 22 => in_hole(e),
+            3 | 25 => in_hole(e).or_else(|| owned(e)),
+            1 | 22 => in_hole(e),
             _ => *PRESSED.lock().unwrap(),
         };
         let Some(to) = to else { return e };

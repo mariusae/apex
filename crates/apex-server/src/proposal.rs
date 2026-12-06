@@ -645,6 +645,13 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
 }
 
 fn select(node: &mut Node, log: &mut Log, w: FaceRef, line: Option<usize>) -> Result<(), CoreError> {
+    // a file shown as itself: its page `n`, as the client shows it
+    if node.kind_of(w) == WinKind::Media {
+        if let Some(n) = line.and_then(|n| apex_core::node::page_of(&Pos::Line(n))) {
+            node.scroll_page(log, w, Some(Scroll::Line(n)))?;
+        }
+        return Ok(());
+    }
     if let Some(n) = line {
         let b = node.view_buffer(w.view())?;
         if let Some((s, e)) = node.state.buffer(b)?.text.line_range(n.saturating_sub(1)) {

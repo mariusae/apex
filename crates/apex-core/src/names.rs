@@ -422,7 +422,7 @@ impl Node {
             return format!("{}%{face}", self.name_of(w.window));
         }
         let path = self.path_of(w);
-        let file = path.starts_with('/') && matches!(self.kind_of(w), WinKind::File | WinKind::Dir) && !self.scratch_of(w);
+        let file = path.starts_with('/') && matches!(self.kind_of(w), WinKind::File | WinKind::Dir | WinKind::Media) && !self.scratch_of(w);
         // (a path with a blank in it is no word, and one that reads as
         // another thing -- a colon an address could follow, a `%word`
         // at its end -- would not come back here)

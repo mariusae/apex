@@ -45,6 +45,7 @@ mod list;
 mod look;
 mod outline;
 mod media;
+mod pdf;
 mod pictures;
 mod fullscreen;
 mod help;
@@ -879,6 +880,9 @@ impl Render for Acme {
         // (and a file shown as itself is read while it is drawn)
         let drawn = std::mem::take(&mut *self.media_drawn.borrow_mut());
         self.medias.borrow_mut().keep(&drawn);
+        let pdfs_shown = std::mem::take(&mut *self.pdf_drawn.borrow_mut());
+        let node = &self.node;
+        self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
         // what a click with ⌘ or ⌥ held would do, by its pill
@@ -953,6 +957,7 @@ impl Render for Acme {
                     let holes: Vec<(Bounds<gpui::Pixels>, gpui::Pixels)> = holes.borrow().iter().chain(cuts.borrow().iter()).copied().collect();
                     me3.update(cx, |acme, _| {
                         acme.webs.set_holes(&holes);
+                        acme.pdfs.set_holes(&holes);
                         // the pages go quiet with the rest while the
                         // picker or the finder has the window; a page
                         // held while a drop goes, by itself

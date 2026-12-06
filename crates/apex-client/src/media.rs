@@ -514,11 +514,15 @@ impl Acme {
                         .child(img(gpui::ImageSource::Render(p.image.clone())).max_w(px(wide)).max_h(px(high)).size_full().object_fit(ObjectFit::Contain))
                         .into_any_element()
                 }
-                Content::Pdf | Content::Other(_) => {
+                Content::Pdf => {
+                    let bytes = r.bytes.clone();
+                    drop(medias);
+                    self.pdf_body(at, bytes, cx)
+                }
+                Content::Other(_) => {
                     let what = match &r.content {
-                        Content::Pdf => "a PDF".to_string(),
                         Content::Other(w) => w.clone(),
-                        Content::Image(_) => unreachable!(),
+                        _ => unreachable!(),
                     };
                     let len = r.bytes.len() as u64;
                     column(div())
@@ -529,6 +533,59 @@ impl Acme {
                 }
             },
         }
+    }
+
+    /// A PDF's body: PDFKit's view where it lands (`pdf.rs`), the lane
+    /// down its left as a page's has. B2 and B3 over it are apex's: the
+    /// word under the pointer (or the selection, the pointer in it) run,
+    /// or looked for and plumbed, from this window.
+    fn pdf_body(&self, at: FaceRef, bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) -> AnyElement {
+        let t = crate::theme::theme();
+        let paper = t.column;
+        self.pdf_drawn.borrow_mut().insert(at);
+        let scroll = self.node.pane(at).map_or((0, None), |p| (p.scrolls, p.scroll));
+        let me = cx.entity();
+        let me_bar = me.clone();
+        let place = gpui::canvas(
+            move |bounds, window, cx| {
+                me.update(cx, |acme, _| {
+                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper);
+                    acme.pdfs.release_keys(window);
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .size_full();
+        let bar = gpui::canvas(
+            move |_, _, cx| me_bar.read(cx).pdfs.thumb(at),
+            move |bounds, (t0, t1), window, _| {
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: paper, s0: t0, s1: t1, used: false, aimed: false, ticks: &[], here: None, marks: None, chosen: None });
+            },
+        )
+        .flex_none()
+        .w(px(crate::text_element::LANE))
+        .h_full();
+        fn press(this: &mut Acme, at: FaceRef, b: MouseButton, e: &gpui::MouseDownEvent, cx: &mut Context<Acme>) {
+            if let Some(word) = this.pdfs.word_at(at, e.position) {
+                match b {
+                    MouseButton::Right => this.look(at.ctx(), &word),
+                    _ => this.execute(at.ctx(), &word, cx),
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .bg(rgb(paper))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Right, e, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Middle, e, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(bar)
+            .child(div().flex_1().h_full().pr(px(crate::web::PAGE_INSET)).pb(px(crate::web::PAGE_INSET)).child(place))
+            .into_any_element()
     }
 
     /// `Open` in a window on a file shown as itself: the file handed to

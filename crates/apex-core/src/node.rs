@@ -288,6 +288,17 @@ pub struct Node {
     pub activecol: Option<ColumnId>,
 }
 
+/// The page a place in a file shown as itself is on: `name:12` is page
+/// 12 of a PDF, as a line is of text (1-based).
+pub fn page_of(pos: &Pos) -> Option<u32> {
+    match pos {
+        Pos::Line(n) if *n > 0 => Some(*n as u32),
+        Pos::LineCol(l, _) => Some(*l as u32 + 1),
+        Pos::Addr(a) => a.trim().parse::<u32>().ok().filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
 fn count(s: &str) -> usize {
     s.chars().count()
 }
@@ -815,7 +826,10 @@ impl Node {
         let w = w.into();
         let win = self.state.pane(w)?;
         let entry = matches!(scroll, Some(Scroll::Outline(_))) && win.is_page();
-        if !matches!(win.body, Body::Page(Source::Buffer(_))) && !entry {
+        // (a file shown as itself goes to a page, `Line`, or an entry of
+        // its outline)
+        let media = self.kind_of(w) == WinKind::Media;
+        if !matches!(win.body, Body::Page(Source::Buffer(_))) && !entry && !media {
             return Err(CoreError::Missing(format!("window {w}: not a buffer page")));
         }
         // a scroll asked for is gone to however often it is asked for (a
@@ -2755,10 +2769,11 @@ impl Node {
     pub fn found_by_client(&self, ctx: ExecCtx) -> Option<WindowId> {
         let at = ctx.at()?;
         let win = self.pane(at)?;
-        (win.is_page() || matches!(win.body, Body::Term(_))).then_some(at.window)
+        (win.is_page() || matches!(win.body, Body::Term(_)) || self.kind_of(at) == WinKind::Media).then_some(at.window)
     }
 
-    /// A Look in a page or a terminal: for the client (`found_by_client`).
+    /// A Look in a page, a terminal or a file shown as itself (a PDF):
+    /// for the client (`found_by_client`).
     /// An empty text is the window's own selection. A leader with no
     /// screen never takes them, so only the latest few are kept.
     pub fn find_in_client(&mut self, w: WindowId, text: &str, reverse: bool) {
@@ -2850,7 +2865,18 @@ impl Node {
         // named, and the pointer goes to what it shows
         let w = at.window;
         let top = self.shown(w);
-        let is_page = |n: &Self, x: FaceRef| n.pane(x).is_some_and(|x| x.is_page());
+        let is_page = |n: &Self, x: FaceRef| n.pane(x).is_some_and(|x| x.is_page()) || n.kind_of(x) == WinKind::Media;
+        // a file shown as itself: its page `n` for `name:n` (`page_of`),
+        // as the client shows it; its text is what is written on it, not
+        // what an address means
+        if self.kind_of(at) == WinKind::Media {
+            if let Some(n) = page_of(&loc.pos) {
+                self.scroll_page(log, at, Some(Scroll::Line(n)))?;
+            }
+            self.reveal(log, w)?;
+            self.warp = Some(Warp::Sel(top.view()));
+            return Ok(Some(w));
+        }
         // a page: shown, and the pointer onto it -- its HTML is no text to
         // select in, nor for commands to act on (`seltext`)
         if is_page(self, at) {
