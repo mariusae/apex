@@ -658,11 +658,18 @@ impl Theme {
     /// where to write is asked: at rest the bar is one tone, its own.
     /// None in Acme's colours, whose tag is one colour always.
     pub fn tag_head(&self) -> Option<u32> {
-        // (by the bar's own lightness, so a palette drawn as a preview
-        // in the other appearance is right too)
-        let (r, g, b) = ((self.tag_bg >> 16) & 0xFF, (self.tag_bg >> 8) & 0xFF, self.tag_bg & 0xFF);
+        self.written_on(self.tag_bg)
+    }
+
+    /// The same for words written on ground `under` -- a column's tag,
+    /// the session's row, which are on the columns' ground and no card:
+    /// the ground under what the keys would go to, lighter than `under`.
+    pub fn written_on(&self, under: u32) -> Option<u32> {
+        // (by the ground's own lightness, so a palette drawn as a
+        // preview in the other appearance is right too)
+        let (r, g, b) = ((under >> 16) & 0xFF, (under >> 8) & 0xFF, under & 0xFF);
         let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
-        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if dark { 0.12 } else { 0.55 }))
+        (!self.acme).then(|| mix(under, 0xFF_FFFF, if dark { 0.12 } else { 0.55 }))
     }
 
     /// A chip under words in a tag or the title bar: a tint of the

@@ -189,8 +189,21 @@ fn mark(f: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
 
 /// A chevron pointing right, faint: what comes next is in what came
 /// before.
-fn chevron(ink: u32) -> impl IntoElement {
-    div().flex_none().w(px(CHEVRON_W)).h(px(12.)).flex().justify_center().child(crate::icons::element(crate::icons::CHEVRON, 12., ink))
+fn chevron(_ink: u32) -> impl IntoElement {
+    // the small `›` the tags have between their parts, drawn as theirs
+    // is (`text_element::paint_sep`): one mark for "what comes next is
+    // in what came before", wherever it is said
+    gpui::canvas(
+        |_, _, _| {},
+        |b, _, window, _| {
+            let ink: gpui::Hsla = crate::text_element::rgb(crate::theme::theme().text_dim).into();
+            let half = crate::text_element::sep_half(window);
+            crate::text_element::paint_sep(window, b.center(), half, ink);
+        },
+    )
+    .flex_none()
+    .w(px(CHEVRON_W))
+    .h(px(12.))
 }
 
 pub(crate) fn ui_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {

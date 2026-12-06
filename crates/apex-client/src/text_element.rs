@@ -1321,10 +1321,8 @@ impl Head {
     /// A chevron, faint, and a space: what comes next is in what came
     /// before (the title bar's directory › its processes › its text).
     fn chevron(&mut self) {
-        let mut cell = [0u8; 4];
-        self.glyphs.push((self.text.len(), icon_index(crate::icons::CHEVRON)));
-        self.push(ICON_CELL.encode_utf8(&mut cell), None);
-        self.push(" ", None);
+        // (the same small `›` a window's tag has between its parts)
+        self.sep();
     }
 
     /// The session's directory as a part of a path: `./`, as a shell
@@ -2068,6 +2066,26 @@ fn here_box(x: Pixels, middle: Pixels, text: Pixels) -> Bounds<Pixels> {
 /// How tall a capital of the face is at its size, from the baseline:
 /// what an icon set among capitals is centred on. Measured once per face
 /// and size.
+/// The small `›` between two parts of a head -- a window's tag's, the
+/// session's row's, the title bar's: centred on `at`, `half` high
+/// either side of it, in the quiet `ink`.
+pub(crate) fn paint_sep(window: &mut Window, at: Point<Pixels>, half: Pixels, ink: Hsla) {
+    let deep = half * 0.6;
+    let mut p = gpui::PathBuilder::stroke(px(1.2));
+    p.move_to(point(at.x - deep / 2., at.y - half));
+    p.line_to(point(at.x + deep / 2., at.y));
+    p.line_to(point(at.x - deep / 2., at.y + half));
+    if let Ok(path) = p.build() {
+        window.paint_path(path, ink.opacity(0.7));
+    }
+}
+
+/// How high that `›` is either side of its middle, in the font the
+/// tags are set in.
+pub(crate) fn sep_half(window: &Window) -> Pixels {
+    cap_height(window, &font_for(false)) * 0.42
+}
+
 fn cap_height(window: &Window, fs: &FontSpec) -> Pixels {
     let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
     let h = CAPS.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
@@ -4046,10 +4064,27 @@ impl Element for TextElement {
                     window.paint_quad(fill(Bounds::from_corners(point(x0, top), point(bounds.right(), bottom)), rgb(light)).corner_radii(corners));
                 }
             }
+            // the session's row, and a column's tag: the same ground under
+            // the user's words while the keys would go to them, and only
+            // then -- from where apex's own part ends (the session's
+            // processes; a column's tag is all the user's, past its
+            // grip) to the row's right. On the columns' ground, not a
+            // card with a body under it: rounded all round
+            if let (Kind::Top, true, Some(line)) = (pp.kind, pp.key_caret.is_some(), pp.lines.first()) {
+                let th = crate::theme::theme();
+                if let Some(light) = th.written_on(ground(&th)) {
+                    let lay = &line.layout.unwrapped_layout;
+                    let lead = if line.head > 0 && line.subs.first().is_some_and(|&(_, de)| line.head <= de) { lay.x_for_index(line.head) - px(HEAD_LEAD) } else { px(-5.) };
+                    let x0 = (origin.x + lead).clamp(bounds.left(), bounds.right());
+                    let tall = (first_y + lh * rows as f32).min(bounds.bottom());
+                    window.paint_quad(fill(Bounds::from_corners(point(x0, first_y.max(bounds.top())), point(bounds.right(), tall)), rgb(light)).corner_radii(r.min(lh / 2.)));
+                }
+            }
             // between what a window is called and where it is, a small
             // `›` at the middle of the row, in the quiet ink: the one
             // shape the row high is the head's end
-            if let (Kind::WinTag, Some(line)) = (pp.kind, pp.lines.first()) {
+            // (and between the parts of the session's row, the same)
+            if let (Kind::WinTag | Kind::Top, Some(line)) = (pp.kind, pp.lines.first()) {
                 let lay = &line.layout.unwrapped_layout;
                 let ink: Hsla = rgb(crate::theme::theme().text_dim).into();
                 let half = cap_height(window, &pp.fontspec) * 0.42;
@@ -4057,14 +4092,7 @@ impl Element for TextElement {
                     let Some(sub) = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).filter(|&i| atom == Atom::Sep && i < rows) else { continue };
                     let cy = first_y + lh * sub as f32 + lh / 2.;
                     let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
-                    let deep = half * 0.6;
-                    let mut p = gpui::PathBuilder::stroke(px(1.2));
-                    p.move_to(point(mid - deep / 2., cy - half));
-                    p.line_to(point(mid + deep / 2., cy));
-                    p.line_to(point(mid - deep / 2., cy + half));
-                    if let Ok(path) = p.build() {
-                        window.paint_path(path, ink.opacity(0.7));
-                    }
+                    paint_sep(window, point(mid, cy), half, ink);
                 }
             }
 
@@ -5195,10 +5223,11 @@ mod head_tests {
         assert_eq!(h.path_dirs().len(), 4);
         // the session's processes: a pill each, its name and its ×
         let p = Head::procs(&[(7, "make".into())], true);
-        assert_eq!(p.glyphs.len(), 2, "a chevron each side of the pills");
-        assert_eq!(Head::procs(&[], true).glyphs.len(), 1, "no pills, one chevron");
+        let seps = |h: &Head| h.atoms.iter().filter(|x| x.2 == Atom::Sep).count();
+        assert_eq!(seps(&p), 2, "a chevron each side of the pills");
+        assert_eq!(seps(&Head::procs(&[], true)), 1, "no pills, one chevron");
         assert!(Head::procs(&[], false).text.is_empty());
-        assert_eq!(p.atoms.iter().map(|x| x.2).collect::<Vec<_>>(), vec![Atom::Proc(7), Atom::ProcKill(7)]);
+        assert_eq!(p.atoms.iter().map(|x| x.2).filter(|a| *a != Atom::Sep).collect::<Vec<_>>(), vec![Atom::Proc(7), Atom::ProcKill(7)]);
         let e = Head::build("", Some("Errors"), &["Del"], true, false);
         assert_eq!(e.atoms[0], (0, 6, Atom::Label));
     }
