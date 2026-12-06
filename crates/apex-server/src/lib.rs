@@ -415,7 +415,7 @@ impl Server {
                     return self.cwd.clone(); // a page has no directory here
                 }
             }
-            let name = leader.path_of(w);
+            let name = leader.where_of(w);
             let p = Path::new(&name);
             // a path with its slash is a directory, and the window's own:
             // a directory's, an errors window's, and a scratch window's
@@ -497,6 +497,13 @@ impl Server {
         let name = match arg {
             Some(a) => resolve(&dir, a).to_string_lossy().to_string(),
             None if !buf_name.is_empty() && !buf_name.starts_with('/') => resolve(&dir, &buf_name).to_string_lossy().to_string(),
+            // text of no name yet is put under its label, where it
+            // lives: `untitled` in ./foo/ is ./foo/untitled (a file
+            // already there is not written over unasked: `may_write`)
+            None if buf_name.is_empty() => match view.label_of(w).filter(|_| view.unnamed_of(w)) {
+                Some(l) => resolve(&dir, l.trim()).to_string_lossy().to_string(),
+                None => String::new(),
+            },
             None => buf_name.clone(),
         };
         if name.is_empty() || name.ends_with('/') {

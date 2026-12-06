@@ -3998,7 +3998,7 @@ impl Acme {
             return lensed(Head::picking_in(&p.dir, &p.filter, p.filter.cursor, crate::tagedit::caret_on(p.caret_since), label.as_deref(), chip, &verbs, &n.state.meta.cwd)).with_words(&words);
         }
         // a path in the session's directory from there on (only drawn so)
-        lensed(Head::build_in(&n.path_of(at), label.as_deref(), chip, &verbs, !self.url_named(w), kind == WinKind::File && !n.scratch_of(at), &n.state.meta.cwd)).with_words(&words)
+        lensed(Head::build_in(&n.where_of(at), label.as_deref(), chip, &verbs, !self.url_named(w), kind == WinKind::File && !n.scratch_of(at), &n.state.meta.cwd)).with_words(&words)
     }
 
     /// Body `at` as a diff, when it is drawn as one (`Pane::diff`): read
@@ -7951,6 +7951,27 @@ impl Acme {
     /// has a hand in is done here first (`client_word`), and that may be
     /// all of it; the rest is the session's (`Node::exec_from`).
     pub fn execute_from(&mut self, ctx: ExecCtx, text: &str, from: Option<Span>, cx: &mut Context<Self>) {
+        // Put, of a window still called `untitled`: what it is to be
+        // called is asked first, in its tag, the word chosen to type
+        // over -- Enter there puts it (`tag_edit_key`), under that name
+        // or under `untitled` itself; Escape, and nothing is written
+        if text.trim() == "Put" {
+            if let Some(w) = ctx.at().map(|at| at.window) {
+                let at = self.node.named_by(w);
+                if self.node.unnamed_of(at) && self.node.label_of(at).as_deref() == Some(apex_core::UNTITLED) {
+                    self.tag_edit_start(w, crate::tagedit::Part::Label, cx);
+                    if let Some(e) = self.tag_edit.as_mut().filter(|e| e.window == w) {
+                        e.then_put = true;
+                    }
+                    return;
+                }
+            }
+        }
+        self.execute_named(ctx, text, from, cx)
+    }
+
+    /// `execute_from`, nothing asked first.
+    pub fn execute_named(&mut self, ctx: ExecCtx, text: &str, from: Option<Span>, cx: &mut Context<Self>) {
         let word = text.trim().split_whitespace().next().unwrap_or("").to_string();
         // a word a page from a buffer says it answers (apex diff's Prev and
         // Next): run in the page, not as a command

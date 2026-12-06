@@ -2075,6 +2075,46 @@ fn a_put_to_another_name_that_is_a_file_warns_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A new window is `untitled`, a label, and lives where the window it
+/// was made from is. Put makes a file of the two; one already there is
+/// not written over unasked.
+#[test]
+fn a_new_window_is_untitled_where_it_was_made_and_put_names_it() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("untitled");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/f.txt"), "one\n").unwrap();
+    let from = open(&server, &mut log, &mut node, col, &dir, "sub/f.txt");
+    let new = |log: &mut Log, node: &mut Node| {
+        node.exec(log, ExecCtx::Window(from), "New").unwrap();
+        node.state.windows.keys().copied().max().expect("window")
+    };
+    let w = new(&mut log, &mut node);
+    let sub = format!("{}/", dir.join("sub").display());
+    assert_eq!((node.window_label(w).as_deref(), node.window_path(w).as_str(), node.where_of(w)), (Some("untitled"), "", sub.clone()));
+    // nothing in it: nothing to put
+    assert!(!node.window_verbs(w).contains(&"Put"));
+    type_and(&mut server, &mut log, &mut node, w, "mine\n", "Put");
+    let path = dir.join("sub/untitled");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
+    // a file now: its name is what it is called, and it has no label
+    assert_eq!((node.window_label(w), node.window_path(w)), (None, path.display().to_string()));
+    // a second, relabelled, in a directory given it
+    let w = new(&mut log, &mut node);
+    apex_server::perform(&mut node, &mut log, vec![Proposal::label(w, Some("notes.md".into())), Proposal::SetPath { window: w.into(), path: format!("{}/", dir.display()) }]);
+    assert_eq!((node.window_label(w).as_deref(), node.where_of(w)), (Some("notes.md"), format!("{}/", dir.display())));
+    type_and(&mut server, &mut log, &mut node, w, "notes\n", "Put");
+    assert_eq!(std::fs::read_to_string(dir.join("notes.md")).unwrap(), "notes\n");
+    // a third, untitled where one already is: asked twice
+    let w = new(&mut log, &mut node);
+    type_and(&mut server, &mut log, &mut node, w, "other\n", "Put");
+    assert!(errors_text(&node).contains("untitled: already exists; Put again to overwrite it"), "{:?}", errors_text(&node));
+    assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), node.window_label(w).as_deref()), ("mine\n", Some("untitled")));
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "other\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A file that is not UTF-8 opens, with U+FFFD where it could not be
 /// read, and says so; Put back over it is refused however often it is
 /// asked, since it would write those over the bytes, and Put under

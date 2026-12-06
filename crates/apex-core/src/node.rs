@@ -832,11 +832,27 @@ impl Node {
     pub fn set_window_path(&mut self, log: &mut Log, w: impl Into<FaceRef>, path: &str) -> Result<()> {
         let w = w.into();
         let win = self.state.pane(w)?;
+        let win_path_empty = win.path.is_empty();
         match win.body_buffer() {
+            // text of no name yet, given a directory: where it lives
+            Some(_) if self.unnamed_of(w) && (path.is_empty() || path.ends_with('/')) => {
+                if win.path != path {
+                    self.append_pane(log, w, WindowOp::Path { path: path.to_string() })?;
+                }
+            }
             Some(b) => {
                 let was = &self.state.buffer(b)?.name;
                 if was != path {
                     let named = !was.is_empty();
+                    // ... and given a name: that is what it is called
+                    // now, and where it is -- its label and its place
+                    // have become the file's
+                    if self.unnamed_of(w) {
+                        self.set_window_label(log, w, None)?;
+                        if !win_path_empty {
+                            self.append_pane(log, w, WindowOp::Path { path: String::new() })?;
+                        }
+                    }
                     self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Rename { name: path.to_string() }))?;
                     // acme's wincommit: a file under its new name is not
                     // yet on disk, so Put shows (a Put to a new name
@@ -1538,6 +1554,48 @@ impl Node {
         }
     }
 
+    /// Where body `at` is, as its tag says it: its path, or -- text
+    /// with no name yet (`untitled`) -- the directory it lives in, with
+    /// its slash, which is where it is put when it is.
+    pub fn where_of(&self, at: impl Into<FaceRef>) -> String {
+        let at = at.into();
+        let path = self.path_of(at);
+        match self.pane(at) {
+            Some(p) if path.is_empty() && p.body_buffer().is_some() => p.path.clone(),
+            _ => path,
+        }
+    }
+
+    /// Is body `at` text of no name yet, that could have one: a file's
+    /// to be, known by its label and where it lives (`where_of`)?
+    pub fn unnamed_of(&self, at: impl Into<FaceRef>) -> bool {
+        let at = at.into();
+        self.pane(at).and_then(|p| p.body_buffer()).and_then(|b| self.state.buffer(b).ok()).is_some_and(|b| b.name.is_empty() && b.kind == WinKind::File && !b.scratch) && self.owner_of(at).is_none()
+    }
+
+    /// The directory a word run at `ctx` is about, with its slash, as
+    /// far as the session says it (the server knows more: a terminal's
+    /// as its shell moves): a directory's own, a file's, an untitled
+    /// window's; the session's where there is no window.
+    fn dir_said(&self, ctx: ExecCtx) -> String {
+        let said = ctx.at().map(|at| self.where_of(at)).map(|p| base_of(&p)).filter(|d| !d.is_empty() && !crate::is_url(d));
+        said.unwrap_or_else(|| {
+            let cwd = &self.state.meta.cwd;
+            if cwd.is_empty() || cwd.ends_with('/') { cwd.clone() } else { format!("{cwd}/") }
+        })
+    }
+
+    /// Window `w`, new and of no name, is `untitled` and lives in
+    /// `dir`: a label, as a terminal's is, and a place. Put makes of
+    /// the two a file's name (`apex-server`'s `put`).
+    fn untitled(&mut self, log: &mut Log, w: WindowId, dir: &str) -> Result<()> {
+        self.set_window_label(log, w, Some(UNTITLED))?;
+        if !dir.is_empty() {
+            self.append_pane(log, w.into(), WindowOp::Path { path: dir.to_string() })?;
+        }
+        Ok(())
+    }
+
     /// The label beside a window's path as it shows: a terminal's
     /// title, a tool's window's name, a conversation's.
     pub fn window_label(&self, window: WindowId) -> Option<String> {
@@ -1707,7 +1765,9 @@ impl Node {
                     out.push("Redo");
                 }
                 let isdir = buf.kind == WinKind::Dir;
-                if !isdir && !buf.name.is_empty() && buf.dirty() && !self.live_of(at) {
+                // (text of no name yet has its label to be put under)
+                let nameable = !buf.name.is_empty() || (self.unnamed_of(at) && self.label_of(at).is_some());
+                if !isdir && nameable && buf.dirty() && !self.live_of(at) {
                     out.push("Put");
                 }
                 // only when there is something to get: the file (or the
@@ -3074,15 +3134,19 @@ impl Node {
                     Err(_) if self.state.layout.cols.is_empty() => self.new_column(log, None)?,
                     Err(e) => return Err(e),
                 };
+                let dir = self.dir_said(ctx);
                 let body = self.create_buffer(log, "", "", None)?;
                 let w = self.make_window(log, win, col, body)?;
+                self.untitled(log, w, &dir)?;
                 self.seltext = Some(ViewId::Body(w));
             }
             W::Newcol => {
                 // acme's newcol: a column with one empty window in it
+                let dir = self.dir_said(ctx);
                 let col = self.new_column(log, None)?;
                 let body = self.create_buffer(log, "", "", None)?;
-                self.open_window(log, col, body)?;
+                let w = self.open_window(log, col, body)?;
+                self.untitled(log, w, &dir)?;
             }
             W::Delcol => {
                 // acme's delcol: colclean warns for each dirty window and
@@ -3310,6 +3374,10 @@ mod click_tests {
 
 /// The folder a buffer page's relative addresses resolve from: its
 /// name's, or the name itself when it is a folder.
+/// What a new window of no name is called, until it is called
+/// something else.
+pub const UNTITLED: &str = "untitled";
+
 pub fn base_of(name: &str) -> String {
     if name.ends_with('/') {
         return name.to_string();

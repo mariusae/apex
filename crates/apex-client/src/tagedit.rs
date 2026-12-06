@@ -104,6 +104,9 @@ pub struct TagEdit {
     /// B1 comes up without a sweep or a chord, so a chord there still
     /// cuts or pastes over the selection.
     pub collapse: bool,
+    /// Put was asked of a window still `untitled`: its name is asked
+    /// first, and Enter here puts it under what it is called then.
+    pub then_put: bool,
 }
 
 /// A row of the picker: the folder listed itself; a window open on the
@@ -382,7 +385,7 @@ impl Acme {
         let mut base = None;
         match part {
             Part::Path => {
-                let full = self.node.path_of(self.node.named_by(w));
+                let full = self.node.where_of(self.node.named_by(w));
                 // as the tag shows it: from the session's directory on
                 // when it is in it (`Head::build_in`), so what was
                 // clicked stays put
@@ -421,7 +424,7 @@ impl Acme {
             }
         }
         self.picker = None;
-        self.tag_edit = Some(TagEdit { window: w, part, field, caret_since: Instant::now(), at, right, base, scroll: Cell::new(f32::MAX), b1: false, press: None, collapse: false });
+        self.tag_edit = Some(TagEdit { window: w, part, field, caret_since: Instant::now(), at, right, base, scroll: Cell::new(f32::MAX), b1: false, press: None, collapse: false, then_put: false });
         cx.notify();
     }
 
@@ -430,7 +433,14 @@ impl Acme {
         e.caret_since = Instant::now();
         match key {
             "escape" => self.tag_edit = None,
-            "enter" => self.tag_edit_commit(),
+            "enter" => {
+                let put = Some(e.window).filter(|_| e.then_put);
+                self.tag_edit_commit();
+                // (the session's Put: its name has been asked)
+                if let Some(w) = put.filter(|w| self.node.state.window(*w).is_ok()) {
+                    self.execute_named(self.node.ctx_of(w), "Put", None, cx);
+                }
+            }
             _ => {
                 if e.field.key(key, ch, mods) == Edited::No {
                     return;
@@ -556,7 +566,7 @@ impl Acme {
             Some(b) if !text.starts_with('/') && !text.starts_with("~/") && !apex_core::is_url(text) => format!("{b}{}", text.strip_prefix(crate::text_element::HERE_TEXT).unwrap_or(text)),
             _ => self.absolute_for(w, text),
         };
-        (path != self.node.path_of(self.node.named_by(w))).then_some(Proposal::SetPath { window: self.node.named_by(w), path })
+        (path != self.node.where_of(self.node.named_by(w))).then_some(Proposal::SetPath { window: self.node.named_by(w), path })
     }
 
     /// A path typed for window `w`, absolute: a relative one is in the
@@ -571,7 +581,7 @@ impl Acme {
                 return format!("{}/{rest}", home.trim_end_matches('/'));
             }
         }
-        let path = self.node.path_of(self.node.named_by(w));
+        let path = self.node.where_of(self.node.named_by(w));
         let base = match self.node.kind_of(self.node.named_by(w)) {
             WinKind::Dir => path.trim_end_matches('/').rfind('/').map(|i| path[..=i].to_string()),
             _ => path.rfind('/').map(|i| path[..=i].to_string()),

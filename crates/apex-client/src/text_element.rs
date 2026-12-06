@@ -1424,7 +1424,7 @@ impl Head {
         let a = self.text.len();
         if path.is_empty() {
             if untitled {
-                self.push("Untitled", Some(Atom::Untitled));
+                self.push("untitled", Some(Atom::Untitled));
             }
         } else if !split {
             self.push(path, Some(Atom::Name));
