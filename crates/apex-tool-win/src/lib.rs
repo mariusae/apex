@@ -28,6 +28,11 @@ use apex_server::Proposal;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Win's icon set, and its drawing: an outline only (a transcript holds
+/// nothing unsaved to fill it for).
+pub const ICON: &str = "win";
+pub const ICON_SVG: &str = include_str!("icons/win.svg");
+
 /// `APEX_WIN_DEBUG` set: what win sees and sends, on stderr.
 fn debug() -> bool {
     std::env::var_os("APEX_WIN_DEBUG").is_some()
@@ -260,6 +265,15 @@ pub fn run(socket: &Path, session: &str, dir: &Path, cmd: &[String]) -> Result<(
     // owner (`-owner='^win'`) is about win's windows and no others
     let by = Some(remote.attachment());
     let _ = remote.propose(Proposal::Own { window: window.into(), by }, TIMEOUT);
+    // what it is, where windows say that by an icon: win's own, a set
+    // given the session as any tool gives one (`apex_tool`'s
+    // `offer_icon` and `set_icon`, which this does by hand) -- a bare
+    // prompt, a shell in a page of text, where a terminal's is boxed
+    let key = meta::icon_key(ICON, false);
+    if remote.node.state.meta.settings.get(&SERVER).and_then(|m| m.get(&key)).map(String::as_str) != Some(ICON_SVG) {
+        remote.send(&apex_server::proto::ClientMsg::Set { key, value: ICON_SVG.to_string(), attachment: None });
+    }
+    let _ = remote.propose(Proposal::Set { window: window.into(), key: meta::ICON.to_string(), value: Some(ICON.to_string()) }, TIMEOUT);
     let buffer = remote.node.state.window(window).map_err(|e| e.to_string())?.body_buffer().ok_or("not a text window")?;
     // the shell, $acmeshell (rc) -i unless a command was given
     let argv: Vec<String> = if cmd.is_empty() { vec![apex_server::command_shell(), "-i".into()] } else { cmd.to_vec() };

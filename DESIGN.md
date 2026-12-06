@@ -1843,11 +1843,10 @@ left of the connection mark, the heartbeat's round trip and the log's
   lighter -- lighter is what is written on, as the body's paper and
   an input's box are. It begins as it ends, with the card's own
   corner at its top, and is square at its foot: a leaf of the paper
-  under it come up into the bar. At rest the
-  step between the two is small (three tenths of it), there for one
-  who looks; it is whole exactly while what is typed would go to the
-  tag's words (the keys' view is the tag), which is when where to
-  write is asked; the pointer merely on the tag does not.
+  under it come up into the bar. It is there only while what is typed would go
+  to the tag's words (the keys' view is the tag), which is when where
+  to write is asked: at rest the bar is one tone, its own, and the
+  pointer merely on the tag changes nothing.
   A process behind a window is not said: a terminal is what it is.
   That a window has grown to its column, others hidden behind it, is
   not the window's to say, and its mark does not: what is behind it

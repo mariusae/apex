@@ -4005,10 +4005,10 @@ impl Element for TextElement {
             // a window's tag has two grounds: the head on the tag's own,
             // and where the user's words are typed a lighter one, as
             // paper is -- lighter is what is written on
-            // (the step between them small at rest, and whole exactly
-            // while what is typed would go to the tag's words: the
-            // keys' view is this tag)
-            let head_tone = crate::theme::theme().tag_head_as(pp.key_caret.is_some()).filter(|_| pp.kind == Kind::WinTag);
+            // (only while what is typed would go to the tag's words --
+            // the keys' view is this tag; at rest the bar is one tone,
+            // its own)
+            let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag && pp.key_caret.is_some());
             if head_tone.is_none() || pp.lines.is_empty() {
                 window.paint_quad(fill(bounds, bg).corner_radii(radii));
             }

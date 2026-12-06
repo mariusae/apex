@@ -518,9 +518,6 @@ pub fn is_dark() -> bool {
     }
 }
 
-/// How much of the step between a tag's two grounds is there at rest.
-const TAG_REST: f32 = 0.3;
-
 impl Theme {
     /// A B2 (`exec`) or B3 sweep, and the pill under what a click would
     /// take, as a chat app draws a link: a pale wash of the button's
@@ -656,24 +653,16 @@ impl Theme {
     /// (`tag_bg`), on light paper and on dark, so the two differ in
     /// lightness and not in hue: what the user's own words are typed
     /// on, as paper is, the head -- its label, its path, its verbs --
-    /// on the tag's own. At rest the step between the two is small,
-    /// there to be seen by one who looks; it is the whole of it
-    /// (`lit`) exactly while what is typed would go to the tag's
-    /// words -- the keys' view is the tag -- which is when where to
-    /// write is asked. None in Acme's colours, whose tag is one colour and
-    /// keeps its line between the two.
-    pub fn tag_head_as(&self, lit: bool) -> Option<u32> {
+    /// on the tag's own. It is there only while what is typed would
+    /// go to those words (the keys' view is the tag), which is when
+    /// where to write is asked: at rest the bar is one tone, its own.
+    /// None in Acme's colours, whose tag is one colour always.
+    pub fn tag_head(&self) -> Option<u32> {
         // (by the bar's own lightness, so a palette drawn as a preview
         // in the other appearance is right too)
         let (r, g, b) = ((self.tag_bg >> 16) & 0xFF, (self.tag_bg >> 8) & 0xFF, self.tag_bg & 0xFF);
         let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
-        let step = if dark { 0.12 } else { 0.55 };
-        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if lit { step } else { step * TAG_REST }))
-    }
-
-    /// `tag_head_as`, at rest.
-    pub fn tag_head(&self) -> Option<u32> {
-        self.tag_head_as(false)
+        (!self.acme).then(|| mix(self.tag_bg, 0xFF_FFFF, if dark { 0.12 } else { 0.55 }))
     }
 
     /// A chip under words in a tag or the title bar: a tint of the

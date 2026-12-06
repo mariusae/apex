@@ -234,7 +234,7 @@ pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bo
 
 /// The icon window `w` has in place of its handle, holding something
 /// uncommitted or not (`dirty`): the set it names, as a tool gave it;
-/// else, for a directory, a folder. None for any other window, which
+/// else, for a directory, a folder, and for a terminal, one. None for any other window, which
 /// keeps its handle -- and for one whose set cannot be drawn.
 pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) -> Option<HandleIcon> {
     if let Some((_, outline, filled)) = node.window_icon(w) {
@@ -243,7 +243,16 @@ pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) ->
             return Some(HandleIcon { mark, filled: fill.is_some(), pip: dirty && fill.is_none() });
         }
     }
-    (node.kind_of(node.named_by(w)) == apex_core::WinKind::Dir).then(|| HandleIcon { mark: Mark::Own(index(if dirty { "kind:dir/fill" } else { "kind:dir" })), filled: dirty, pip: false })
+    // apex's own windows: a directory a folder, a terminal (Newterm's)
+    // a terminal
+    let own = if node.kind_of(node.named_by(w)) == apex_core::WinKind::Dir {
+        "kind:dir"
+    } else if matches!(node.pane(node.shown(w)).map(|p| p.body), Some(apex_core::Body::Term(_))) {
+        "kind:term"
+    } else {
+        return None;
+    };
+    Some(HandleIcon { mark: Mark::Own(index(&if dirty { format!("{own}/fill") } else { own.to_string() })), filled: dirty, pip: false })
 }
 
 /// `mark` painted in `bounds`, in `ink`.
