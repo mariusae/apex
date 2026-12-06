@@ -475,6 +475,10 @@ pub struct Tool {
     incoming: BTreeMap<u32, Served>,
 }
 
+/// The icon set of a diff's window (`Tool::diff`), and its drawing.
+pub const DIFF_ICON: &str = "diff";
+pub const DIFF_ICON_SVG: &str = include_str!("icons/diff.svg");
+
 impl Tool {
     /// Attach to the session this program was started in, as the tool
     /// called `name` (what rules and `apex ps` know it by).
@@ -1121,6 +1125,11 @@ impl Tool {
         };
         self.replace(w, 0, END, &text)?;
         self.propose(Proposal::Diff { window: w.into(), on: true })?;
+        // what it is, where windows say that by an icon: a plus over
+        // a minus (an outline only: a diff holds nothing unsaved)
+        if self.offer_icon(DIFF_ICON, DIFF_ICON_SVG, None).is_ok() {
+            let _ = self.set_icon(w, Some(DIFF_ICON));
+        }
         // shown: a new one from its top; one written again where it is
         // showing, so that whoever is reading it is not scrolled away
         let at = was_there.then(|| self.remote.node.pane(w).and_then(|p| p.body_buffer()).and_then(|b| self.remote.node.state.buffer(b).ok()).and_then(|b| b.views.get(&ViewId::Body(w)).map(|v| v.origin))).flatten().unwrap_or(0);
