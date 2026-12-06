@@ -13,9 +13,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use apex_server::proto::{FileFrame, IoFrame};
+use apex_blob::wire::Said;
 
 use crate::pictures::Picture;
 
@@ -24,10 +24,6 @@ const PAD: f32 = 12.;
 
 /// The largest file read at all; one larger is said to be too large.
 pub const MOST: u64 = 512 << 20;
-/// How long a read may wait for the host to say anything.
-const PATIENCE: Duration = Duration::from_secs(30);
-/// How often a file of this machine's is looked at for a change.
-const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 /// What a file was found to be.
 #[derive(Clone)]
@@ -45,6 +41,9 @@ pub enum Content {
 pub struct Read {
     pub content: Content,
     pub bytes: Arc<Vec<u8>>,
+    /// The version these bytes are (`apex_blob`): what a change made
+    /// here is sent as a patch from.
+    pub id: Option<apex_blob::Hash>,
 }
 
 /// What a window on a file shows now.
@@ -162,7 +161,9 @@ impl Medias {
 }
 
 /// Read `path` whole, saying how much has come, then watch it, until
-/// `stop`.
+/// `stop`: the host says each version it comes to, and each is fetched
+/// as what this app has not of it -- a patch from the one before, or
+/// the chunks it lacks (`hostfiles`, DESIGN.md "Bytes").
 fn read_and_watch(plane: Plane, path: &str, generation: u64, events: &Events, stop: &AtomicBool, wake: Option<&(dyn Fn() + Send + Sync)>) {
     let say = |e: Event| {
         events.lock().unwrap().push((path.to_string(), generation, e));
@@ -170,133 +171,50 @@ fn read_and_watch(plane: Plane, path: &str, generation: u64, events: &Events, st
             w();
         }
     };
-    // (said no more often than a frame or so)
-    let mut last = Instant::now() - Duration::from_secs(1);
-    let mut progress = |got: u64, of: Option<u64>| {
-        if last.elapsed() >= Duration::from_millis(50) {
-            last = Instant::now();
-            say(Event::Progress { got, of });
-        }
-    };
-    let bytes = match &plane {
-        Some(plane) => fetch(plane, path, stop, &mut progress),
-        None => read_here(path, stop, &mut progress),
-    };
-    let bytes = match bytes {
-        Ok(b) => b,
-        Err(e) => return say(Event::Failed(e)),
-    };
-    let mut seen = digest(&bytes);
-    say(Event::Done(content(path, bytes)));
-    match &plane {
-        Some(plane) => {
-            let since = seen.to_string();
-            let (stream, rx) = plane.open("GET", &apex_server::remote::file_url(path), &[("Watch", "1"), ("Since", &since)]);
-            while !stop.load(Ordering::Relaxed) {
-                match rx.recv_timeout(Duration::from_millis(500)) {
-                    Ok(IoFrame::Body(b)) => {
-                        let Some(frame) = FileFrame::decode(&b) else { continue };
-                        let d = digest(&frame.bytes);
-                        if d != seen {
-                            seen = d;
-                            say(Event::Done(content(path, frame.bytes)));
-                        }
+    let host = crate::hostfiles::host(plane);
+    let store = crate::hostfiles::store();
+    let watch = host.watch(path, None);
+    // the last version shown: what the next is fetched against
+    let mut last: Option<apex_blob::Hash> = None;
+    say(Event::Progress { got: 0, of: None });
+    while !stop.load(Ordering::Relaxed) {
+        match watch.rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(Said::Version { id, manifest }) => {
+                if Some(id) == last {
+                    continue;
+                }
+                let len = manifest.len();
+                if len > MOST {
+                    say(Event::Failed(format!("too large to show here ({})", size(len))));
+                    continue;
+                }
+                let first = last.is_none();
+                // (said no more often than a frame or so; and only the
+                // first time: a change comes in place of what is shown)
+                let mut told = Instant::now() - Duration::from_secs(1);
+                let mut progress = |got: u64, lacking: u64| {
+                    if first && told.elapsed() >= Duration::from_millis(50) {
+                        told = Instant::now();
+                        say(Event::Progress { got: len - lacking + got, of: Some(len) });
                     }
-                    Ok(IoFrame::Response { .. }) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    _ => break,
-                }
-            }
-            plane.reset(stream, "done");
-        }
-        None => {
-            let stamp = |p: &str| std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
-            let mut was = stamp(path);
-            while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(LOOK_AGAIN);
-                let now = stamp(path);
-                if now != was && now.is_some() {
-                    was = now;
-                    if let Ok(b) = std::fs::read(path) {
-                        let d = digest(&b);
-                        if d != seen {
-                            seen = d;
-                            say(Event::Done(content(path, b)));
-                        }
+                };
+                let base = last.or_else(|| crate::hostfiles::last_of(path));
+                match apex_server::blobs::fetch(&*host, &store, id, &manifest, base, &mut progress) {
+                    Ok(bytes) => {
+                        last = Some(id);
+                        crate::hostfiles::read_as(path, id);
+                        let mut r = content(path, bytes);
+                        r.id = Some(id);
+                        say(Event::Done(r));
                     }
+                    Err(e) => say(Event::Failed(e)),
                 }
             }
+            // (gone after it was shown: what was shown stays)
+            Ok(Said::Gone(why)) => say(Event::Failed(why)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
         }
-    }
-}
-
-/// The file over the plane, as it comes.
-fn fetch(plane: &apex_server::plane::IoPlane, path: &str, stop: &AtomicBool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<Vec<u8>, String> {
-    let (stream, rx) = plane.open("GET", &apex_server::remote::file_url(path), &[]);
-    let r = (|| {
-        let (mut status, mut of, mut body) = (None, None, Vec::new());
-        let mut heard = Instant::now();
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return Err("stopped".to_string());
-            }
-            if heard.elapsed() > PATIENCE {
-                return Err("the host did not answer".into());
-            }
-            match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(IoFrame::Response { status: s, headers }) => {
-                    heard = Instant::now();
-                    status = Some(s);
-                    of = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse::<u64>().ok());
-                    if of.is_some_and(|n| n > MOST) {
-                        return Err(format!("too large to show here ({})", size(of.unwrap_or(0))));
-                    }
-                    progress(0, of);
-                }
-                Ok(IoFrame::Body(b)) => {
-                    heard = Instant::now();
-                    body.extend_from_slice(&b);
-                    progress(body.len() as u64, of);
-                }
-                Ok(IoFrame::End) => {
-                    return match status {
-                        Some(200) => Ok(body),
-                        Some(_) => Err(String::from_utf8_lossy(&body).trim().to_string()),
-                        None => Err("the host ended it unanswered".into()),
-                    };
-                }
-                Ok(IoFrame::Reset { reason }) => return Err(reason),
-                Ok(IoFrame::Request { .. }) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => return Err("the connection went".into()),
-            }
-        }
-    })();
-    plane.close(stream);
-    r
-}
-
-/// The file from this machine's disk, a piece at a time.
-fn read_here(path: &str, stop: &AtomicBool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let said = |e: std::io::Error| format!("{path}: {e}");
-    let mut f = std::fs::File::open(path).map_err(said)?;
-    let of = f.metadata().map_err(said)?.len();
-    if of > MOST {
-        return Err(format!("too large to show here ({})", size(of)));
-    }
-    let mut out = Vec::with_capacity(of as usize);
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Err("stopped".into());
-        }
-        let n = f.read(&mut buf).map_err(said)?;
-        if n == 0 {
-            return Ok(out);
-        }
-        out.extend_from_slice(&buf[..n]);
-        progress(out.len() as u64, Some(of));
     }
 }
 
@@ -324,7 +242,7 @@ pub fn content(path: &str, bytes: Vec<u8>) -> Read {
     } else {
         Content::Other(what(&bytes))
     };
-    Read { content, bytes: Arc::new(bytes) }
+    Read { content, bytes: Arc::new(bytes), id: None }
 }
 
 fn is_svg(path: &str, bytes: &[u8]) -> bool {
@@ -431,12 +349,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("apex-media-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("big.bin");
-        std::fs::write(&path, vec![7u8; (3 << 20) + 5]).unwrap();
-        let mut said = Vec::new();
-        let bytes = read_here(path.to_str().unwrap(), &AtomicBool::new(false), &mut |got, of| said.push((got, of))).unwrap();
-        assert_eq!(bytes.len(), (3 << 20) + 5);
-        assert_eq!(said.last(), Some(&(((3 << 20) + 5) as u64, Some(((3 << 20) + 5) as u64))));
-        assert!(said.len() >= 3, "{said:?}");
+        let bytes: Vec<u8> = (0..(3u32 << 20) + 5).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let events: Events = Default::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (p, ev, st) = (path.to_str().unwrap().to_string(), events.clone(), stop.clone());
+        let reader = std::thread::spawn(move || read_and_watch(None, &p, 1, &ev, &st, None));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let done = loop {
+            if let Some(r) = events.lock().unwrap().iter().find_map(|(_, _, e)| match e {
+                Event::Done(r) => Some(r.clone()),
+                _ => None,
+            }) {
+                break r;
+            }
+            assert!(Instant::now() < deadline, "read");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert_eq!(*done.bytes, bytes);
+        assert!(done.id.is_some());
+        let said: Vec<_> = events.lock().unwrap().iter().filter_map(|(_, _, e)| match e {
+            Event::Progress { got, of } => Some((*got, *of)),
+            _ => None,
+        }).collect();
+        assert_eq!(said.first(), Some(&(0, None)), "the window says something at once");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

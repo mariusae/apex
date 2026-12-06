@@ -15,7 +15,7 @@ use std::thread;
 use apex_core::log::MirrorHook;
 use apex_core::*;
 
-use crate::proto::{Answer, FileFrame, IoFrame, NavAnswer, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script, SessionInfo, WindowEvent};
+use crate::proto::{Answer, IoFrame, NavAnswer, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script, SessionInfo, WindowEvent};
 use crate::{proposal, Proposal};
 
 /// A shared, buffered writer: the mirror hook and the owner both send.
@@ -1267,11 +1267,22 @@ impl Remote {
         self.wait_for(timeout, |l| l.trace.take())
     }
 
-    /// The bytes of a file on the host: `GET file://path` on the I/O plane.
-    pub fn read_file(&mut self, path: &str, timeout: std::time::Duration) -> Result<Vec<u8>, String> {
-        let stream = self.io_open("GET", &file_url(path), &[]);
-        let (status, body) = self.io_collect(stream, timeout)?;
-        io_result(status, body)
+    /// The bytes of a file on the host, as every file's bytes come
+    /// (`blobs`, DESIGN.md "Bytes"): its version, and the chunks this
+    /// machine's store has not of it.
+    pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        crate::blobs::read(&self.file_host(), &file_store()?, path, None, &mut |_, _| {}).map(|(_, b)| b)
+    }
+
+    /// File `path` on the host written as `bytes`: the chunks of them it
+    /// has not sent, then the version.
+    pub fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        crate::blobs::write(&self.file_host(), &file_store()?, path, None, bytes).map(|_| ())
+    }
+
+    /// The host's files, over this connection's plane (`blobs`).
+    pub fn file_host(&self) -> crate::blobs::PlaneHost {
+        crate::blobs::PlaneHost(self.io_plane())
     }
 
     /// Open a stream on the I/O plane with a request; its id, for the
@@ -1345,11 +1356,11 @@ impl Remote {
         Ok((status, body))
     }
 
-    /// The next body on a watch stream, as a `FileFrame`, if one is in.
-    pub fn io_next_file(&mut self, stream: u32) -> Option<FileFrame> {
+    /// The next body that came on `stream`, if one is in.
+    pub fn io_next_body(&mut self, stream: u32) -> Option<Vec<u8>> {
         let i = self.link.io.iter().position(|(s, f)| *s == stream && matches!(f, IoFrame::Body(_)))?;
         match self.link.io.remove(i).1 {
-            IoFrame::Body(b) => FileFrame::decode(&b),
+            IoFrame::Body(b) => Some(b),
             _ => None,
         }
     }
@@ -1368,26 +1379,6 @@ impl Remote {
     /// replicated record (`Meta::procs`) as it happens.
     pub fn kill(&mut self, targets: Vec<String>) {
         self.send(&ClientMsg::Kill { targets });
-    }
-
-    /// Subscribe to a file on the host: `GET file://path` with `Watch`.
-    /// The stream and the bytes now; after each change `io_next_file` on
-    /// the stream has the file again, until `unwatch`.
-    pub fn watch(&mut self, path: &str, timeout: std::time::Duration) -> Result<(u32, Vec<u8>), String> {
-        let stream = self.io_open("GET", &file_url(path), &[("Watch", "1")]);
-        let status = self.io_response(stream, timeout)?;
-        if status != 200 {
-            let (_, body) = self.io_collect_body(stream, timeout)?;
-            return Err(String::from_utf8_lossy(&body).to_string());
-        }
-        let first = self.wait_for(timeout, |l| {
-            let i = l.io.iter().position(|(s, f)| *s == stream && matches!(f, IoFrame::Body(_)))?;
-            match l.io.remove(i).1 {
-                IoFrame::Body(b) => FileFrame::decode(&b).map(|f| f.bytes),
-                _ => None,
-            }
-        })?;
-        Ok((stream, first))
     }
 
     /// The body of a stream whose response head was already taken.
@@ -1689,6 +1680,12 @@ mod tests {
 
 /// `file://` for a path on the host, percent-encoding what a URL cannot
 /// carry bare.
+/// This machine's store of files' bytes as they were sent it (the
+/// app's too: `apex_blob::store::default_root`).
+pub fn file_store() -> Result<apex_blob::Store, String> {
+    apex_blob::Store::open(apex_blob::store::default_root(), 8 << 30).map_err(|e| format!("the store of files' bytes: {e}"))
+}
+
 pub fn file_url(path: &str) -> String {
     let mut out = String::from("file://");
     for b in path.bytes() {

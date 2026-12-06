@@ -411,19 +411,28 @@ fn an_attach_script_sets_the_clients_own_settings_and_cat_reads_files() {
 
 #[test]
 fn a_watched_file_streams_its_changes_until_unwatched() {
+    use apex_blob::wire::Said;
+    use apex_server::blobs::Host;
     let sock = daemon();
     let dir = std::env::temp_dir().join(format!("apex-cli-watch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("live.md");
     std::fs::write(&path, "one\n").unwrap();
     let p = path.display().to_string();
-    let mut c = Remote::connect_as(&sock, "main", "viewer", AttachmentKind::Tool).unwrap();
-    // the bytes now, version 1
-    let (stream, first) = c.watch(&p, Duration::from_secs(5)).unwrap();
+    let c = Remote::connect_as(&sock, "main", "viewer", AttachmentKind::Tool).unwrap();
+    let host = c.file_host();
+    let store = apex_blob::Store::open(dir.join("store"), 1 << 30).unwrap();
+    let bytes_of = |said: Said, base| match said {
+        Said::Version { id, manifest } => (id, apex_server::blobs::fetch(&host, &store, id, &manifest, base, &mut |_, _| {}).unwrap()),
+        Said::Gone(why) => panic!("{why}"),
+    };
+    // the version now
+    let w = host.watch(&p, None);
+    let (v1, first) = bytes_of(w.rx.recv_timeout(Duration::from_secs(5)).unwrap(), None);
     assert_eq!(first, b"one\n");
-    // and again when the file changes: version 2. At once -- a change
-    // made before the OS has started its watch is found all the same --
-    // and put in place whole, as an editor writes, so that the file is
+    // and the next when the file changes. At once -- a change made
+    // before the OS has started its watch is found all the same -- and
+    // put in place whole, as an editor writes, so that the file is
     // never seen half written
     let replace = |text: &str| {
         let tmp = dir.join("live.md.tmp");
@@ -431,41 +440,21 @@ fn a_watched_file_streams_its_changes_until_unwatched() {
         std::fs::rename(&tmp, &path).unwrap();
     };
     replace("two\n");
-    let next = |c: &mut Remote| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut got = None;
-        while Instant::now() < deadline && got.is_none() {
-            let _ = c.step(Duration::from_millis(100));
-            got = c.io_next_file(stream);
-        }
-        got
-    };
-    let f = next(&mut c).expect("no update after the change");
-    assert_eq!((f.version, f.bytes.as_slice()), (2, &b"two\n"[..]));
-    assert_eq!(f.path, p);
-    // a change is sent once, however many things said the file changed
-    // (the watch's events, the look every two seconds): the next frame
-    // is the next change
+    let (v2, got) = bytes_of(w.rx.recv_timeout(Duration::from_secs(10)).expect("no version after the change"), Some(v1));
+    assert_eq!(got, b"two\n");
+    // a change is said once, however many things said the file changed
+    // (the watch's events, the look every two seconds): the next is the
+    // next change
     replace("two and a half\n");
-    let f = next(&mut c).expect("no update after the second change");
-    assert_eq!((f.version, f.bytes.as_slice()), (3, &b"two and a half\n"[..]));
-    // not after the stream ends (settled: the change's own events all arrived)
-    c.unwatch(stream);
-    let settle = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < settle {
-        let _ = c.step(Duration::from_millis(50));
-    }
-    c.link.io.clear();
+    let (_, got) = bytes_of(w.rx.recv_timeout(Duration::from_secs(10)).expect("no version after the second change"), Some(v2));
+    assert_eq!(got, b"two and a half\n");
+    // not after the watch ends
+    drop(w);
+    std::thread::sleep(Duration::from_millis(500));
     std::fs::write(&path, "three\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        let _ = c.step(Duration::from_millis(100));
-    }
-    assert!(c.io_next_file(stream).is_none(), "still streaming after the stream ended");
-    // the plane from the command line: GET, PUT, a missing file, a watch
-    let out = ok(&sock, &["io", "GET", &format!("file://{p}")]);
-    assert_eq!(out, "three\n");
-    let put = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "io", "PUT", &format!("file://{p}")]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    // and from the command line: cat, put, a missing file, a watch
+    assert_eq!(ok(&sock, &["cat", &p]), "three\n");
+    let put = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "put", &p]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
     {
         use std::io::Write;
         put.stdin.as_ref().unwrap().write_all(b"four\n").unwrap();
@@ -473,9 +462,12 @@ fn a_watched_file_streams_its_changes_until_unwatched() {
     let put = put.wait_with_output().unwrap();
     assert!(put.status.success(), "{}", String::from_utf8_lossy(&put.stderr));
     assert_eq!(std::fs::read(&path).unwrap(), b"four\n");
-    let (success, _, err) = apex(&sock, &["io", "GET", "file:///nowhere/at/all"]);
-    assert!(!success && err.contains("404"), "{err}");
-    let mut watcher = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "io", "-watch", "GET", &format!("file://{p}")]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let (success, _, err) = apex(&sock, &["cat", "/nowhere/at/all"]);
+    assert!(!success && err.contains("No such file"), "{err}");
+    // the old way is no way
+    let (success, _, err) = apex(&sock, &["io", "GET", &format!("file://{p}")]);
+    assert!(!success && err.contains("501"), "{err}");
+    let mut watcher = Command::new(env!("CARGO_BIN_EXE_apex")).arg(format!("-socket={}", sock.display())).args(["-session=main", "cat", "-watch", &p]).stdout(std::process::Stdio::piped()).spawn().unwrap();
     // what it has written so far, read as it comes: the file as it is,
     // and then, changed once that is seen, the file again
     let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -498,7 +490,7 @@ fn a_watched_file_streams_its_changes_until_unwatched() {
     assert!(text.starts_with("four\n"), "{text:?}");
     replace("five\n");
     let text = says("five\n");
-    assert!(text.starts_with("four\n") && text.contains("five\n"), "{text:?}");
+    assert_eq!(text, "four\nfive\n");
     watcher.kill().unwrap();
     let _ = watcher.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -1008,33 +1000,27 @@ fn a_web_views_proxy_and_files_ride_the_plane() {
     let mut head = String::new();
     p.read_to_string(&mut head).unwrap();
     assert!(head.starts_with("HTTP/1.1 502"), "{head}");
-    // apexfile: a file on the host fetched on the plane by a thread
+    // apexfile: a file on the host read on the plane by a thread, and
+    // watched from the version read
+    use apex_server::blobs::Host;
     let dir = std::env::temp_dir().join(format!("apex-cli-plane-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("page.html");
     std::fs::write(&file, "<h1>hi</h1>").unwrap();
-    let (status, _, body) = plane.fetch("GET", &apex_server::remote::file_url(&file.display().to_string()), &[], None, Duration::from_secs(5)).unwrap();
-    assert_eq!((status, String::from_utf8_lossy(&body).to_string()), (200, "<h1>hi</h1>".to_string()));
-    let (status, _, _) = plane.fetch("GET", "file:///nowhere/at/all", &[], None, Duration::from_secs(5)).unwrap();
-    assert_eq!(status, 404);
+    let host = apex_server::blobs::PlaneHost(plane.clone());
+    let store = apex_blob::Store::open(dir.join("store"), 1 << 30).unwrap();
+    let f = file.display().to_string();
+    let (id, body) = apex_server::blobs::read(&host, &store, &f, None, &mut |_, _| {}).unwrap();
+    assert_eq!(body, b"<h1>hi</h1>");
+    assert!(apex_server::blobs::read(&host, &store, "/nowhere/at/all", None, &mut |_, _| {}).unwrap_err().contains("No such file"));
     assert_eq!(apex_server::plane::mime_for("/a/b.html"), "text/html; charset=utf-8");
     assert_eq!(apex_server::plane::mime_for("/a/b.PNG"), "image/png");
-    // and a watch stream a thread reads: the file now, then the change
-    let (stream, rx) = plane.open("GET", &apex_server::remote::file_url(&file.display().to_string()), &[("Watch", "1")]);
-    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), apex_server::proto::IoFrame::Response { status: 200, .. }));
-    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), apex_server::proto::IoFrame::Body(_)));
-    std::thread::sleep(Duration::from_millis(300));
+    let w = host.watch(&f, Some(id));
+    assert!(w.rx.recv_timeout(Duration::from_millis(300)).is_err(), "what it has is not said again");
     std::fs::write(&file, "<h1>changed</h1>").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut changed = false;
-    while !changed && Instant::now() < deadline {
-        if let Ok(apex_server::proto::IoFrame::Body(b)) = rx.recv_timeout(Duration::from_millis(200)) {
-            changed = apex_server::proto::FileFrame::decode(&b).is_some_and(|f| f.bytes == b"<h1>changed</h1>");
-        }
-    }
-    assert!(changed, "no frame after the change");
-    plane.end(stream);
-    plane.close(stream);
+    let changed = matches!(w.rx.recv_timeout(Duration::from_secs(10)), Ok(apex_blob::wire::Said::Version { id: now, .. }) if now != id);
+    assert!(changed, "no version after the change");
+    drop(w);
     let _ = std::fs::remove_dir_all(&dir);
     drop(c);
 }

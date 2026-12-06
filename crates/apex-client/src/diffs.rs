@@ -103,13 +103,7 @@ impl Acme {
         };
         let (landed, wake) = (self.diff_reads.landed.clone(), self.wake.clone());
         std::thread::spawn(move || {
-            let text = match plane {
-                Some(plane) => match plane.fetch("GET", &apex_server::remote::file_url(&path), &[], None, std::time::Duration::from_secs(30)) {
-                    Ok((200, _, body)) => String::from_utf8(body).ok(),
-                    _ => None,
-                },
-                None => std::fs::read_to_string(&path).ok(),
-            };
+            let text = crate::hostfiles::read(plane, &path, 64 << 20, &mut |_, _| {}).ok().and_then(|(_, b)| String::from_utf8(b).ok());
             landed.lock().unwrap().push((at, b, version, ask, text));
             if let Some(wake) = wake {
                 wake();

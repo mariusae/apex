@@ -29,8 +29,8 @@ use gpui::{Bounds, Pixels, Point, Window};
 
 use apex_core::FaceRef;
 use apex_server::plane::{alias_loopback_url, host_file, mime_for, start_connect_proxy, unalias_url, IoPlane};
-use apex_server::proto::{file_url_path, FileFrame, IoFrame};
-use apex_server::remote::{file_url, Wake};
+use apex_server::proto::file_url_path;
+use apex_server::remote::Wake;
 
 pub enum WebEvent {
     /// The page went to `url` (a link, a redirect, a form).
@@ -539,7 +539,7 @@ pub struct WebHost {
     /// when the page finishes, or after a while when it never says so.
     loading: Option<std::time::Instant>,
     /// Watch streams on the host files this page fetched, by path.
-    watches: Arc<Mutex<HashMap<String, u32>>>,
+    watches: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
     plane: Option<IoPlane>,
     /// Where the page last said it was scrolled: top, length, and how much
     /// shows, for the scrollbar beside it.
@@ -692,11 +692,8 @@ impl Drop for WebHost {
             fail::forget(&*wk as *const _ as *mut objc::runtime::Object);
         }
         // the watches end with the page
-        if let Some(plane) = &self.plane {
-            for (_, stream) in self.watches.lock().unwrap().drain() {
-                plane.end(stream);
-                plane.close(stream);
-            }
+        for (_, stop) in self.watches.lock().unwrap().drain() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
@@ -1649,7 +1646,7 @@ impl Webs {
         // coming onto one and leaving it are told as they happen
         #[cfg(target_os = "macos")]
         hit::watch();
-        let watches: Arc<Mutex<HashMap<String, u32>>> = Arc::new(Mutex::new(HashMap::new()));
+        let watches: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>> = Arc::new(Mutex::new(HashMap::new()));
         let (tx1, tx2, tx3, tx4) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.tx.clone());
         let (wake1, wake2, wake3, wake4) = (self.wake.clone(), self.wake.clone(), self.wake.clone(), self.wake.clone());
         let said = self.said.clone();
@@ -2502,13 +2499,16 @@ if (best) {{
     }
 }
 
+/// The largest file a page's resource may be.
+const MOST_RESOURCE: u64 = 256 << 20;
+
 /// Answers `apexfile://` requests for one page: the file from the host
 /// over the plane (or the disk, with no plane), watched from then on so
 /// a change reloads the page.
 #[derive(Clone)]
 struct Fetcher {
     plane: Option<IoPlane>,
-    watches: Arc<Mutex<HashMap<String, u32>>>,
+    watches: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
     events: Sender<(FaceRef, WebEvent)>,
     wake: Option<Wake>,
     window: FaceRef,
@@ -2534,15 +2534,11 @@ impl Fetcher {
             None => return respond(responder, 400, "text/plain", format!("{url}: not a host file").into_bytes()),
         };
         let path = path.display().to_string();
-        let (status, body) = match &self.plane {
-            Some(plane) => match plane.fetch("GET", &file_url(&path), &[], None, Duration::from_secs(30)) {
-                Ok((status, _, body)) => (status, body),
-                Err(e) => (502, e.into_bytes()),
-            },
-            None => match std::fs::read(&path) {
-                Ok(b) => (200, b),
-                Err(e) => (if e.kind() == std::io::ErrorKind::NotFound { 404 } else { 500 }, format!("{path}: {e}").into_bytes()),
-            },
+        // (the host's, as every file's bytes come: `hostfiles`)
+        let (status, body) = match crate::hostfiles::read(self.plane.clone(), &path, MOST_RESOURCE, &mut |_, _| {}) {
+            Ok((_, b)) => (200, b),
+            Err(e) if crate::hostfiles::not_there(&e) => (404, e.into_bytes()),
+            Err(e) => (502, e.into_bytes()),
         };
         if status == 200 {
             self.watch(&path);
@@ -2588,28 +2584,26 @@ impl Fetcher {
                 return;
             }
         }
-        let (stream, rx) = plane.open("GET", &file_url(path), &[("Watch", "1")]);
-        self.watches.lock().unwrap().insert(path.to_string(), stream);
+        // from the version just read (`hostfiles::last_of`): only a
+        // change is said
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.watches.lock().unwrap().insert(path.to_string(), stop.clone());
         let (events, wake, window, watches) = (self.events.clone(), self.wake.clone(), self.window, self.watches.clone());
-        let path = path.to_string();
+        let (path, plane) = (path.to_string(), plane.clone());
         std::thread::spawn(move || {
-            let mut first = true;
-            loop {
-                match rx.recv() {
-                    Ok(IoFrame::Body(b)) => {
-                        if first {
-                            first = false; // the file now, which the page already has
-                            continue;
-                        }
-                        if FileFrame::decode(&b).is_some() {
-                            let _ = events.send((window, WebEvent::Reload));
-                            if let Some(k) = &wake {
-                                k();
-                            }
+            let host = crate::hostfiles::host(Some(plane));
+            // (ended, dropped, with the page)
+            let watch = host.watch(&path, crate::hostfiles::last_of(&path));
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                match watch.rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(apex_blob::wire::Said::Version { .. }) => {
+                        let _ = events.send((window, WebEvent::Reload));
+                        if let Some(k) = &wake {
+                            k();
                         }
                     }
-                    Ok(IoFrame::Response { .. }) => {}
-                    _ => break,
+                    Ok(apex_blob::wire::Said::Gone(_)) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => break,
                 }
             }
             watches.lock().unwrap().remove(&path);

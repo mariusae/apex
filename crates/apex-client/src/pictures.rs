@@ -169,22 +169,14 @@ impl Pictures {
 }
 
 /// The file at `path` on the host read and decoded, on whatever thread
-/// this is called on (never the UI's): over the session's plane, or --
-/// with none, the session being this machine's -- from its disk. `mark`
+/// this is called on (never the UI's), as every file's bytes are
+/// (`hostfiles`): over the session's plane, or, with none, the disk
+/// here. `mark`
 /// is what the file had when last read: the same again is `Same`.
 pub fn read(plane: Option<&apex_server::plane::IoPlane>, path: &str, mark: u64) -> Read {
-    let bytes = match plane {
-        Some(plane) => match plane.fetch("GET", &apex_server::remote::file_url(path), &[], None, Duration::from_secs(30)) {
-            Ok((200, _, body)) => body,
-            _ => return Read::Not,
-        },
-        None => match std::fs::metadata(path) {
-            Ok(m) if m.is_file() && m.len() as usize <= MOST_FILE => match std::fs::read(path) {
-                Ok(b) => b,
-                Err(_) => return Read::Not,
-            },
-            _ => return Read::Not,
-        },
+    let bytes = match crate::hostfiles::read(plane.cloned(), path, MOST_FILE as u64, &mut |_, _| {}) {
+        Ok((_, b)) => b,
+        Err(_) => return Read::Not,
     };
     decoded(&bytes, mark)
 }

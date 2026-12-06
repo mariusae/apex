@@ -177,7 +177,7 @@ pub struct Parked {
     pub node: Node,
     pub url: SessionUrl,
     pub target: WakeTarget,
-    pub previews: Vec<(u64, String, Option<String>, u32)>,
+    pub previews: Vec<crate::app::Previewing>,
     pub live: HashMap<String, Live>,
     pub snarfouts: Vec<(u64, TermId, u64)>,
     pub pending_goto: Option<Loc>,

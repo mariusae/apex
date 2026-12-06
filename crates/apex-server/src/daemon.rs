@@ -19,7 +19,7 @@ use std::thread;
 
 use apex_core::*;
 
-use crate::proto::{SessionInfo, file_url_path, Answer, FileFrame, IoFrame, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script};
+use crate::proto::{SessionInfo, Answer, IoFrame, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script};
 use crate::{PlumbReq, PlumbStep, proposal, proposal::FaceBody, Proposal, Server, ServerEvent};
 
 /// Start a daemon on `socket` from the `apex` binary at `exe`, detached
@@ -220,24 +220,8 @@ struct Conn {
     paced_in: u64,
 }
 
-/// What a watch stream last carried, to tell a change from none: the
-/// bytes' hash (and so their length).
-fn digest(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    h.finish()
-}
-
 /// An open stream on the I/O plane.
 enum IoStream {
-    /// `GET file://` with `Watch`: every change sends the file again.
-    /// `sent` is what the last frame carried (`digest`): the file is
-    /// sent when it is not that, so a change is one whatever said so
-    /// (an event, a rescan, both), and what says so twice sends once.
-    Watch { path: PathBuf, version: u64, sent: u64 },
-    /// `PUT file://`: the body so far, written when the stream ends.
-    Put { path: PathBuf, body: Vec<u8> },
     /// `apex-blob:` (`blobs`): what it asks, its body so far, and whether
     /// it is being answered (on a thread of its own).
     Blob { ask: crate::blobs::Ask, body: Vec<u8>, started: bool },
@@ -1436,7 +1420,7 @@ impl Daemon {
         match frame {
             IoFrame::Request { method, url, headers } => self.io_request(id, name, stream, &method, &url, &headers),
             IoFrame::Body(bytes) => match self.conns.get_mut(&id).and_then(|c| c.streams.get_mut(&stream)) {
-                Some(IoStream::Put { body, .. }) | Some(IoStream::Fetch { body, .. }) => body.extend_from_slice(&bytes),
+                Some(IoStream::Fetch { body, .. }) => body.extend_from_slice(&bytes),
                 Some(IoStream::Drop(part)) => part.write(&bytes),
                 Some(IoStream::ClipPut { body, .. }) | Some(IoStream::ClipAnswer { body, .. }) => body.extend_from_slice(&bytes),
                 Some(IoStream::Blob { body, started: false, .. }) => body.extend_from_slice(&bytes),
@@ -1478,14 +1462,6 @@ impl Daemon {
                 }
                 let Some(st) = c.streams.remove(&stream) else { return };
                 match st {
-                    IoStream::Put { path, body } => {
-                        let (status, text) = match std::fs::write(&path, &body) {
-                            Ok(()) => (200, String::new()),
-                            Err(e) => (io_status(&e), format!("{}: {e}", path.display())),
-                        };
-                        self.io_finish(id, stream, status, text.into_bytes());
-                    }
-                    IoStream::Watch { path, .. } => self.unwatch_unused(name, &path),
                     IoStream::Drop(part) => match part.finish() {
                         Ok(path) => {
                             self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status: 200, headers: vec![("Location".into(), path.display().to_string())] } });
@@ -1548,52 +1524,8 @@ impl Daemon {
             }
             return;
         }
-        let Some(path) = file_url_path(url) else {
-            return self.io_finish(id, stream, 501, format!("{method} {url}: not something this server does").into_bytes());
-        };
-        let watch = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("watch") && !v.is_empty() && v != "0");
-        match method {
-            "GET" if watch => {
-                // read, then watched: a change between the two is found
-                // by the first rescan, which looks at every file it has
-                // not looked at before, and sent since it is not these
-                // bytes
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(e) => return self.io_finish(id, stream, io_status(&e), format!("{}: {e}", path.display()).into_bytes()),
-                };
-                if let Some(s) = self.sessions.get_mut(name) {
-                    s.server.subscribe(&s.view, &path);
-                }
-                if let Some(c) = self.conns.get_mut(&id) {
-                    c.streams.insert(stream, IoStream::Watch { path: path.clone(), version: 1, sent: digest(&bytes) });
-                }
-                self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status: 200, headers: vec![("Watch".into(), "1".into())] } });
-                // (not sent again to one that says it has them: `Since`,
-                // their digest, from a read just made)
-                let since = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("since")).and_then(|(_, v)| v.parse::<u64>().ok());
-                if since != Some(digest(&bytes)) {
-                    let frame = FileFrame { version: 1, path: path.display().to_string(), bytes };
-                    self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(frame.encode()) });
-                }
-            }
-            "GET" => match std::fs::read(&path) {
-                Ok(bytes) => {
-                    self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status: 200, headers: vec![("Content-Length".into(), bytes.len().to_string())] } });
-                    for chunk in bytes.chunks(256 * 1024) {
-                        self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(chunk.to_vec()) });
-                    }
-                    self.send(id, ServerMsg::Io { stream, frame: IoFrame::End });
-                }
-                Err(e) => self.io_finish(id, stream, io_status(&e), format!("{}: {e}", path.display()).into_bytes()),
-            },
-            "PUT" => {
-                if let Some(c) = self.conns.get_mut(&id) {
-                    c.streams.insert(stream, IoStream::Put { path, body: Vec::new() });
-                }
-            }
-            _ => self.io_finish(id, stream, 405, format!("{method} {url}: GET (with Watch) or PUT").into_bytes()),
-        }
+        // (a file's bytes are `apex-blob:`'s, and only)
+        self.io_finish(id, stream, 501, format!("{method} {url}: not something this server does").into_bytes())
     }
 
     /// `PUT apex-drop:NAME` with `Key` and `Length`: a file dropped on
@@ -1868,7 +1800,7 @@ impl Daemon {
                     self.send(conn, ServerMsg::Io { stream, frame: IoFrame::Reset { reason: "the other end went".into() } });
                 }
             }
-            IoStream::Watch { path, .. } | IoStream::BlobWatch { path } => self.unwatch_unused(name, &path),
+            IoStream::BlobWatch { path } => self.unwatch_unused(name, &path),
             IoStream::Tunnel { sock: Some(s), .. } => {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
@@ -1951,32 +1883,6 @@ impl Daemon {
                 }
             });
         }
-        let watched = |c: &Conn| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } if p == path));
-        if !self.conns.values().any(watched) {
-            return;
-        }
-        let bytes = std::fs::read(path).unwrap_or_default();
-        let now = digest(&bytes);
-        let mut targets: Vec<(u64, u32, u64)> = Vec::new();
-        for (id, c) in self.conns.iter_mut() {
-            if c.session != Some(sid) {
-                continue;
-            }
-            for (sn, st) in c.streams.iter_mut() {
-                if let IoStream::Watch { path: p, version, sent } = st {
-                    // (a stream that has these bytes has this change)
-                    if p == path && *sent != now {
-                        *version += 1;
-                        *sent = now;
-                        targets.push((*id, *sn, *version));
-                    }
-                }
-            }
-        }
-        for (id, stream, version) in targets {
-            let frame = FileFrame { version, path: path.display().to_string(), bytes: bytes.clone() };
-            self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(frame.encode()) });
-        }
     }
 
     /// Stop watching `path` for the session unless a stream somewhere
@@ -1984,7 +1890,7 @@ impl Daemon {
     fn unwatch_unused(&mut self, name: &str, path: &Path) {
         let Some(s) = self.sessions.get_mut(name) else { return };
         let sid = s.id;
-        let wanted = self.conns.values().any(|c| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } | IoStream::BlobWatch { path: p } if p == path)));
+        let wanted = self.conns.values().any(|c| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::BlobWatch { path: p } if p == path)));
         if !wanted {
             s.server.unsubscribe(&s.view, path);
         }
@@ -2376,15 +2282,6 @@ fn link_beside(name: &str) -> Option<String> {
         let _ = std::os::unix::fs::symlink("apex", &link);
     }
     link.exists().then(|| link.display().to_string())
-}
-
-/// An HTTP status for a file error.
-fn io_status(e: &std::io::Error) -> u16 {
-    match e.kind() {
-        std::io::ErrorKind::NotFound => 404,
-        std::io::ErrorKind::PermissionDenied => 403,
-        _ => 500,
-    }
 }
 
 #[cfg(test)]

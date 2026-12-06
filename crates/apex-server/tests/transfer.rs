@@ -65,26 +65,32 @@ fn bytes(n: usize) -> Vec<u8> {
     (0..n as u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect()
 }
 
+/// Chunks as `POST apex-blob:put` takes them, and their hashes.
+fn chunked(data: &[u8]) -> (Vec<u8>, Vec<apex_blob::Hash>) {
+    let (_, parts) = apex_blob::Manifest::of(data);
+    (parts.iter().flat_map(|(h, b)| apex_blob::wire::chunk(h, b)).collect(), parts.iter().map(|(h, _)| *h).collect())
+}
+
 #[test]
 fn a_paced_body_goes_as_acknowledged_and_arrives_whole() {
     let sock = daemon();
     let r = Remote::connect(&sock, "main", "uploader").unwrap();
     let plane = r.io_plane();
-    let dir = scratch("whole");
-    let path = dir.join("big.bin");
     let data = bytes(3_000_000);
-    let (stream, rx) = plane.open("PUT", &format!("file://{}", path.display()), &[("Paced", "1")]);
+    let (body, hashes) = chunked(&data);
+    let (stream, rx) = plane.open("POST", "apex-blob:put", &[("Paced", "1")]);
     let mut went = Vec::new();
-    plane.send_paced(stream, &mut &data[..], data.len() as u64, &|| false, &mut |n| went.push(n)).unwrap();
+    plane.send_paced(stream, &mut &body[..], body.len() as u64, &|| false, &mut |n| went.push(n)).unwrap();
     plane.end(stream);
     let (status, _, said) = answer(&rx);
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&said));
-    assert_eq!(std::fs::read(&path).unwrap(), data, "every byte, in order");
+    // every chunk there, each what it says it is
+    let (status, _, missing) = plane.fetch("POST", "apex-blob:missing", &[], Some(&apex_blob::wire::hashes(&hashes)), Duration::from_secs(5)).unwrap();
+    assert_eq!((status, missing.len()), (200, 0), "every byte, in order");
     // progress told as it went, ending at all of it
-    assert!(went.len() > 10 && went.windows(2).all(|w| w[0] < w[1]) && *went.last().unwrap() == data.len() as u64);
+    assert!(went.len() > 10 && went.windows(2).all(|w| w[0] < w[1]) && *went.last().unwrap() == body.len() as u64);
     // it went only as acknowledged: had nothing come back, it would have
     // stopped at the starting budget, far short of three megabytes
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -92,12 +98,10 @@ fn a_paced_body_stops_when_told() {
     let sock = daemon();
     let r = Remote::connect(&sock, "main", "uploader").unwrap();
     let plane = r.io_plane();
-    let dir = scratch("stop");
-    let path = dir.join("never.bin");
-    let data = bytes(4_000_000);
-    let (stream, _rx) = plane.open("PUT", &format!("file://{}", path.display()), &[("Paced", "1")]);
+    let (body, _) = chunked(&bytes(4_000_000));
+    let (stream, _rx) = plane.open("POST", "apex-blob:put", &[("Paced", "1")]);
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let r = plane.send_paced(stream, &mut &data[..], data.len() as u64, &|| stop.load(std::sync::atomic::Ordering::Relaxed), &mut |n| {
+    let r = plane.send_paced(stream, &mut &body[..], body.len() as u64, &|| stop.load(std::sync::atomic::Ordering::Relaxed), &mut |n| {
         if n > 200_000 {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -105,11 +109,10 @@ fn a_paced_body_stops_when_told() {
     assert_eq!(r, Err("stopped".to_string()));
     plane.reset(stream, "stopped");
     // a body ended short of its length is an error too
-    let (stream, _rx) = plane.open("PUT", &format!("file://{}", dir.join("short.bin").display()), &[("Paced", "1")]);
-    let r = plane.send_paced(stream, &mut &data[..1000], 5000, &|| false, &mut |_| {});
+    let (stream, _rx) = plane.open("POST", "apex-blob:put", &[("Paced", "1")]);
+    let r = plane.send_paced(stream, &mut &body[..1000], 5000, &|| false, &mut |_| {});
     assert!(r.is_err_and(|e| e.contains("ended at 1000")), "short");
     plane.reset(stream, "short");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The first answer on a stream that has more to come: its status and
@@ -162,7 +165,7 @@ fn a_drop_stopped_or_refused_leaves_nothing() {
     let _ = plane.send_paced(stream, &mut &data[..300_000], 300_000, &|| false, &mut |_| {});
     plane.reset(stream, "stopped");
     // the daemon has taken the reset once it answers what comes after it
-    let _ = plane.fetch("GET", &format!("file://{}", home().display()), &[], None, Duration::from_secs(5));
+    let _ = plane.fetch("POST", "apex-blob:missing", &[], Some(&[]), Duration::from_secs(5));
     let left: Vec<_> = std::fs::read_dir(&dir).map(|r| r.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
     assert!(left.is_empty(), "nothing of it: {left:?}");
     // a name that would leave the folder, a missing key: refused
@@ -200,6 +203,6 @@ fn drop_file_sends_a_file_once_and_says_where_it_landed() {
     });
     assert_eq!(r, Err("stopped".into()));
     assert!(stopped_at > 0 && stopped_at < data.len() as u64);
-    let _ = plane.fetch("GET", &format!("file://{}", home().display()), &[], None, Duration::from_secs(5));
+    let _ = plane.fetch("POST", "apex-blob:missing", &[], Some(&[]), Duration::from_secs(5));
     assert!(!home().join(".apex/drops/dropfile2/photo 1.jpg").exists());
 }

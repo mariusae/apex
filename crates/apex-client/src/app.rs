@@ -17,7 +17,7 @@ use apex_core::node::Erase;
 use apex_core::tiling::{self, Info, SCROLLWID};
 use apex_core::words::ClientWord;
 use apex_core::*;
-use apex_server::proto::{ClientMsg, FileFrame, IoFrame, WindowEvent as PageEvent};
+use apex_server::proto::{ClientMsg, WindowEvent as PageEvent};
 use apex_server::providers::SessionUrl;
 use apex_server::remote::{Link, Wake};
 use apex_server::{PlumbReq, PlumbStep, Proposal, perform, Server, ServerEvent, TermKey};
@@ -1038,9 +1038,8 @@ pub struct Acme {
     /// entry, for B2's chord; and whether that chord was made.
     pub dot_held: Option<(FaceRef, usize)>,
     pub dot_chorded: bool,
-    /// Previews of remote files waiting for their first bytes: (ask id,
-    /// path, app, the watch stream).
-    previews: Vec<(u64, String, Option<String>, u32)>,
+    /// Previews of remote files waiting for their first bytes.
+    previews: Vec<Previewing>,
     /// Remote files being previewed: subscribed, their copies kept current.
     live: std::collections::HashMap<String, Live>,
     /// How long the daemon's last answer to a ping took (the link's
@@ -1938,10 +1937,10 @@ impl Acme {
                         });
                         self.send(ClientMsg::Applied { id, result: result.map(|_| None) });
                     } else {
-                        // the file is on the host: subscribe, and show the
-                        // copy as it arrives and changes
-                        let stream = self.io_open("GET", &apex_server::remote::file_url(&args), &[("Watch", "1")]);
-                        self.previews.push((id, args.clone(), app, stream));
+                        // the file is on the host: watched, and the copy
+                        // shown as it arrives and kept as it changes
+                        let p = Previewing::start(id, args.clone(), app, self.io_plane(), self.url.clone(), self.wake.clone());
+                        self.previews.push(p);
                     }
                 }
                 "pdfhighlight" | "pdfnote" => match args.trim().parse::<u64>() {
@@ -1994,54 +1993,30 @@ impl Acme {
         self.end_stale_previews();
     }
 
-    /// What the watch streams of previews brought: the first bytes open
-    /// the copy, later ones keep it current; a refusal answers the ask.
+    /// The previews whose first copy has come (or could not): opened,
+    /// and kept from then on by their watch; a refusal answers the ask.
     fn preview_frames(&mut self) {
-        let Backend::Remote(link) = &mut self.backend else { return };
-        let frames = std::mem::take(&mut link.io);
-        for (stream, frame) in frames {
-            if let Some(i) = self.previews.iter().position(|(_, _, _, s)| *s == stream) {
-                match frame {
-                    IoFrame::Response { status, .. } if status == 200 => {}
-                    IoFrame::Response { status, .. } => {
-                        let (id, path, _, _) = self.previews.remove(i);
-                        self.send(ClientMsg::Applied { id, result: Err(format!("{path}: {status}")) });
-                    }
-                    IoFrame::Body(b) => {
-                        let (id, path, app, stream) = self.previews.remove(i);
-                        let result = FileFrame::decode(&b).ok_or_else(|| "preview: a bad frame".to_string()).and_then(|f| {
-                            let copy = preview_copy(&self.url, &path, &f.bytes)?;
-                            let child = open_preview(app.as_deref(), &copy)?;
-                            self.live.insert(path.clone(), Live { copy, stream, child });
-                            Ok(())
-                        });
-                        if result.is_err() {
-                            self.send(ClientMsg::Io { stream, frame: IoFrame::End });
-                        }
-                        self.send(ClientMsg::Applied { id, result: result.map(|_| None) });
-                    }
-                    IoFrame::End | IoFrame::Reset { .. } => {
-                        let (id, path, _, _) = self.previews.remove(i);
-                        self.send(ClientMsg::Applied { id, result: Err(format!("{path}: the host ended the stream")) });
-                    }
-                    IoFrame::Request { .. } => {}
-                }
-            } else if let Some(live) = self.live.values().find(|l| l.stream == stream) {
-                // a change: the copy follows, and the previewer sees it
-                if let IoFrame::Body(b) = frame {
-                    if let Some(f) = FileFrame::decode(&b) {
-                        let _ = std::fs::write(&live.copy, f.bytes);
-                    }
-                }
-            }
+        // (what comes on a stream no thread waits on any longer -- the
+        // tail of a watch let go of -- is no one's)
+        if let Backend::Remote(link) = &mut self.backend {
+            link.io.clear();
         }
-    }
-
-    /// Open a stream on the I/O plane; its id.
-    fn io_open(&mut self, method: &str, url: &str, headers: &[(&str, &str)]) -> u32 {
-        match &mut self.backend {
-            Backend::Remote(link) => link.io_open(method, url, headers),
-            Backend::Local(_) => 0,
+        let mut i = 0;
+        while i < self.previews.len() {
+            let Some(landed) = self.previews[i].landed.lock().unwrap().take() else {
+                i += 1;
+                continue;
+            };
+            let p = self.previews.remove(i);
+            let result = landed.and_then(|copy| {
+                let child = open_preview(p.app.as_deref(), &copy)?;
+                self.live.insert(p.path.clone(), Live { copy, stop: p.stop.clone(), child });
+                Ok(())
+            });
+            if result.is_err() {
+                p.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.send(ClientMsg::Applied { id: p.id, result: result.map(|_| None) });
         }
     }
 
@@ -2059,7 +2034,7 @@ impl Acme {
         }
         for path in done {
             if let Some(live) = self.live.remove(&path) {
-                self.send(ClientMsg::Io { stream: live.stream, frame: IoFrame::End });
+                live.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
     }
@@ -2152,8 +2127,12 @@ impl Acme {
         self.selector = None;
         // a new attachment: its rules are installed afresh, and previews
         // of the old session are over
-        self.previews.clear();
-        self.live.clear();
+        for p in self.previews.drain(..) {
+            p.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        for (_, l) in self.live.drain() {
+            l.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // and nothing it holds already is news
         self.forget_seen();
         window.set_window_title(&Self::title(url));
@@ -8232,18 +8211,15 @@ impl Acme {
         let b = self.node.pane(own).and_then(|p| p.body_buffer()).ok_or("no text")?;
         let buf = self.node.state.buffer(b).map_err(|e| e.to_string())?;
         let (text, version) = (buf.text.to_string(), buf.version);
-        let bytes = self.medias.borrow().read(&path).map(|r| r.bytes.clone()).ok_or_else(|| format!("{path}: not read yet"))?;
+        let (bytes, base) = self.medias.borrow().read(&path).map(|r| (r.bytes.clone(), r.id)).ok_or_else(|| format!("{path}: not read yet"))?;
         let out = crate::pdf::with_marks(&bytes, &crate::pdf::parse(&text)).ok_or_else(|| format!("{path}: PDFKit could not write it"))?;
-        let plane = self.io_plane().ok_or("no session to put it to")?;
+        let plane = self.io_plane();
         let hash = Text::new(&text).content_hash();
         let done = self.pdf_puts.clone();
         let wake = self.wake.clone();
+        // (as what changed from the version shown: `hostfiles::write`)
         std::thread::spawn(move || {
-            let r = match plane.put_paced("PUT", &apex_server::remote::file_url(&path), &[], &out, std::time::Duration::from_secs(120)) {
-                Ok((s, _)) if (200..300).contains(&s) => Ok(()),
-                Ok((s, body)) => Err(format!("{path}: {s} {}", String::from_utf8_lossy(&body).trim())),
-                Err(e) => Err(format!("{path}: {e}")),
-            };
+            let r = crate::hostfiles::write(plane, &path, base, &out).map(|_| ()).map_err(|e| format!("{path}: {e}"));
             done.lock().unwrap().push((b, version, hash, r));
             if let Some(wake) = wake {
                 wake();
@@ -8663,11 +8639,76 @@ fn spawn_quiet(prog: &str, args: &[&str]) -> Result<std::process::Child, String>
 /// A remote file being previewed from a local copy.
 pub struct Live {
     copy: PathBuf,
-    /// The watch stream on the I/O plane, ended with the preview.
-    stream: u32,
+    /// Set, and its watch ends (`Previewing::start`): with the preview.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The previewer, when it is a process that lives as long as the
     /// preview (Quick Look); `open -a App` returns at once and is not.
     child: Option<std::process::Child>,
+}
+
+/// A Quick Look preview of a file on the host, its copy coming: the
+/// file watched (`hostfiles`), its first version written to the copy
+/// and said here (`landed`), each one after written over it, until
+/// `stop`.
+pub struct Previewing {
+    id: u64,
+    path: String,
+    app: Option<String>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    landed: std::sync::Arc<std::sync::Mutex<Option<Result<PathBuf, String>>>>,
+}
+
+impl Previewing {
+    fn start(id: u64, path: String, app: Option<String>, plane: Option<apex_server::plane::IoPlane>, url: SessionUrl, wake: Option<Wake>) -> Previewing {
+        use std::sync::atomic::Ordering;
+        let p = Previewing { id, path: path.clone(), app, stop: Default::default(), landed: Default::default() };
+        let (stop, landed) = (p.stop.clone(), p.landed.clone());
+        std::thread::spawn(move || {
+            let host = crate::hostfiles::host(plane);
+            let store = crate::hostfiles::store();
+            let watch = host.watch(&path, None);
+            let mut last: Option<apex_blob::Hash> = None;
+            let mut copy: Option<PathBuf> = None;
+            let say = |r: Result<PathBuf, String>| {
+                *landed.lock().unwrap() = Some(r);
+                if let Some(w) = &wake {
+                    w();
+                }
+            };
+            while !stop.load(Ordering::Relaxed) {
+                let said = match watch.rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(s) => s,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(_) => break,
+                };
+                let r = match said {
+                    apex_blob::wire::Said::Version { id, .. } if Some(id) == last => continue,
+                    apex_blob::wire::Said::Version { id, manifest } => apex_server::blobs::fetch(&*host, &store, id, &manifest, last, &mut |_, _| {}).map(|b| (id, b)),
+                    apex_blob::wire::Said::Gone(why) => Err(why),
+                };
+                match (r, &copy) {
+                    (Ok((id, bytes)), None) => {
+                        last = Some(id);
+                        let c = preview_copy(&url, &path, &bytes);
+                        copy = c.as_ref().ok().cloned();
+                        let failed = c.is_err();
+                        say(c);
+                        if failed {
+                            return;
+                        }
+                    }
+                    // a change: the copy follows, and the previewer sees it
+                    (Ok((id, bytes)), Some(c)) => {
+                        last = Some(id);
+                        let _ = std::fs::write(c, bytes);
+                    }
+                    (Err(e), None) => return say(Err(format!("{path}: {e}"))),
+                    (Err(_), Some(_)) => {}
+                }
+            }
+        });
+        p
+    }
 }
 
 pub fn client_do(verb: &str, args: &str) -> Result<(), String> {

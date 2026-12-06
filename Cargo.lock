@@ -243,6 +243,7 @@ dependencies = [
 name = "apex-cli"
 version = "0.1.0"
 dependencies = [
+ "apex-blob",
  "apex-core",
  "apex-edit",
  "apex-server",
@@ -261,6 +262,7 @@ dependencies = [
 name = "apex-client"
 version = "0.1.0"
 dependencies = [
+ "apex-blob",
  "apex-core",
  "apex-diff",
  "apex-edit",

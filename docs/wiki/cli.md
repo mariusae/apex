@@ -238,7 +238,8 @@ Sources: [crates/apex-cli/src/main.rs:127-146](crates/apex-cli/src/main.rs#L127-
 |---|---|
 | `env [-import] [KEY=VALUE...]` | sets session variables, or prints them all when given none. `-import` sends this process's whole environment as `EnvImport`, so the differences become the session's (the profile's exit hook uses this) |
 | `set [KEY VALUE]` | sends `ClientMsg::Set`. If `$apexattachment` is set (inside an attach script), the setting belongs to that attachment. With no arguments it prints `owner key value` from `meta.settings` |
-| `cat PATH` | `Remote::read_file`, a `GET file://PATH` on the [I/O plane](io-plane-and-pages.md) |
+| `cat [-watch] PATH` | `Remote::read_file` over `apex-blob:` on the [I/O plane](io-plane-and-pages.md); with `-watch`, each version as it comes |
+| `put PATH` | `Remote::write_file`: stdin written to the file, as the chunks the host lacks |
 | `io [-watch] METHOD URL` | one request on the plane. A body is read from stdin for PUT, and for other non-GET/HEAD/DELETE/OPTIONS methods when stdin is not a terminal. A non-200 status prints the body and exits 1. `-watch` sends a `Watch: 1` header and prints each file version as it arrives. `CONNECT` becomes an nc-style tunnel, with a thread feeding stdin while the main loop prints the frames that come back |
 | `web open URL` / `web [-label L] <HTML` | `Proposal::open_url` or `open_html` in the first column, then prints the new window's name, `%ID` |
 | `preview FILE` | proposes `Exec Top "apex tool preview FILE"`, so the converter runs on the host as one of the session's commands |

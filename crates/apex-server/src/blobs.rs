@@ -389,9 +389,13 @@ impl Host for PlaneHost {
         }
         let (stream, rx) = self.0.open("GET", &Self::url(path), &headers);
         let (tx, out) = channel();
+        let had = have.as_deref().and_then(Hash::parse);
         std::thread::spawn(move || {
             let mut r = Records::default();
             let mut status = 0;
+            // (the host says the file whenever it may have moved; only
+            // what is not what was last said is a change)
+            let mut last: Option<Result<Hash, String>> = had.map(Ok);
             // (a watch may be quiet for as long as the file is)
             while let Ok(f) = rx.recv() {
                 match f {
@@ -400,6 +404,14 @@ impl Host for PlaneHost {
                         Ok(recs) => {
                             for rec in recs {
                                 if let Some(s) = Said::decode(&rec) {
+                                    let now = match &s {
+                                        Said::Version { id, .. } => Ok(*id),
+                                        Said::Gone(why) => Err(why.clone()),
+                                    };
+                                    if last.as_ref() == Some(&now) {
+                                        continue;
+                                    }
+                                    last = Some(now);
                                     if tx.send(s).is_err() {
                                         return;
                                     }
@@ -513,19 +525,20 @@ impl Host for HereHost {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (store, path, stopped) = (self.0.clone(), PathBuf::from(path), stop.clone());
         std::thread::spawn(move || {
-            let mut last = have;
+            let mut last: Option<Result<Hash, String>> = have.map(Ok);
             let mut seen = None;
+            let mut first = true;
             while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
                 let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-                if seen.is_none() || now != seen {
-                    seen = now;
+                if first || now != seen {
+                    (first, seen) = (false, now);
                     let said = version(&store, &path);
                     let id = match &said {
-                        Said::Version { id, .. } => Some(*id),
-                        Said::Gone(_) => None,
+                        Said::Version { id, .. } => Ok(*id),
+                        Said::Gone(why) => Err(why.clone()),
                     };
-                    if id.is_none() || id != last {
-                        last = id;
+                    if last.as_ref() != Some(&id) {
+                        last = Some(id);
                         if tx.send(said).is_err() {
                             return;
                         }

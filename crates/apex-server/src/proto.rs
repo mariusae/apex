@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 88;
+pub const PROTOCOL: u32 = 89;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -249,10 +249,9 @@ pub enum ClientMsg {
 
 /// A frame on the I/O plane. HTTP-shaped: a `Request` opens a stream
 /// (the client picks the id), `Response` answers it, `Body` carries
-/// bytes either way, `End` finishes a side, `Reset` aborts. What the
-/// server answers: `GET file:///path` (the bytes; with a `Watch` header
-/// the stream stays open and every change brings a `Body` holding a
-/// `FileFrame`), `PUT file:///path` (the body written when it ends).
+/// bytes either way, `End` finishes a side, `Reset` aborts. A file's
+/// bytes go one way, `apex-blob:` (`blobs`, DESIGN.md "Bytes"): its
+/// version, watched or not, the chunks or a patch, a version written.
 /// A request with a `Paced` header has its body acknowledged as the
 /// daemon takes it (`ServerMsg::IoAck`), and is sent only as fast as the
 /// link takes it (`pace.rs`): a key is not left behind a file.
@@ -263,25 +262,6 @@ pub enum IoFrame {
     Body(Vec<u8>),
     End,
     Reset { reason: String },
-}
-
-/// What each `Body` of a watched file carries: the file's contents as
-/// of `version` (1 for the first, then one per change).
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct FileFrame {
-    pub version: u64,
-    pub path: String,
-    pub bytes: Vec<u8>,
-}
-
-impl FileFrame {
-    pub fn encode(&self) -> Vec<u8> {
-        postcard::to_stdvec(self).unwrap_or_default()
-    }
-
-    pub fn decode(bytes: &[u8]) -> Option<FileFrame> {
-        postcard::from_bytes(bytes).ok()
-    }
 }
 
 /// The path a `file://` URL names on this host, percent-decoded;
@@ -449,8 +429,6 @@ mod io_tests {
         assert!(file_url_path("http://x/").is_none());
         assert!(file_url_path("file://host/a").is_none());
         assert!(file_url_path("relative").is_none());
-        let f = FileFrame { version: 3, path: "/p".into(), bytes: b"hi".to_vec() };
-        assert_eq!(FileFrame::decode(&f.encode()).unwrap(), f);
     }
 }
 

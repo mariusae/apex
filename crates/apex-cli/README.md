@@ -99,8 +99,8 @@ add -verb=Preview -file='\.md$' -run='open -a Marked $file'
 -priority=10`; a rule with `-client=preview` shows the file in the
 `Preview` app on the machine the UI runs on (Quick Look without one),
 fetching a remote file into a copy kept current on the session's I/O
-plane (`apex io -watch GET file://PATH` from a shell; `apex cat` is the
-one-shot form).
+plane (`apex cat -watch PATH` from a shell; `apex cat` is the one-shot
+form, `apex put PATH` writes stdin to it).
 [examples/profile](../../examples/profile) is one that has zsh, bash and fish
 name their window after the directory on every `cd`, through their
 environment; rc does that on its own in an apex terminal (its rcmain

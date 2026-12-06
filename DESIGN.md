@@ -891,18 +891,15 @@ running `apex tool preview $file`, and the tool renders the buffer into
 an HTML window beside it as it changes: a preview (kind `Preview`) at
 FILE's path. `Preview` alone
 names the app a rule's `-client=preview` falls back to, else Quick
-Look. The client drives file I/O on the I/O
-plane (WEB.md §1, built): `GET file://path` is one-shot, with a `Watch`
-header the stream stays open and every change brings a `Body` holding a
-`FileFrame{version, path, bytes}` (the daemon adds the path to the
-watcher and fans changes out to every watch stream) until the client
-ends the stream or its connection goes; `PUT file://path` writes. A
-stream belongs to its connection, so fencing changes nothing. A remote
-preview is a watch stream feeding a local copy under a path mirroring
-the host's, ended with the previewer's process, the file's window, or
-the lead. `CONNECT host:port` tunnels bytes to the host's network and
-`http(s)://` is fetched by the host (stage 2, built). `apex io` is the
-plane from a shell; `apex cat` is `GET`.
+Look. The client moves a file's bytes on the I/O plane (WEB.md §1) one
+way, `apex-blob:` ("Bytes"): its version, watched or not, the chunks it
+lacks or a patch, a version written. A stream belongs to its
+connection, so fencing changes nothing. A remote preview is a watch
+feeding a local copy under a path mirroring the host's, ended with the
+previewer's process, the file's window, or the lead. `CONNECT
+host:port` tunnels bytes to the host's network and `http(s)://` is
+fetched by the host (stage 2, built). `apex io` is the plane from a
+shell; `apex cat` (with `-watch`) and `apex put` are a file's bytes.
 
 ## 8. Extensibility
 
@@ -2960,8 +2957,8 @@ directory's own window has no such row.
 
 ## Bytes
 
-*Step 1 of 5 built: the store, the transfer, the app's side. The rest
-planned, in order, below.* A file's bytes go between the session's
+*Steps 1 and 2 of 5 built: the store, the transfer, every reader and
+writer on it, and `file://` gone. The rest planned, in order, below.* A file's bytes go between the session's
 host and an app one way, whatever the file is and however it is shown:
 a PDF drawn, an image, a page's resources, a document's pictures, a
 diff's sides, a Quick Look preview, a text. How a window shows them is
@@ -3002,13 +2999,20 @@ when much is missing and it has a version to patch from) and `push`,
 `write` (a patch from the version both have, else the chunks the host
 lacks).
 
+Every reader and writer is on it (`hostfiles.rs` in the app, its
+store `~/Library/Caches/apex/blobs` for every session and kept between
+them; `Remote::read_file`, `write_file` for tools and the CLI): a PDF
+or an image read and watched (each version fetched against the last
+shown, so a PDF rewritten on the host comes as a patch), a PDF's Put
+(a patch from the version shown), a page's `apexfile://` resources
+and the reload on their change, a document's pictures, the diff
+view's file, Quick Look's copy, `apex cat` and `apex put`. A watch
+says a version once: the host may say the file whenever it may have
+moved, and a version not the last said is the change. The daemon
+answers `file://` with a 501 (protocol 89): there is no other way.
+
 *Planned:*
 
-2. **Every reader and writer on it, and `file://` gone.** PDFs and
-   images, a page's `apexfile://` resources, a document's pictures,
-   the diff view, Quick Look previews; then the daemon's `GET`/`PUT
-   file://`, its watch and `Since` are taken out. One way to move a
-   file's bytes is left.
 3. **A buffer is bytes.** A buffer of a file that is not text holds a
    version (an op of the log: "now this blob"), not its bytes; Get,
    Put, dirty, Undo and a change on disk are a text's. `Media` is no
@@ -3047,10 +3051,10 @@ is there from the first: what has come of the file shows in it -- its
 name, a bar, "1.2 of 4.8 MB" -- read from the session's host over its
 I/O plane (from this machine's disk when the session is here) on a
 thread of its own, and decoded there; a read that fails says why in the
-same place, with Get to try again. Once read it is watched (`GET
-file://` with `Watch`, and `Since`, the digest of what was read, so the
-host does not send it again): a change is read and shown in its place
-once whole, the last one shown until then. Get has the client read it
+same place, with Get to try again. It is read by being watched
+(`apex-blob:`, "Bytes"): the host says its version now and at each
+change, each fetched as what this app has not of it, and shown in its
+place once whole, the last one shown until then. Get has the client read it
 anew (`Proposal::Reload`; the daemon reads nothing). One file is read
 once however many windows show it, and let go when none does.
 
@@ -3141,8 +3145,8 @@ is drawn at twice its size, so it is sharp up to that.
   - **Put** (⌘S, from the window or `%notes`) writes the marks into the
     file: PDFKit makes the document again from the bytes shown, with
     the highlights and notes it had taken off and these on, and it
-    goes to the host over the session's plane (`PUT file://`) on a
-    thread; the window is clean as of what was put once it is there.
+    goes to the host as a patch from the version shown (`apex-blob:`,
+    "Bytes") on a thread; the window is clean as of what was put once it is there.
     The daemon's Put still refuses: this is the client's, which has the
     PDF.
   - **Opened, or read again** (Get, a change on the host), the marks

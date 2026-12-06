@@ -45,6 +45,7 @@ mod list;
 mod look;
 mod outline;
 mod media;
+mod hostfiles;
 mod pdf;
 mod pictures;
 mod fullscreen;

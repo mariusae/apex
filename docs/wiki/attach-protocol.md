@@ -332,8 +332,8 @@ Note that plain `Remote::connect` attaches as a **UI** and so takes the leases. 
 | `rule_add` | `RuleAdd` → `rule_added` |
 | `plumb_dry` | `Plumb { dry: true }` → `trace` |
 | `env`, `env_import` | `Env` / `EnvImport` → `env` |
-| `read_file` | `GET file://…` → `Response` plus `Body`s up to `End` |
-| `watch` / `io_next_file` / `unwatch` | `GET` with `Watch: 1` → the first `FileFrame`, then one per change |
+| `read_file`, `write_file`, `file_host` | A file's bytes over `apex-blob:` (`blobs.rs`): its version, then the chunks this machine's store lacks; a write sends the chunks the host lacks, then the version |
+| `io_next_body` | The next `Body` that came on a stream |
 | `io_open`, `io_send`, `io_end`, `io_response`, `io_collect`, `io_take` | Raw I/O-plane streams (bodies sent in 256 KiB chunks) |
 | `plumb_ack`, `answer`, `announce`, `kill` | Fire-and-forget `Answer`, `Named`, `Kill` |
 
