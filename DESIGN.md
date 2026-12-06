@@ -1825,9 +1825,17 @@ left of the connection mark, the heartbeat's round trip and the log's
     for work under way and for a status the user has seen; tinted,
     with a dot in its tone, for what wants the user -- needing them,
     done or failed and not yet seen, or a notification with no status
-    behind it. At work the pill **shimmers**: a band of light crossing
-    it, slowly, and at rest most of the time; lit steadily where the
-    system asks for less motion; not while the tag is typed in. The
+    behind it. At work the pill's words **shimmer**, as the Claude app's
+    "Running" does (measured from a recording: `shimmer::work_band`):
+    every three seconds a band of light crosses the letters alone,
+    lifting their ink two thirds of the way to the pill and letting it
+    fall -- its sides straight, a little under half the words' width
+    each, its middle eased hard in and out from off their left to off
+    their right (`cubic-bezier(0.78, 0, 0.22, 1)`), so that it waits
+    off the words most of the time and crosses them in under 0.4 s. It
+    is drawn as the words again, lifted a step at a time, a 2-point
+    slice each. Lifted a little and still where the system asks for
+    less motion; not while the tag is typed in. The
     name beside it is still. Work that says nothing of itself has a
     pill that says "Working"; work that says how far along it is has
     its pill filled that far, from the left.

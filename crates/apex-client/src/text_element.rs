@@ -1933,7 +1933,14 @@ struct Pill {
     hue: u32,
     ink: Hsla,
     width: Pixels,
+    /// Plain words, as the band over words at work lifts them, a step
+    /// at a time toward the pill they are on (`shimmer::work_band`):
+    /// the last as far as it lifts them.
+    lit: Vec<gpui::ShapedLine>,
 }
+
+/// How many steps the band over words at work lifts their ink by.
+const LIT_STEPS: usize = 16;
 
 /// Padding inside a status's pill, each side; room left of it before the
 /// tag's text, and right of it to the tag's edge.
@@ -1952,10 +1959,11 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
     // the work)
     let mark = !plain && (s.icon.is_some() || s.tone.is_some());
     let ts = window.text_system();
-    let shaped = |t: &str| {
+    let shaped_in = |t: &str, ink: Hsla| {
         let run = TextRun { len: t.len(), font: fontspec.font.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
         ts.shape_line(SharedString::from(t.to_string()), fontspec.size, &[run], None)
     };
+    let shaped = |t: &str| shaped_in(t, ink);
     // half a space between the icon and the words
     let gap = shaped(" ").width / 2.;
     let side = if mark { fontspec.size + gap } else { px(0.) };
@@ -1965,7 +1973,14 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
         let line = shaped(&text);
         let width = px(PILL_PAD * 2.) + side + line.width;
         if width <= most || words.len() <= 1 {
-            return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width });
+            // (plain words may be at work: lifted toward the pale pill)
+            let lit = if plain && width <= most {
+                let pale = th.chip(th.tag_head().unwrap_or(th.tag_bg), 0.9);
+                (1..=LIT_STEPS).map(|k| shaped_in(&text, rgb(mix(th.text_dim, pale, crate::shimmer::WORK_LIFT * k as f32 / LIT_STEPS as f32)).into())).collect()
+            } else {
+                Vec::new()
+            };
+            return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width, lit });
         }
         words.pop();
     }
@@ -4190,7 +4205,6 @@ impl Element for TextElement {
                     // where what was just copied is drawn, a box a row of it:
                     // the band of light goes over them when all is drawn
                     let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
-                    let mut working_rows: Vec<Bounds<Pixels>> = Vec::new();
                     for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.others())) {
                         if line.gone {
                             continue;
@@ -4448,10 +4462,8 @@ impl Element for TextElement {
                                         window.paint_quad(fill(r, rgb(mix(th.accent, under, 0.72))).corner_radii(tall / 2.));
                                     });
                                 }
-                                // and the work itself: the light crosses its
-                                // pill, where its words change -- the name
-                                // beside it is still
-                                working_rows.push(Bounds::from_corners(point(r.left() + tall / 3., r.top()), point(r.right() - tall / 3., r.bottom())));
+                                // (and the work itself: the light crosses its
+                                // words, below -- the name beside it is still)
                             }
                             if let ViewId::Tag(w) = self.view {
                                 pills.borrow_mut().insert(w, r);
@@ -4472,6 +4484,27 @@ impl Element for TextElement {
                                 x += side + p.gap;
                             }
                             let _ = p.line.paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
+                            // at work: the band crosses its words, lifting
+                            // their ink a slice at a time (`shimmer`)
+                            if p.plain && pp.working && !p.lit.is_empty() {
+                                let wide = f32::from(p.line.width);
+                                let band = crate::shimmer::work_band(crate::shimmer::work_clock(), wide);
+                                const SLICE: f32 = 2.;
+                                let mut sx = 0.;
+                                while sx < wide {
+                                    let k = (band(sx + SLICE / 2.) * LIT_STEPS as f32).round() as usize;
+                                    if k > 0 {
+                                        let slice = Bounds::new(point(x + px(sx), r.top()), size(px(SLICE), r.size.height));
+                                        window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
+                                            let _ = p.lit[k.min(LIT_STEPS) - 1].paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
+                                        });
+                                    }
+                                    sx += SLICE;
+                                }
+                                if !crate::activity::reduce_motion() {
+                                    window.request_animation_frame();
+                                }
+                            }
                         }
                         paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift);
                         if let Some(d) = &line.deco {
@@ -4589,7 +4622,6 @@ impl Element for TextElement {
                     if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
                         crate::shimmer::paint(window, &copied_rows, t);
                     }
-                    crate::shimmer::working(window, &working_rows);
                     if let Some(t) = pp.bar_copied {
                         crate::shimmer::paint(window, &[bounds], t);
                     }

@@ -123,18 +123,6 @@ pub fn paint(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32) {
     band_at(window, rows, top_x, half, light());
 }
 
-/// The band over `rows`, `phase` of its way across them, in `ink`.
-fn band(window: &mut Window, rows: &[Bounds<Pixels>], phase: f32, ink: Hsla) {
-    let Some(first) = rows.first() else { return };
-    let (mut l, mut r, mut t, mut b) = (first.left(), first.right(), first.top(), first.bottom());
-    for x in rows {
-        (l, r, t, b) = (l.min(x.left()), r.max(x.right()), t.min(x.top()), b.max(x.bottom()));
-    }
-    let half = px((f32::from(r - l) * 0.3).clamp(18., 110.));
-    let lean = (b - t) * LEAN;
-    band_at(window, rows, l - half + (r - l + half * 2. + lean) * phase, half, ink);
-}
-
 fn band_at(window: &mut Window, rows: &[Bounds<Pixels>], top_x: Pixels, half: Pixels, ink: Hsla) {
     let Some(t) = rows.iter().map(|r| r.top()).reduce(|a, b| a.min(b)) else { return };
     let clear = ink.opacity(0.);
@@ -152,44 +140,104 @@ fn band_at(window: &mut Window, rows: &[Bounds<Pixels>], top_x: Pixels, half: Pi
     }
 }
 
-/// How long between one crossing of a name at work and the next, and
-/// how much of that the band takes to cross: slow, and most of the
-/// time at rest, so that several windows at work are not a room full
-/// of motion.
-const WORK_EVERY: Duration = Duration::from_millis(2400);
-const WORK_CROSS: f32 = 0.55;
-/// How strong the band over a name at work is, of a copy's.
-const WORK_LIGHT: f32 = 0.6;
+/// Words at work (a window's status, "Running"), said by their letters:
+/// a band of light crosses them, again and again while the work lasts,
+/// lifting their ink toward the ground they are on and letting it fall
+/// -- the letters alone, not the ground. Measured from the Claude app's
+/// "Running" (a screen recording at 60 frames a second, the ink of each
+/// column of the word, frame by frame):
+///
+/// - **Every three seconds**, without stopping: the band's middle moves
+///   from 0.6 of the words' width before them to 0.55 of it past them,
+///   eased hard in and out (`cubic-bezier(0.78, 0, 0.22, 1)`), so it
+///   waits off the words at either end, most of the time, and its
+///   middle crosses them in under 0.4 s.
+/// - **The band** rises in a straight line from nothing at its edges to
+///   its most at its middle: a little less than half as wide as the
+///   words, each side.
+/// - **At its most** the ink is two thirds of the way to the ground.
+///
+/// All words at work move together, by the clock. Where the system asks
+/// for less motion nothing moves: the words are a little lifted,
+/// steadily, and that says it.
+pub const WORK_EVERY: Duration = Duration::from_millis(3000);
+/// Where the band's middle goes from and to, in widths of the words
+/// from their left.
+const WORK_FROM: f32 = -0.6;
+const WORK_TO: f32 = 1.55;
+/// The easing's first control point (the second its mirror).
+const WORK_EASE: f32 = 0.78;
+/// Half the band, in widths of the words.
+const WORK_HALF: f32 = 0.47;
+/// How far the ink goes toward the ground at the band's middle.
+pub const WORK_LIFT: f32 = 0.66;
+/// How strong the band is, steadily, where nothing may move.
+const WORK_STILL: f32 = 0.35;
 
-/// A window at work, said by its name (`rows`, where it is drawn): a
-/// band of light crosses it, and again, for as long as the work lasts
-/// -- the copy's band, slower and fainter. All names move together, by
-/// the clock. Where the system asks for less motion nothing moves: the
-/// name is lit, steadily, and that says it.
-pub fn working(window: &mut Window, rows: &[Bounds<Pixels>]) {
-    if rows.is_empty() {
-        return;
-    }
-    let ink = light();
-    let ink = ink.opacity(ink.a * WORK_LIGHT);
-    if crate::activity::reduce_motion() {
-        for row in rows {
-            window.paint_quad(fill(*row, ink.opacity(ink.a * 0.5)));
+/// `cubic-bezier(x1, 0, 1 - x1, 1)` at `u` (0 to 1).
+fn ease_in_out(x1: f32, u: f32) -> f32 {
+    let x2 = 1. - x1;
+    let (mut lo, mut hi) = (0f32, 1f32);
+    for _ in 0..24 {
+        let s = (lo + hi) / 2.;
+        let x = 3. * (1. - s) * (1. - s) * s * x1 + 3. * (1. - s) * s * s * x2 + s * s * s;
+        if x < u {
+            lo = s;
+        } else {
+            hi = s;
         }
-        return;
     }
+    let s = (lo + hi) / 2.;
+    3. * (1. - s) * s * s + s * s * s
+}
+
+/// The band over words at work `width` wide, `since` the clock's last
+/// three seconds began: how strong it is (0 to 1) at `x` from their
+/// left.
+pub fn work_band(since: Duration, width: f32) -> impl Fn(f32) -> f32 {
+    let still = crate::activity::reduce_motion();
+    let u = since.as_secs_f32() % WORK_EVERY.as_secs_f32() / WORK_EVERY.as_secs_f32();
+    let mid = width * (WORK_FROM + (WORK_TO - WORK_FROM) * ease_in_out(WORK_EASE, u));
+    let half = (width * WORK_HALF).max(1.);
+    move |x| if still { WORK_STILL } else { (1. - (x - mid).abs() / half).max(0.) }
+}
+
+/// Where the clock is in its three seconds, for every word at work.
+pub fn work_clock() -> Duration {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % WORK_EVERY.as_millis();
-    let t = ms as f32 / WORK_EVERY.as_millis() as f32 / WORK_CROSS;
-    if t < 1. {
-        // (evenly across: it is not arriving anywhere)
-        band(window, rows, t, ink);
-    }
-    window.request_animation_frame();
+    Duration::from_millis(ms as u64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As the Claude app's "Running" was measured: where in its three
+    /// seconds the band's middle crosses the words, how long its light
+    /// is on them, and how it comes to a letter at their start.
+    #[test]
+    fn the_band_over_words_at_work_crosses_them_as_measured() {
+        let mid = |ms: u64| {
+            let u = ms as f32 / WORK_EVERY.as_millis() as f32;
+            WORK_FROM + (WORK_TO - WORK_FROM) * ease_in_out(WORK_EASE, u)
+        };
+        let over: Vec<u64> = (0..3000).filter(|&ms| (0. ..=1.).contains(&mid(ms))).collect();
+        let (a, b) = (over[0], *over.last().unwrap());
+        // (measured: from 1.30 s to 1.68 s)
+        assert!((1250..1360).contains(&a) && (1640..1740).contains(&b) && (340..420).contains(&(b - a)), "{a}..{b}");
+        // off the words for more than half the time
+        let on = (0..3000).filter(|&ms| (-WORK_HALF..1. + WORK_HALF).contains(&mid(ms))).count();
+        assert!(on < 1600, "{on} ms on the words");
+        // the first letter: a quarter lit 0.3 s before its most, half 0.15 s
+        let first = |ms: u64| (1. - mid(ms).abs() / WORK_HALF).max(0.);
+        let top = (0..3000).max_by(|&x, &y| first(x).total_cmp(&first(y))).unwrap();
+        let since = |level: f32| top - (0..top).find(|&ms| first(ms) > level).unwrap();
+        assert!((250..360).contains(&since(0.25)) && (125..190).contains(&since(0.5)), "{} {}", since(0.25), since(0.5));
+        // a band of straight sides, at its most in its middle
+        let band = work_band(Duration::from_millis(1500), 100.);
+        let m = mid(1500) * 100.;
+        assert!((band(m) - 1.).abs() < 1e-3 && (band(m + 23.5) - 0.5).abs() < 0.02 && band(m + 48.) == 0.);
+    }
 
     #[test]
     fn a_pulse_comes_up_quickly_and_goes_down_slowly() {
