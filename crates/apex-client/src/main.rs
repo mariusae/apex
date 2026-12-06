@@ -44,6 +44,7 @@ mod glide;
 mod list;
 mod look;
 mod outline;
+mod media;
 mod pictures;
 mod fullscreen;
 mod help;
@@ -621,6 +622,12 @@ impl Render for Acme {
                     area = area.child(at(bx, s.body.y0, bw, bh, div().size_full().bg(gpui::rgb(t.body_bg)).into_any_element()));
                 } else if s.body.dy() > 0 {
                     let body = match pane.body {
+                        // a file shown as itself: what has come of it
+                        Body::Text(b) if self.node.state.buffer(b).is_ok_and(|x| x.kind == apex_core::WinKind::Media) => {
+                            let path = self.node.path_of(shows);
+                            let reload = pane.reload;
+                            self.media_body(shows, &path, reload, cx)
+                        }
                         Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
                         Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
                         // a tool's page with its tool gone: a placeholder
@@ -869,6 +876,9 @@ impl Render for Acme {
         // another, and there, as it was left, when it shows again)
         let node = &self.node;
         self.webs.settle(&webs_shown, |at| node.pane(at).is_some());
+        // (and a file shown as itself is read while it is drawn)
+        let drawn = std::mem::take(&mut *self.media_drawn.borrow_mut());
+        self.medias.borrow_mut().keep(&drawn);
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
         // what a click with ⌘ or ⌥ held would do, by its pill

@@ -39,6 +39,8 @@ pub enum Kind {
     Page,
     /// A text with an input strip under it: an agent's conversation.
     Agent,
+    /// A file shown as itself: a PDF, an image.
+    Media,
 }
 
 impl Kind {
@@ -51,6 +53,7 @@ impl Kind {
             Kind::Errors => "kind:errors",
             Kind::Page => "kind:page",
             Kind::Agent => "kind:agent",
+            Kind::Media => "kind:media",
         }
     }
 
@@ -66,6 +69,7 @@ impl Kind {
             Kind::Errors => "kind:errors/fill",
             Kind::Page => "kind:page",
             Kind::Agent => "kind:agent/fill",
+            Kind::Media => "kind:media/fill",
         }
     }
 }
@@ -92,6 +96,7 @@ pub fn kind_of(node: &Node, w: FaceRef) -> Kind {
             WinKind::Term => Kind::Term,
             WinKind::Page => Kind::Page,
             WinKind::File => Kind::Text,
+            WinKind::Media => Kind::Media,
         },
     }
 }

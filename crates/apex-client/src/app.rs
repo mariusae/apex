@@ -751,6 +751,10 @@ pub struct Acme {
     pub doc_wide: HashSet<FaceRef>,
     /// The images its documents draw, as read from the host (`pictures`).
     pub pictures: crate::pictures::Pictures,
+    /// Files shown as themselves, as read from the host (`media`), and
+    /// those drawn this frame.
+    pub medias: std::cell::RefCell<crate::media::Medias>,
+    pub media_drawn: std::cell::RefCell<std::collections::HashSet<String>>,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
     /// `codes`), and whether it is on the block's copy handle: the handle
@@ -2297,6 +2301,8 @@ impl Acme {
             doc_open: Default::default(),
             doc_wide: Default::default(),
             pictures: Default::default(),
+            medias: Default::default(),
+            media_drawn: Default::default(),
             fold_press: None,
             code_hover: None,
             code_copied: None,
@@ -7649,6 +7655,16 @@ impl Acme {
         // nothing typed takes while another client leads: said again
         self.typed_watching(ks, cx);
         let m = ks.modifiers;
+        // a file shown as itself has no text to type in: what is written
+        // on it is its own (its annotations), and the keys that are
+        // words (⌘Z, ⌘W) are had before this
+        if v.is_body() && v.face().is_some_and(|at| self.node.kind_of(at) == WinKind::Media) {
+            if m.platform && ks.key == "z" {
+                let _ = if m.shift { self.node.redo(&mut self.log, v) } else { self.node.undo(&mut self.log, v) };
+                cx.notify();
+            }
+            return;
+        }
         // ⌘↑ ⌘↓ in a body with an outline (win's commands, a file's
         // symbols): from entry to entry, before the other ⌘ keys
         if let Some(at) = v.face().filter(|_| v.is_body()) {
@@ -8231,7 +8247,17 @@ impl Acme {
                     self.open_outside(w);
                     true
                 }
-                None => false,
+                // a file shown as itself: to the app the Mac opens it with
+                None => match win.filter(|w| self.node.kind_of(*w) == WinKind::Media) {
+                    Some(w) => {
+                        let path = self.node.path_of(w);
+                        if let Err(e) = self.media_open(&path) {
+                            self.notice(&format!("Open: {e}\n"));
+                        }
+                        true
+                    }
+                    None => false,
+                },
             },
             // Inspect in a page: WebKit's inspector on it (`Webs::inspect`)
             ClientWord::Inspect => match win.filter(|_| matches!(body, Some(Body::Page(_)))) {

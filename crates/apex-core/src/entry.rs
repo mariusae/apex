@@ -580,6 +580,11 @@ pub enum WinKind {
     /// A page (`Body::Page`): a web page, a file shown as one (a
     /// Markdown preview, a diff).
     Page,
+    /// A file that is not text (a PDF, an image, an SVG, anything else
+    /// with no text in it), drawn by the client as itself. Its buffer's
+    /// text is not the file's: it is what is written on it, its
+    /// annotations, a line each, edited, undone and Put as any text is.
+    Media,
 }
 
 impl WinKind {
@@ -591,6 +596,7 @@ impl WinKind {
             "errors" => Some(WinKind::Errors),
             // (the two kinds pages were before they were one)
             "page" | "web" | "preview" => Some(WinKind::Page),
+            "media" => Some(WinKind::Media),
             _ => None,
         }
     }
@@ -601,6 +607,7 @@ impl WinKind {
             WinKind::Term => "term",
             WinKind::Errors => "errors",
             WinKind::Page => "page",
+            WinKind::Media => "media",
         }
     }
 }

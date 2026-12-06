@@ -2958,6 +2958,50 @@ on a file's name and one on that row is the file's directory. A
 directory's own window has no such row.
 
 
+## Files shown as themselves
+
+*Built: the model, images and SVG, the rest of a file shown as what it
+is and Open. Planned, in order: PDF in a PDFKit view (`file.pdf:12` its
+page 12, ⌘⇧C), its outline from its own table of contents, B2 and B3 on
+its text, the `%text` lens, and highlights and notes (`%notes`, Put).*
+
+A file that is not text -- a PDF, an image, an SVG, anything with a NUL
+in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
+tells it by its first bytes (`files::is_media`; an SVG by its name: it
+is text, and opens as the picture it is) and opens a window of kind
+`WinKind::Media` on it at once, empty. The window is a text window in
+every way the model has -- named by the file's path, found again by it,
+dumped, Zerox'd, closed -- and its buffer's text is not the file's: it
+is what is written on the file, its annotations, a line each, nothing
+to begin with. So what is written on a file is dirty, undone and Put as
+any text is, and Del asks before it is lost.
+
+The client draws the file in the text's place (`media.rs`). The window
+is there from the first: what has come of the file shows in it -- its
+name, a bar, "1.2 of 4.8 MB" -- read from the session's host over its
+I/O plane (from this machine's disk when the session is here) on a
+thread of its own, and decoded there; a read that fails says why in the
+same place, with Get to try again. Once read it is watched (`GET
+file://` with `Watch`, and `Since`, the digest of what was read, so the
+host does not send it again): a change is read and shown in its place
+once whole, the last one shown until then. Get has the client read it
+anew (`Proposal::Reload`; the daemon reads nothing). One file is read
+once however many windows show it, and let go when none does.
+
+- **Images** (PNG, JPEG, GIF's first frame, WebP) at their own size or
+  smaller, never larger, in the middle of the window.
+- **SVG** drawn by resvg at twice its size (no more than 4096 a side).
+  Nothing it names is read: no file, no address; an image in it only
+  as `data:`; fonts the system's.
+- **Anything else** says what it is, by how it starts ("a ZIP archive",
+  "a HEIC image"), and its size, with **Open**: the file handed to the
+  app the Mac opens it with -- the file itself when the session is this
+  machine's, else a copy of what was read. Open does the same in any
+  of these windows.
+
+Nothing typed goes into the window: it has no text to type in. Put of
+its text as the file is refused ("not text").
+
 ## Lenses
 
 *As built (protocol 62; as faces, protocol 80), but for what is marked

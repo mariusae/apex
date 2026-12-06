@@ -9,7 +9,7 @@
 //! at. A read that fails, a file that is no image, one that is too big:
 //! each is "not an image", and the document draws its description.
 //!
-//! What is decoded: PNG, JPEG and GIF (its first frame), told by how the
+//! What is decoded: PNG, JPEG, GIF (its first frame) and WebP, told by how the
 //! file starts, not by its name. Not SVG (a renderer of it reads the
 //! files it names), nor anything else.
 
@@ -225,8 +225,8 @@ pub fn decoded(bytes: &[u8], mark: u64) -> Read {
     Read::Ready { picture: Picture { image, wide: wide as f32, high: high as f32 }, bytes: kept, mark: now }
 }
 
-/// What kind of image a file is, by how it starts: the three that are
-/// decoded, and no other.
+/// What kind of image a file is, by how it starts: the four that are
+/// decoded (PNG, JPEG, GIF, WebP), and no other.
 pub fn format_of(bytes: &[u8]) -> Option<image::ImageFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(image::ImageFormat::Png)
@@ -234,6 +234,8 @@ pub fn format_of(bytes: &[u8]) -> Option<image::ImageFormat> {
         Some(image::ImageFormat::Jpeg)
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         Some(image::ImageFormat::Gif)
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(image::ImageFormat::WebP)
     } else {
         None
     }
@@ -349,11 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn a_png_a_jpeg_and_a_gif_are_decoded_and_nothing_else_is() {
+    fn a_png_a_jpeg_a_gif_and_a_webp_are_decoded_and_nothing_else_is() {
         assert_eq!(format_of(&png(1, 1)), Some(image::ImageFormat::Png));
         assert_eq!(format_of(&[0xff, 0xd8, 0xff, 0xe0, 0, 0]), Some(image::ImageFormat::Jpeg));
         assert_eq!(format_of(b"GIF89a\x01\x00\x01\x00"), Some(image::ImageFormat::Gif));
-        for not in [&b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..], b"<?xml version=\"1.0\"?><svg/>", b"RIFF\0\0\0\0WEBPVP8 ", b"BM\0\0", b"%PDF-1.7", b"plain text", b""] {
+        assert_eq!(format_of(b"RIFF\0\0\0\0WEBPVP8 "), Some(image::ImageFormat::WebP));
+        assert!(matches!(decoded(b"RIFF\0\0\0\0WEBPVP8 ", 0), Read::Not), "not really one");
+        for not in [&b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"[..], b"<?xml version=\"1.0\"?><svg/>", b"BM\0\0", b"%PDF-1.7", b"plain text", b""] {
             assert_eq!(format_of(not), None);
             assert!(matches!(decoded(not, 0), Read::Not));
         }

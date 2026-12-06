@@ -478,6 +478,13 @@ impl Server {
     /// leader reuses a window already showing it.
     pub fn open_file(&self, col: ColumnId, from: Option<WindowId>, dir: &Path, name: &str, select_line: Option<usize>) -> Result<Proposal, String> {
         let path = resolve(dir, name);
+        // a file that is not text is drawn by the client as itself: what
+        // its window's buffer holds is what is written on it, nothing
+        // to begin with (`WinKind::Media`)
+        if path.is_file() && files::head(&path).is_ok_and(|h| files::is_media(&path, &h)) {
+            let hash = Text::new("").content_hash();
+            return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::Media, text: String::new(), hash, select_line });
+        }
         let (display, text) = self.read_path(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let hash = Text::new(&text).content_hash();
         let kind = if path.is_dir() { WinKind::Dir } else { WinKind::File };
@@ -490,6 +497,10 @@ impl Server {
         let (buf_name, text, version) = (buf.name.clone(), buf.text.to_string(), buf.version);
         // a scratch window (errors, a preview, a transcript) or a
         // directory has no file to be written to, unless one is named
+        // what is written on a file drawn as itself is not its text
+        if buf.kind == WinKind::Media {
+            return Err(format!("Put: {buf_name}: not text"));
+        }
         if arg.is_none() && (buf.scratch || buf.kind != WinKind::File) {
             return Err("Put: no file name".into());
         }
@@ -551,7 +562,11 @@ impl Server {
 
     fn get(&self, view: &Node, w: FaceRef) -> Result<Proposal, String> {
         let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Get: not a text window")?;
-        let name = view.state.buffer(b).map(|b| b.name.clone()).map_err(|e| e.to_string())?;
+        let (name, kind) = view.state.buffer(b).map(|b| (b.name.clone(), b.kind)).map_err(|e| e.to_string())?;
+        // a file drawn as itself is read again by the client that draws it
+        if kind == WinKind::Media {
+            return Ok(Proposal::Reload { window: w });
+        }
         let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
         let hash = Text::new(&text).content_hash();
         Ok(Proposal::SetContent { buffer: b, version: None, text, hash })

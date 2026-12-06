@@ -2327,3 +2327,39 @@ fn a_directory_lists_its_names_in_columns_to_fit_its_window() {
     assert!(!dirty(&node, w));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A file that is not text opens as itself (`WinKind::Media`): a PDF, an
+/// image, an SVG, anything with a NUL in it. Its window's text is what
+/// is written on it -- nothing yet -- not the file's bytes as U+FFFD;
+/// Get has the client read it again, and its text is never Put as the
+/// file. Text in another encoding is text still.
+#[test]
+fn a_file_that_is_not_text_opens_as_itself() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("media");
+    std::fs::write(dir.join("paper.pdf"), b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n").unwrap();
+    std::fs::write(dir.join("logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+    std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    std::fs::write(dir.join("blob.bin"), b"abc\0def").unwrap();
+    std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
+    for name in ["paper.pdf", "logo.svg", "shot.png", "blob.bin"] {
+        let w = open(&server, &mut log, &mut node, col, &dir, name);
+        assert_eq!((node.window_kind(w), body_text(&node, w).as_str(), dirty(&node, w)), (WinKind::Media, "", false), "{name}");
+        assert_eq!(node.window_path(w), dir.join(name).display().to_string());
+    }
+    let latin = open(&server, &mut log, &mut node, col, &dir, "latin.txt");
+    assert_eq!((node.window_kind(latin), body_text(&node, latin).as_str()), (WinKind::File, "caf\u{fffd}\n"));
+    // B3 again finds the window there is
+    let pdf = open(&server, &mut log, &mut node, col, &dir, "paper.pdf");
+    assert_eq!(node.state.windows.values().filter(|w| node.window_path(w.id).ends_with("paper.pdf")).count(), 1);
+    // Get: the client reads it again (the window's reload moves on)
+    let reloads = |node: &Node| node.state.window(pdf).unwrap().pane.reload;
+    let before = reloads(&node);
+    type_and(&mut server, &mut log, &mut node, pdf, "", "Get");
+    assert_eq!(reloads(&node), before + 1);
+    // what is written on it is not the file
+    type_and(&mut server, &mut log, &mut node, pdf, "a note\n", "Put");
+    assert!(errors_text(&node).contains("not text"), "{:?}", errors_text(&node));
+    assert!(std::fs::read(dir.join("paper.pdf")).unwrap().starts_with(b"%PDF-1.7"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -268,6 +268,7 @@ dependencies = [
  "pathfinder_simd",
  "pulldown-cmark",
  "raw-window-handle",
+ "resvg",
  "wry",
 ]
 

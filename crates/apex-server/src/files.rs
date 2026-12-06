@@ -49,6 +49,36 @@ impl Known {
     }
 }
 
+/// How much of a file is read to tell what it is (`is_media`).
+pub const HEAD: usize = 8192;
+
+/// Whether a file is not text but something drawn as itself
+/// (`WinKind::Media`), by its first bytes (`head`, up to `HEAD` of
+/// them): a PDF, a PNG, a JPEG, a GIF, a WebP, a HEIC or AVIF, an SVG
+/// (text, but a picture: it opens as one), or anything with a NUL in it.
+/// A file that is mostly text in another encoding is still text, shown
+/// with U+FFFD as before (`decode`).
+pub fn is_media(path: &Path, head: &[u8]) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    ext == "svg"
+        || head.starts_with(b"%PDF-")
+        || head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(&[0xff, 0xd8, 0xff])
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || (head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP")
+        || (head.len() >= 12 && &head[4..8] == b"ftyp" && [&b"heic"[..], b"heix", b"mif1", b"avif", b"msf1"].contains(&&head[8..12]))
+        || head.contains(&0)
+}
+
+/// The first bytes of a file, up to `HEAD`.
+pub fn head(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(HEAD);
+    std::fs::File::open(path)?.take(HEAD as u64).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 /// A file's bytes as text, and whether the text is the file: bytes that
 /// are not UTF-8 are shown as U+FFFD, and are not had back from it.
 pub fn decode(bytes: Vec<u8>) -> (String, bool) {

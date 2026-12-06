@@ -51,6 +51,8 @@ pub enum Kind {
     Web,
     /// A page drawn from a buffer: a preview, a diff.
     Page,
+    /// A file shown as itself: a PDF, an image (`WinKind::Media`).
+    Media,
 }
 
 /// Where a word applies.
@@ -155,10 +157,10 @@ const TEXTS: On = Kinds(&[Text, Dir]);
 pub const WORDS: &[Word] = &[
     word("Put", "Save this window's file", &["save", "write"], &[Server], Kinds(&[Text])).icon(),
     word("Putall", "Save every changed file", &["save all", "write all"], &[Server], Anywhere),
-    word("Get", "Read the file, or the folder, again from disk", &["reload", "revert", "refresh"], &[Server, Client], Kinds(&[Text, Dir, Web]))
+    word("Get", "Read the file, or the folder, again from disk", &["reload", "revert", "refresh"], &[Server, Client], Kinds(&[Text, Dir, Web, Media]))
         .destroys("what was changed here and not saved")
         .icon()
-        .cases(&[("in a page at an address", "Load the page again")]),
+        .cases(&[("in a page at an address", "Load the page again"), ("in a PDF or an image", "Read the file again")]),
     word("Undo", "Undo the last change", &[], &[Leader], Window).icon(),
     word("Redo", "Do again what was undone", &[], &[Leader], Window).icon(),
     word("Cut", "Cut the selection", &[], &[Leader, Client], Window),
@@ -187,7 +189,8 @@ pub const WORDS: &[Word] = &[
     word("Addr", "Copy a reference to what is selected here, as Edit =@ prints it", &["address", "reference", "link", "copy link", "copy as pathname", "point at"], &[Client], Window),
     word("Wide", "Set this document's text as wide as its window, or to its measure again", &["full width", "narrow", "measure", "line length", "reading width"], &[Client], Kinds(&[Text])),
     word("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"], &[Client], Anywhere),
-    word("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external"], &[Client], Kinds(&[Web])),
+    word("Open", "Open this page in the Mac's browser", &["browser", "safari", "open in browser", "external", "open with"], &[Client], Kinds(&[Web, Media]))
+        .cases(&[("in a PDF, an image or another file shown as itself", "Open the file in the app the Mac opens it with")]),
     word("Inspect", "Open the Web Inspector on this page", &["devtools", "developer tools", "web inspector", "console", "debug"], &[Client], Kinds(&[Web, Page])),
     word("Font", "Switch between the proportional and fixed faces", &["monospace"], &[Leader], TEXTS),
     word("Indent", "Autoindent on or off", &["autoindent"], &[Leader], TEXTS),

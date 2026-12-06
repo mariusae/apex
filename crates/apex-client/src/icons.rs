@@ -123,6 +123,9 @@ pub const ICONS: &[Icon] = &[
     drawn!("kind:errors", "IconTriangleBang"),
     drawn!("kind:page", "IconGlobeLines"),
     drawn!("kind:agent", "IconComment"),
+    // a file shown as itself, a PDF or an image: the page alone, no
+    // lines of text on it
+    drawn!("kind:media", "IconFile"),
     // the same, solid: a window with changes not written, in the
     // sidebar's rows alone (`card::Kind::icon_modified`; Pierre has no
     // solid globe, and a page has nothing to write)
@@ -131,6 +134,7 @@ pub const ICONS: &[Icon] = &[
     drawn!("kind:dir/fill", "IconFolder", "fill"),
     drawn!("kind:errors/fill", "IconTriangleBang", "fill"),
     drawn!("kind:agent/fill", "IconComment", "fill"),
+    drawn!("kind:media/fill", "IconFile", "fill"),
     drawn!(OPEN_OUT, "IconArrowUpRight"),
     drawn!(COPIED, "IconCheck"),
     // and the rest of what the client draws

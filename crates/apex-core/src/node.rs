@@ -800,7 +800,8 @@ impl Node {
     /// Page `w` loaded again: every client showing it fetches anew.
     pub fn reload_page(&mut self, log: &mut Log, w: impl Into<FaceRef>) -> Result<()> {
         let w = w.into();
-        if !self.state.pane(w)?.is_page() {
+        // (a page, or a file drawn as itself: read again)
+        if !self.state.pane(w)?.is_page() && self.kind_of(w) != WinKind::Media {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
         self.append_pane(log, w, WindowOp::Reload)
@@ -1539,6 +1540,7 @@ impl Node {
             Some(Body::Page(Source::Url)) => Kind::Web,
             Some(Body::Page(Source::Buffer(_))) => Kind::Page,
             _ if self.kind_of(at) == WinKind::Dir => Kind::Dir,
+            _ if self.kind_of(at) == WinKind::Media => Kind::Media,
             _ => Kind::Text,
         }
     }

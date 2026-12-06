@@ -1540,8 +1540,13 @@ impl Daemon {
                     c.streams.insert(stream, IoStream::Watch { path: path.clone(), version: 1, sent: digest(&bytes) });
                 }
                 self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status: 200, headers: vec![("Watch".into(), "1".into())] } });
-                let frame = FileFrame { version: 1, path: path.display().to_string(), bytes };
-                self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(frame.encode()) });
+                // (not sent again to one that says it has them: `Since`,
+                // their digest, from a read just made)
+                let since = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("since")).and_then(|(_, v)| v.parse::<u64>().ok());
+                if since != Some(digest(&bytes)) {
+                    let frame = FileFrame { version: 1, path: path.display().to_string(), bytes };
+                    self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(frame.encode()) });
+                }
             }
             "GET" => match std::fs::read(&path) {
                 Ok(bytes) => {
