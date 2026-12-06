@@ -127,7 +127,7 @@ impl Render for Acme {
         // a pending mouse warp uses the layouts of the frame just drawn
         self.resolve_warp(window, cx);
         self.sync();
-        self.measure(window.viewport_size());
+        self.measure(window.viewport_size(), cx.text_system().clone());
         self.sync();
         // a cursor a page has just asked for (the hand, over a link)
         self.page_cursor(window);

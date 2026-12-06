@@ -1245,6 +1245,16 @@ The server runs where the files are; that is the whole remote story.
   later `Merge` may three-way merge base, buffer and disk.
 - Directory windows refresh from the same watches. Deleted or renamed files
   are flagged the same way instead of failing at the next `Put`.
+- A directory's names are laid out in columns to fit its window, as acme's
+  `textcolumnate` lays them: down each column then across, each column the
+  widest name and a '0' out to a tab stop, as many as fit. The daemon reads
+  one name a line; the leader, which alone can measure the names in the
+  window's font, lays them out as it applies the read (`OpenWindow`,
+  `SetContent`; `Node::columnate_dir`, `tiling::Info::columnate`). The
+  disk's hash is the one-a-line listing's, and a directory's text is
+  compared with it by its names (`listing::names`), so the columns are no
+  change and leave the window clean. A window resized keeps its columns
+  until `Get`, as in acme; a headless leader lists one name a line.
 
 *As built (`apex-server/src/watch.rs`).* Parent directories are watched
 with `notify`; the server hashes the file on every event and ignores it

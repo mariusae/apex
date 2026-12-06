@@ -270,6 +270,17 @@ impl Buffer {
         }
     }
 
+    /// The hash of the text as the disk would have it, what `disk_hash`
+    /// is compared with: a directory's names, however its columns lay
+    /// them out (`listing::names`), else the text itself.
+    pub fn disk_form_hash(&self) -> String {
+        if self.kind == crate::entry::WinKind::Dir {
+            Text::new(&crate::listing::names(&self.text.to_string())).content_hash()
+        } else {
+            self.text.content_hash()
+        }
+    }
+
     /// Changed since it was loaded or put -- and not back to what is on
     /// disk: typing and undoing it all is clean again, as in acme (whose
     /// undo takes the file's sequence back to where Put left it; here the
@@ -285,7 +296,7 @@ impl Buffer {
         let Some(disk) = &self.disk_hash else { return true };
         let mut memo = self.hashed.0.lock().unwrap_or_else(|e| e.into_inner());
         if memo.as_ref().is_none_or(|(v, _)| *v != self.version) {
-            *memo = Some((self.version, self.text.content_hash()));
+            *memo = Some((self.version, self.disk_form_hash()));
         }
         memo.as_ref().is_none_or(|(_, h)| h != disk)
     }

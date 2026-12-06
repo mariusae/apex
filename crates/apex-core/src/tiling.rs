@@ -81,6 +81,14 @@ pub trait Info {
     /// acme's `fr.nlines`: lines of text the body shows at `width` when
     /// `maxlines` lines fit.
     fn body_nlines(&self, w: WindowId, width: i32, maxlines: i32) -> i32;
+    /// A directory's names in columns to fit a body `width` wide
+    /// (`listing::columnate`), in the fixed font if `mono`, with tab
+    /// stops `tabstop` '0's apart: what only a leader that draws the
+    /// text can measure. None, one name a line, for one that draws
+    /// nothing.
+    fn columnate(&self, _text: &str, _width: i32, _mono: bool, _tabstop: u32) -> Option<String> {
+        None
+    }
 }
 
 /// For a leader with no screen (the daemon): every tag is one line, every

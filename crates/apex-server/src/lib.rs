@@ -454,7 +454,9 @@ impl Server {
             if !d.ends_with('/') {
                 d.push('/');
             }
-            Ok((d, entries.join("\n") + "\n"))
+            // (one name a line: `listing::names`'s form, an empty
+            // directory's nothing)
+            Ok((d, apex_core::listing::names(&entries.join("\n"))))
         } else {
             let (text, utf8) = files::decode(std::fs::read(path)?);
             self.known().read(path, utf8);
@@ -1413,7 +1415,7 @@ impl Server {
         let hash = Text::new(&text).content_hash();
         // a file that went and is back: flagged for going, and no longer
         let back = self.gone.remove(&buf.id) && buf.stale;
-        if buf.disk_hash.as_deref() == Some(hash.as_str()) || (!buf.dirty() && buf.text.content_hash() == hash) {
+        if buf.disk_hash.as_deref() == Some(hash.as_str()) || (!buf.dirty() && buf.disk_form_hash() == hash) {
             // as it was (a program that removes a file to write it): the
             // flag goes, and the buffer is as clean or as dirty as before
             // (a marked one keeps its flag: clearing it would unmark it)

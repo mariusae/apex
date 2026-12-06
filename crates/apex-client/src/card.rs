@@ -271,7 +271,8 @@ fn own(node: &Node, w: FaceRef, now_ms: u64) -> Summary {
             s.lines.extend(asked.into_iter().chain(answered).map(|l| one_line(&plain(&l), LINE)).filter(|l| !l.is_empty()));
         }
         (Kind::Dir, Some(text)) => {
-            let names: Vec<String> = (0..text.line_count()).map(|n| line_of(text, n)).filter(|l| !l.is_empty()).collect();
+            // (its names, however its columns lay them out)
+            let names: Vec<String> = apex_core::listing::names(&text.to_string()).lines().map(String::from).collect();
             s.note = Some(match names.len() {
                 0 => "empty".to_string(),
                 1 => "1 entry".to_string(),

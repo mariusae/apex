@@ -189,7 +189,7 @@ Sources: [crates/apex-server/src/lib.rs:73-95](crates/apex-server/src/lib.rs#L73
 
 ### Reading and folder listings
 
-`read_path` returns a display name and a text. For a file, the text is the bytes decoded as lossy UTF-8. For a directory, it is the listing: entry names sorted, directories with a trailing `/`, one per line, and the display name gets a trailing slash too. `open_file(col, from, dir, name, select_line)` resolves the name and reads it. It hashes the text with `Text::content_hash` and proposes `OpenWindow` with kind `Dir` or `File`. The leader reuses a window already showing that path. `resolve(dir, name)` expands `~/` from `$HOME`, joins relative names to `dir`, and normalises `.` and `..` lexically.
+`read_path` returns a display name and a text. For a file, the text is the bytes decoded as lossy UTF-8. For a directory, it is the listing: entry names sorted, directories with a trailing `/`, one per line (`listing::names`'s form, so an empty directory is empty text), and the display name gets a trailing slash too. The leader lays the names out in columns to fit the window when it applies the read (`Node::columnate_dir`). `open_file(col, from, dir, name, select_line)` resolves the name and reads it. It hashes the text with `Text::content_hash` and proposes `OpenWindow` with kind `Dir` or `File`. The leader reuses a window already showing that path. `resolve(dir, name)` expands `~/` from `$HOME`, joins relative names to `dir`, and normalises `.` and `..` lexically.
 
 ### Get
 

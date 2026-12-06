@@ -303,8 +303,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 node.warp = Some(Warp::Sel(at.view()));
                 return Ok(Some(at.window));
             }
-            let b = node.create_buffer_as(log, &name, &text, Some(hash), kind, false)?;
+            let b = node.create_buffer_as(log, &name, &text, Some(hash.clone()), kind, false)?;
             let w = node.make_window(log, from, col, b)?;
+            // a directory in columns to fit where it landed
+            node.columnate_dir(log, b, hash)?;
             select(node, log, w.into(), select_line)?;
             node.seltext = Some(ViewId::Body(w));
             Ok(Some(w))
@@ -404,7 +406,8 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             }
             node.set_content(log, buffer, &text)?;
             let version = node.state.buffer(buffer)?.version;
-            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash) }))?;
+            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash.clone()) }))?;
+            node.columnate_dir(log, buffer, hash)?;
             Ok(None)
         }
         Proposal::Clean { buffer, version, hash } => {

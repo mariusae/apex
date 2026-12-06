@@ -1368,6 +1368,29 @@ impl Node {
         self.replace_text(log, buffer, 0, len, text)
     }
 
+    /// A directory's buffer, just read (`hash` the disk's), laid out in
+    /// columns to fit the first window showing it, as acme's
+    /// `textcolumnate` lays it on each read: the text in columns, the
+    /// buffer as clean as it was read. Nothing for another buffer, one
+    /// no window shows (or only one folded to a strip), or a leader
+    /// that measures nothing (`tiling::Info::columnate`).
+    pub fn columnate_dir(&mut self, log: &mut Log, buffer: BufferId, hash: String) -> Result<()> {
+        let b = self.state.buffer(buffer)?;
+        if b.kind != WinKind::Dir || b.dirty() {
+            return Ok(());
+        }
+        let shown = self.state.windows.values().filter(|w| w.showing().body_buffer() == Some(buffer)).find_map(|w| self.state.layout.slot(w.id).filter(|s| !tiling::is_strip(s.r)).map(|s| (s.body.dx().max(s.r.dx()), w.mono, w.tabstop)));
+        let Some((width, mono, tabstop)) = shown else { return Ok(()) };
+        let text = b.text.to_string();
+        let Some(laid) = self.tiling.columnate(&text, width, mono, tabstop) else { return Ok(()) };
+        if laid == text {
+            return Ok(());
+        }
+        self.set_content(log, buffer, &laid)?;
+        let version = self.state.buffer(buffer)?.version;
+        self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash) })).map(|_| ())
+    }
+
     /// The name shown in a window's tag: its body buffer's name.
     /// Insert `text` at `q0` in a buffer without touching any view's dot
     /// beyond the shift an insert makes (a tool writing at an address,

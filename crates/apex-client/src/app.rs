@@ -157,6 +157,17 @@ struct ClientInfo {
     tags: HashMap<WindowId, (i32, bool)>,
     /// (mono?, lines of text from the origin on, a terminal?)
     bodies: HashMap<WindowId, (bool, i32, bool)>,
+    /// what measures a directory's names (`columnate`)
+    text: std::sync::Arc<gpui::TextSystem>,
+}
+
+impl ClientInfo {
+    /// How wide `s` is drawn in a body's font: its characters' advances
+    /// (a character the font lacks, as laid out with the fallback).
+    fn width(&self, s: &str, f: &crate::text_element::FontSpec) -> f32 {
+        let id = self.text.resolve_font(&f.font);
+        s.chars().map(|c| f32::from(self.text.advance(id, f.size, c).map(|a| a.width).unwrap_or_else(|_| self.text.layout_width(id, f.size, c)))).sum()
+    }
 }
 
 impl Info for ClientInfo {
@@ -184,6 +195,15 @@ impl Info for ClientInfo {
             Some((_, lines, false)) => (*lines).min(maxlines),
             None => maxlines,
         }
+    }
+    // the room a body's text has (`text_element`'s: past its margin, a
+    // little short of the edge), and a pixel's give
+    fn columnate(&self, text: &str, width: i32, mono: bool, tabstop: u32) -> Option<String> {
+        let f = font_for(mono);
+        let room = width as f32 - crate::text_element::MARGIN - 4. - tiling::BORDER as f32 - 1.;
+        let measure = |s: &str| self.width(s, &f);
+        let m = apex_core::listing::Measures { width: &measure, zero: self.width("0", &f), space: self.width(" ", &f), tabstop };
+        Some(apex_core::listing::columnate(text, room, &m))
     }
 }
 
@@ -3378,7 +3398,7 @@ impl Acme {
     /// Give the tiling this frame's measurements, refit any window whose
     /// tag changed shape (acme's winsettag), and follow the OS window's
     /// size (rowresize).
-    pub fn measure(&mut self, viewport: gpui::Size<Pixels>) {
+    pub fn measure(&mut self, viewport: gpui::Size<Pixels>, text: std::sync::Arc<gpui::TextSystem>) {
         // a tag's line (the tiling's font height) a little taller than a
         // body's
         let prop = f32::from(font_for(false).line_height) as i32;
@@ -3405,7 +3425,7 @@ impl Acme {
             bodies.insert(*w, (win.mono, lines, term));
         }
         let row = f32::from(crate::text_element::tag_row_height()) as i32;
-        self.node.tiling = Box::new(ClientInfo { font, row, prop, mono, tags, bodies });
+        self.node.tiling = Box::new(ClientInfo { font, row, prop, mono, tags, bodies, text });
         // the OS window
         // the row's top tag is drawn in the title bar (`title_bar`): its
         // line in the tiling is above the area, the columns start at its top

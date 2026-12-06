@@ -2271,3 +2271,59 @@ fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A directory's names in columns to fit its window, as acme's
+/// `textcolumnate` lays them, by the leader that measures them: on
+/// opening and on each Get. The columns are no change to what is on
+/// disk: the window is clean, typing and undoing it is clean again, and
+/// the daemon looking again finds nothing new.
+#[test]
+fn a_directory_lists_its_names_in_columns_to_fit_its_window() {
+    struct Measured;
+    impl tiling::Info for Measured {
+        fn font_height(&self) -> i32 {
+            17
+        }
+        fn taglines(&self, _: WindowId, _: i32, maxlines: i32) -> i32 {
+            tiling::taglines_rule(1, false, maxlines)
+        }
+        fn body_font_height(&self, _: WindowId) -> i32 {
+            17
+        }
+        fn body_nlines(&self, _: WindowId, _: i32, maxlines: i32) -> i32 {
+            maxlines
+        }
+        fn columnate(&self, text: &str, width: i32, _mono: bool, tabstop: u32) -> Option<String> {
+            let w = |s: &str| s.chars().count() as f32 * 10.;
+            Some(listing::columnate(text, width as f32, &listing::Measures { width: &w, zero: 10., space: 10., tabstop }))
+        }
+    }
+    let (mut log, mut node, col, mut server, _rx) = session();
+    node.tiling = Box::new(Measured);
+    let dir = tempdir("columns");
+    let names = ["alpha", "b", "charlie", "d", "echo/", "f"];
+    for n in names {
+        match n.strip_suffix('/') {
+            Some(d) => std::fs::create_dir_all(dir.join(d)).unwrap(),
+            None => std::fs::write(dir.join(n), "").unwrap(),
+        }
+    }
+    let listed = names.iter().map(|n| format!("{n}\n")).collect::<String>();
+    let w = open(&server, &mut log, &mut node, col, &dir, ".");
+    let text = body_text(&node, w);
+    assert!(text.contains('\t') && text.lines().count() < names.len(), "{text:?}");
+    assert_eq!(listing::names(&text), listed);
+    assert!(!dirty(&node, w));
+    // the daemon's own listing is the same: nothing new
+    let (_, disk) = server.read_path(&dir).unwrap();
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    assert_eq!(node.state.buffer(b).unwrap().disk_hash, Some(Text::new(&disk).content_hash()));
+    // typed into and undone: clean again
+    type_and(&mut server, &mut log, &mut node, w, "x", "Undo");
+    assert!(!dirty(&node, w));
+    // Get: in columns again, and clean
+    type_and(&mut server, &mut log, &mut node, w, "", "Get");
+    assert_eq!(body_text(&node, w), text);
+    assert!(!dirty(&node, w));
+    let _ = std::fs::remove_dir_all(&dir);
+}
