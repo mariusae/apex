@@ -67,6 +67,8 @@ pub const OPEN_OUT: &str = "page:open";
 /// (`verb_command`).
 pub const DEL_TO_TERM: &str = "Del/to-term";
 pub const DEL_TO_PAGE: &str = "Del/to-page";
+/// A session put away: let go of here, and left running.
+pub const PUT_AWAY: &str = "put-away";
 /// A chevron pointing right: what comes next is in what came before, and
 /// a row's way in.
 pub const CHEVRON: &str = "chevron";
@@ -151,6 +153,9 @@ pub const ICONS: &[Icon] = &[
     // whole was the one black thing in its tag
     drawn!("lens:conversation", "apex/LensConversation"),
     drawn!("lens:conversation/fill", "apex/LensConversation", "fill"),
+    // a session put away -- let go of here, left running on its host:
+    // the mark a player has for a disc let out, which is not thrown away
+    drawn!(PUT_AWAY, "apex/PutAway"),
     drawn!("up", "IconArrowUp"),
     drawn!("down", "IconArrowDown"),
     drawn!("go", "IconArrowRight"),

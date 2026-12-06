@@ -7309,6 +7309,48 @@ impl Acme {
         .detach();
     }
 
+    /// The × of a session's row in the sidebar, the session not the one
+    /// shown: asked as `ask_end_session` asks, then ended on its host
+    /// off the UI thread, as `apex end-session` ends one -- unforced,
+    /// so the daemon refuses where a file is changed and not saved,
+    /// and that is said here. Ended, its tab goes.
+    pub fn ask_end_parked(&mut self, id: TabId, url: SessionUrl, window: &mut Window, cx: &mut Context<Self>) {
+        let message = format!("End the session “{}”?", url.session);
+        let detail = "Its windows close and the commands running in it stop, on its host. Where a file is changed and not saved, it says so and ends nothing. To leave the session running, put it away instead.";
+        let answer = window.prompt(gpui::PromptLevel::Warning, &message, Some(detail), &["End Session", "Cancel"], cx);
+        let socket = apex_server::daemon::default_socket();
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            let u = url.clone();
+            let ending = cx.background_executor().spawn(async move {
+                if u.is_local() {
+                    apex_server::remote::end_session(&socket, u.session_ref(), false).map_err(|e| e.to_string())
+                } else {
+                    let dest = u.dest().unwrap_or_default();
+                    apex_server::providers::run(&dest, &format!("{} end-session {}", apex_server::providers::REMOTE_BIN, u.session_ref()), None).map(|_| ()).map_err(|e| e.to_string())
+                }
+            });
+            let r = ending.await;
+            let _ = this.update_in(cx, |acme, _, cx| {
+                match r {
+                    Ok(()) => {
+                        crate::shell::log_line(&format!("ended {url}, from the sidebar"));
+                        Pool::let_go(cx, id);
+                        // not a recent session any more: it would come
+                        // back from there as one to open
+                        let same = |a: &SessionUrl| a.provider == url.provider && a.arg == url.arg && a.session == url.session;
+                        crate::shell::write_recent(&crate::shell::recent().into_iter().filter(|u| !same(u)).collect::<Vec<_>>());
+                    }
+                    Err(e) => acme.notice(&format!("End {}: {e}\n", url.session)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// A menu item that is an acme command: `Put`, `Del`, `New` run in
     /// the subject's window (`subject`: the one ringed, which the pointer
     /// is in), as B2 there would. A key that finds

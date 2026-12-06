@@ -563,10 +563,14 @@ impl Acme {
             .hover(move |s| s.bg(rgb(hover)))
             .child(avatar)
             .child(text);
+        // the pointer on it: put it away -- let go of here, its tab gone,
+        // the session running on where it is -- and, at the row's end,
+        // × to end it there (asked first: its windows and its commands
+        // go with it)
         if self.sidebar_hover == Some(id) {
-            row = row.child(
+            let button = |name: &'static str, glyph: &'static str| {
                 div()
-                    .id(("session-close", i))
+                    .id((name, i))
                     .flex_none()
                     .size(px(18.))
                     .rounded(px(5.))
@@ -576,21 +580,35 @@ impl Acme {
                     .text_size(px(14.))
                     .text_color(rgb(t.text_dim))
                     .hover(move |s| s.bg(rgb(theme::step(hover, 1))).text_color(rgb(t.text)))
-                    .child(crate::icons::glyph("Del", 12.))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if current {
-                                this.close_current_session(window, cx);
-                            } else {
-                                crate::pool::Pool::let_go(cx, id);
-                            }
-                            this.sidebar_hover = None;
-                            cx.notify();
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
+                    .child(crate::icons::glyph(glyph, 12.))
+            };
+            let ending = u.clone();
+            row = row
+                .child(button("session-away", crate::icons::PUT_AWAY).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        if current {
+                            this.close_current_session(window, cx);
+                        } else {
+                            crate::pool::Pool::let_go(cx, id);
+                        }
+                        this.sidebar_hover = None;
+                        cx.notify();
+                        cx.stop_propagation();
+                    }),
+                ))
+                .child(button("session-end", "Del").ml(px(-6.)).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        if current {
+                            this.ask_end_session(window, cx);
+                        } else {
+                            this.ask_end_parked(id, ending.clone(), window, cx);
+                        }
+                        cx.notify();
+                        cx.stop_propagation();
+                    }),
+                ));
         }
         let url = u.clone();
         row.on_hover(cx.listener(move |this, over: &bool, _, cx| {

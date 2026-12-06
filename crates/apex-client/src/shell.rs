@@ -1529,7 +1529,7 @@ pub fn recent() -> Vec<SessionUrl> {
     std::fs::read_to_string(recent_file()).map(|s| s.lines().filter_map(SessionUrl::parse).collect()).unwrap_or_default()
 }
 
-fn write_recent(list: &[SessionUrl]) {
+pub(crate) fn write_recent(list: &[SessionUrl]) {
     let p = recent_file();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
