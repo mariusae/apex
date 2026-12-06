@@ -115,20 +115,30 @@ pub struct Fit {
 /// processes tried, the richest first -- the directory giving way
 /// first, as in `LADDER` -- the first that so fits taken; the least,
 /// packed as well as it goes, when none does.
-pub fn choose_split(left: f32, right: f32, text: f32, path: impl Fn(PathFit) -> f32, procs: impl Fn(ProcFit) -> f32) -> Fit {
+///
+/// The top row is the last of them, and what the user wrote: it is in
+/// the wing that shows more of it. `text` is the least of it to show,
+/// `whole` all of it; it is in the left wing when all of it fits there,
+/// or the left has the more room for it -- else in the right, and not
+/// cut off at the camera with the right wing empty.
+pub fn choose_split(left: f32, right: f32, text: f32, whole: f32, path: impl Fn(PathFit) -> f32, procs: impl Fn(ProcFit) -> f32) -> Fit {
     let paths = [PathFit::Full, PathFit::Short, PathFit::Last];
     let procss = [ProcFit::Full, ProcFit::Stack, ProcFit::Count];
     let mut pairs: Vec<(usize, usize)> = (0..3).flat_map(|a| (0..3).map(move |b| (a, b))).collect();
     pairs.sort_by_key(|&(a, b)| (a + b, b));
     let pack = |a: PathFit, b: ProcFit| -> (usize, bool) {
-        let w = [path(a), procs(b), text];
+        let w = [path(a), procs(b)];
         let mut n = 0;
         let mut used = 0.;
         while n < w.len() && used + w[n] <= left {
             used += w[n];
             n += 1;
         }
-        (n, w[n..].iter().sum::<f32>() <= right)
+        let rem = left - used;
+        if n == w.len() && text <= rem && (whole <= rem || rem >= right) {
+            return (3, true);
+        }
+        (n, w[n..].iter().sum::<f32>() + text <= right)
     };
     for (a, b) in pairs {
         let (a, b) = (paths[a], procss[b]);
@@ -252,7 +262,7 @@ impl Acme {
         let need = if typing { whole } else { whole.min(TEXT_MIN) };
         if self.band.as_ref().is_some_and(|b| b.notch.is_some()) {
             let right = self.title_marks.borrow().room_right;
-            return choose_split(room, right, need, path, procs);
+            return choose_split(room, right, need, whole.max(need), path, procs);
         }
         let (path, procs) = choose(room, need, path, procs);
         Fit { path, procs, left: 3 }
@@ -540,9 +550,15 @@ mod tests {
             ProcFit::Stack => 120.,
             ProcFit::Count => 40.,
         };
-        let fit = |l, r| choose_split(l, r, 200., path, procs);
+        let fit = |l, r| choose_split(l, r, 200., 200., path, procs);
         // room on the left for everything: all of it there, whole
         assert_eq!(fit(1000., 300.), Fit { path: PathFit::Full, procs: ProcFit::Full, left: 3 });
+        // the top row longer than the left has room for: it is in the
+        // wing that shows more of it, not cut off at the camera
+        let long = |l, r| choose_split(l, r, 200., 600., path, procs);
+        assert_eq!(long(1000., 500.).left, 2);
+        assert_eq!(long(1000., 250.).left, 3);
+        assert_eq!(long(1400., 500.).left, 3);
         // the path and the processes on the left, the top row right
         assert_eq!(fit(750., 300.), Fit { path: PathFit::Full, procs: ProcFit::Full, left: 2 });
         // the processes do not fit after the path: they and the top row go

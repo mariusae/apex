@@ -365,7 +365,13 @@ impl Acme {
         // fanned out: side by side leftward from the right end, narrower
         // if they would take more than half the bar
         let full_w = self.shelf_card_w(cx);
-        let fan_w = (((bar_w / 2.) / n as f32) - GAP).clamp(MIN_W.min(full_w), full_w);
+        // -- nor, in a bar split round a camera's notch, more than the
+        // wing they are in: nothing goes behind the camera, so there the
+        // cards get as narrow as that takes
+        let wing = self.band.and_then(|b| b.notch).map(|(_, x1)| (bar_w - x1 - 24.).max(0.));
+        let most = wing.map_or(bar_w / 2., |w| w.min(bar_w / 2.));
+        let least = if wing.is_some() { MIN_W.min(full_w).min(((most - full_w) / (n.max(2) - 1) as f32 - GAP).max(8.)) } else { MIN_W.min(full_w) };
+        let fan_w = ((most / n as f32) - GAP).clamp(least, full_w);
         let card_w = full_w + (fan_w - full_w) * k;
         let pulls = self.shelf_pulls(&wins);
         let right_of = |i: usize| {
