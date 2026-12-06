@@ -2957,9 +2957,10 @@ directory's own window has no such row.
 
 ## Bytes
 
-*Steps 1 to 4 of 5 built: the store, the transfer, every reader and
+*Built, all five steps: the store, the transfer, every reader and
 writer on it and `file://` gone, a buffer of bytes, a PDF's marks in
-its bytes. The SVG as text, and step 5, planned below.* A file's bytes go between the session's
+its bytes, a large text over its chunks. The SVG as text planned
+below.* A file's bytes go between the session's
 host and an app one way, whatever the file is and however it is shown:
 a PDF drawn, an image, a page's resources, a document's pictures, a
 diff's sides, a Quick Look preview, a text. How a window shows them is
@@ -3050,15 +3051,55 @@ written from the PDF and again whenever the PDF changes, while it is
 as it was written; Put in it writes what it says into the PDF
 (`with_marks`), a change as a mark is, and puts the PDF.
 
+**A large text over its chunks** (protocol 91). Every file is cut
+one way (`chunk::line_cut`): where FastCDC cuts, then at the end of the
+line that falls in, so a text's chunks are runs of its lines and no
+rune is cut in two (a line longer than a chunk is cut where a rune
+starts). A cut is decided a piece at a time: what follows can move it
+or not, and a text held in pieces is cut as it would be whole.
+
+A text (`apex_core::text::Text`) is a run of leaves, each a rope, and a
+leaf may stand for a chunk -- its hash, its bytes, runes and line
+breaks, and why it ends where it does (`Cut`: its own bytes say so,
+the text ended, or a long line). So a text's length, its lines' count
+and the leaf a line is in are known with none of its runes here.
+
+- **The daemon holds every text whole** (`set_holder`): a text of 1 MB
+  or more it reads (`Text::new`, `BIG`) is made of its chunks, kept in
+  its store, and sent as their names -- in the proposal that opens it,
+  Get, a change on disk, the log's `Create`, the snapshot. A chunk
+  named to it is read from its store as it comes; one it sends is kept
+  again if the store let it go.
+- **A client has a chunk when something reads it** (`Source`,
+  `blobs::Chunks`): from its store (the app's, kept between sessions),
+  else from the host over the link's plane, and keeps it. Drawing never
+  waits (`unwaited`, round `render`, the text element's layout and
+  paint): a chunk not here draws as blanks of its runes and lines and
+  is fetched on a thread, and the window drawn again when it comes.
+  Anything else that reads it waits for it.
+- **Its version is its manifest's id** (`Text::version`, the
+  `content_hash` every text's dirty and Put are by): the chunks known
+  where the whole would be cut there, the rest cut as it would be. A
+  text as it was read is clean, and its version known, with none of it
+  here; one edited has the chunks after an edit read until the cuts
+  meet the old ones again.
+- **An edit** reads the chunks it is in and makes them one leaf held
+  here (never splitting a `\r\n`); the rest are as they were.
+- **Read again** (Get, a change on disk), a text is changed where its
+  chunks differ (`Text::same_ends`, `Node::set_content`): what is the
+  same at either end, by the chunks' names, is not read.
+
+What reads the whole text still has it all: Look's marks, a document's
+or a diff's drawing, an Edit program over all of it. Read again after
+an edit, the text is read from the edit to the change (its chunks
+there are no longer the file's). A chunk the host no longer has reads
+as blanks (said on the client's stderr): the daemon keeps a text's
+chunks whenever it sends it.
+
 *Planned:*
 
 - **An SVG is text drawn as a picture**, its window a text's drawn as
   `doc` is, chosen by what the text is. (Now its bytes, as an image's.)
-- **A large text over its chunks** (step 5). The text a rope whose
-  leaves are held or stand for a chunk (its hash, and its bytes, runes
-  and lines), fetched as a view, a search or an edit needs it; a
-  text's chunks cut at line ends; its version its manifest's id.
-  Loaded lazily, as the view goes.
 
 ## Files shown as themselves
 

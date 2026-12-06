@@ -266,13 +266,13 @@ impl std::fmt::Debug for Memo {
 pub const MAX_UNDO: usize = 1000;
 
 impl Buffer {
-    pub fn new(id: BufferId, name: &str, text: &str, disk_hash: Option<String>) -> Buffer {
+    pub fn new(id: BufferId, name: &str, text: impl Into<Text>, disk_hash: Option<String>) -> Buffer {
         Buffer {
             id,
             name: name.to_string(),
             kind: crate::entry::WinKind::File,
             scratch: false,
-            text: Text::new(text),
+            text: text.into(),
             bytes: None,
             version: 0,
             clean_version: 0,
@@ -318,7 +318,13 @@ impl Buffer {
         let Some(disk) = &self.disk_hash else { return true };
         let mut memo = self.hashed.0.lock().unwrap_or_else(|e| e.into_inner());
         if memo.as_ref().is_none_or(|(v, _)| *v != self.version) {
-            *memo = Some((self.version, self.disk_form_hash()));
+            let h = self.disk_form_hash();
+            // (a text's version not to be had yet, drawing: changed, as it
+            // was, until it is -- and not kept)
+            if h.is_empty() {
+                return true;
+            }
+            *memo = Some((self.version, h));
         }
         memo.as_ref().is_none_or(|(_, h)| h != disk)
     }

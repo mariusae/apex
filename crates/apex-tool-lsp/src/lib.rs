@@ -1019,7 +1019,7 @@ impl Tool {
             return;
         }
         let hash = Text::new(&text).content_hash();
-        let _ = self.propose(Proposal::SetContent { buffer, version: None, text, hash }, TIMEOUT);
+        let _ = self.propose(Proposal::SetContent { buffer, version: None, text: text.into(), hash }, TIMEOUT);
     }
 
     /// The server's work on its window, as its status: working from its

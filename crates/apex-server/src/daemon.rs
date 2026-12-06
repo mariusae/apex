@@ -410,7 +410,13 @@ impl Daemon {
         }
         let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx, blobs: None };
         let root = if d.dumps.is_some() { apex_blob::store::default_root() } else { std::env::temp_dir().join(format!("apex-blobs-{}-{}", std::process::id(), d.socket.display().to_string().len())) };
-        d.blobs = apex_blob::Store::open(root, BLOBS_CAP).map(std::sync::Arc::new).map_err(|e| eprintln!("apexd: the store of files' bytes: {e}")).ok();
+        // the store is where this process's texts' chunks are, too: it
+        // holds every text whole, and keeps the chunks of a large one,
+        // which it sends as them (`apex_core::text`; daemons in one
+        // process, as tests run them, share the first's)
+        apex_core::text::set_holder(true);
+        let store = apex_blob::Store::open(root, BLOBS_CAP).map(std::sync::Arc::new).map_err(|e| eprintln!("apexd: the store of files' bytes: {e}")).ok();
+        d.blobs = store.map(|s| crate::blobs::chunks().use_store(s));
         if d.dumps.is_some() {
             d.restore_sessions();
             d.keep_saving();

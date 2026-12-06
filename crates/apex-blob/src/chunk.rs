@@ -43,9 +43,15 @@ const EASY: u64 = top(14);
 
 /// Where the first chunk of `data` ends.
 fn cut(data: &[u8]) -> usize {
+    cut_by(data).0
+}
+
+/// Where the first chunk of `data` ends, and whether that is said by
+/// what is in it: no more bytes after `data` would move it.
+fn cut_by(data: &[u8]) -> (usize, bool) {
     let n = data.len();
     if n <= MIN {
-        return n;
+        return (n, false);
     }
     let end = n.min(MAX);
     let mid = AVG.min(end);
@@ -54,18 +60,18 @@ fn cut(data: &[u8]) -> usize {
     while i < mid {
         h = (h << 1).wrapping_add(GEAR[data[i] as usize]);
         if h & HARD == 0 {
-            return i + 1;
+            return (i + 1, true);
         }
         i += 1;
     }
     while i < end {
         h = (h << 1).wrapping_add(GEAR[data[i] as usize]);
         if h & EASY == 0 {
-            return i + 1;
+            return (i + 1, true);
         }
         i += 1;
     }
-    end
+    (end, end == MAX)
 }
 
 /// The chunks of `data`, in order, as ranges of it. None for no bytes.
@@ -76,6 +82,62 @@ pub fn cuts(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
             return None;
         }
         let n = cut(&data[at..]);
+        let r = at..at + n;
+        at += n;
+        Some(r)
+    })
+}
+
+/// Where the first chunk of `rest` ends, cut as `cuts` would and then
+/// at the end of the line that falls in -- a chunk holds whole lines --
+/// unless no line ends before `MAX`, when it is cut after the last line
+/// end before (or, a line longer than a chunk, where a rune starts,
+/// never between a `\r` and its `\n`). `end`: `rest` is all there is.
+/// None when what follows `rest` could move the cut: a text held in
+/// pieces is cut as it would be whole, a piece at a time.
+pub fn line_cut(rest: &[u8], end: bool) -> Option<usize> {
+    if rest.is_empty() {
+        return None;
+    }
+    let (n, said) = cut_by(rest);
+    if !said && !end {
+        return None;
+    }
+    if rest[n - 1] == b'\n' || n == rest.len() && end {
+        return Some(n);
+    }
+    if n < MAX {
+        if let Some(i) = rest[n..rest.len().min(MAX)].iter().position(|b| *b == b'\n') {
+            return Some(n + i + 1);
+        }
+        // (every decision looks at no more than MAX + 1 bytes)
+        if !end && rest.len() <= MAX {
+            return None;
+        }
+    }
+    let most = rest.len().min(MAX);
+    if let Some(i) = rest[..most].iter().rposition(|b| *b == b'\n') {
+        return Some(i + 1);
+    }
+    // (a line longer than a chunk: where it is cut is where a rune
+    // starts, which the next byte says)
+    if !end && rest.len() <= MAX {
+        return None;
+    }
+    let mut n = most;
+    while n > 1 && n < rest.len() && ((rest[n] & 0xC0) == 0x80 || (rest[n] == b'\n' && rest[n - 1] == b'\r')) {
+        n -= 1;
+    }
+    Some(n)
+}
+
+/// The chunks of `data`, cut by `line_cut`: a text's are its lines, a
+/// run of them each, and no rune cut in two. Every file's version is cut
+/// so (`Manifest::of`), text or not: one cut for every file.
+pub fn line_cuts(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let n = line_cut(&data[at..], true)?;
         let r = at..at + n;
         at += n;
         Some(r)
@@ -113,6 +175,41 @@ mod tests {
         assert!((AVG / 2..AVG * 2).contains(&avg), "averages {avg}");
         assert!(cuts(&[]).next().is_none());
         assert_eq!(cuts(&data[..100]).collect::<Vec<_>>(), vec![0..100]);
+    }
+
+    #[test]
+    fn a_texts_chunks_are_whole_lines_and_whole_runes() {
+        // lines of words, and one long line of runes wider than a byte
+        let mut text = String::new();
+        let mut x = 7u64;
+        while text.len() < 3 << 20 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            text.push_str(&format!("line {} of the text, {}\n", x >> 40, "é".repeat((x >> 58) as usize)));
+        }
+        text.push_str(&"ü".repeat(MAX));
+        text.push_str("\nend");
+        let b = text.as_bytes();
+        let rs: Vec<_> = line_cuts(b).collect();
+        assert_eq!((rs.first().unwrap().start, rs.last().unwrap().end), (0, b.len()));
+        assert!(rs.windows(2).all(|w| w[0].end == w[1].start));
+        for r in &rs {
+            assert!(std::str::from_utf8(&b[r.clone()]).is_ok(), "a rune cut in two");
+            assert!(r.len() <= MAX + 1, "{}", r.len());
+        }
+        // cut a piece at a time, as much as is sure each time, the same
+        let mut got = Vec::new();
+        let (mut at, mut have) = (0, 0);
+        for piece in b.chunks(50_000) {
+            have += piece.len();
+            while let Some(n) = line_cut(&b[at..have], have == b.len()) {
+                got.push(at..at + n);
+                at += n;
+            }
+        }
+        assert_eq!(got, rs);
+        // every chunk but the long line's and the last ends a line
+        let ends = rs.iter().filter(|r| b[r.end - 1] == b'\n').count();
+        assert!(ends + 3 >= rs.len(), "{ends} of {}", rs.len());
     }
 
     #[test]

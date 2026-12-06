@@ -706,3 +706,108 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Where this process has the chunks of a text it was sent as its
+/// chunks (`apex_core::text::Source`, DESIGN.md "A large text over its
+/// chunks"): its store, else each host it is attached to, over that
+/// link's plane. A chunk wanted for drawing is fetched on a thread, and
+/// every link's wake said when it is here, to draw again.
+pub struct Chunks {
+    /// Opened when first needed: a daemon's own, given; else the app's.
+    store: std::sync::OnceLock<Option<Arc<Store>>>,
+    hosts: std::sync::Mutex<Vec<(u64, Arc<dyn Host>, Option<crate::remote::Wake>)>>,
+    wanted: std::sync::Mutex<std::collections::HashSet<Hash>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+static CHUNKS: std::sync::OnceLock<Arc<Chunks>> = std::sync::OnceLock::new();
+
+/// This process's: the source of its texts' chunks.
+pub fn chunks() -> Arc<Chunks> {
+    CHUNKS
+        .get_or_init(|| {
+            let c = Arc::new(Chunks { store: Default::default(), hosts: Default::default(), wanted: Default::default(), next: Default::default() });
+            apex_core::text::set_source(c.clone());
+            c
+        })
+        .clone()
+}
+
+impl Chunks {
+    /// The store chunks are kept in: the one given first (`use_store`),
+    /// else, when one is first needed, the app's (`remote::file_store`).
+    pub fn store(&self) -> Option<Arc<Store>> {
+        self.store.get_or_init(|| crate::remote::file_store().ok().map(Arc::new)).clone()
+    }
+
+    /// `store` the one chunks are kept in, unless one is already (daemons
+    /// in one process, as tests run them, share the first's): which.
+    pub fn use_store(&self, store: Arc<Store>) -> Arc<Store> {
+        self.store.get_or_init(|| Some(store.clone())).clone().unwrap_or(store)
+    }
+
+    /// A host to fetch from, and whom to wake when a chunk drawn comes;
+    /// what `detach` takes.
+    pub fn attach(&self, host: Arc<dyn Host>, wake: Option<crate::remote::Wake>) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.hosts.lock().unwrap().push((id, host, wake));
+        id
+    }
+
+    pub fn detach(&self, id: u64) {
+        self.hosts.lock().unwrap().retain(|(i, _, _)| *i != id);
+    }
+
+    /// From the hosts, kept in the store.
+    fn fetch(&self, h: &Hash) -> Option<Vec<u8>> {
+        let hosts: Vec<Arc<dyn Host>> = self.hosts.lock().unwrap().iter().map(|(_, h, _)| h.clone()).collect();
+        for host in hosts {
+            let mut got = None;
+            let _ = host.get(&[*h], &mut |hh, b| {
+                if hh == *h && Hash::of(&b) == *h {
+                    got = Some(b);
+                }
+            });
+            if let Some(b) = got {
+                if let Some(s) = self.store() {
+                    let _ = s.put_as(h, &b);
+                }
+                return Some(b);
+            }
+        }
+        None
+    }
+}
+
+impl apex_core::text::Source for Chunks {
+    fn get(&self, h: &Hash) -> Option<Vec<u8>> {
+        self.store().and_then(|s| s.get(h)).or_else(|| self.fetch(h))
+    }
+
+    fn now(&self, h: &Hash) -> Option<Vec<u8>> {
+        if let Some(b) = self.store().and_then(|s| s.get(h)) {
+            return Some(b);
+        }
+        if self.wanted.lock().unwrap().insert(*h) {
+            let (me, h) = (CHUNKS.get().cloned(), *h);
+            std::thread::spawn(move || {
+                let Some(me) = me else { return };
+                let got = me.fetch(&h).is_some();
+                me.wanted.lock().unwrap().remove(&h);
+                if got {
+                    let wakes: Vec<_> = me.hosts.lock().unwrap().iter().filter_map(|(_, _, w)| w.clone()).collect();
+                    for w in wakes {
+                        w();
+                    }
+                }
+            });
+        }
+        None
+    }
+
+    fn keep(&self, h: &Hash, bytes: &[u8]) {
+        if let Some(s) = self.store().filter(|s| !s.has(h)) {
+            let _ = s.put_as(h, bytes);
+        }
+    }
+}

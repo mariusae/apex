@@ -3592,51 +3592,54 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        // acme's tiling decides every rectangle; the element fills the
-        // box it is given
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = relative(1.).into();
-        let kind = Kind::of(self.view);
-        if kind != Kind::Top && kind != Kind::Top {
-            (window.request_layout(style, [], cx), ())
-        } else {
-            // the top row: its processes' pills, then its text
-            let text: SharedString = {
-                let acme = self.acme.read(cx);
-                format!("{}{}", acme.top_head().text, acme.view_text(self.view)).into()
-            };
-            let mut fontspec = font_for(false);
-            fontspec.line_height = tag_row_height();
-            let pad = tag_line_height() - tag_row_height();
-            let id = window.request_measured_layout(
-                style,
-                move |known: Size<Option<Pixels>>, avail: Size<AvailableSpace>, window, _cx| {
-                    let width = known.width.or(match avail.width {
-                        AvailableSpace::Definite(w) => Some(w),
-                        _ => None,
-                    });
-                    // the top row does not wrap: it scrolls across (`tag_scroll`)
-                    let wrap: Option<Pixels> = None;
-                    let run = TextRun {
-                        len: text.len(),
-                        font: fontspec.font.clone(),
-                        color: gpui::black(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    let n: usize = window
-                        .text_system()
-                        .shape_text(text.clone(), fontspec.size, &[run], wrap, None)
-                        .map(|ls| ls.iter().map(|l| l.wrap_boundaries().len() + 1).sum())
-                        .unwrap_or(1);
-                    let extra = if kind == Kind::WinTag { px(1.) } else { px(0.) };
-                    size(width.unwrap_or(px(100.)), fontspec.line_height * n.max(1) as f32 + pad + extra)
-                },
-            );
-            (id, ())
-        }
+        // (drawn without waiting for a text's chunks: `apex_core::text`)
+        apex_core::text::unwaited(|| {
+            // acme's tiling decides every rectangle; the element fills the
+            // box it is given
+            let mut style = Style::default();
+            style.size.width = relative(1.).into();
+            style.size.height = relative(1.).into();
+            let kind = Kind::of(self.view);
+            if kind != Kind::Top && kind != Kind::Top {
+                (window.request_layout(style, [], cx), ())
+            } else {
+                // the top row: its processes' pills, then its text
+                let text: SharedString = {
+                    let acme = self.acme.read(cx);
+                    format!("{}{}", acme.top_head().text, acme.view_text(self.view)).into()
+                };
+                let mut fontspec = font_for(false);
+                fontspec.line_height = tag_row_height();
+                let pad = tag_line_height() - tag_row_height();
+                let id = window.request_measured_layout(
+                    style,
+                    move |known: Size<Option<Pixels>>, avail: Size<AvailableSpace>, window, _cx| {
+                        let width = known.width.or(match avail.width {
+                            AvailableSpace::Definite(w) => Some(w),
+                            _ => None,
+                        });
+                        // the top row does not wrap: it scrolls across (`tag_scroll`)
+                        let wrap: Option<Pixels> = None;
+                        let run = TextRun {
+                            len: text.len(),
+                            font: fontspec.font.clone(),
+                            color: gpui::black(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let n: usize = window
+                            .text_system()
+                            .shape_text(text.clone(), fontspec.size, &[run], wrap, None)
+                            .map(|ls| ls.iter().map(|l| l.wrap_boundaries().len() + 1).sum())
+                            .unwrap_or(1);
+                        let extra = if kind == Kind::WinTag { px(1.) } else { px(0.) };
+                        size(width.unwrap_or(px(100.)), fontspec.line_height * n.max(1) as f32 + pad + extra)
+                    },
+                );
+                (id, ())
+            }
+        })
     }
 
     fn prepaint(
@@ -3648,310 +3651,313 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Prepaint> {
-        let view = self.view;
-        self.acme.update(cx, |acme, _cx| {
-            let src = acme.source(view)?;
-            let kind = src.kind;
-            let mut fontspec = font_for(src.mono && kind == Kind::Body);
-            if kind == Kind::Body {
-                fontspec.tabstop = src.tabstop;
-            }
-            // a tag's rows (its card's pad over and under them)
-            if kind != Kind::Body {
-                fontspec.line_height = tag_row_height();
-            }
-            let lh = fontspec.line_height;
-            let margin = if src.bare { px(0.) } else { px(MARGIN) };
-            let room = (bounds.size.width - margin - px(4.)).max(px(10.));
-            // the top row and the column tags are a line each, scrolled
-            // across to their caret rather than wrapped
-            let across = matches!(kind, Kind::Top | Kind::ColTag);
-            let wrap = (!across).then_some(room);
-            let height = bounds.size.height;
-            let text = &src.text;
-            let text_len = text.len();
-            let total = text.line_count();
-            // the sweep the text is set for: one under way, else what a
-            // modifier-click would take, else what B2 just ran (`ran`),
-            // its ink as strong as its wash
-            let mut copied = src.copied;
-            let (mut swept, fade) = match (src.hl.or(src.hint), src.ran) {
-                (Some(h), _) => (Some(h), 1.),
-                (None, Some((lo, hi, f))) if f > 0. => (Some((lo, hi, HlKind::Exec)), f),
-                _ => (None, 1.),
-            };
+        // (drawn without waiting for a text's chunks: `apex_core::text`)
+        apex_core::text::unwaited(|| {
+            let view = self.view;
+            self.acme.update(cx, |acme, _cx| {
+                let src = acme.source(view)?;
+                let kind = src.kind;
+                let mut fontspec = font_for(src.mono && kind == Kind::Body);
+                if kind == Kind::Body {
+                    fontspec.tabstop = src.tabstop;
+                }
+                // a tag's rows (its card's pad over and under them)
+                if kind != Kind::Body {
+                    fontspec.line_height = tag_row_height();
+                }
+                let lh = fontspec.line_height;
+                let margin = if src.bare { px(0.) } else { px(MARGIN) };
+                let room = (bounds.size.width - margin - px(4.)).max(px(10.));
+                // the top row and the column tags are a line each, scrolled
+                // across to their caret rather than wrapped
+                let across = matches!(kind, Kind::Top | Kind::ColTag);
+                let wrap = (!across).then_some(room);
+                let height = bounds.size.height;
+                let text = &src.text;
+                let text_len = text.len();
+                let total = text.line_count();
+                // the sweep the text is set for: one under way, else what a
+                // modifier-click would take, else what B2 just ran (`ran`),
+                // its ink as strong as its wash
+                let mut copied = src.copied;
+                let (mut swept, fade) = match (src.hl.or(src.hint), src.ran) {
+                    (Some(h), _) => (Some(h), 1.),
+                    (None, Some((lo, hi, f))) if f > 0. => (Some((lo, hi, HlKind::Exec)), f),
+                    _ => (None, 1.),
+                };
 
-            let mut lines = Vec::new();
-            let mut rows = Vec::new();
-            let (mut rows_end, mut shown) = (true, (0, text_len));
-            let mut first = 0;
-            let mut tag_pill = None;
-            let (mut row_px, mut top_row, mut span, mut foot_room, mut doc_shown) = (Vec::new(), 0, None, px(0.), None);
-            if kind != Kind::Body {
-                // what acme's wintaglines asks: how many lines the tag wraps to
-                let mut y = px(0.);
-                let mut n = 0;
-                let mut wrapped = 0usize;
-                // a window's name: its directory in the secondary ink, its
-                // last part in the primary; the commands after it (and a
-                // column's tag and the top row, all commands) quiet until
-                // the pointer is on the tag -- quiet, and still read
-                let th = crate::theme::theme();
-                let under = if kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
-                let (marks, words) = th.tag_inks(under, src.hovered);
-                // the user's words in a window's tag: a step above apex's
-                let tint = Some(Tint { rest: rgb(marks), text: rgb(if kind == Kind::WinTag { th.text_dim } else { words }), sel: src.sel });
-                let head = src.head.as_ref().filter(|_| matches!(kind, Kind::WinTag | Kind::Top));
-                // the status on its pill at the right of the first row, no
-                // wider than near half the tag: the text wraps short of it
-                tag_pill = head.and_then(|h| h.status.as_ref()).filter(|_| kind == Kind::WinTag).and_then(|s| pill(window, &fontspec, s, wrap.map_or(px(240.), |w| w * 0.45)));
-                let wrap = match &tag_pill {
-                    Some(p) => wrap.map(|w| (w - p.width - px(PILL_GAP)).max(px(40.))),
-                    None => wrap,
-                };
-                // a window's path shortened when it is what makes the tag
-                // wrap (`shortened`); a tag of more lines than one is long
-                // anyway, and keeps it whole
-                let short = match (kind, head) {
-                    (Kind::WinTag, Some(h)) if total == 1 => shortened(window, text, &fontspec, wrap, tint, h),
-                    _ => None,
-                };
-                let head = short.as_ref().or(head);
-                while let Some((s, e)) = text.line_range(n) {
-                    let li = shape(window, &text.slice(s, e), s, e, e < text_len, &fontspec, swept, fade, wrap, y, tint, head.filter(|_| n == 0));
-                    wrapped += li.subs.len().max(1);
-                    y += li.height();
-                    lines.push(li);
-                    n += 1;
-                }
-                let trailing = text_len > 0 && text.char_at(text_len - 1) == '\n';
-                // acme's wintaglines counts the rows of text and adds the
-                // line a trailing newline leaves the caret on; the text's
-                // lines have that empty one already, counted once here
-                // the tiling sized this tag from the last frame's count (or
-                // none, a new tag): one that changed (the picker closed, a
-                // rename) is laid out again in the next frame, as acme's
-                // winresize does at once
-                let need = (wrapped - usize::from(trailing), trailing);
-                if acme.tag_need.insert(view, need) != Some(need) {
-                    window.request_animation_frame();
-                }
-            } else if let Some(d) = src.diff.as_ref() {
-                // a diff: the frame a document has, its lines the diff's
-                let set = diffs::DiffSet::new(window, text, d, &fontspec, room);
-                let laid = lay_doc(window, &set, &src, swept, fade, height, px(0.), px(0.));
-                if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
-                    acme.set_origin(view, laid.top);
-                }
-                if laid.shift == px(0.) && src.shift != 0. {
-                    acme.forget_smooth(view);
-                }
-                first = laid.first;
-                lines = laid.lines;
-                rows = laid.rows;
-                rows_end = laid.rows_end;
-                shown = laid.shown;
-                row_px = laid.row_px;
-                top_row = laid.top_row;
-                span = laid.span;
-            } else if let Some(d) = src.doc.as_ref() {
-                // a document: the same frame, its lines each of a height
-                // of their own (`lay_doc`)
-                let set = DocSet::new(window, text, d, &fontspec, room);
-                let as_shown = |r: (usize, usize, HlKind)| {
-                    let (a, b) = d.doc.doc.shown((r.0, r.1));
-                    (a, b, r.2)
-                };
-                // what a click takes of a link is where it goes, which is
-                // not drawn: the pill and the sweep are its label's
-                swept = swept.map(as_shown);
-                copied = copied.map(|(a, b, t)| {
-                    let (a, b) = d.doc.doc.shown((a, b));
-                    (a, b, t)
-                });
-                doc_shown = Some((src.hl.map(as_shown), src.hint.map(as_shown), src.ran.map(|(a, b, f)| {
-                    let (a, b) = d.doc.doc.shown((a, b));
-                    (a, b, f)
-                })));
-                let foot_h = if d.foot.is_some() { set.sans.line_height * 2. } else { px(0.) };
-                foot_room = foot_h + px(d.under);
-                let laid = lay_doc(window, &set, &src, swept, fade, height, px(d.under), foot_room);
-                if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
-                    acme.set_origin(view, laid.top);
-                }
-                if laid.shift == px(0.) && src.shift != 0. {
-                    acme.forget_smooth(view);
-                }
-                first = laid.first;
-                lines = laid.lines;
-                rows = laid.rows;
-                rows_end = laid.rows_end;
-                shown = laid.shown;
-                row_px = laid.row_px;
-                top_row = laid.top_row;
-                span = laid.span;
-            } else if kind == Kind::Body {
-                // acme's frame: from the origin, which may be anywhere in a
-                // line -- the view starts at the row it is on, the line
-                // wrapped from its own start whatever row is at the top --
-                // and down the rows to the bottom
-                let line = |n: usize, y: Pixels, hl| text.line_range(n).map(|(s, e)| shape(window, &text.slice(s, e), s, e, e < text_len, &fontspec, hl, fade, wrap, y, None, None));
-                let mut top = src.origin.min(text_len);
-                // a view being brought somewhere is at its row, not between;
-                // one whose selection is in view already (typing) stays
-                // where it is scrolled, or it would jump there and back
-                let mut shift = if src.show_at.is_some() { px(0.) } else { px(src.shift) };
-                for pass in 0..2 {
-                    lines.clear();
-                    first = text.line_of(top).min(total.saturating_sub(1));
-                    let mut y = -shift;
-                    let mut n = first;
-                    while y < height {
-                        let Some(mut li) = line(n, y, swept) else { break };
-                        if n == first {
-                            // the rows of the first line above the top one
-                            // are above the view
-                            li.y -= lh * li.row_of(top) as f32;
-                            y = li.y;
-                        }
+                let mut lines = Vec::new();
+                let mut rows = Vec::new();
+                let (mut rows_end, mut shown) = (true, (0, text_len));
+                let mut first = 0;
+                let mut tag_pill = None;
+                let (mut row_px, mut top_row, mut span, mut foot_room, mut doc_shown) = (Vec::new(), 0, None, px(0.), None);
+                if kind != Kind::Body {
+                    // what acme's wintaglines asks: how many lines the tag wraps to
+                    let mut y = px(0.);
+                    let mut n = 0;
+                    let mut wrapped = 0usize;
+                    // a window's name: its directory in the secondary ink, its
+                    // last part in the primary; the commands after it (and a
+                    // column's tag and the top row, all commands) quiet until
+                    // the pointer is on the tag -- quiet, and still read
+                    let th = crate::theme::theme();
+                    let under = if kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
+                    let (marks, words) = th.tag_inks(under, src.hovered);
+                    // the user's words in a window's tag: a step above apex's
+                    let tint = Some(Tint { rest: rgb(marks), text: rgb(if kind == Kind::WinTag { th.text_dim } else { words }), sel: src.sel });
+                    let head = src.head.as_ref().filter(|_| matches!(kind, Kind::WinTag | Kind::Top));
+                    // the status on its pill at the right of the first row, no
+                    // wider than near half the tag: the text wraps short of it
+                    tag_pill = head.and_then(|h| h.status.as_ref()).filter(|_| kind == Kind::WinTag).and_then(|s| pill(window, &fontspec, s, wrap.map_or(px(240.), |w| w * 0.45)));
+                    let wrap = match &tag_pill {
+                        Some(p) => wrap.map(|w| (w - p.width - px(PILL_GAP)).max(px(40.))),
+                        None => wrap,
+                    };
+                    // a window's path shortened when it is what makes the tag
+                    // wrap (`shortened`); a tag of more lines than one is long
+                    // anyway, and keeps it whole
+                    let short = match (kind, head) {
+                        (Kind::WinTag, Some(h)) if total == 1 => shortened(window, text, &fontspec, wrap, tint, h),
+                        _ => None,
+                    };
+                    let head = short.as_ref().or(head);
+                    while let Some((s, e)) = text.line_range(n) {
+                        let li = shape(window, &text.slice(s, e), s, e, e < text_len, &fontspec, swept, fade, wrap, y, tint, head.filter(|_| n == 0));
+                        wrapped += li.subs.len().max(1);
                         y += li.height();
                         lines.push(li);
                         n += 1;
                     }
-                    if pass == 1 {
-                        break;
+                    let trailing = text_len > 0 && text.char_at(text_len - 1) == '\n';
+                    // acme's wintaglines counts the rows of text and adds the
+                    // line a trailing newline leaves the caret on; the text's
+                    // lines have that empty one already, counted once here
+                    // the tiling sized this tag from the last frame's count (or
+                    // none, a new tag): one that changed (the picker closed, a
+                    // rename) is laid out again in the next frame, as acme's
+                    // winresize does at once
+                    let need = (wrapped - usize::from(trailing), trailing);
+                    if acme.tag_need.insert(view, need) != Some(need) {
+                        window.request_animation_frame();
                     }
-                    // what is to be shown: textshow's position, `quarters`
-                    // quarters of the window down (one for new errors
-                    // text, three for a program's output), or the selection
-                    // (a selection by its start: a line plumbed or looked
-                    // to ends at the next line's start, and shown by its end
-                    // from below it came to the top as the line under it,
-                    // the line itself just out of sight above)
-                    let want = match (src.show_at, src.want_visible) {
-                        (Some((q, quarters)), _) => Some((q, Some(height * (quarters as f32 / 4.)))),
-                        (None, true) => Some((src.sel.0, None)),
-                        _ => None,
+                } else if let Some(d) = src.diff.as_ref() {
+                    // a diff: the frame a document has, its lines the diff's
+                    let set = diffs::DiffSet::new(window, text, d, &fontspec, room);
+                    let laid = lay_doc(window, &set, &src, swept, fade, height, px(0.), px(0.));
+                    if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
+                        acme.set_origin(view, laid.top);
+                    }
+                    if laid.shift == px(0.) && src.shift != 0. {
+                        acme.forget_smooth(view);
+                    }
+                    first = laid.first;
+                    lines = laid.lines;
+                    rows = laid.rows;
+                    rows_end = laid.rows_end;
+                    shown = laid.shown;
+                    row_px = laid.row_px;
+                    top_row = laid.top_row;
+                    span = laid.span;
+                } else if let Some(d) = src.doc.as_ref() {
+                    // a document: the same frame, its lines each of a height
+                    // of their own (`lay_doc`)
+                    let set = DocSet::new(window, text, d, &fontspec, room);
+                    let as_shown = |r: (usize, usize, HlKind)| {
+                        let (a, b) = d.doc.doc.shown((r.0, r.1));
+                        (a, b, r.2)
                     };
-                    let Some((q, room)) = want else { break };
-                    let q = q.min(text_len);
-                    let cl = text.line_of(q);
-                    // in view: its row wholly on screen (the top one while
-                    // scrolled into it counts)
-                    let row_y = cl.checked_sub(first).and_then(|i| lines.get(i)).map(|l| l.y + lh * l.row_of(q) as f32);
-                    if row_y.is_some_and(|ry| ry + lh > px(0.) && ry + lh <= height) {
-                        break;
+                    // what a click takes of a link is where it goes, which is
+                    // not drawn: the pill and the sweep are its label's
+                    swept = swept.map(as_shown);
+                    copied = copied.map(|(a, b, t)| {
+                        let (a, b) = d.doc.doc.shown((a, b));
+                        (a, b, t)
+                    });
+                    doc_shown = Some((src.hl.map(as_shown), src.hint.map(as_shown), src.ran.map(|(a, b, f)| {
+                        let (a, b) = d.doc.doc.shown((a, b));
+                        (a, b, f)
+                    })));
+                    let foot_h = if d.foot.is_some() { set.sans.line_height * 2. } else { px(0.) };
+                    foot_room = foot_h + px(d.under);
+                    let laid = lay_doc(window, &set, &src, swept, fade, height, px(d.under), foot_room);
+                    if laid.top != src.origin || src.want_visible || src.show_at.is_some() {
+                        acme.set_origin(view, laid.top);
                     }
-                    let above_top = cl < first || row_y.is_some_and(|ry| ry < px(0.));
-                    // the selection above: its row at the top; else half
-                    // way down, as acme's textshow
-                    let room = room.unwrap_or(if above_top { px(0.) } else { height / 2. });
-                    top = top_for(window, text, &fontspec, wrap, q, room, height);
-                    shift = px(0.);
-                }
-                if top != src.origin || src.want_visible || src.show_at.is_some() {
-                    acme.set_origin(view, top);
-                }
-                // brought to a row: the scroll between rows is gone with it
-                if shift == px(0.) && src.shift != 0. {
-                    acme.forget_smooth(view);
-                }
-                // the rows: a screen of them above the top, for scrolling
-                // back across, and those laid out from it down
-                let mut up = Vec::new();
-                if let Some(l) = lines.first() {
-                    let starts = l.row_starts();
-                    let r0 = l.row_of(top);
-                    up.extend(starts[..r0].iter().rev());
-                    let mut n = first;
-                    while n > 0 && lh * up.len() as f32 <= height {
-                        n -= 1;
-                        let Some(li) = line(n, px(0.), None) else { break };
-                        up.extend(li.row_starts().iter().rev());
+                    if laid.shift == px(0.) && src.shift != 0. {
+                        acme.forget_smooth(view);
                     }
-                    up.reverse();
-                    up.extend(starts[r0..].iter());
-                    for li in &lines[1..] {
-                        up.extend(li.row_starts());
-                    }
-                    rows_end = first + lines.len() >= total;
-                    // what shows, from the top row to the end of the last
-                    // row whose top is in view
-                    let mut end = l.start;
-                    for li in &lines {
-                        let starts = li.row_starts();
-                        for (i, _) in starts.iter().enumerate() {
-                            if li.y + lh * i as f32 >= height {
-                                break;
+                    first = laid.first;
+                    lines = laid.lines;
+                    rows = laid.rows;
+                    rows_end = laid.rows_end;
+                    shown = laid.shown;
+                    row_px = laid.row_px;
+                    top_row = laid.top_row;
+                    span = laid.span;
+                } else if kind == Kind::Body {
+                    // acme's frame: from the origin, which may be anywhere in a
+                    // line -- the view starts at the row it is on, the line
+                    // wrapped from its own start whatever row is at the top --
+                    // and down the rows to the bottom
+                    let line = |n: usize, y: Pixels, hl| text.line_range(n).map(|(s, e)| shape(window, &text.slice(s, e), s, e, e < text_len, &fontspec, hl, fade, wrap, y, None, None));
+                    let mut top = src.origin.min(text_len);
+                    // a view being brought somewhere is at its row, not between;
+                    // one whose selection is in view already (typing) stays
+                    // where it is scrolled, or it would jump there and back
+                    let mut shift = if src.show_at.is_some() { px(0.) } else { px(src.shift) };
+                    for pass in 0..2 {
+                        lines.clear();
+                        first = text.line_of(top).min(total.saturating_sub(1));
+                        let mut y = -shift;
+                        let mut n = first;
+                        while y < height {
+                            let Some(mut li) = line(n, y, swept) else { break };
+                            if n == first {
+                                // the rows of the first line above the top one
+                                // are above the view
+                                li.y -= lh * li.row_of(top) as f32;
+                                y = li.y;
                             }
-                            end = starts.get(i + 1).copied().unwrap_or(li.end + usize::from(li.has_newline));
+                            y += li.height();
+                            lines.push(li);
+                            n += 1;
                         }
+                        if pass == 1 {
+                            break;
+                        }
+                        // what is to be shown: textshow's position, `quarters`
+                        // quarters of the window down (one for new errors
+                        // text, three for a program's output), or the selection
+                        // (a selection by its start: a line plumbed or looked
+                        // to ends at the next line's start, and shown by its end
+                        // from below it came to the top as the line under it,
+                        // the line itself just out of sight above)
+                        let want = match (src.show_at, src.want_visible) {
+                            (Some((q, quarters)), _) => Some((q, Some(height * (quarters as f32 / 4.)))),
+                            (None, true) => Some((src.sel.0, None)),
+                            _ => None,
+                        };
+                        let Some((q, room)) = want else { break };
+                        let q = q.min(text_len);
+                        let cl = text.line_of(q);
+                        // in view: its row wholly on screen (the top one while
+                        // scrolled into it counts)
+                        let row_y = cl.checked_sub(first).and_then(|i| lines.get(i)).map(|l| l.y + lh * l.row_of(q) as f32);
+                        if row_y.is_some_and(|ry| ry + lh > px(0.) && ry + lh <= height) {
+                            break;
+                        }
+                        let above_top = cl < first || row_y.is_some_and(|ry| ry < px(0.));
+                        // the selection above: its row at the top; else half
+                        // way down, as acme's textshow
+                        let room = room.unwrap_or(if above_top { px(0.) } else { height / 2. });
+                        top = top_for(window, text, &fontspec, wrap, q, room, height);
+                        shift = px(0.);
                     }
-                    shown = (starts[r0], end.max(starts[r0]));
+                    if top != src.origin || src.want_visible || src.show_at.is_some() {
+                        acme.set_origin(view, top);
+                    }
+                    // brought to a row: the scroll between rows is gone with it
+                    if shift == px(0.) && src.shift != 0. {
+                        acme.forget_smooth(view);
+                    }
+                    // the rows: a screen of them above the top, for scrolling
+                    // back across, and those laid out from it down
+                    let mut up = Vec::new();
+                    if let Some(l) = lines.first() {
+                        let starts = l.row_starts();
+                        let r0 = l.row_of(top);
+                        up.extend(starts[..r0].iter().rev());
+                        let mut n = first;
+                        while n > 0 && lh * up.len() as f32 <= height {
+                            n -= 1;
+                            let Some(li) = line(n, px(0.), None) else { break };
+                            up.extend(li.row_starts().iter().rev());
+                        }
+                        up.reverse();
+                        up.extend(starts[r0..].iter());
+                        for li in &lines[1..] {
+                            up.extend(li.row_starts());
+                        }
+                        rows_end = first + lines.len() >= total;
+                        // what shows, from the top row to the end of the last
+                        // row whose top is in view
+                        let mut end = l.start;
+                        for li in &lines {
+                            let starts = li.row_starts();
+                            for (i, _) in starts.iter().enumerate() {
+                                if li.y + lh * i as f32 >= height {
+                                    break;
+                                }
+                                end = starts.get(i + 1).copied().unwrap_or(li.end + usize::from(li.has_newline));
+                            }
+                        }
+                        shown = (starts[r0], end.max(starts[r0]));
+                    }
+                    rows = up;
+                } else {
+                    unreachable!()
                 }
-                rows = up;
-            } else {
-                unreachable!()
-            }
-            let hscroll = if across { tag_scroll(acme, view, &lines, src.sel.1, room) } else { px(0.) };
-            let widest = lines.iter().map(|l| l.layout.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b));
-            let overflow = if across { (hscroll > px(0.5), widest - hscroll > room + px(0.5)) } else { (false, false) };
-            // the body this draws, when it is one: its lane's outline,
-            // ticks and handle are that body's
-            let body = view.face().filter(|_| view.is_body());
-            Some(Prepaint {
-                pill: tag_pill,
-                lenses: src.head.as_ref().filter(|_| kind == Kind::WinTag).map(|h| h.lenses.clone()).unwrap_or_default(),
-                hscroll,
-                overflow,
-                kind,
-                fontspec,
-                lines,
-                rows,
-                rows_end,
-                shown,
-                text_len,
-                total_lines: total,
-                first_line: first,
-                sel: src.sel,
-                hl: doc_shown.map_or(src.hl, |s| s.0),
-                ran: doc_shown.map_or(src.ran, |s| s.2),
-                copied,
-                head_copied: src.head_copied,
-                bar_copied: src.bar_copied,
-                head_swept: src.head_swept,
-                hint: doc_shown.map_or(src.hint, |s| s.1),
-                marks: src.marks.clone(),
-                strike: src.strike,
-                dirty: src.dirty,
-                stale: src.stale,
-                working: src.working,
-                icon: src.icon.clone(),
-                progress: src.progress,
-                fenced: src.fenced,
-                round: src.round,
-                scroller: src.scroller,
-                lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
-                // the outline's marks, kept between its changes
-                stops: body.and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
-                chosen: body.and_then(|at| acme.lane_chosen(at)),
-                // the places the body's marks are, all of them, while
-                // it has marks
-                ticks: match body {
-                    Some(at) if !src.marks.is_empty() => acme.look_ticks(at, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
-                    _ => Default::default(),
-                },
-                here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
-                hiding: src.hiding,
-                key_caret: src.key_caret,
-                bare: src.bare,
-                doc: src.doc.is_some() || src.diff.is_some(),
-                row_px,
-                top_row,
-                foot_room,
-                span,
-                foot: src.doc.as_ref().and_then(|d| d.foot.clone()),
-                handle: body.filter(|_| src.doc.is_some()).and_then(|at| acme.code_handle(at)),
+                let hscroll = if across { tag_scroll(acme, view, &lines, src.sel.1, room) } else { px(0.) };
+                let widest = lines.iter().map(|l| l.layout.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b));
+                let overflow = if across { (hscroll > px(0.5), widest - hscroll > room + px(0.5)) } else { (false, false) };
+                // the body this draws, when it is one: its lane's outline,
+                // ticks and handle are that body's
+                let body = view.face().filter(|_| view.is_body());
+                Some(Prepaint {
+                    pill: tag_pill,
+                    lenses: src.head.as_ref().filter(|_| kind == Kind::WinTag).map(|h| h.lenses.clone()).unwrap_or_default(),
+                    hscroll,
+                    overflow,
+                    kind,
+                    fontspec,
+                    lines,
+                    rows,
+                    rows_end,
+                    shown,
+                    text_len,
+                    total_lines: total,
+                    first_line: first,
+                    sel: src.sel,
+                    hl: doc_shown.map_or(src.hl, |s| s.0),
+                    ran: doc_shown.map_or(src.ran, |s| s.2),
+                    copied,
+                    head_copied: src.head_copied,
+                    bar_copied: src.bar_copied,
+                    head_swept: src.head_swept,
+                    hint: doc_shown.map_or(src.hint, |s| s.1),
+                    marks: src.marks.clone(),
+                    strike: src.strike,
+                    dirty: src.dirty,
+                    stale: src.stale,
+                    working: src.working,
+                    icon: src.icon.clone(),
+                    progress: src.progress,
+                    fenced: src.fenced,
+                    round: src.round,
+                    scroller: src.scroller,
+                    lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
+                    // the outline's marks, kept between its changes
+                    stops: body.and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
+                    chosen: body.and_then(|at| acme.lane_chosen(at)),
+                    // the places the body's marks are, all of them, while
+                    // it has marks
+                    ticks: match body {
+                        Some(at) if !src.marks.is_empty() => acme.look_ticks(at, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
+                        _ => Default::default(),
+                    },
+                    here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
+                    hiding: src.hiding,
+                    key_caret: src.key_caret,
+                    bare: src.bare,
+                    doc: src.doc.is_some() || src.diff.is_some(),
+                    row_px,
+                    top_row,
+                    foot_room,
+                    span,
+                    foot: src.doc.as_ref().and_then(|d| d.foot.clone()),
+                    handle: body.filter(|_| src.doc.is_some()).and_then(|at| acme.code_handle(at)),
+                })
             })
         })
     }
@@ -3966,695 +3972,698 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(pp) = prepaint.take() else { return };
-        // what B2 ran, going: drawn again until it has gone, blinked off
-        // or not
-        if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() || pp.bar_copied.is_some() {
-            window.request_animation_frame();
-        }
-        let pal = palette(pp.kind);
-        let lh = pp.fontspec.line_height;
-        let lift = ink_lift(window, &pp.fontspec);
-        // where a status's pill is drawn, for a click on it to find
-        let pills = self.acme.read(cx).status_pills.clone();
-        // a tag's lines centred in its card, as much room over them as
-        // under (a tag's card is a pixel taller than its line, for its
-        // border); a folded window's card is a little shorter than the
-        // line, which is then clipped as much top as bottom. On whole
-        // pixels, so the text stays crisp.
-        // Text wrapped to more rows than its tag has room for (a narrow
-        // column's tag) keeps its top where it was, as acme's does: only
-        // spare room is shared out, and a single line clipped evenly.
-        // A tag wrapped to rows with room for one alone (a folded
-        // window's): its first row is all of it, drawn as a tag of one
-        // row is -- centred, its head's ground and its bands to the
-        // card's foot -- and nothing of the next under it.
-        let rows: usize = pp.lines.iter().map(|l| l.subs.len().max(1)).sum::<usize>().max(1);
-        let first_only = pp.kind != Kind::Body && rows > 1 && bounds.size.height < lh * 2.;
-        let rows = if first_only { 1 } else { rows };
-        // a tag's line past its row, each way: what is drawn the height of
-        // a line reaches into the card's pad (`tag_row_height`)
-        let ext = if pp.kind != Kind::Body { (tag_line_height() - lh) / 2. } else { px(0.) };
-        let shift = if pp.kind != Kind::Body {
-            let spare = bounds.size.height - lh * rows as f32;
-            let half = if spare >= px(0.) || rows == 1 { f32::from(spare) / 2. } else { 0. };
-            let scale = window.scale_factor();
-            px((half * scale).round() / scale)
-        } else {
-            px(0.)
-        };
-        let margin = if pp.bare { px(0.) } else { px(MARGIN) };
-        let origin = point(bounds.left() + margin, bounds.top() + shift);
-        // how far a band on the row at `sy` reaches past it, up and down:
-        // into the pad over the first row and under the last, not into
-        // another row
-        let first_y = origin.y + pp.lines.first().map_or(px(0.), |l| l.y);
-        let last_y = first_y + lh * (rows - 1) as f32;
-        let reach = move |sy: Pixels| (if sy <= first_y + px(0.5) { ext } else { px(0.) }, if sy >= last_y - px(0.5) { ext } else { px(0.) });
-
-        // (a notified window says so by its handle, not its header)
-        let header_bg = pal.bg;
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            // a card's corners where it has them; the column tags and the
-            // top row on the ground, with no card of their own
-            let r = px(CARD_RADIUS);
-            let radii = gpui::Corners { top_left: if pp.round.0 { r } else { px(0.) }, top_right: if pp.round.0 { r } else { px(0.) }, bottom_left: if pp.round.1 { r } else { px(0.) }, bottom_right: if pp.round.1 { r } else { px(0.) } };
-            let bg = if matches!(pp.kind, Kind::ColTag | Kind::Top) { rgb(ground(&crate::theme::theme())) } else { header_bg };
-            // a window's tag has two grounds: the head on the tag's own,
-            // and where the user's words are typed a lighter one, as
-            // paper is -- lighter is what is written on
-            // (only while what is typed would go to the tag's words --
-            // the keys' view is this tag; at rest the bar is one tone,
-            // its own)
-            let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag && pp.key_caret.is_some());
-            if head_tone.is_none() || pp.lines.is_empty() {
-                window.paint_quad(fill(bounds, bg).corner_radii(radii));
+        // (drawn without waiting for a text's chunks: `apex_core::text`)
+        apex_core::text::unwaited(|| {
+            let Some(pp) = prepaint.take() else { return };
+            // what B2 ran, going: drawn again until it has gone, blinked off
+            // or not
+            if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() || pp.bar_copied.is_some() {
+                window.request_animation_frame();
             }
-            // the lighter ground: from where the head ends to the row's
-            // right, and every row after that one whole. It begins as it
-            // ends, with the card's own corner at its top -- so it is a
-            // shape of its own in the tag, a leaf of the paper under it
-            // come up into the bar, square at its foot where it meets
-            // the body. (A head that takes its rows whole leaves none.)
-            if let (Some(light), Some(line)) = (head_tone, pp.lines.first()) {
-                window.paint_quad(fill(bounds, bg).corner_radii(radii));
-                let (from, sub) = match line.bar {
-                    Some(d) => {
-                        let lay = &line.layout.unwrapped_layout;
-                        let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
-                        let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
-                        ((end - px(HEAD_LEAD)).clamp(bounds.left(), bounds.right()), sub)
-                    }
-                    None => (bounds.left(), 0),
-                };
-                for i in sub.min(rows - 1)..rows {
-                    let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
-                    let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
-                    let x0 = if i == sub { from } else { bounds.left() };
-                    if x0 >= bounds.right() {
-                        continue;
-                    }
-                    let first = x0 <= bounds.left();
-                    let corners = gpui::Corners {
-                        top_left: if i == sub && !first { r } else if i == 0 { radii.top_left } else { px(0.) },
-                        top_right: if i == 0 { radii.top_right } else { px(0.) },
-                        bottom_left: if i + 1 == rows && first { radii.bottom_left } else { px(0.) },
-                        bottom_right: if i + 1 == rows { radii.bottom_right } else { px(0.) },
+            let pal = palette(pp.kind);
+            let lh = pp.fontspec.line_height;
+            let lift = ink_lift(window, &pp.fontspec);
+            // where a status's pill is drawn, for a click on it to find
+            let pills = self.acme.read(cx).status_pills.clone();
+            // a tag's lines centred in its card, as much room over them as
+            // under (a tag's card is a pixel taller than its line, for its
+            // border); a folded window's card is a little shorter than the
+            // line, which is then clipped as much top as bottom. On whole
+            // pixels, so the text stays crisp.
+            // Text wrapped to more rows than its tag has room for (a narrow
+            // column's tag) keeps its top where it was, as acme's does: only
+            // spare room is shared out, and a single line clipped evenly.
+            // A tag wrapped to rows with room for one alone (a folded
+            // window's): its first row is all of it, drawn as a tag of one
+            // row is -- centred, its head's ground and its bands to the
+            // card's foot -- and nothing of the next under it.
+            let rows: usize = pp.lines.iter().map(|l| l.subs.len().max(1)).sum::<usize>().max(1);
+            let first_only = pp.kind != Kind::Body && rows > 1 && bounds.size.height < lh * 2.;
+            let rows = if first_only { 1 } else { rows };
+            // a tag's line past its row, each way: what is drawn the height of
+            // a line reaches into the card's pad (`tag_row_height`)
+            let ext = if pp.kind != Kind::Body { (tag_line_height() - lh) / 2. } else { px(0.) };
+            let shift = if pp.kind != Kind::Body {
+                let spare = bounds.size.height - lh * rows as f32;
+                let half = if spare >= px(0.) || rows == 1 { f32::from(spare) / 2. } else { 0. };
+                let scale = window.scale_factor();
+                px((half * scale).round() / scale)
+            } else {
+                px(0.)
+            };
+            let margin = if pp.bare { px(0.) } else { px(MARGIN) };
+            let origin = point(bounds.left() + margin, bounds.top() + shift);
+            // how far a band on the row at `sy` reaches past it, up and down:
+            // into the pad over the first row and under the last, not into
+            // another row
+            let first_y = origin.y + pp.lines.first().map_or(px(0.), |l| l.y);
+            let last_y = first_y + lh * (rows - 1) as f32;
+            let reach = move |sy: Pixels| (if sy <= first_y + px(0.5) { ext } else { px(0.) }, if sy >= last_y - px(0.5) { ext } else { px(0.) });
+
+            // (a notified window says so by its handle, not its header)
+            let header_bg = pal.bg;
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                // a card's corners where it has them; the column tags and the
+                // top row on the ground, with no card of their own
+                let r = px(CARD_RADIUS);
+                let radii = gpui::Corners { top_left: if pp.round.0 { r } else { px(0.) }, top_right: if pp.round.0 { r } else { px(0.) }, bottom_left: if pp.round.1 { r } else { px(0.) }, bottom_right: if pp.round.1 { r } else { px(0.) } };
+                let bg = if matches!(pp.kind, Kind::ColTag | Kind::Top) { rgb(ground(&crate::theme::theme())) } else { header_bg };
+                // a window's tag has two grounds: the head on the tag's own,
+                // and where the user's words are typed a lighter one, as
+                // paper is -- lighter is what is written on
+                // (only while what is typed would go to the tag's words --
+                // the keys' view is this tag; at rest the bar is one tone,
+                // its own)
+                let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag && pp.key_caret.is_some());
+                if head_tone.is_none() || pp.lines.is_empty() {
+                    window.paint_quad(fill(bounds, bg).corner_radii(radii));
+                }
+                // the lighter ground: from where the head ends to the row's
+                // right, and every row after that one whole. It begins as it
+                // ends, with the card's own corner at its top -- so it is a
+                // shape of its own in the tag, a leaf of the paper under it
+                // come up into the bar, square at its foot where it meets
+                // the body. (A head that takes its rows whole leaves none.)
+                if let (Some(light), Some(line)) = (head_tone, pp.lines.first()) {
+                    window.paint_quad(fill(bounds, bg).corner_radii(radii));
+                    let (from, sub) = match line.bar {
+                        Some(d) => {
+                            let lay = &line.layout.unwrapped_layout;
+                            let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                            let end = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
+                            ((end - px(HEAD_LEAD)).clamp(bounds.left(), bounds.right()), sub)
+                        }
+                        None => (bounds.left(), 0),
                     };
-                    window.paint_quad(fill(Bounds::from_corners(point(x0, top), point(bounds.right(), bottom)), rgb(light)).corner_radii(corners));
-                }
-            }
-            // the session's row, and a column's tag: the same ground under
-            // the user's words while the keys would go to them, and only
-            // then -- from where apex's own part ends (the session's
-            // processes; a column's tag is all the user's, past its
-            // grip) to the row's right. On the columns' ground, not a
-            // card with a body under it: rounded all round
-            if let (Kind::Top | Kind::ColTag, true, Some(line)) = (pp.kind, pp.key_caret.is_some(), pp.lines.first()) {
-                let th = crate::theme::theme();
-                if let Some(light) = th.written_on(ground(&th)) {
-                    let lay = &line.layout.unwrapped_layout;
-                    let lead = if line.head > 0 && line.subs.first().is_some_and(|&(_, de)| line.head <= de) { lay.x_for_index(line.head) - px(HEAD_LEAD) } else { px(-5.) };
-                    let x0 = (origin.x + lead).clamp(bounds.left(), bounds.right());
-                    let tall = (first_y + lh * rows as f32).min(bounds.bottom());
-                    window.paint_quad(fill(Bounds::from_corners(point(x0, first_y.max(bounds.top())), point(bounds.right(), tall)), rgb(light)).corner_radii(r.min(lh / 2.)));
-                }
-            }
-            // between what a window is called and where it is, a small
-            // `›` at the middle of the row, in the quiet ink: the one
-            // shape the row high is the head's end
-            // (and between the parts of the session's row, the same)
-            if let (Kind::WinTag | Kind::Top, Some(line)) = (pp.kind, pp.lines.first()) {
-                let lay = &line.layout.unwrapped_layout;
-                let ink: Hsla = rgb(crate::theme::theme().text_dim).into();
-                let half = cap_height(window, &pp.fontspec) * 0.42;
-                for &(d, _, atom) in &line.atoms {
-                    let Some(sub) = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).filter(|&i| atom == Atom::Sep && i < rows) else { continue };
-                    let cy = first_y + lh * sub as f32 + lh / 2.;
-                    let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
-                    paint_sep(window, point(mid, cy), half, ink);
-                }
-            }
-
-            let mut scrollbar = None;
-            let mut overlay = None;
-            let mut layout_box = None;
-            match pp.kind {
-                Kind::Body => {
-                    // the lane is acme's, B1, B2 and B3 all as ever, down
-                    // the body's left under the handle; what shows in it
-                    // is a line and a bar (`lane`)
-                    let sb = Bounds::new(bounds.origin, size(px(LANE), bounds.size.height));
-                    // acme's: the runes shown, of all of them
-                    let total = pp.text_len.max(1) as f32;
-                    let (s0, s1) = if pp.text_len == 0 { (0., 1.) } else { (pp.shown.0 as f32 / total, (pp.shown.1 as f32 / total).min(1.)) };
-                    // in the full ink while the text moves or the pointer
-                    // is in the lane; drawn once the text is
-                    let (used, again) = pp.scroller;
-                    // (an input strip is a box of a line or two with no
-                    // handle over it: its lane is empty until what is
-                    // typed there is more than it shows)
-                    let strip = self.view.is_input() && s0 <= 0. && s1 >= 1.;
-                    overlay = (!strip).then_some((s0, s1, used || pp.lane));
-                    if let Some(at) = again {
-                        draw_again_at(window, at);
-                    }
-                    scrollbar = Some(sb);
-                }
-                Kind::WinTag => {
-                    let th = crate::theme::theme();
-                    let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
-                    // (its shape and its fill, no more: the work is
-                    // the name's to say, and the pill's)
-                    // (nor that it has grown to its column: what is
-                    // behind it shows its edges under its foot)
-                    let d = dot(&th, pp.stale, pp.dirty, false, None);
-                    // in from the card's rounded corner, over the bar
-                    let c = point(b.left() + px(SPINE), b.top() + b.size.height / 2.);
-                    match &pp.icon {
-                        // its icon where the circle would be, saying
-                        // what the circle does the same way: in outline
-                        // in the quiet ink, filled in the fill's
-                        Some(i) => {
-                            let side = px(crate::icons::HANDLE_SIDE).min(b.size.height);
-                            let r = Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side));
-                            let ink = d.fill.or(d.ring).unwrap_or(th.text_dim);
-                            crate::icons::paint_mark(window, &i.mark, r, rgb(ink).into(), cx);
-                            if i.pip {
-                                // a set with no filled drawing: the
-                                // circle's fill, small, at its corner
-                                let pr = px(2.25);
-                                let at = point(r.right() - pr, r.bottom() - pr);
-                                let pip = Bounds::new(point(at.x - pr, at.y - pr), size(pr * 2., pr * 2.));
-                                window.paint_quad(gpui::quad(pip, pr, rgb(ink), px(1.), header_bg, gpui::BorderStyle::Solid));
-                            }
-                        }
-                        None => paint_dot(window, &d, c),
-                    }
-                    layout_box = Some(b);
-                }
-                Kind::ColTag => {
-                    let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
-                    paint_grip_as(window, b, rgb(crate::theme::theme().text_dim), pp.hiding);
-                    layout_box = Some(b);
-                }
-                // bare: nothing for the square to say, and no room for it
-                Kind::Top if pp.bare => {}
-                Kind::Top => {
-                    // the session's own square: nothing to drag, so no grip;
-                    // a click takes the oldest notification (watching is
-                    // the title bar's chip and banner to say: `standing`)
-                    let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
-                    layout_box = Some(b);
-                }
-            }
-
-            let (q0, q1) = pp.sel;
-            let right = bounds.right();
-            // a line that does not wrap, scrolled across: drawn and hit
-            // that far left, and kept off the margin before it (a pill's
-            // wash still reaching its three pixels into it)
-            let origin = point(origin.x - pp.hscroll, origin.y);
-            let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
-            let clip = if first_only { Bounds::from_corners(clip.origin, point(clip.right(), (first_y + lh).min(clip.bottom()))) } else { clip };
-            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                // (a diff's row is its line and the one set beside it)
-                // where what was just copied is drawn, a box a row of it:
-                // the band of light goes over them when all is drawn
-                let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
-                let mut working_rows: Vec<Bounds<Pixels>> = Vec::new();
-                for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.others())) {
-                    if line.gone {
-                        continue;
-                    }
-                    // a document's line: what it has under its glyphs,
-                    // and then its own height, place and ink's lift
-                    if let Some(d) = &line.deco {
-                        paint_deco(window, d, line, origin, cx);
-                        // a list's entry dot is all of: the chosen row of
-                        // a palette, washed from edge to edge
-                        if d.entry && q0 < q1 && (q0, q1) == (line.start, line.end) {
-                            let r = Bounds::from_corners(point(origin.x - px(4.), origin.y + line.y), point(right - px(4.), origin.y + line.y + line.lh));
-                            window.paint_quad(fill(r, pal.sel).corner_radii(px(ENTRY_RADIUS)));
-                        }
-                        // a diagram is all its line has: no glyphs, and so
-                        // no selection, sweep or caret drawn over it
-                        if let Some(f) = &d.figure {
-                            paint_figure(window, f, point(origin.x + line.indent, origin.y + line.y), cx);
+                    for i in sub.min(rows - 1)..rows {
+                        let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
+                        let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
+                        let x0 = if i == sub { from } else { bounds.left() };
+                        if x0 >= bounds.right() {
                             continue;
                         }
+                        let first = x0 <= bounds.left();
+                        let corners = gpui::Corners {
+                            top_left: if i == sub && !first { r } else if i == 0 { radii.top_left } else { px(0.) },
+                            top_right: if i == 0 { radii.top_right } else { px(0.) },
+                            bottom_left: if i + 1 == rows && first { radii.bottom_left } else { px(0.) },
+                            bottom_right: if i + 1 == rows { radii.bottom_right } else { px(0.) },
+                        };
+                        window.paint_quad(fill(Bounds::from_corners(point(x0, top), point(bounds.right(), bottom)), rgb(light)).corner_radii(corners));
                     }
-                    let (lh, lift) = (line.lh, line.deco.as_ref().map_or(lift, |d| d.lift));
-                    let origin = point(origin.x + line.indent, origin.y);
-                    let ly = origin.y + line.y;
-                    let x = |d: usize| line.layout.unwrapped_layout.x_for_index(d);
-                    // the selection a ⌘- or ⌥-click would take (the pointer
-                    // on it): shown as the pill, not under it as the selection
-                    // the Look word's places, faintly, under the selection
-                    if !pp.marks.is_empty() {
-                        let wash = rgb(crate::theme::theme().look_mark());
-                        let from = pp.marks.partition_point(|m| m.1 <= line.start);
-                        for &(a, b) in pp.marks[from..].iter().take_while(|m| m.0 <= line.end) {
-                            let (lo, hi) = (a.max(line.start), b.min(line.end));
-                            if lo >= hi {
+                }
+                // the session's row, and a column's tag: the same ground under
+                // the user's words while the keys would go to them, and only
+                // then -- from where apex's own part ends (the session's
+                // processes; a column's tag is all the user's, past its
+                // grip) to the row's right. On the columns' ground, not a
+                // card with a body under it: rounded all round
+                if let (Kind::Top | Kind::ColTag, true, Some(line)) = (pp.kind, pp.key_caret.is_some(), pp.lines.first()) {
+                    let th = crate::theme::theme();
+                    if let Some(light) = th.written_on(ground(&th)) {
+                        let lay = &line.layout.unwrapped_layout;
+                        let lead = if line.head > 0 && line.subs.first().is_some_and(|&(_, de)| line.head <= de) { lay.x_for_index(line.head) - px(HEAD_LEAD) } else { px(-5.) };
+                        let x0 = (origin.x + lead).clamp(bounds.left(), bounds.right());
+                        let tall = (first_y + lh * rows as f32).min(bounds.bottom());
+                        window.paint_quad(fill(Bounds::from_corners(point(x0, first_y.max(bounds.top())), point(bounds.right(), tall)), rgb(light)).corner_radii(r.min(lh / 2.)));
+                    }
+                }
+                // between what a window is called and where it is, a small
+                // `›` at the middle of the row, in the quiet ink: the one
+                // shape the row high is the head's end
+                // (and between the parts of the session's row, the same)
+                if let (Kind::WinTag | Kind::Top, Some(line)) = (pp.kind, pp.lines.first()) {
+                    let lay = &line.layout.unwrapped_layout;
+                    let ink: Hsla = rgb(crate::theme::theme().text_dim).into();
+                    let half = cap_height(window, &pp.fontspec) * 0.42;
+                    for &(d, _, atom) in &line.atoms {
+                        let Some(sub) = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).filter(|&i| atom == Atom::Sep && i < rows) else { continue };
+                        let cy = first_y + lh * sub as f32 + lh / 2.;
+                        let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
+                        paint_sep(window, point(mid, cy), half, ink);
+                    }
+                }
+
+                let mut scrollbar = None;
+                let mut overlay = None;
+                let mut layout_box = None;
+                match pp.kind {
+                    Kind::Body => {
+                        // the lane is acme's, B1, B2 and B3 all as ever, down
+                        // the body's left under the handle; what shows in it
+                        // is a line and a bar (`lane`)
+                        let sb = Bounds::new(bounds.origin, size(px(LANE), bounds.size.height));
+                        // acme's: the runes shown, of all of them
+                        let total = pp.text_len.max(1) as f32;
+                        let (s0, s1) = if pp.text_len == 0 { (0., 1.) } else { (pp.shown.0 as f32 / total, (pp.shown.1 as f32 / total).min(1.)) };
+                        // in the full ink while the text moves or the pointer
+                        // is in the lane; drawn once the text is
+                        let (used, again) = pp.scroller;
+                        // (an input strip is a box of a line or two with no
+                        // handle over it: its lane is empty until what is
+                        // typed there is more than it shows)
+                        let strip = self.view.is_input() && s0 <= 0. && s1 >= 1.;
+                        overlay = (!strip).then_some((s0, s1, used || pp.lane));
+                        if let Some(at) = again {
+                            draw_again_at(window, at);
+                        }
+                        scrollbar = Some(sb);
+                    }
+                    Kind::WinTag => {
+                        let th = crate::theme::theme();
+                        let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
+                        // (its shape and its fill, no more: the work is
+                        // the name's to say, and the pill's)
+                        // (nor that it has grown to its column: what is
+                        // behind it shows its edges under its foot)
+                        let d = dot(&th, pp.stale, pp.dirty, false, None);
+                        // in from the card's rounded corner, over the bar
+                        let c = point(b.left() + px(SPINE), b.top() + b.size.height / 2.);
+                        match &pp.icon {
+                            // its icon where the circle would be, saying
+                            // what the circle does the same way: in outline
+                            // in the quiet ink, filled in the fill's
+                            Some(i) => {
+                                let side = px(crate::icons::HANDLE_SIDE).min(b.size.height);
+                                let r = Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side));
+                                let ink = d.fill.or(d.ring).unwrap_or(th.text_dim);
+                                crate::icons::paint_mark(window, &i.mark, r, rgb(ink).into(), cx);
+                                if i.pip {
+                                    // a set with no filled drawing: the
+                                    // circle's fill, small, at its corner
+                                    let pr = px(2.25);
+                                    let at = point(r.right() - pr, r.bottom() - pr);
+                                    let pip = Bounds::new(point(at.x - pr, at.y - pr), size(pr * 2., pr * 2.));
+                                    window.paint_quad(gpui::quad(pip, pr, rgb(ink), px(1.), header_bg, gpui::BorderStyle::Solid));
+                                }
+                            }
+                            None => paint_dot(window, &d, c),
+                        }
+                        layout_box = Some(b);
+                    }
+                    Kind::ColTag => {
+                        let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
+                        paint_grip_as(window, b, rgb(crate::theme::theme().text_dim), pp.hiding);
+                        layout_box = Some(b);
+                    }
+                    // bare: nothing for the square to say, and no room for it
+                    Kind::Top if pp.bare => {}
+                    Kind::Top => {
+                        // the session's own square: nothing to drag, so no grip;
+                        // a click takes the oldest notification (watching is
+                        // the title bar's chip and banner to say: `standing`)
+                        let b = Bounds::new(point(bounds.left(), origin.y - ext), size(px(SCROLLWID), lh + ext * 2.));
+                        layout_box = Some(b);
+                    }
+                }
+
+                let (q0, q1) = pp.sel;
+                let right = bounds.right();
+                // a line that does not wrap, scrolled across: drawn and hit
+                // that far left, and kept off the margin before it (a pill's
+                // wash still reaching its three pixels into it)
+                let origin = point(origin.x - pp.hscroll, origin.y);
+                let clip = if pp.hscroll > px(0.) { Bounds::from_corners(point(bounds.left() + margin - px(3.), bounds.top()), bounds.bottom_right()) } else { bounds };
+                let clip = if first_only { Bounds::from_corners(clip.origin, point(clip.right(), (first_y + lh).min(clip.bottom()))) } else { clip };
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    // (a diff's row is its line and the one set beside it)
+                    // where what was just copied is drawn, a box a row of it:
+                    // the band of light goes over them when all is drawn
+                    let mut copied_rows: Vec<Bounds<Pixels>> = Vec::new();
+                    let mut working_rows: Vec<Bounds<Pixels>> = Vec::new();
+                    for line in pp.lines.iter().flat_map(|l| std::iter::once(l).chain(l.others())) {
+                        if line.gone {
+                            continue;
+                        }
+                        // a document's line: what it has under its glyphs,
+                        // and then its own height, place and ink's lift
+                        if let Some(d) = &line.deco {
+                            paint_deco(window, d, line, origin, cx);
+                            // a list's entry dot is all of: the chosen row of
+                            // a palette, washed from edge to edge
+                            if d.entry && q0 < q1 && (q0, q1) == (line.start, line.end) {
+                                let r = Bounds::from_corners(point(origin.x - px(4.), origin.y + line.y), point(right - px(4.), origin.y + line.y + line.lh));
+                                window.paint_quad(fill(r, pal.sel).corner_radii(px(ENTRY_RADIUS)));
+                            }
+                            // a diagram is all its line has: no glyphs, and so
+                            // no selection, sweep or caret drawn over it
+                            if let Some(f) = &d.figure {
+                                paint_figure(window, f, point(origin.x + line.indent, origin.y + line.y), cx);
                                 continue;
                             }
-                            let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
-                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                                let (s, e) = (dlo.max(ds), dhi.min(de));
-                                if s < e {
-                                    let sy = ly + lh * i as f32;
-                                    let r = Bounds::from_corners(point(origin.x + x(s) - x(ds) - px(1.), sy + px(1.)), point(origin.x + x(e) - x(ds) + px(1.), sy + lh - px(1.)));
-                                    window.paint_quad(fill(r, wash).corner_radii(px(3.)));
+                        }
+                        let (lh, lift) = (line.lh, line.deco.as_ref().map_or(lift, |d| d.lift));
+                        let origin = point(origin.x + line.indent, origin.y);
+                        let ly = origin.y + line.y;
+                        let x = |d: usize| line.layout.unwrapped_layout.x_for_index(d);
+                        // the selection a ⌘- or ⌥-click would take (the pointer
+                        // on it): shown as the pill, not under it as the selection
+                        // the Look word's places, faintly, under the selection
+                        if !pp.marks.is_empty() {
+                            let wash = rgb(crate::theme::theme().look_mark());
+                            let from = pp.marks.partition_point(|m| m.1 <= line.start);
+                            for &(a, b) in pp.marks[from..].iter().take_while(|m| m.0 <= line.end) {
+                                let (lo, hi) = (a.max(line.start), b.min(line.end));
+                                if lo >= hi {
+                                    continue;
+                                }
+                                let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                                for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                    let (s, e) = (dlo.max(ds), dhi.min(de));
+                                    if s < e {
+                                        let sy = ly + lh * i as f32;
+                                        let r = Bounds::from_corners(point(origin.x + x(s) - x(ds) - px(1.), sy + px(1.)), point(origin.x + x(e) - x(ds) + px(1.), sy + lh - px(1.)));
+                                        window.paint_quad(fill(r, wash).corner_radii(px(3.)));
+                                    }
                                 }
                             }
                         }
-                    }
-                    let sel_is_pill = q0 < q1 && pp.hint.is_some_and(|(a, b, _)| (a, b) == (q0, q1));
-                    let ranges: [(usize, usize, Hsla); 2] = [
-                        if sel_is_pill { (0, 0, pal.sel) } else { (q0, q1, pal.sel) },
-                        match (pp.hl, pp.ran) {
-                            (Some((lo, hi, HlKind::Exec)), _) => (lo, hi, rgb(crate::theme::theme().sweep(true).0)),
-                            (Some((lo, hi, HlKind::Look)), _) => (lo, hi, rgb(crate::theme::theme().sweep(false).0)),
-                            // what B2 ran: its sweep, as strong as it still is
-                            (None, Some((lo, hi, f))) if f > 0. => (lo, hi, rgb(crate::theme::theme().sweep(true).0).opacity(f)),
-                            _ => (0, 0, pal.sel),
-                        },
-                    ];
-                    // a pill under what a click with ⌘ (B3) or ⌥ (B2) held
-                    // would take, in that sweep's own colour, its text in the
-                    // sweep's ink: what the click would drag, before it does
-                    {
-                        let th = crate::theme::theme();
-                        let pill = match pp.hint {
-                            Some((a, b, HlKind::Look)) => Some((a, b, th.sweep(false).0)),
-                            Some((a, b, HlKind::Exec)) => Some((a, b, th.sweep(true).0)),
-                            None => None,
+                        let sel_is_pill = q0 < q1 && pp.hint.is_some_and(|(a, b, _)| (a, b) == (q0, q1));
+                        let ranges: [(usize, usize, Hsla); 2] = [
+                            if sel_is_pill { (0, 0, pal.sel) } else { (q0, q1, pal.sel) },
+                            match (pp.hl, pp.ran) {
+                                (Some((lo, hi, HlKind::Exec)), _) => (lo, hi, rgb(crate::theme::theme().sweep(true).0)),
+                                (Some((lo, hi, HlKind::Look)), _) => (lo, hi, rgb(crate::theme::theme().sweep(false).0)),
+                                // what B2 ran: its sweep, as strong as it still is
+                                (None, Some((lo, hi, f))) if f > 0. => (lo, hi, rgb(crate::theme::theme().sweep(true).0).opacity(f)),
+                                _ => (0, 0, pal.sel),
+                            },
+                        ];
+                        // a pill under what a click with ⌘ (B3) or ⌥ (B2) held
+                        // would take, in that sweep's own colour, its text in the
+                        // sweep's ink: what the click would drag, before it does
+                        {
+                            let th = crate::theme::theme();
+                            let pill = match pp.hint {
+                                Some((a, b, HlKind::Look)) => Some((a, b, th.sweep(false).0)),
+                                Some((a, b, HlKind::Exec)) => Some((a, b, th.sweep(true).0)),
+                                None => None,
+                            };
+                            if let Some((a, b, color)) = pill {
+                                let (lo, hi) = (a.max(line.start), b.min(line.end));
+                                if lo < hi {
+                                    let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                                    for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                        let (s, e) = (dlo.max(ds), dhi.min(de));
+                                        if s < e {
+                                            let sy = ly + lh * i as f32;
+                                            let (up, down) = reach(sy);
+                                            let r = Bounds::from_corners(point(origin.x + x(s) - x(ds) - px(3.), sy - up + px(1.)), point(origin.x + x(e) - x(ds) + px(3.), sy + lh + down - px(1.)));
+                                            window.paint_quad(fill(r, rgb(color)).corner_radii(px(SWEEP_RADIUS)));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for (k, (a, b, color)) in ranges.into_iter().enumerate() {
+                            if a >= b {
+                                continue;
+                            }
+                            let lo = a.max(line.start);
+                            let hi = b.min(line.end + usize::from(line.has_newline));
+                            if lo > line.end || hi < line.start || (lo >= hi && !(line.has_newline && a <= line.end && b > line.end)) {
+                                continue;
+                            }
+                            let incl_nl = line.has_newline && b > line.end && a <= line.end;
+                            let dlo = line.to_disp(lo.min(line.end));
+                            let dhi = line.to_disp(hi.min(line.end));
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let last = i + 1 == line.subs.len();
+                                let s = dlo.max(ds);
+                                let e = dhi.min(de);
+                                let mut x0 = None;
+                                let mut x1 = None;
+                                if s < e {
+                                    x0 = Some(x(s) - x(ds));
+                                    x1 = Some(x(e) - x(ds));
+                                }
+                                if last && incl_nl && dlo <= de {
+                                    x0 = Some(x0.unwrap_or(x(dlo.max(ds)) - x(ds)));
+                                    // a text's line is selected to the edge;
+                                    // a document's (and a diff's) is set in a
+                                    // measure of its own, so its end is a
+                                    // stub past its last rune and no further
+                                    x1 = Some(if pp.doc { x(dhi.clamp(ds, de)) - x(ds) + lh * 0.3 } else { right - origin.x });
+                                }
+                                if let (Some(x0), Some(x1)) = (x0, x1) {
+                                    let sy = ly + lh * i as f32;
+                                    // softly rounded, as a modern editor's selection
+                                    // is: the whole of it one shape, its rows joined
+                                    // square -- only the top row's top corners and
+                                    // the bottom row's bottom ones rounded, or each
+                                    // row's corners would notch its edges
+                                    let top = a >= line.start && dlo >= ds && (dlo < de || last);
+                                    let bottom = if incl_nl { last && b == line.end + 1 } else { dhi > ds && dhi <= de };
+                                    let r = px(if k == 1 { SWEEP_RADIUS } else { 3. });
+                                    let radii = gpui::Corners {
+                                        top_left: if top { r } else { px(0.) },
+                                        top_right: if top { r } else { px(0.) },
+                                        bottom_left: if bottom { r } else { px(0.) },
+                                        bottom_right: if bottom { r } else { px(0.) },
+                                    };
+                                    let (up, down) = reach(sy);
+                                    window.paint_quad(fill(Bounds::from_corners(point(origin.x + x0, sy - up), point(origin.x + x1, sy + lh + down)), color).corner_radii(radii));
+                                }
+                            }
+                        }
+
+                        // (as a terminal's is: a row the copy goes on past is
+                        // lit to the window's edge, text there or not, and a
+                        // blank line within it all the way across)
+                        if let Some((a, b, _)) = pp.copied {
+                            let (lo, hi) = (a.max(line.start), b.min(line.end));
+                            let past = line.has_newline && b > line.end;
+                            if lo < hi || (lo == hi && past && a <= line.end) {
+                                let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                                let last = line.subs.len() - 1;
+                                for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                    let (s, e) = (dlo.max(ds), dhi.min(de));
+                                    // on to the edge: the copy has more rows
+                                    // of this line, or lines after it
+                                    let on = if i < last { dhi > de } else { past };
+                                    if s < e || (on && s <= e) {
+                                        let sy = ly + lh * i as f32;
+                                        let x1 = if on { right } else { origin.x + x(e) - x(ds) };
+                                        copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1.max(origin.x + x(s) - x(ds)), sy + lh)));
+                                    }
+                                }
+                            }
+                        }
+                        if pp.head_copied.is_some() {
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
+                                let Some((s, e)) = parts.reduce(|u, v| (u.0.min(v.0), u.1.max(v.1))) else { continue };
+                                let sy = ly + lh * i as f32;
+                                copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
+                            }
+                        }
+
+                        // the path B2 holds or just ran, under B2's sweep: its
+                        // folders and name, one piece on each row they are on
+                        if let Some(f) = pp.head_swept.filter(|&f| f > 0.) {
+                            let color = rgb(crate::theme::theme().sweep(true).0).opacity(f);
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
+                                let Some((s, e)) = parts.reduce(|u, v| (u.0.min(v.0), u.1.max(v.1))) else { continue };
+                                let sy = ly + lh * i as f32;
+                                let (up, down) = reach(sy);
+                                let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), sy - up), point(origin.x + x(e) - x(ds), sy + lh + down));
+                                window.paint_quad(fill(r, color).corner_radii(px(SWEEP_RADIUS)));
+                            }
+                        }
+
+                        // a chip under display bytes `a..b`, a piece on each row it
+                        // is on where the line wraps -- its ends rounded only where
+                        // it starts and ends; as tall as the ink and a little, and
+                        // never more than the card less a margin (a folded
+                        // window's is shorter)
+                        // (capped by the card's line, as ever -- and, the tag
+                        // wrapped, by its rows' pitch, a gap between each row's)
+                        let tall = (ink(window, &pp.fontspec).1 + px(4.)).min(bounds.size.height.min(lh + ext * 2.) - px(3.));
+                        let tall = if rows > 1 { tall.min(lh - px(1.)) } else { tall };
+                        let chip = |window: &mut Window, a: usize, b: usize, past: Pixels, color: Hsla| {
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let (s, e) = (a.max(ds), b.min(de));
+                                if s >= e {
+                                    continue;
+                                }
+                                let sy = ly + lh * i as f32 + (lh - tall) / 2.;
+                                let x1 = origin.x + x(e) - x(ds) + if e == b { past } else { px(0.) };
+                                let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1, sy + tall));
+                                let (open, shut) = (if s == a { tall / 2. } else { px(0.) }, if e == b { tall / 2. } else { px(0.) });
+                                window.paint_quad(fill(r, color).corner_radii(gpui::Corners { top_left: open, bottom_left: open, top_right: shut, bottom_right: shut }));
+                            }
                         };
-                        if let Some((a, b, color)) = pill {
+                        let th = crate::theme::theme();
+                        // a process on a pill: its name and its ×
+                        for &(a, _, atom) in &line.atoms {
+                            let Atom::Proc(id) = atom else { continue };
+                            let Some(&(_, b, _)) = line.atoms.iter().find(|x| x.2 == Atom::ProcKill(id)) else { continue };
+                            let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
+                            chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
+                        }
+                        // a lens that is on: its icon filled and in the full
+                        // ink, where off it is in outline and quiet -- by
+                        // its shape and its lightness, not by a hue; one
+                        // with no filled drawing, or written by its name,
+                        // on a chip, as a button held down is. And a tool's
+                        // own drawing for it, painted in its cell
+                        for &(a, b, atom) in &line.atoms {
+                            let Atom::Lens(k) = atom else { continue };
+                            let Some(l) = pp.lenses.get(k) else { continue };
+                            // (a filled drawing says it itself)
+                            if l.on && !l.filled {
+                                chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, 0.82)));
+                            }
+                            if let Some(mark @ crate::icons::Mark::Given { .. }) = &l.mark {
+                                let Some((i, &(ds, _))) = line.subs.iter().enumerate().find(|(_, &(ds, de))| a >= ds && a < de) else { continue };
+                                let (x0, x1) = (origin.x + x(a) - x(ds), origin.x + x(b) - x(ds));
+                                let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
+                                let c = point((x0 + x1) / 2., ly + lh * i as f32 + lh / 2.);
+                                let ink = line.colors.iter().find(|&&(p, q, _)| a >= p && a < q).map(|c| c.2).unwrap_or_else(|| rgb(th.text_dim));
+                                crate::icons::paint_mark(window, mark, Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), ink, cx);
+                            }
+                        }
+                        // the status on its pill at the right of the first row,
+                        // in the accent's tint (the stale gold's, when it wants
+                        // the user): how its work stands (the dots, or a dot in
+                        // its tone), half a space, its words
+                        if let Some(p) = pp.pill.as_ref().filter(|_| line.head > 0) {
+                            let x1 = right - px(PILL_RIGHT);
+                            let x0 = x1 - p.width;
+                            let sy = ly + (lh - tall) / 2.;
+                            let r = Bounds::from_corners(point(x0, sy), point(x1, sy + tall));
+                            // always a pill, its weight what it says: tinted
+                            // for what wants the user; faint for work under
+                            // way and for what has been seen
+                            let under = th.tag_head().unwrap_or(th.tag_bg);
+                            let pale = th.chip(under, 0.9);
+                            window.paint_quad(fill(r, rgb(if p.plain { pale } else { mix(p.hue, th.tag_bg, 0.74) })).corner_radii(tall / 2.));
+                            if p.plain && pp.working {
+                                // work that says how far along it is: the
+                                // pill filled that far, from its left
+                                if let Some(at) = pp.progress {
+                                    let part = Bounds::new(r.origin, size(r.size.width * (f32::from(at.min(100)) / 100.), r.size.height));
+                                    window.with_content_mask(Some(ContentMask { bounds: part }), |window| {
+                                        window.paint_quad(fill(r, rgb(mix(th.accent, under, 0.72))).corner_radii(tall / 2.));
+                                    });
+                                }
+                                // and the work itself: the light crosses its
+                                // pill, where its words change -- the name
+                                // beside it is still
+                                working_rows.push(Bounds::from_corners(point(r.left() + tall / 3., r.top()), point(r.right() - tall / 3., r.bottom())));
+                            }
+                            if let ViewId::Tag(w) = self.view {
+                                pills.borrow_mut().insert(w, r);
+                            }
+                            let mut x = x0 + px(PILL_PAD);
+                            if let Some(tone) = p.dot {
+                                // wanting the user: a dot in its tone, in the
+                                // icon's room
+                                let side = pp.fontspec.size.min(tall - px(2.));
+                                let c = point(x + side / 2., ly + lh / 2.);
+                                let r = (side * 0.3).max(px(3.));
+                                window.paint_quad(fill(Bounds::new(point(c.x - r, c.y - r), size(r * 2., r * 2.)), rgb(tone)).corner_radii(r));
+                                x += side + p.gap;
+                            } else if let Some(i) = p.icon {
+                                let side = pp.fontspec.size.min(tall - px(2.));
+                                let c = point(x + side / 2., ly + lh / 2.);
+                                crate::icons::paint_at(window, i, c, icon_side(pp.fontspec.size, tall - px(2.)), p.ink, cx);
+                                x += side + p.gap;
+                            }
+                            let _ = p.line.paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
+                        }
+                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift);
+                        if let Some(d) = &line.deco {
+                            paint_deco_over(window, d, line, origin);
+                        }
+                        // a Look's argument that found nothing: struck through
+                        if let Some((a, b)) = pp.strike {
                             let (lo, hi) = (a.max(line.start), b.min(line.end));
                             if lo < hi {
                                 let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
                                 for (i, &(ds, de)) in line.subs.iter().enumerate() {
                                     let (s, e) = (dlo.max(ds), dhi.min(de));
                                     if s < e {
-                                        let sy = ly + lh * i as f32;
-                                        let (up, down) = reach(sy);
-                                        let r = Bounds::from_corners(point(origin.x + x(s) - x(ds) - px(3.), sy - up + px(1.)), point(origin.x + x(e) - x(ds) + px(3.), sy + lh + down - px(1.)));
-                                        window.paint_quad(fill(r, rgb(color)).corner_radii(px(SWEEP_RADIUS)));
+                                        let cy = ly + lh * i as f32 + lh / 2.;
+                                        let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), cy - px(0.6)), point(origin.x + x(e) - x(ds), cy + px(0.6)));
+                                        window.paint_quad(fill(r, rgb(crate::theme::theme().text)));
                                     }
                                 }
                             }
                         }
-                    }
-                    for (k, (a, b, color)) in ranges.into_iter().enumerate() {
-                        if a >= b {
-                            continue;
-                        }
-                        let lo = a.max(line.start);
-                        let hi = b.min(line.end + usize::from(line.has_newline));
-                        if lo > line.end || hi < line.start || (lo >= hi && !(line.has_newline && a <= line.end && b > line.end)) {
-                            continue;
-                        }
-                        let incl_nl = line.has_newline && b > line.end && a <= line.end;
-                        let dlo = line.to_disp(lo.min(line.end));
-                        let dhi = line.to_disp(hi.min(line.end));
-                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                            let last = i + 1 == line.subs.len();
-                            let s = dlo.max(ds);
-                            let e = dhi.min(de);
-                            let mut x0 = None;
-                            let mut x1 = None;
-                            if s < e {
-                                x0 = Some(x(s) - x(ds));
-                                x1 = Some(x(e) - x(ds));
-                            }
-                            if last && incl_nl && dlo <= de {
-                                x0 = Some(x0.unwrap_or(x(dlo.max(ds)) - x(ds)));
-                                // a text's line is selected to the edge;
-                                // a document's (and a diff's) is set in a
-                                // measure of its own, so its end is a
-                                // stub past its last rune and no further
-                                x1 = Some(if pp.doc { x(dhi.clamp(ds, de)) - x(ds) + lh * 0.3 } else { right - origin.x });
-                            }
-                            if let (Some(x0), Some(x1)) = (x0, x1) {
-                                let sy = ly + lh * i as f32;
-                                // softly rounded, as a modern editor's selection
-                                // is: the whole of it one shape, its rows joined
-                                // square -- only the top row's top corners and
-                                // the bottom row's bottom ones rounded, or each
-                                // row's corners would notch its edges
-                                let top = a >= line.start && dlo >= ds && (dlo < de || last);
-                                let bottom = if incl_nl { last && b == line.end + 1 } else { dhi > ds && dhi <= de };
-                                let r = px(if k == 1 { SWEEP_RADIUS } else { 3. });
-                                let radii = gpui::Corners {
-                                    top_left: if top { r } else { px(0.) },
-                                    top_right: if top { r } else { px(0.) },
-                                    bottom_left: if bottom { r } else { px(0.) },
-                                    bottom_right: if bottom { r } else { px(0.) },
-                                };
-                                let (up, down) = reach(sy);
-                                window.paint_quad(fill(Bounds::from_corners(point(origin.x + x0, sy - up), point(origin.x + x1, sy + lh + down)), color).corner_radii(radii));
-                            }
-                        }
-                    }
-
-                    // (as a terminal's is: a row the copy goes on past is
-                    // lit to the window's edge, text there or not, and a
-                    // blank line within it all the way across)
-                    if let Some((a, b, _)) = pp.copied {
-                        let (lo, hi) = (a.max(line.start), b.min(line.end));
-                        let past = line.has_newline && b > line.end;
-                        if lo < hi || (lo == hi && past && a <= line.end) {
-                            let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
-                            let last = line.subs.len() - 1;
-                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                                let (s, e) = (dlo.max(ds), dhi.min(de));
-                                // on to the edge: the copy has more rows
-                                // of this line, or lines after it
-                                let on = if i < last { dhi > de } else { past };
-                                if s < e || (on && s <= e) {
-                                    let sy = ly + lh * i as f32;
-                                    let x1 = if on { right } else { origin.x + x(e) - x(ds) };
-                                    copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1.max(origin.x + x(s) - x(ds)), sy + lh)));
-                                }
-                            }
-                        }
-                    }
-                    if pp.head_copied.is_some() {
-                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                            let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
-                            let Some((s, e)) = parts.reduce(|u, v| (u.0.min(v.0), u.1.max(v.1))) else { continue };
-                            let sy = ly + lh * i as f32;
-                            copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(origin.x + x(e) - x(ds), sy + lh)));
-                        }
-                    }
-
-                    // the path B2 holds or just ran, under B2's sweep: its
-                    // folders and name, one piece on each row they are on
-                    if let Some(f) = pp.head_swept.filter(|&f| f > 0.) {
-                        let color = rgb(crate::theme::theme().sweep(true).0).opacity(f);
-                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                            let parts = line.atoms.iter().filter(|x| matches!(x.2, Atom::Dir(_) | Atom::Name)).map(|x| (x.0.max(ds), x.1.min(de))).filter(|(s, e)| s < e);
-                            let Some((s, e)) = parts.reduce(|u, v| (u.0.min(v.0), u.1.max(v.1))) else { continue };
-                            let sy = ly + lh * i as f32;
-                            let (up, down) = reach(sy);
-                            let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), sy - up), point(origin.x + x(e) - x(ds), sy + lh + down));
-                            window.paint_quad(fill(r, color).corner_radii(px(SWEEP_RADIUS)));
-                        }
-                    }
-
-                    // a chip under display bytes `a..b`, a piece on each row it
-                    // is on where the line wraps -- its ends rounded only where
-                    // it starts and ends; as tall as the ink and a little, and
-                    // never more than the card less a margin (a folded
-                    // window's is shorter)
-                    // (capped by the card's line, as ever -- and, the tag
-                    // wrapped, by its rows' pitch, a gap between each row's)
-                    let tall = (ink(window, &pp.fontspec).1 + px(4.)).min(bounds.size.height.min(lh + ext * 2.) - px(3.));
-                    let tall = if rows > 1 { tall.min(lh - px(1.)) } else { tall };
-                    let chip = |window: &mut Window, a: usize, b: usize, past: Pixels, color: Hsla| {
-                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                            let (s, e) = (a.max(ds), b.min(de));
-                            if s >= e {
+                        // apex's verbs, drawn as their icons on their em spaces, in
+                        // the ink the word would have (faint, swept, hinted)
+                        let here = icon_index(HERE);
+                        for &(d, i) in &line.icons {
+                            let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                            let (ds, _) = line.subs[sub];
+                            let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
+                            let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
+                            let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
+                            let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
+                            if i == here {
+                                // the session's directory's mark: at the
+                                // left of its cell, its middle the middle
+                                // of the capitals beside it -- not of the
+                                // line, which is lower: half a capital over
+                                // the baseline (`paint_glyphs`' baseline)
+                                let lay = &line.layout.unwrapped_layout;
+                                let baseline = ly + lh * sub as f32 + (lh - lay.ascent - lay.descent) / 2. + lay.ascent - lift;
+                                let middle = baseline - cap_height(window, &pp.fontspec) / 2.;
+                                crate::icons::paint(window, i, here_box(x0, middle, pp.fontspec.size), ink, cx);
                                 continue;
                             }
-                            let sy = ly + lh * i as f32 + (lh - tall) / 2.;
-                            let x1 = origin.x + x(e) - x(ds) + if e == b { past } else { px(0.) };
-                            let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1, sy + tall));
-                            let (open, shut) = (if s == a { tall / 2. } else { px(0.) }, if e == b { tall / 2. } else { px(0.) });
-                            window.paint_quad(fill(r, color).corner_radii(gpui::Corners { top_left: open, bottom_left: open, top_right: shut, bottom_right: shut }));
+                            crate::icons::paint_at(window, i, c, side, ink, cx);
                         }
-                    };
-                    let th = crate::theme::theme();
-                    // a process on a pill: its name and its ×
-                    for &(a, _, atom) in &line.atoms {
-                        let Atom::Proc(id) = atom else { continue };
-                        let Some(&(_, b, _)) = line.atoms.iter().find(|x| x.2 == Atom::ProcKill(id)) else { continue };
-                        let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
-                        chip(window, a, b, px(3.), rgb(th.chip(under, 0.9)));
-                    }
-                    // a lens that is on: its icon filled and in the full
-                    // ink, where off it is in outline and quiet -- by
-                    // its shape and its lightness, not by a hue; one
-                    // with no filled drawing, or written by its name,
-                    // on a chip, as a button held down is. And a tool's
-                    // own drawing for it, painted in its cell
-                    for &(a, b, atom) in &line.atoms {
-                        let Atom::Lens(k) = atom else { continue };
-                        let Some(l) = pp.lenses.get(k) else { continue };
-                        // (a filled drawing says it itself)
-                        if l.on && !l.filled {
-                            chip(window, a, b, px(0.), rgb(th.chip(th.tag_bg, 0.82)));
+                        // the path's picker's caret, in what is typed in the head
+                        if let Some(d) = line.caret {
+                            let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
+                            let (ds, _) = line.subs[sub];
+                            let tall = (ink(window, &pp.fontspec).1 + px(2.)).min(lh + ext * 2. - px(2.));
+                            let at = point(origin.x + x(d) - x(ds) - px(0.5), ly + lh * sub as f32 + (lh - tall) / 2.);
+                            window.paint_quad(fill(Bounds::new(at, size(px(2.), tall)), rgb(crate::theme::theme().accent)).corner_radii(px(1.)));
                         }
-                        if let Some(mark @ crate::icons::Mark::Given { .. }) = &l.mark {
-                            let Some((i, &(ds, _))) = line.subs.iter().enumerate().find(|(_, &(ds, de))| a >= ds && a < de) else { continue };
-                            let (x0, x1) = (origin.x + x(a) - x(ds), origin.x + x(b) - x(ds));
-                            let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
-                            let c = point((x0 + x1) / 2., ly + lh * i as f32 + lh / 2.);
-                            let ink = line.colors.iter().find(|&&(p, q, _)| a >= p && a < q).map(|c| c.2).unwrap_or_else(|| rgb(th.text_dim));
-                            crate::icons::paint_mark(window, mark, Bounds::new(point(c.x - side / 2., c.y - side / 2.), size(side, side)), ink, cx);
+                        // the divider before the user's words, a hairline as tall
+                        // as the ink
+                        // (a window's tag with two grounds has no need of
+                        // it: where the one ends is the line)
+                        if let Some(d) = line.bar.filter(|_| pp.kind != Kind::WinTag || crate::theme::theme().tag_head().is_none()) {
+                            let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
+                            let (ds, _) = line.subs[sub];
+                            let mid = origin.x + (x(d) + x(d + 1)) / 2. - x(ds);
+                            let tall = ink(window, &pp.fontspec).1;
+                            let sy = ly + lh * sub as f32 + (lh - tall) / 2.;
+                            let th = crate::theme::theme();
+                            window.paint_quad(fill(Bounds::new(point(mid - px(0.5), sy), size(px(1.), tall)), rgb(th.body_border)));
                         }
-                    }
-                    // the status on its pill at the right of the first row,
-                    // in the accent's tint (the stale gold's, when it wants
-                    // the user): how its work stands (the dots, or a dot in
-                    // its tone), half a space, its words
-                    if let Some(p) = pp.pill.as_ref().filter(|_| line.head > 0) {
-                        let x1 = right - px(PILL_RIGHT);
-                        let x0 = x1 - p.width;
-                        let sy = ly + (lh - tall) / 2.;
-                        let r = Bounds::from_corners(point(x0, sy), point(x1, sy + tall));
-                        // always a pill, its weight what it says: tinted
-                        // for what wants the user; faint for work under
-                        // way and for what has been seen
-                        let under = th.tag_head().unwrap_or(th.tag_bg);
-                        let pale = th.chip(under, 0.9);
-                        window.paint_quad(fill(r, rgb(if p.plain { pale } else { mix(p.hue, th.tag_bg, 0.74) })).corner_radii(tall / 2.));
-                        if p.plain && pp.working {
-                            // work that says how far along it is: the
-                            // pill filled that far, from its left
-                            if let Some(at) = pp.progress {
-                                let part = Bounds::new(r.origin, size(r.size.width * (f32::from(at.min(100)) / 100.), r.size.height));
-                                window.with_content_mask(Some(ContentMask { bounds: part }), |window| {
-                                    window.paint_quad(fill(r, rgb(mix(th.accent, under, 0.72))).corner_radii(tall / 2.));
-                                });
-                            }
-                            // and the work itself: the light crosses its
-                            // pill, where its words change -- the name
-                            // beside it is still
-                            working_rows.push(Bounds::from_corners(point(r.left() + tall / 3., r.top()), point(r.right() - tall / 3., r.bottom())));
-                        }
-                        if let ViewId::Tag(w) = self.view {
-                            pills.borrow_mut().insert(w, r);
-                        }
-                        let mut x = x0 + px(PILL_PAD);
-                        if let Some(tone) = p.dot {
-                            // wanting the user: a dot in its tone, in the
-                            // icon's room
-                            let side = pp.fontspec.size.min(tall - px(2.));
-                            let c = point(x + side / 2., ly + lh / 2.);
-                            let r = (side * 0.3).max(px(3.));
-                            window.paint_quad(fill(Bounds::new(point(c.x - r, c.y - r), size(r * 2., r * 2.)), rgb(tone)).corner_radii(r));
-                            x += side + p.gap;
-                        } else if let Some(i) = p.icon {
-                            let side = pp.fontspec.size.min(tall - px(2.));
-                            let c = point(x + side / 2., ly + lh / 2.);
-                            crate::icons::paint_at(window, i, c, icon_side(pp.fontspec.size, tall - px(2.)), p.ink, cx);
-                            x += side + p.gap;
-                        }
-                        let _ = p.line.paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
-                    }
-                    paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift);
-                    if let Some(d) = &line.deco {
-                        paint_deco_over(window, d, line, origin);
-                    }
-                    // a Look's argument that found nothing: struck through
-                    if let Some((a, b)) = pp.strike {
-                        let (lo, hi) = (a.max(line.start), b.min(line.end));
-                        if lo < hi {
-                            let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+
+                        // the tick, as a Mac text view's caret: a plain line, a
+                        // little in from the row's top and bottom. A header's is
+                        // left out where it only sits at its start, as every
+                        // one's does until it is typed in or clicked in
+                        // The keys' view has the blue one, a little wider, which
+                        // blinks as iOS's does -- and which, being the one, says
+                        // where typing goes; a header's shows even at its start
+                        // then, since that is where a key would land
+                        let header = pp.kind != Kind::Body;
+                        let keys = pp.key_caret.is_some();
+                        let shows = pp.key_caret.unwrap_or(true);
+                        if q0 == q1 && q0 >= line.start && q0 <= line.end && line.draws(q0) && !(header && q0 == 0 && !keys) && shows {
+                            let d = line.to_disp(q0);
+                            let mut sub = line.subs.len() - 1;
                             for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                                let (s, e) = (dlo.max(ds), dhi.min(de));
-                                if s < e {
-                                    let cy = ly + lh * i as f32 + lh / 2.;
-                                    let r = Bounds::from_corners(point(origin.x + x(s) - x(ds), cy - px(0.6)), point(origin.x + x(e) - x(ds), cy + px(0.6)));
-                                    window.paint_quad(fill(r, rgb(crate::theme::theme().text)));
+                                if d >= ds && d < de {
+                                    sub = i;
+                                    break;
                                 }
                             }
-                        }
-                    }
-                    // apex's verbs, drawn as their icons on their em spaces, in
-                    // the ink the word would have (faint, swept, hinted)
-                    let here = icon_index(HERE);
-                    for &(d, i) in &line.icons {
-                        let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
-                        let (ds, _) = line.subs[sub];
-                        let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
-                        let side = icon_side(pp.fontspec.size, lh + ext * 2. - px(4.));
-                        let c = point((x0 + x1) / 2., ly + lh * sub as f32 + lh / 2.);
-                        let ink = line.colors.iter().find(|&&(a, b, _)| d >= a && d < b).map(|c| c.2).unwrap_or_else(|| rgb(crate::theme::theme().text_dim));
-                        if i == here {
-                            // the session's directory's mark: at the
-                            // left of its cell, its middle the middle
-                            // of the capitals beside it -- not of the
-                            // line, which is lower: half a capital over
-                            // the baseline (`paint_glyphs`' baseline)
-                            let lay = &line.layout.unwrapped_layout;
-                            let baseline = ly + lh * sub as f32 + (lh - lay.ascent - lay.descent) / 2. + lay.ascent - lift;
-                            let middle = baseline - cap_height(window, &pp.fontspec) / 2.;
-                            crate::icons::paint(window, i, here_box(x0, middle, pp.fontspec.size), ink, cx);
-                            continue;
-                        }
-                        crate::icons::paint_at(window, i, c, side, ink, cx);
-                    }
-                    // the path's picker's caret, in what is typed in the head
-                    if let Some(d) = line.caret {
-                        let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
-                        let (ds, _) = line.subs[sub];
-                        let tall = (ink(window, &pp.fontspec).1 + px(2.)).min(lh + ext * 2. - px(2.));
-                        let at = point(origin.x + x(d) - x(ds) - px(0.5), ly + lh * sub as f32 + (lh - tall) / 2.);
-                        window.paint_quad(fill(Bounds::new(at, size(px(2.), tall)), rgb(crate::theme::theme().accent)).corner_radii(px(1.)));
-                    }
-                    // the divider before the user's words, a hairline as tall
-                    // as the ink
-                    // (a window's tag with two grounds has no need of
-                    // it: where the one ends is the line)
-                    if let Some(d) = line.bar.filter(|_| pp.kind != Kind::WinTag || crate::theme::theme().tag_head().is_none()) {
-                        let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
-                        let (ds, _) = line.subs[sub];
-                        let mid = origin.x + (x(d) + x(d + 1)) / 2. - x(ds);
-                        let tall = ink(window, &pp.fontspec).1;
-                        let sy = ly + lh * sub as f32 + (lh - tall) / 2.;
-                        let th = crate::theme::theme();
-                        window.paint_quad(fill(Bounds::new(point(mid - px(0.5), sy), size(px(1.), tall)), rgb(th.body_border)));
-                    }
-
-                    // the tick, as a Mac text view's caret: a plain line, a
-                    // little in from the row's top and bottom. A header's is
-                    // left out where it only sits at its start, as every
-                    // one's does until it is typed in or clicked in
-                    // The keys' view has the blue one, a little wider, which
-                    // blinks as iOS's does -- and which, being the one, says
-                    // where typing goes; a header's shows even at its start
-                    // then, since that is where a key would land
-                    let header = pp.kind != Kind::Body;
-                    let keys = pp.key_caret.is_some();
-                    let shows = pp.key_caret.unwrap_or(true);
-                    if q0 == q1 && q0 >= line.start && q0 <= line.end && line.draws(q0) && !(header && q0 == 0 && !keys) && shows {
-                        let d = line.to_disp(q0);
-                        let mut sub = line.subs.len() - 1;
-                        for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                            if d >= ds && d < de {
-                                sub = i;
-                                break;
-                            }
-                        }
-                        let (ds, _) = line.subs[sub];
-                        let cx_ = origin.x + x(d) - x(ds);
-                        let ty = ly + lh * sub as f32;
-                        let th = crate::theme::theme();
-                        // as tall as the ink (ascender to descender) and a pixel
-                        // over each way, centred on the line as the ink is --
-                        // not the line's height, which a tag's air makes taller
-                        let tall = (line.deco.as_ref().map_or_else(|| ink(window, &pp.fontspec).1, |d| d.tall) + px(2.)).min(lh + ext * 2. - px(2.));
-                        let cy = ty + (lh - tall) / 2.;
-                        if keys {
-                            // gliding there, with Smooth Cursor on
-                            let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
-                            let at = glide_caret(&self.acme, CaretKey::View(self.view), frame, point(cx_, cy), window, cx);
-                            let (cx_, cy) = (at.x, at.y);
-                            if pp.fenced {
-                                // another client leads: nothing typed takes, and the
-                                // caret is hollow (`standing`)
-                                window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(1.), cy), size(px(3.), tall)), px(1.), gpui::transparent_black(), px(1.), rgb(th.accent), gpui::BorderStyle::Solid));
+                            let (ds, _) = line.subs[sub];
+                            let cx_ = origin.x + x(d) - x(ds);
+                            let ty = ly + lh * sub as f32;
+                            let th = crate::theme::theme();
+                            // as tall as the ink (ascender to descender) and a pixel
+                            // over each way, centred on the line as the ink is --
+                            // not the line's height, which a tag's air makes taller
+                            let tall = (line.deco.as_ref().map_or_else(|| ink(window, &pp.fontspec).1, |d| d.tall) + px(2.)).min(lh + ext * 2. - px(2.));
+                            let cy = ty + (lh - tall) / 2.;
+                            if keys {
+                                // gliding there, with Smooth Cursor on
+                                let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
+                                let at = glide_caret(&self.acme, CaretKey::View(self.view), frame, point(cx_, cy), window, cx);
+                                let (cx_, cy) = (at.x, at.y);
+                                if pp.fenced {
+                                    // another client leads: nothing typed takes, and the
+                                    // caret is hollow (`standing`)
+                                    window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(1.), cy), size(px(3.), tall)), px(1.), gpui::transparent_black(), px(1.), rgb(th.accent), gpui::BorderStyle::Solid));
+                                } else {
+                                    window.paint_quad(fill(Bounds::new(point(cx_ - px(0.5), cy), size(px(2.), tall)), rgb(th.accent)).corner_radii(px(1.)));
+                                }
+                            } else if pp.fenced {
+                                window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(0.5), cy + px(0.5)), size(px(2.5), tall - px(1.))), px(1.), gpui::transparent_black(), px(1.), rgb(th.text), gpui::BorderStyle::Solid));
                             } else {
-                                window.paint_quad(fill(Bounds::new(point(cx_ - px(0.5), cy), size(px(2.), tall)), rgb(th.accent)).corner_radii(px(1.)));
+                                window.paint_quad(fill(Bounds::new(point(cx_, cy + px(0.5)), size(px(1.5), tall - px(1.))), rgb(th.text)).corner_radii(px(0.75)));
                             }
-                        } else if pp.fenced {
-                            window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(0.5), cy + px(0.5)), size(px(2.5), tall - px(1.))), px(1.), gpui::transparent_black(), px(1.), rgb(th.text), gpui::BorderStyle::Solid));
-                        } else {
-                            window.paint_quad(fill(Bounds::new(point(cx_, cy + px(0.5)), size(px(1.5), tall - px(1.))), rgb(th.text)).corner_radii(px(0.75)));
                         }
                     }
-                }
-                if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
-                    crate::shimmer::paint(window, &copied_rows, t);
-                }
-                crate::shimmer::working(window, &working_rows);
-                if let Some(t) = pp.bar_copied {
-                    crate::shimmer::paint(window, &[bounds], t);
-                }
-                // the copy handle of the code block the pointer is on, over
-                // the block's first line -- the block under it as the
-                // lines are now, which a scroll may have moved since the
-                // pointer did. Drawn again when it has said it copied
-                // for long enough, and not otherwise
-                if let Some((code, on)) = pp.handle.and_then(|(pos, _)| code_under(&pp.lines, origin, pos)) {
-                    if let Some(line) = pp.lines.iter().find(|l| l.deco.as_ref().is_some_and(|d| d.code == Some((code, true)))) {
-                        let says = pp.handle.and_then(|h| h.1).filter(|c| c.0 == code).map(|c| c.1);
-                        paint_handle(window, line, origin, on, says.is_some(), cx);
-                        if let Some(until) = says {
-                            draw_again_at(window, until);
+                    if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
+                        crate::shimmer::paint(window, &copied_rows, t);
+                    }
+                    crate::shimmer::working(window, &working_rows);
+                    if let Some(t) = pp.bar_copied {
+                        crate::shimmer::paint(window, &[bounds], t);
+                    }
+                    // the copy handle of the code block the pointer is on, over
+                    // the block's first line -- the block under it as the
+                    // lines are now, which a scroll may have moved since the
+                    // pointer did. Drawn again when it has said it copied
+                    // for long enough, and not otherwise
+                    if let Some((code, on)) = pp.handle.and_then(|(pos, _)| code_under(&pp.lines, origin, pos)) {
+                        if let Some(line) = pp.lines.iter().find(|l| l.deco.as_ref().is_some_and(|d| d.code == Some((code, true)))) {
+                            let says = pp.handle.and_then(|h| h.1).filter(|c| c.0 == code).map(|c| c.1);
+                            paint_handle(window, line, origin, on, says.is_some(), cx);
+                            if let Some(until) = says {
+                                draw_again_at(window, until);
+                            }
                         }
                     }
+                    // a document's foot: how the work behind it stands, after
+                    // its last line (and so only when that is laid out)
+                    if let (Some(f), true, Some(last)) = (&pp.foot, pp.rows_end, pp.lines.last()) {
+                        paint_foot(window, f, point(origin.x, origin.y + last.y + last.height()), cx);
+                    }
+                });
+
+                // a line that does not wrap, more of it than shows: faded out
+                // where it goes on, into the ground it is drawn on
+                if pp.overflow.0 || pp.overflow.1 {
+                    let under: gpui::Hsla = rgb(ground(&crate::theme::theme())).into();
+                    let clear = under.opacity(0.);
+                    let w = px(FADE);
+                    if pp.overflow.0 {
+                        let r = Bounds::new(point(bounds.left() + margin, bounds.top()), size(w, bounds.size.height));
+                        window.paint_quad(fill(r, gpui::linear_gradient(90., gpui::linear_color_stop(under, 0.), gpui::linear_color_stop(clear, 1.))));
+                    }
+                    if pp.overflow.1 {
+                        let r = Bounds::new(point(bounds.right() - w, bounds.top()), size(w, bounds.size.height));
+                        window.paint_quad(fill(r, gpui::linear_gradient(90., gpui::linear_color_stop(clear, 0.), gpui::linear_color_stop(under, 1.))));
+                    }
                 }
-                // a document's foot: how the work behind it stands, after
-                // its last line (and so only when that is laid out)
-                if let (Some(f), true, Some(last)) = (&pp.foot, pp.rows_end, pp.lines.last()) {
-                    paint_foot(window, f, point(origin.x, origin.y + last.y + last.height()), cx);
+
+                // a body's scrollbar
+                if let Some((s0, s1, used)) = overlay {
+                    crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, ticks: &pp.ticks, here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
+                }
+                let layout = TextLayout {
+                    bounds,
+                    text_origin: origin,
+                    line_height: lh,
+                    lines: pp.lines,
+                    rows: pp.rows,
+                    rows_end: pp.rows_end,
+                    text_len: pp.text_len,
+                    total_lines: pp.total_lines,
+                    first_line: pp.first_line,
+                    scrollbar,
+                    layout_box,
+                    padded: pp.kind != Kind::Body,
+                    doc: pp.doc,
+                    row_px: pp.row_px,
+                    top_row: pp.top_row,
+                    foot: pp.foot_room,
+                    span: pp.span,
+                };
+                let view = self.view;
+                let dropped = self.acme.update(cx, |acme, _| {
+                    acme.layouts.insert(view, layout);
+                    acme.pictures.take_dropped()
+                });
+                // images no longer kept: their textures go too
+                for image in dropped {
+                    cx.drop_image(image, Some(window));
                 }
             });
-
-            // a line that does not wrap, more of it than shows: faded out
-            // where it goes on, into the ground it is drawn on
-            if pp.overflow.0 || pp.overflow.1 {
-                let under: gpui::Hsla = rgb(ground(&crate::theme::theme())).into();
-                let clear = under.opacity(0.);
-                let w = px(FADE);
-                if pp.overflow.0 {
-                    let r = Bounds::new(point(bounds.left() + margin, bounds.top()), size(w, bounds.size.height));
-                    window.paint_quad(fill(r, gpui::linear_gradient(90., gpui::linear_color_stop(under, 0.), gpui::linear_color_stop(clear, 1.))));
-                }
-                if pp.overflow.1 {
-                    let r = Bounds::new(point(bounds.right() - w, bounds.top()), size(w, bounds.size.height));
-                    window.paint_quad(fill(r, gpui::linear_gradient(90., gpui::linear_color_stop(clear, 0.), gpui::linear_color_stop(under, 1.))));
-                }
-            }
-
-            // a body's scrollbar
-            if let Some((s0, s1, used)) = overlay {
-                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, ticks: &pp.ticks, here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
-            }
-            let layout = TextLayout {
-                bounds,
-                text_origin: origin,
-                line_height: lh,
-                lines: pp.lines,
-                rows: pp.rows,
-                rows_end: pp.rows_end,
-                text_len: pp.text_len,
-                total_lines: pp.total_lines,
-                first_line: pp.first_line,
-                scrollbar,
-                layout_box,
-                padded: pp.kind != Kind::Body,
-                doc: pp.doc,
-                row_px: pp.row_px,
-                top_row: pp.top_row,
-                foot: pp.foot_room,
-                span: pp.span,
-            };
-            let view = self.view;
-            let dropped = self.acme.update(cx, |acme, _| {
-                acme.layouts.insert(view, layout);
-                acme.pictures.take_dropped()
-            });
-            // images no longer kept: their textures go too
-            for image in dropped {
-                cx.drop_image(image, Some(window));
-            }
-        });
+        })
     }
 }
 

@@ -16,7 +16,8 @@ pub enum Proposal {
         from: Option<WindowId>,
         name: String,
         kind: WinKind,
-        text: String,
+        /// (a large one sent as its chunks: `apex_core::text`)
+        text: apex_core::text::Text,
         hash: String,
         select_line: Option<usize>,
         /// A file that is not text: its bytes, its buffer's in place of
@@ -97,7 +98,7 @@ pub enum Proposal {
     /// Replace a buffer's content: unconditionally (`Get`), or only if the
     /// buffer is still at `version` (a watched file changed) — a buffer
     /// edited meanwhile is flagged stale instead.
-    SetContent { buffer: BufferId, version: Option<Version>, text: String, hash: String },
+    SetContent { buffer: BufferId, version: Option<Version>, text: apex_core::text::Text, hash: String },
     /// A buffer's bytes now `bytes`, a version the host's store holds
     /// whole: a change made in a client (Highlight in a PDF), or, `clean`,
     /// what is on disk (Get, the file changed) -- only if the buffer is
@@ -285,7 +286,7 @@ pub enum FaceBody {
     /// A file, as `OpenWindow` opens one (`apex editor` run in a window,
     /// `ClientMsg::EditFace`): a view of its own, on the file's buffer if
     /// it is open already.
-    File { name: String, kind: WinKind, text: String, hash: String, select_line: Option<usize> },
+    File { name: String, kind: WinKind, text: apex_core::text::Text, hash: String, select_line: Option<usize> },
     /// The window's own text, seen again: another view of the buffer
     /// its own body holds (a document drawn of its source). The window
     /// is the one the face is put on, by its id: no name is looked up,
@@ -314,7 +315,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             }
             let b = match bytes {
                 Some(bytes) => node.create_bytes_buffer(log, &name, bytes)?,
-                None => node.create_buffer_as(log, &name, &text, Some(hash.clone()), kind, false)?,
+                None => node.create_buffer_as(log, &name, text, Some(hash.clone()), kind, false)?,
             };
             let w = node.make_window(log, from, col, b)?;
             // a directory in columns to fit where it landed
@@ -331,7 +332,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 FaceBody::File { name: file, kind, text, hash, select_line } => {
                     let b = match node.body_at(&file, kind).and_then(|at| node.pane(at)).and_then(|w| w.body_buffer()) {
                         Some(b) => b,
-                        None => node.create_buffer_as(log, &file, &text, Some(hash), kind, false)?,
+                        None => node.create_buffer_as(log, &file, text, Some(hash), kind, false)?,
                     };
                     let at = node.face_text(log, window, &name, b, by)?;
                     select(node, log, at, select_line)?;
@@ -416,7 +417,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 }
                 return Ok(None);
             }
-            node.set_content(log, buffer, &text)?;
+            node.set_content(log, buffer, text)?;
             let version = node.state.buffer(buffer)?.version;
             node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash.clone()) }))?;
             node.columnate_dir(log, buffer, hash)?;

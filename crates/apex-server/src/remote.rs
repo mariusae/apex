@@ -146,6 +146,8 @@ pub struct Link {
     /// led, and it did not mean to take it (`Attach::lead`). It stepped
     /// aside, where one that led and was fenced later had the lead taken.
     pub joined_watching: bool,
+    /// Its host, as where texts' chunks are had from (`blobs::Chunks`).
+    chunks: Option<(u64, Arc<crate::blobs::Chunks>)>,
 }
 
 impl Drop for Link {
@@ -158,6 +160,9 @@ impl Link {
     /// End the transport now: the reader thread ends, and a bridge behind
     /// it is ended with its process group.
     pub fn close(&mut self) {
+        if let Some((id, c)) = self.chunks.take() {
+            c.detach(id);
+        }
         if let Some(c) = self.closer.take() {
             c();
         }
@@ -403,6 +408,14 @@ impl Link {
         let out = Outbound(Arc::new(Mutex::new(BufWriter::new(writer))));
         let (tx, rx) = channel::<ServerMsg>();
         let sinks = crate::plane::IoSinks::new();
+        let ids = crate::plane::IoIds::new();
+        // a text sent as its chunks has them from the host, over this
+        // link's plane, while it lasts (`blobs::Chunks`)
+        let chunks = {
+            let c = crate::blobs::chunks();
+            let host = crate::blobs::PlaneHost(crate::plane::IoPlane::new(out.clone(), ids.clone(), sinks.clone()));
+            Some((c.attach(Arc::new(host), wake.clone()), c))
+        };
         spawn_reader(reader, tx, wake, sinks.clone());
         // a session named by its label alone is made if it is not there;
         // one named by its id is attached to as it is, and only when the
@@ -456,7 +469,7 @@ impl Link {
         }
         let base = sent.clone();
         let joined_watching = kind == AttachmentKind::Ui && log.lease(Shard::Layout).is_some_and(|l| l.holder != attachment || l.released.is_some());
-        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), base, made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids: crate::plane::IoIds::new(), sinks, term_lines: Vec::new(), term_edited: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
+        Ok((Link { attachment, kind, out, rx, sent, acked: HashMap::new(), base, made: Vec::new(), outputs: Vec::new(), applied: HashMap::new(), sessions: None, env: None, trace: None, traces: Vec::new(), plumbed: None, plumbs: Vec::new(), asks: Vec::new(), answers_navigation: false, answered: Vec::new(), window_events: Vec::new(), wants_window_events: false, page_posts: Vec::new(), rule_added: None, client_asks: Vec::new(), io: Vec::new(), ids, sinks, chunks, term_lines: Vec::new(), term_edited: Vec::new(), term_found: Vec::new(), candidates: Vec::new(), found: Vec::new(), clips: Vec::new(), clip_asks: Vec::new(), clip_puts: Vec::new(), build, last_pong: None, ended: None, error: None, foreign_end: HashMap::new(), pending_ack: HashMap::new(), ack_ms: None, next_id: 1, closer: closer.0.take(), said: None, joined_watching }, log, node))
     }
 
     pub fn send(&self, m: &ClientMsg) {

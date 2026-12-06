@@ -511,10 +511,12 @@ impl Server {
         if path.is_file() && files::head(&path).is_ok_and(|h| files::is_media(&path, &h)) {
             let bytes = bytes_of(&self.blobs, &path)?;
             let hash = bytes.id.clone();
-            return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::File, text: String::new(), hash, select_line, bytes: Some(bytes) });
+            return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::File, text: Text::default(), hash, select_line, bytes: Some(bytes) });
         }
         let (display, text) = self.read_path(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let hash = Text::new(&text).content_hash();
+        // (a large one of its chunks, kept to be fetched: `Text::new`)
+        let text = Text::new(&text);
+        let hash = text.content_hash();
         let kind = if path.is_dir() { WinKind::Dir } else { WinKind::File };
         Ok(Proposal::OpenWindow { col, from, name: display, kind, text, hash, select_line, bytes: None })
     }
@@ -606,7 +608,8 @@ impl Server {
             return Ok(Proposal::SetBytes { buffer: b, version: None, bytes, clean: true });
         }
         let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
-        let hash = Text::new(&text).content_hash();
+        let text = Text::new(&text);
+        let hash = text.content_hash();
         Ok(Proposal::SetContent { buffer: b, version: None, text, hash })
     }
 
@@ -1501,7 +1504,8 @@ impl Server {
     /// What the disk now says a buffer's content is: nothing new, a
     /// reload for a clean buffer, or the stale flag for a dirty one.
     fn content_changed(&mut self, buf: &apex_core::buffer::Buffer, text: String) -> Vec<Proposal> {
-        let hash = Text::new(&text).content_hash();
+        let text = Text::new(&text);
+        let hash = text.content_hash();
         // a file that went and is back: flagged for going, and no longer
         let back = self.gone.remove(&buf.id) && buf.stale;
         if buf.disk_hash.as_deref() == Some(hash.as_str()) || (!buf.dirty() && buf.disk_form_hash() == hash) {

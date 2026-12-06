@@ -2,10 +2,11 @@
 //! the one way a file's bytes go between the session's host and an
 //! app, whatever the file is and however it is shown.
 //!
-//! - **Chunks**, cut where the content says (`chunk`, FastCDC): an edit
-//!   moves the cuts near it and no others, so two versions of a file
-//!   share most of their chunks. Each is named by its hash (`Hash`,
-//!   blake3).
+//! - **Chunks**, cut where the content says (`chunk`, FastCDC) and then
+//!   at a line's end (`line_cut`), so a text's are runs of its lines: an
+//!   edit moves the cuts near it and no others, so two versions of a
+//!   file share most of their chunks. Each is named by its hash
+//!   (`Hash`, blake3).
 //! - **A version is a manifest** (`Manifest`): its chunks in order, with
 //!   their lengths. It is named by its own hash: the version's id,
 //!   which says whether two copies are the same without either being
@@ -75,7 +76,7 @@ pub struct Manifest {
 impl Manifest {
     /// The bytes' manifest, and the chunks it names with their bytes.
     pub fn of(bytes: &[u8]) -> (Manifest, Vec<(Hash, &[u8])>) {
-        let parts: Vec<(Hash, &[u8])> = chunk::cuts(bytes).map(|r| (Hash::of(&bytes[r.clone()]), &bytes[r])).collect();
+        let parts: Vec<(Hash, &[u8])> = chunk::line_cuts(bytes).map(|r| (Hash::of(&bytes[r.clone()]), &bytes[r])).collect();
         (Manifest { chunks: parts.iter().map(|(h, b)| (*h, b.len() as u32)).collect() }, parts)
     }
 

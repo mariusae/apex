@@ -110,242 +110,842 @@ const SEND: f32 = 22.;
 
 impl Render for Acme {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // the overview's card gone to has grown to the window: go there
-        self.overview_tick(window, cx);
-        // what the Mac handed the app to open (`opens`), once there is a
-        // session up to open it in
-        self.open_arrived(window, cx);
-        if let Some(loc) = self.pending_switch.take() {
-            self.switch_for(loc, window, cx);
-        }
-        if self.leave_requested {
-            self.leave(window, cx);
-        }
-        if self.close_requested {
-            shell::log_line(&format!("closing the window on {}", self.url));
-            self.park_into_pool(cx);
-            window.remove_window(); // Exit: the session stays, parked
-            return div().into_any_element();
-        }
-        // a pending mouse warp uses the layouts of the frame just drawn
-        self.resolve_warp(window, cx);
-        self.sync();
-        self.measure(window.viewport_size(), cx.text_system().clone());
-        self.sync();
-        // a cursor a page has just asked for (the hand, over a link)
-        self.page_cursor(window);
-        // a shortcut typed into a page, passed on: as if typed here, once
-        // this frame is drawn
-        for k in std::mem::take(&mut self.page_keys) {
-            window.defer(cx, move |window, cx| {
-                window.dispatch_keystroke(k, cx);
-            });
-        }
-        self.schedule_warp(window);
-        let title = self.current_title();
-        if title != self.title_shown {
-            if std::env::var_os("APEX_DEBUG").is_some() {
-                eprintln!("apex-ui: title: {title}");
+        // (drawn without waiting for a text's chunks: `apex_core::text`)
+        apex_core::text::unwaited(|| {
+            // the overview's card gone to has grown to the window: go there
+            self.overview_tick(window, cx);
+            // what the Mac handed the app to open (`opens`), once there is a
+            // session up to open it in
+            self.open_arrived(window, cx);
+            if let Some(loc) = self.pending_switch.take() {
+                self.switch_for(loc, window, cx);
             }
-            window.set_window_title(&title);
-            self.title_shown = title;
-        }
-        // where things are is this frame's to say: a page's scrollbar left
-        // over from where its window was would take the clicks there --
-        // on the box of the window that is there now, which sits in the
-        // same strip at the column's edge
-        // where ^F's list goes: under the name, as the last frame laid it
-        // out (the layouts are drawn again below); not laid out yet, the
-        // next frame's
-        if self.completion_anchor() {
-            cx.notify();
-        }
-        // and the path's picker: under what is typed in the tag
-        if self.picker_anchor() {
-            cx.notify();
-        }
-        self.note_held_bounds();
-        // the pointer's badge first: what it says the hint's words do not
-        self.hint_pointer(window);
-        self.hint_anchor();
-        self.note_ends();
-        self.layouts.clear();
-        self.term_layouts.clear();
-        self.web_bars.clear();
-        self.image_bodies.borrow_mut().clear();
-        self.web_heads.clear();
-        self.strip_room.clear();
-        self.status_pills.borrow_mut().clear();
-        self.shelf.preview_at.set(None);
-        self.shelf.stack_at.set(None);
-        let me = cx.entity();
-        let font = f32::from(text_element::tag_line_height()) as i32;
+            if self.leave_requested {
+                self.leave(window, cx);
+            }
+            if self.close_requested {
+                shell::log_line(&format!("closing the window on {}", self.url));
+                self.park_into_pool(cx);
+                window.remove_window(); // Exit: the session stays, parked
+                return div().into_any_element();
+            }
+            // a pending mouse warp uses the layouts of the frame just drawn
+            self.resolve_warp(window, cx);
+            self.sync();
+            self.measure(window.viewport_size(), cx.text_system().clone());
+            self.sync();
+            // a cursor a page has just asked for (the hand, over a link)
+            self.page_cursor(window);
+            // a shortcut typed into a page, passed on: as if typed here, once
+            // this frame is drawn
+            for k in std::mem::take(&mut self.page_keys) {
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_keystroke(k, cx);
+                });
+            }
+            self.schedule_warp(window);
+            let title = self.current_title();
+            if title != self.title_shown {
+                if std::env::var_os("APEX_DEBUG").is_some() {
+                    eprintln!("apex-ui: title: {title}");
+                }
+                window.set_window_title(&title);
+                self.title_shown = title;
+            }
+            // where things are is this frame's to say: a page's scrollbar left
+            // over from where its window was would take the clicks there --
+            // on the box of the window that is there now, which sits in the
+            // same strip at the column's edge
+            // where ^F's list goes: under the name, as the last frame laid it
+            // out (the layouts are drawn again below); not laid out yet, the
+            // next frame's
+            if self.completion_anchor() {
+                cx.notify();
+            }
+            // and the path's picker: under what is typed in the tag
+            if self.picker_anchor() {
+                cx.notify();
+            }
+            self.note_held_bounds();
+            // the pointer's badge first: what it says the hint's words do not
+            self.hint_pointer(window);
+            self.hint_anchor();
+            self.note_ends();
+            self.layouts.clear();
+            self.term_layouts.clear();
+            self.web_bars.clear();
+            self.image_bodies.borrow_mut().clear();
+            self.web_heads.clear();
+            self.strip_room.clear();
+            self.status_pills.borrow_mut().clear();
+            self.shelf.preview_at.set(None);
+            self.shelf.stack_at.set(None);
+            let me = cx.entity();
+            let font = f32::from(text_element::tag_line_height()) as i32;
 
-        let t = theme::theme();
-        // the overlays record where they land this frame; the last thing
-        // laid out cuts the web views' holes to match (`Webs::set_holes`)
-        self.overlay_bounds.borrow_mut().clear();
-        titlefit::clear(&self.title_marks);
-        self.sync_notes();
-        self.sync_pulls();
-        self.web_cuts.borrow_mut().clear();
-        self.toasts_at.borrow_mut().clear();
-        let root = div()
-            .id("apex")
-            .size_full()
-            // the interface's regular weight, as the font set asks for it
-            // (H&Co's regular is not the weight called regular)
-            .font_weight(fonts::weight(gpui::FontWeight::NORMAL))
-            .bg(gpui::rgb(text_element::ground(&t)))
-            .flex()
-            .flex_col()
-            .track_focus(&self.focus)
-            // a key or a menu's item that runs a word of apex's
-            .on_action(cx.listener(|this, run: &keys::Run, window, cx| this.run_word(run, window, cx)))
-            // and those that are no words
-            .on_action(cx.listener(|this, _: &shell::SelectAll, window, cx| this.menu_edit("select-all", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NewSession, _, cx| this.open_selector(cx)))
-            .on_action(cx.listener(|this, _: &shell::RenameSession, _, cx| this.session_edit_start(cx)))
-            .on_action(cx.listener(|this, _: &shell::CloseSession, window, cx| this.close_current_session(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::EndSession, window, cx| this.ask_end_session(window, cx)))
-            // the host's profile, the session's setup: opened, or made
-            .on_action(cx.listener(|this, _: &shell::Profile, window, cx| this.menu_command("New ~/.apex/profile", window, cx)))
-            .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
-            .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
-            .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
-            .on_action(cx.listener(|this, _: &shell::WholeOutline, window, cx| this.outline_recall(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
-            .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::FindPrevious, window, cx| this.find_next(true, window, cx)))
-            .on_action(cx.listener(|this, h: &restart::RestartHost, window, cx| this.restart_host_asked(h, window, cx)))
-            .on_action(cx.listener(|this, _: &shell::Commands, _, cx| this.open_commands(cx)))
-            .on_action(cx.listener(|this, _: &shell::ShowOverview, _, cx| this.toggle_overview(cx)))
-            .on_action(cx.listener(|this, _: &shell::Reconnect, window, cx| {
-                this.ask_reconnect(window, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &shell::ToggleFullScreen, window, cx| {
-                fullscreen::toggle(this, window);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &shell::ToggleMacFullScreen, window, cx| {
-                fullscreen::toggle_mac(this, window);
-                cx.notify();
-            }))
-            // the Mac's own, of the Mac's window
-            .on_action(cx.listener(|_, _: &shell::Minimize, window, _| window.minimize_window()))
-            .on_action(cx.listener(|_, _: &shell::Zoom, window, _| window.zoom_window()))
-            // what apex says of itself (`help`)
-            .on_action(cx.listener(|this, _: &shell::About, _, cx| this.show_about(cx)))
-            .on_action(cx.listener(|this, _: &shell::Guide, _, cx| this.show_guide(cx)))
-            .on_action(cx.listener(|this, _: &shell::Keys, _, cx| this.show_keys(cx)))
-            .on_action(cx.listener(|this, _: &shell::Logs, _, cx| this.show_logs(cx)))
-            .on_key_down(cx.listener(Self::key_down))
-            // a click off the toasts puts them away, wherever it lands (the
-            // sidebar and the title bar keep their clicks to themselves)
-            .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                this.compose_abort();
-                this.toasts_click(e.position, cx)
-            }))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            // a force click is B3
-            .on_mouse_pressure(cx.listener(Self::mouse_pressure))
-            .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
-            .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
-            // a chord with the pointer off the window is the sweep's still
-            .on_mouse_down_out(cx.listener(Self::mouse_down_out))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
-            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
-            // B4: the tools menu (a real fourth button, or shift-click)
-            .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_down))
-            .on_mouse_up(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
-            .on_mouse_up_out(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
-            // B5, a mouse's forward button: Back; with shift, Fwd
-            .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(Self::b5_down))
-            .on_mouse_move(cx.listener(Self::mouse_move))
-            // files from the Finder: their paths where they land (`drops`)
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                this.drop_paths(paths.paths(), window.mouse_position(), cx);
-            }))
-            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-            .on_scroll_wheel(cx.listener(Self::scroll_wheel));
-        // the Mac's full screen (the green button) or apex's own (⌘L),
-        // which takes the menu bar's band, round a notch where there is one
-        self.fullscreen = window.is_fullscreen() || window.is_simple_fullscreen();
-        self.band = if window.is_simple_fullscreen() { fullscreen::band(window) } else { None };
-        // full screen: AppKit's own title bar would slide down with the
-        // menu bar, an empty bar over our strip; hidden while it lasts
-        if self.native_bar_hidden != self.fullscreen {
-            web::set_native_titlebar_hidden(window, self.fullscreen);
-            self.native_bar_hidden = self.fullscreen;
-        }
-        // the sidebar, as Manifold's, down the left with the content beside
-        // it, shown or not by the title bar's button (⌃⌘S)
-        let side = self.sidebar_shown();
-        // every host's sessions for it, asked in the background as it
-        // shows, and again each minute it stays
-        if side && self.sidebar_asked.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(60)) {
-            self.sidebar_refresh(cx);
-        }
-        // the window's buttons, always on the title bar; every frame, as
-        // they are looked at (cheaply): AppKit can make them anew behind
-        // our back
-        web::set_traffic_lights(window, true);
-        // the title bar over all of it, acme's row and a pinned sidebar
-        // under it
-        let root = root.pt(px(self.bar_h()));
-        let root = if side { root.flex_row().child(self.sidebar(cx)) } else { root };
-        // a session just gone to (ctrl-tab let go) sliding in over the one
-        // it replaced, which slides out beside it
-        let vp = window.viewport_size();
-        let area_left = self.left();
-        let (slide_off, outgoing) = self.switch_slide(window, area_left, f32::from(vp.width) - area_left, f32::from(vp.height));
-        // what fills the rest: across from a pinned sidebar, or all of it
-        let rest = move |d: gpui::Div| if side { d.flex_1().min_w_0().h_full() } else { d.flex_1().min_h_0().w_full() };
-        // a tab with nothing attached to it: no acme, just the page and
-        // what the tab is waiting for in the middle of it. The window
-        // still takes the keys that reach the other tabs, and the picker
-        // still opens over it; the link goes on being made in the pool
-        if let Some(what) = self.waiting.clone() {
-            // a spinner over the words, as a Mac app waits -- while a link
-            // is coming; when one has failed, what to do instead: the next
-            // try's countdown, Reconnect now, Restart daemon for another
-            // build's (`standing`)
-            let accent = text_element::rgb(t.accent);
-            let actions = self.waiting_actions(cx);
-            let spinner = (actions.is_none() && !self.choosing).then(|| canvas(|_, _, _| {}, move |b, _, window, _| text_element::paint_spinner(window, gpui::point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.), 9., 2., accent)).w(px(24.)).h(px(24.)));
-            let blank = rest(div())
+            let t = theme::theme();
+            // the overlays record where they land this frame; the last thing
+            // laid out cuts the web views' holes to match (`Webs::set_holes`)
+            self.overlay_bounds.borrow_mut().clear();
+            titlefit::clear(&self.title_marks);
+            self.sync_notes();
+            self.sync_pulls();
+            self.web_cuts.borrow_mut().clear();
+            self.toasts_at.borrow_mut().clear();
+            let root = div()
+                .id("apex")
+                .size_full()
+                // the interface's regular weight, as the font set asks for it
+                // (H&Co's regular is not the weight called regular)
+                .font_weight(fonts::weight(gpui::FontWeight::NORMAL))
+                .bg(gpui::rgb(text_element::ground(&t)))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgb(t.body_bg))
-                .children(spinner)
-                .child(div().px(px(24.)).max_w(px(640.)).text_center().text_size(px(13.)).font_family(crate::fonts::ui()).text_color(gpui::rgb(t.text_dim)).child(what))
-                .children(actions);
-            let root = root.child(blank.relative().left(px(slide_off)));
+                .track_focus(&self.focus)
+                // a key or a menu's item that runs a word of apex's
+                .on_action(cx.listener(|this, run: &keys::Run, window, cx| this.run_word(run, window, cx)))
+                // and those that are no words
+                .on_action(cx.listener(|this, _: &shell::SelectAll, window, cx| this.menu_edit("select-all", window, cx)))
+                .on_action(cx.listener(|this, _: &shell::NewSession, _, cx| this.open_selector(cx)))
+                .on_action(cx.listener(|this, _: &shell::RenameSession, _, cx| this.session_edit_start(cx)))
+                .on_action(cx.listener(|this, _: &shell::CloseSession, window, cx| this.close_current_session(window, cx)))
+                .on_action(cx.listener(|this, _: &shell::EndSession, window, cx| this.ask_end_session(window, cx)))
+                // the host's profile, the session's setup: opened, or made
+                .on_action(cx.listener(|this, _: &shell::Profile, window, cx| this.menu_command("New ~/.apex/profile", window, cx)))
+                .on_action(cx.listener(|this, _: &shell::OpenPath, _, cx| this.open_quick(cx)))
+                .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
+                .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
+                .on_action(cx.listener(|this, _: &shell::WholeOutline, window, cx| this.outline_recall(window, cx)))
+                .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
+                .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
+                .on_action(cx.listener(|this, _: &shell::FindPrevious, window, cx| this.find_next(true, window, cx)))
+                .on_action(cx.listener(|this, h: &restart::RestartHost, window, cx| this.restart_host_asked(h, window, cx)))
+                .on_action(cx.listener(|this, _: &shell::Commands, _, cx| this.open_commands(cx)))
+                .on_action(cx.listener(|this, _: &shell::ShowOverview, _, cx| this.toggle_overview(cx)))
+                .on_action(cx.listener(|this, _: &shell::Reconnect, window, cx| {
+                    this.ask_reconnect(window, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|this, _: &shell::ToggleFullScreen, window, cx| {
+                    fullscreen::toggle(this, window);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|this, _: &shell::ToggleMacFullScreen, window, cx| {
+                    fullscreen::toggle_mac(this, window);
+                    cx.notify();
+                }))
+                // the Mac's own, of the Mac's window
+                .on_action(cx.listener(|_, _: &shell::Minimize, window, _| window.minimize_window()))
+                .on_action(cx.listener(|_, _: &shell::Zoom, window, _| window.zoom_window()))
+                // what apex says of itself (`help`)
+                .on_action(cx.listener(|this, _: &shell::About, _, cx| this.show_about(cx)))
+                .on_action(cx.listener(|this, _: &shell::Guide, _, cx| this.show_guide(cx)))
+                .on_action(cx.listener(|this, _: &shell::Keys, _, cx| this.show_keys(cx)))
+                .on_action(cx.listener(|this, _: &shell::Logs, _, cx| this.show_logs(cx)))
+                .on_key_down(cx.listener(Self::key_down))
+                // a click off the toasts puts them away, wherever it lands (the
+                // sidebar and the title bar keep their clicks to themselves)
+                .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.compose_abort();
+                    this.toasts_click(e.position, cx)
+                }))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                // a force click is B3
+                .on_mouse_pressure(cx.listener(Self::mouse_pressure))
+                .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+                .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
+                .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+                .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
+                // a chord with the pointer off the window is the sweep's still
+                .on_mouse_down_out(cx.listener(Self::mouse_down_out))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+                .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+                .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
+                // B4: the tools menu (a real fourth button, or shift-click)
+                .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_down))
+                .on_mouse_up(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
+                .on_mouse_up_out(MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(Self::mouse_up))
+                // B5, a mouse's forward button: Back; with shift, Fwd
+                .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(Self::b5_down))
+                .on_mouse_move(cx.listener(Self::mouse_move))
+                // files from the Finder: their paths where they land (`drops`)
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.drop_paths(paths.paths(), window.mouse_position(), cx);
+                }))
+                .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+                .on_scroll_wheel(cx.listener(Self::scroll_wheel));
+            // the Mac's full screen (the green button) or apex's own (⌘L),
+            // which takes the menu bar's band, round a notch where there is one
+            self.fullscreen = window.is_fullscreen() || window.is_simple_fullscreen();
+            self.band = if window.is_simple_fullscreen() { fullscreen::band(window) } else { None };
+            // full screen: AppKit's own title bar would slide down with the
+            // menu bar, an empty bar over our strip; hidden while it lasts
+            if self.native_bar_hidden != self.fullscreen {
+                web::set_native_titlebar_hidden(window, self.fullscreen);
+                self.native_bar_hidden = self.fullscreen;
+            }
+            // the sidebar, as Manifold's, down the left with the content beside
+            // it, shown or not by the title bar's button (⌃⌘S)
+            let side = self.sidebar_shown();
+            // every host's sessions for it, asked in the background as it
+            // shows, and again each minute it stays
+            if side && self.sidebar_asked.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(60)) {
+                self.sidebar_refresh(cx);
+            }
+            // the window's buttons, always on the title bar; every frame, as
+            // they are looked at (cheaply): AppKit can make them anew behind
+            // our back
+            web::set_traffic_lights(window, true);
+            // the title bar over all of it, acme's row and a pinned sidebar
+            // under it
+            let root = root.pt(px(self.bar_h()));
+            let root = if side { root.flex_row().child(self.sidebar(cx)) } else { root };
+            // a session just gone to (ctrl-tab let go) sliding in over the one
+            // it replaced, which slides out beside it
+            let vp = window.viewport_size();
+            let area_left = self.left();
+            let (slide_off, outgoing) = self.switch_slide(window, area_left, f32::from(vp.width) - area_left, f32::from(vp.height));
+            // what fills the rest: across from a pinned sidebar, or all of it
+            let rest = move |d: gpui::Div| if side { d.flex_1().min_w_0().h_full() } else { d.flex_1().min_h_0().w_full() };
+            // a tab with nothing attached to it: no acme, just the page and
+            // what the tab is waiting for in the middle of it. The window
+            // still takes the keys that reach the other tabs, and the picker
+            // still opens over it; the link goes on being made in the pool
+            if let Some(what) = self.waiting.clone() {
+                // a spinner over the words, as a Mac app waits -- while a link
+                // is coming; when one has failed, what to do instead: the next
+                // try's countdown, Reconnect now, Restart daemon for another
+                // build's (`standing`)
+                let accent = text_element::rgb(t.accent);
+                let actions = self.waiting_actions(cx);
+                let spinner = (actions.is_none() && !self.choosing).then(|| canvas(|_, _, _| {}, move |b, _, window, _| text_element::paint_spinner(window, gpui::point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.), 9., 2., accent)).w(px(24.)).h(px(24.)));
+                let blank = rest(div())
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::rgb(t.body_bg))
+                    .children(spinner)
+                    .child(div().px(px(24.)).max_w(px(640.)).text_center().text_size(px(13.)).font_family(crate::fonts::ui()).text_color(gpui::rgb(t.text_dim)).child(what))
+                    .children(actions);
+                let root = root.child(blank.relative().left(px(slide_off)));
+                let root = root.child(self.title_bar(&me, window, cx));
+                let root = match outgoing {
+                    Some(o) => root.child(o),
+                    None => root,
+                };
+            // a command's dot, at the end of the prompt row the pointer is on
+            let root = root.children(self.run_dot_element());
+            let root = match self.selector_panel(cx) {
+                    Some(panel) => root.child(panel),
+                    None => root,
+                };
+                // the overview (⌘⇧\), over everything
+                let root = match self.overview_overlay(window, cx) {
+                    Some(o) => root.child(gpui::deferred(o).with_priority(3)),
+                    None => root,
+                };
+                let root = match self.session_hover(cx) {
+                    Some(p) => root.child(gpui::deferred(p).with_priority(3)),
+                    None => root,
+                };
+                // ctrl-tab's cards, control held
+                let root = match self.switcher_overlay(window, cx) {
+                    Some(c) => root.child(gpui::deferred(c).with_priority(3)),
+                    None => root,
+                };
+                return root.into_any_element();
+            }
+
+            // acme's tiling placed everything; draw each piece where it says
+            // the tiling's layout, with whatever has just moved on its way
+            let l = self.glided_layout();
+            if self.glide.any() {
+                window.request_animation_frame();
+            }
+            let at = |x: i32, y: i32, w: i32, h: i32, el: gpui::AnyElement| {
+                div().absolute().left(px(x as f32)).top(px(y as f32)).w(px(w.max(0) as f32)).h(px(h.max(0) as f32)).overflow_hidden().child(el)
+            };
+            let fill = |x: f32, y: f32, w: f32, h: f32, c: u32| div().absolute().left(px(x)).top(px(y)).w(px(w.max(0.))).h(px(h.max(0.))).bg(gpui::rgb(c));
+            // the system's pointers, as a Mac app's (the innermost hitbox's
+            // style wins): the arrow over text as over everything else -- in
+            // apex a click in text does far more than place an insertion
+            // point, which is all the I-beam says; the open hand over what
+            // drags (a window's handle, a column's box, the session's), the
+            // closed hand everywhere while one is held; over a page, the
+            // page's own
+            use gpui::CursorStyle;
+            let dragging = self.dragging_box();
+            // the line between columns held: the pointer says left and right;
+            // between windows, up and down
+            let held = if self.dragging_edge() {
+                CursorStyle::ResizeLeftRight
+            } else if self.dragging_win_edge() {
+                CursorStyle::ResizeUpDown
+            } else {
+                CursorStyle::ClosedHand
+            };
+            // over what a ⌘- or ⌥-click would take: the link's hand, badged
+            // with where the click opens or goes to when the host has said
+            let hand = self.hint_hand();
+            let hold = |c: CursorStyle| if dragging { held } else { hand.unwrap_or(c) };
+            let pointer = if dragging {
+                held
+            } else if let Some(hand) = hand {
+                hand
+            } else if self.over_page(window) {
+                cursor::NATIVE_CURSOR // the page's own, set as it asks
+            } else {
+                CursorStyle::Arrow
+            };
+            // a drop from another app leaves its drag's cursor, which gpui,
+            // asking the arrow before and after, never sets again: set once
+            // the window is active (a drop from the Finder activates it a
+            // moment later)
+            if self.dropped && window.is_window_active() {
+                self.dropped = false;
+                crate::dragdata::cursor_again(window, pointer);
+            }
+            // a lane down a text's left: its handle (a row high) or its
+            // scrollbar (all the way down), with its own pointer
+            let lane = |h: Option<f32>, c: CursorStyle| {
+                let d = div().absolute().left(px(0.)).top(px(0.)).w(px(crate::text_element::LANE)).cursor(c);
+                match h {
+                    Some(h) => d.h(px(h)),
+                    None => d.h_full(),
+                }
+            };
+            let mut area = rest(div().relative().left(px(slide_off))).overflow_hidden().cursor(pointer);
+            // whether a bunny is drawn: her eyes follow the mouse, so it moving
+            // draws again
+            let mut bunnies = false;
+            // web windows drawn this frame keep their native views; the rest hide
+            let mut webs_shown = std::collections::HashSet::new();
+            // the ground the windows stand on, and the one the keys go to
+            let ground = text_element::ground(&t);
+            let key_window = self.key_window();
+            let mut rings = Vec::new();
+            // a face looked under (⌃⌥ held): the body under it drawn in its
+            // window's place, for as long
+            let peeked = self.peeked();
+            for (ci, col) in l.cols.iter().enumerate() {
+                // hidden behind a column grown to the whole row (B3 on its box)
+                if !l.shows(ci) {
+                    continue;
+                }
+                // a strip (folded, or stashed at the right): its box and
+                // its windows' boxes down it, tags without text, bodies without
+                // anything in them -- no text to wrap into a strip's width, no
+                // terminal to shrink to one column, no page to squeeze
+                let strip = apex_core::tiling::is_strip(col.r);
+                // the column on the ground: its windows are cards on it, the
+                // ground showing between them where acme drew black borders
+                area = area.child(fill(col.r.x0 as f32, col.r.y0 as f32, col.r.dx() as f32, col.r.dy() as f32, ground));
+                // a strip (`strips.rs`): stashed, the edges of sheets on their
+                // sides, the whole of it the column's box; folded, a slim
+                // card where it stands, its windows' handles down it
+                if strip {
+                    let el = if col.stashed { self.strip_element(ci, cx) } else { self.folded_element(ci, cx) };
+                    area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), col.r.dy(), el));
+                    continue;
+                }
+                // (a window grown to the whole column with others behind it
+                // is the column: its tag where the column's was, which is
+                // not drawn until they are given back)
+                if !col.hiding() {
+                    area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
+                }
+                // what is hidden behind: under the foot of a window grown to
+                // the whole column, the edges of the windows behind it; at
+                // the right of a column grown to the whole row, of the
+                // columns behind it -- in the room the tiling keeps
+                let behind = apex_core::tiling::BEHIND;
+                if let Some(s) = col.full.filter(|_| col.hiding()).and_then(|f| col.wins.iter().find(|s| s.window == f.window)) {
+                    let el = self.behind_element(crate::strips::Behind::Window(s.window), col.wins.len() - 1, cx);
+                    area = area.child(at(s.r.x0 + CARD_X, s.r.y1 - CARD_Y, s.r.dx() - 2 * CARD_X, behind, el));
+                }
+                if l.full == Some(col.id) && l.cols.len() > 1 {
+                    area = area.child(fill(col.r.x1 as f32, col.r.y0 as f32, behind as f32, col.r.dy() as f32, ground));
+                    let el = self.behind_element(crate::strips::Behind::Column(col.id), l.cols.len() - 1, cx);
+                    area = area.child(at(col.r.x1 - CARD_X, col.r.y0 + font, behind, col.r.dy() - font, el));
+                }
+                // a column with no windows: a faint word on what to do there,
+                // where there is room for it (it takes no clicks: the ground's
+                // buttons are acme's as ever)
+                if col.wins.is_empty() && col.r.dx() >= EMPTY_W && col.r.dy() - font >= EMPTY_H {
+                    // the space bunny above the hints, where there is room for it too
+                    let bunny = col.r.dy() - font >= EMPTY_H + bunny::HEIGHT as i32 + 40;
+                    bunnies |= bunny;
+                    area = area.child(at(col.r.x0, col.r.y0 + font, col.r.dx(), col.r.dy() - font, empty_column(&t, bunny)));
+                }
+                for s in &col.wins {
+                    if col.hides(s.window) {
+                        continue; // behind the window grown to the whole column
+                    }
+                    // one window, drawn as the body it shows: its tag the
+                    // window's, its body, strip and lane that body's (`shows`;
+                    // looked under, the body under what shows)
+                    let w = s.window;
+                    let peeking = peeked.filter(|(top, _)| top.window == w).map(|(_, under)| under);
+                    let Ok(win) = self.node.state.window(w) else { continue };
+                    let shows = peeking.unwrap_or_else(|| win.shown());
+                    let Some(pane) = win.pane_of(shows.face) else { continue };
+                    let tag_h = if s.body.dy() > 0 { s.body.y0 - s.r.y0 } else { s.r.dy() };
+                    // a card inset in the window's space, the ground round it:
+                    // the tag its top (and all of it when folded), the body
+                    // the rest
+                    let folded = s.body.dy() <= 0;
+                    // (the window that is the column, others behind it: its
+                    // top the column's, square and with no ground over it)
+                    let whole = col.hiding();
+                    let over = if whole { 0 } else { CARD_Y };
+                    let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + over, s.r.dx() - 2 * CARD_X);
+                    let th = if folded { tag_h - over - CARD_Y } else { tag_h - over };
+                    let (bx, bw, bh) = (s.body.x0 + CARD_X, s.body.dx() - 2 * CARD_X, s.body.dy() - CARD_Y);
+                    // an input strip (DESIGN.md "Lenses"): a box at the body's
+                    // foot, rounded, apart from what is under it -- so it reads
+                    // as a place to write -- as many lines as its text takes
+                    // (one to six). Over a text it floats, the text's last line
+                    // able to go to the top of its window; a terminal, which
+                    // cannot scroll past its last row, and a page, a native
+                    // view apex draws nothing over, stop above it, the box in
+                    // a band of its own at the foot.
+                    let float = match pane.input.filter(|_| s.body.dy() > 0 && !strip) {
+                        Some(ib) => {
+                            let text = self.node.state.buffer(ib).map(|b| b.text.to_string()).unwrap_or_default();
+                            let lh = self.node.tiling.body_font_height(w).max(1);
+                            // the rows its text wraps to, shaped as the text is
+                            // drawn: its face, and the width the text element
+                            // in the box wraps at (the box less its border, its
+                            // pads and the button, less the element's margin)
+                            let wd = bw - text_element::LANE as i32 - 2 * STRIP_MARGIN;
+                            let room = (wd as f32 - 2. - (STRIP_PAD as f32 - 1.) - (STRIP_PAD as f32 + SEND) - text_element::MARGIN - 4.).max(10.);
+                            let lines = input_rows(window, &text, win.mono, px(room));
+                            // one line to six, room over and under them enough
+                            // for the button by the last
+                            let vpad = STRIP_PAD.max((SEND as i32 - lh) / 2 + 4);
+                            let h = lines.clamp(STRIP_MIN, STRIP_MAX) as i32 * lh + 2 * vpad;
+                            (h + 2 * STRIP_MARGIN < bh - lh).then_some((h, lh, vpad))
+                        }
+                        None => None,
+                    };
+                    // the room it takes at the body's foot, the margin under it
+                    // and over it with it
+                    let foot = float.map_or(0, |(h, _, _)| h + 2 * STRIP_MARGIN);
+                    // (known to the body before it is laid out, this frame: a
+                    // document keeps that much room after its last line, so its
+                    // end can be brought up from under the strip floating there)
+                    if foot > 0 {
+                        self.strip_room.insert(w, foot as f32);
+                    }
+                    let banded = matches!(pane.body, Body::Term(_) | Body::Page(_));
+                    let float_el = float.map(|(h, lh, vpad)| {
+                        let x = bx + text_element::LANE as i32 + STRIP_MARGIN;
+                        let wd = bw - text_element::LANE as i32 - 2 * STRIP_MARGIN;
+                        let y = s.body.y0 + bh - STRIP_MARGIN - h;
+                        // the send button: what ⌘↩ in the box does, at its
+                        // right, its middle level with its last line's; quiet
+                        // while there is nothing to send
+                        let empty = pane.input.and_then(|b| self.node.state.buffer(b).ok()).is_none_or(|b| b.text.to_string().trim().is_empty());
+                        let send = div()
+                            .id(("send", w.0))
+                            .flex_none()
+                            .size(px(SEND))
+                            .rounded(px(SEND / 2.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if empty { gpui::rgb(t.body_border) } else { gpui::rgb(t.accent) })
+                            .cursor(if empty { CursorStyle::Arrow } else { CursorStyle::PointingHand })
+                            .child(icons::element("up", 12., t.body_bg))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |acme, _, _, cx| {
+                                    cx.stop_propagation();
+                                    acme.execute(shows.ctx(), "Send", cx);
+                                    cx.notify();
+                                }),
+                            );
+                        // (inside its border, a point each side: the text's
+                        // lines in the middle, the button by the last)
+                        let inset = (vpad - 1) as f32;
+                        let send_bottom = inset + lh as f32 / 2. - SEND / 2.;
+                        let active = self.caret_view == Some(shows.input());
+                        let boxed = div()
+                            .size_full()
+                            .relative()
+                            .rounded(px(STRIP_RADIUS))
+                            .overflow_hidden()
+                            .bg(gpui::rgb(t.body_bg))
+                            .border_1()
+                            .border_color(gpui::rgb(t.body_border))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(inset))
+                                    .bottom(px(inset))
+                                    .left(px(STRIP_PAD as f32 - 1.))
+                                    .right(px(STRIP_PAD as f32 + SEND))
+                                    .child(TextElement { acme: me.clone(), view: shows.input() }.into_any_element()),
+                            )
+                            .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send))
+                            // the keys are this box's (the pointer on its
+                            // window): its border a little thicker and in the
+                            // accent, as the caret and the ring are -- the
+                            // border's own ink is too near the paper for a point
+                            // more of it to be seen -- drawn over the plain one
+                            // so nothing in it moves
+                            .children(active.then(|| div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(STRIP_RADIUS)).border(px(STRIP_ACTIVE)).border_color(gpui::rgb(t.accent))));
+                        // the pointer as over any text: acme's arrow
+                        at(x, y, wd, h, boxed.into_any_element()).cursor(hold(CursorStyle::Arrow))
+                    });
+                    let bh = if banded { bh - foot } else { bh };
+                    // (the tag is the window's, and says what it shows: looked
+                    // under, it is as it was)
+                    if win.showing().body == Body::Page(apex_core::Source::Url) && !strip {
+                        // a page's header: its handle, back and forward, and
+                        // its address, in the tag's place
+                        area = area.child(at(tx, ty, tw, th, self.web_header(w, th as f32, tw as f32, cx)));
+                    } else {
+                        area = area.child(at(tx, ty, tw, th, TextElement { acme: me.clone(), view: ViewId::Tag(w) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
+                    }
+                    // the window the keys go to: a soft ring round its card,
+                    // drawn over it once every window is
+                    // (dashed while what is drawn is the body under a face,
+                    // which the keys would not go to)
+                    if key_window == Some(w) || peeking.is_some() {
+                        // (strong enough to be seen at the edge of the eye, which
+                        // is where it is looked for: at 0.55 it was under 3:1 on
+                        // every paper but Acme's, whose own ink is left as it is)
+                        let strong = if theme::palette() == theme::Palette::Acme { 0.55 } else { 0.9 };
+                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).when(whole, |d| d.rounded_t(px(0.))).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
+                        rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
+                    }
+                    if s.body.dy() > 0 && strip {
+                        area = area.child(at(bx, s.body.y0, bw, bh, div().size_full().bg(gpui::rgb(t.body_bg)).into_any_element()));
+                    } else if s.body.dy() > 0 {
+                        let body = match pane.body {
+                            // a file shown as itself: what has come of it
+                            // (the version of them its buffer holds)
+                            Body::Text(_) if self.node.is_bytes(shows) => {
+                                let path = self.node.path_of(shows);
+                                let want = self.node.bytes_of(shows).map(|b| b.id.clone()).unwrap_or_default();
+                                self.media_body(shows, &path, &want, cx)
+                            }
+                            Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
+                            Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
+                            // a tool's page with its tool gone: a placeholder
+                            // saying so (no view; the page comes back with it)
+                            Body::Page(_) if self.page_orphaned(shows).is_some() => {
+                                let tool = self.page_orphaned(shows).unwrap_or_default();
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .px(px(24.))
+                                    .bg(gpui::rgb(t.column))
+                                    .font_family(crate::fonts::ui())
+                                    .text_size(px(13.))
+                                    .text_color(gpui::rgb(t.text_dim))
+                                    .child(format!("This page is served by {tool}, which is not running. It comes back when {tool} starts again."))
+                                    .into_any_element()
+                            }
+                            // a page that did not come: what was asked for and
+                            // why, in the view's place (the view, hidden, still
+                            // follows the window's name and its Get)
+                            Body::Page(apex_core::Source::Url) if self.webs.failure(shows).is_some() => {
+                                let me2 = me.clone();
+                                let follow = canvas(
+                                    move |bounds, window, cx| {
+                                        me2.update(cx, |acme, _| acme.web_place(shows, bounds, window));
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full();
+                                div().size_full().relative().bg(gpui::rgb(t.column)).child(follow).children(self.web_failure(shows, cx)).into_any_element()
+                            }
+                            Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_)) => {
+                                // the native view goes where this canvas lands;
+                                // over it the pointer is the page's own (a style
+                                // whose cursor sets nothing, the innermost hitbox's
+                                // style winning), so links get the hand
+                                // (a page that is a face has a view of its own,
+                                // apart from its window's own body's)
+                                webs_shown.insert(shows);
+                                let me2 = me.clone();
+                                // the paper under the view: what shows while an
+                                // overlay (the picker, the finder, the tools
+                                // menu) has the native view hidden, else the
+                                // root's black would
+                                let paper = if matches!(pane.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { t.column };
+                                // acme's scrollbar in a lane down the page's
+                                // left, under the handle, as a text's is down
+                                // its text's (WEB.md §2.2): the outline's stops
+                                // down it (`outline`)
+                                let me_bar = me.clone();
+                                let bar = canvas(
+                                    move |bounds, window, cx| {
+                                        me_bar.update(cx, |acme, _| {
+                                            acme.web_bars.insert(shows, bounds);
+                                            let (t0, t1) = acme.webs.thumb(shows);
+                                            let (used, again) = acme.scroller(shows.view(), (t0 * 1e6) as u64);
+                                            let open = acme.lane_open(shows.view()) || acme.outline.open == Some(shows);
+                                            // the outline's marks, kept between its changes
+                                            let stops = acme.lane_marks(shows, f32::from(bounds.size.height), window.scale_factor());
+                                            let chosen = acme.lane_chosen(shows);
+                                            // the places its Look's word is, as it said them
+                                            let (ticks, here) = acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor());
+                                            (t0, t1, used || open, open, again, stops, chosen, ticks, here)
+                                        })
+                                    },
+                                    move |bounds, (t0, t1, used, aimed, again, stops, chosen, ticks, here), window, _| {
+                                        lane::paint_lane(window, bounds, lane::Lane { ground: paper, s0: t0, s1: t1, used, aimed, ticks: &ticks, here, marks: stops.as_deref(), chosen });
+                                        if let Some(at) = again {
+                                            text_element::draw_again_at(window, at);
+                                        }
+                                    },
+                                )
+                                .flex_none()
+                                .w(px(text_element::LANE))
+                                .h_full();
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_row()
+                                    .bg(gpui::rgb(paper))
+                                    .child(bar)
+                                    // in by the key ring's width at the right and
+                                    // foot, which the native view would cover
+                                    .child(
+                                        div().flex_1().h_full().pr(px(crate::web::PAGE_INSET)).pb(px(crate::web::PAGE_INSET)).cursor(cursor::NATIVE_CURSOR).child(
+                                            canvas(
+                                                move |bounds, window, cx| {
+                                                    me2.update(cx, |acme, _| {
+                                                        acme.web_place(shows, bounds, window);
+                                                    });
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .size_full(),
+                                        ),
+                                    )
+                                    .into_any_element()
+                            }
+                        };
+                        // the arrow over text and terminals, and down the
+                        // scrollbar; a page keeps its own pointer
+                        let body = if matches!(pane.body, Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_))) {
+                            at(bx, s.body.y0, bw, bh, body).child(lane(None, hold(CursorStyle::Arrow)))
+                        } else if matches!(pane.body, Body::Term(_)) {
+                            at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow))
+                        } else {
+                            at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow)).child(lane(None, hold(CursorStyle::Arrow)))
+                        };
+                        area = area.child(body);
+                        // the band a terminal's or a page's box stands in: the
+                        // body's paper, the box afloat on it, the card's foot
+                        // corners its own
+                        if banded && foot > 0 {
+                            // the paper of what is over it: a page from the web's own
+                            let paper = if pane.body == Body::Page(apex_core::Source::Url) { t.column } else { t.body_bg };
+                            let band = div().size_full().bg(gpui::rgb(paper)).rounded_bl(px(text_element::CARD_RADIUS)).rounded_br(px(text_element::CARD_RADIUS));
+                            area = area.child(at(bx, s.body.y0 + bh, bw, foot, band.into_any_element()));
+                        }
+                        // a conversation scrolled up from its end: the pill back to
+                        // it, in the middle over its foot (over the strip, where
+                        // there is one), on top of the text and under nothing
+                        if let Some(pill) = self.end_pill(shows, cx) {
+                            const PILL: i32 = 30;
+                            let y = s.body.y0 + bh - if banded { 0 } else { foot } - PILL - 10;
+                            // (its row a little taller than it: room for its shadow
+                            // and the dot at its corner, which reach past it)
+                            if y > s.body.y0 {
+                                area = area.child(at(bx, y - 6, bw, PILL + 12, pill.into_any_element()));
+                            }
+                        }
+                        if let Some(f) = float_el {
+                            area = area.child(f);
+                        }
+                    }
+                }
+            }
+            for r in rings {
+                area = area.child(r);
+            }
+            self.bunnies = bunnies;
+            // a window just taken by reference (⌘⇧C with nothing selected in
+            // it): all of it pulses, tag and body (`shimmer`)
+            if let Some((w, t)) = self.copied.and_then(|c| match c.at {
+                shimmer::Where::Bar(w) => shimmer::phase(c.since.elapsed()).map(|t| (w, t)),
+                _ => None,
+            }) {
+                if let Some(s) = l.slot(w) {
+                    let pulse = gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
+                        shimmer::paint(window, &[b], t);
+                        window.request_animation_frame();
+                    })
+                    .size_full();
+                    area = area.child(at(s.r.x0, s.r.y0, s.r.dx(), s.r.dy(), pulse.into_any_element()));
+                }
+            }
+            // the lines between the windows in a column, as between columns:
+            // a drag of one makes the windows above and below taller and
+            // shorter (a window's box moves it too, and more)
+            for (ci, col) in l.cols.iter().enumerate() {
+                if !l.shows(ci) || l.full.is_some() || col.full.is_some() || apex_core::tiling::is_strip(col.r) {
+                    continue;
+                }
+                for s in col.wins.iter().skip(1) {
+                    let w = s.window;
+                    let edge = div().size_full().cursor(hold(CursorStyle::ResizeUpDown)).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_win_edge(w, e.position, e.click_count, cx)),
+                    );
+                    area = area.child(at(s.r.x0, s.r.y0 - 6, s.r.dx(), 7, edge.into_any_element()));
+                }
+            }
+            // the lines between the columns: a drag of one makes the columns
+            // on either side wider and narrower (the column's box moves it
+            // too, and more)
+            for (ci, col) in l.cols.iter().enumerate() {
+                if ci == 0 || !l.shows(ci) || l.full.is_some() {
+                    continue;
+                }
+                let c = col.id;
+                let edge = div().size_full().cursor(hold(CursorStyle::ResizeLeftRight)).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_edge(c, e.position, e.click_count, cx)),
+                );
+                area = area.child(at(col.r.x0 - 6, col.r.y0, 7, col.r.dy(), edge.into_any_element()));
+            }
+            // where what is held would land: shaded, as Manifold shows where
+            // a dragged sheet would go. Over a page, holes along its edges
+            // only, so the outline shows and the page stays (its shade does
+            // not reach the page)
+            if let Some(r) = self.drag_preview() {
+                let edge = |d: gpui::Div| d.absolute().child(self.web_cut_by(px(1.)));
+                let shade = div()
+                    .size_full()
+                    .rounded(px(6.))
+                    .bg(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.12))
+                    .border_2()
+                    .border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.6))
+                    // (4 wide, from 2 outside: the border, whether placed
+                    // inside it or not)
+                    .child(edge(div().top(px(-2.)).left(px(-2.)).right(px(-2.)).h(px(4.))))
+                    .child(edge(div().bottom(px(-2.)).left(px(-2.)).right(px(-2.)).h(px(4.))))
+                    .child(edge(div().top(px(-2.)).bottom(px(-2.)).left(px(-2.)).w(px(4.))))
+                    .child(edge(div().top(px(-2.)).bottom(px(-2.)).right(px(-2.)).w(px(4.))));
+                area = area.child(at(r.x0, r.y0, r.dx(), r.dy(), shade.into_any_element()));
+            }
+            // a strip under the pointer: its column, live, beside it
+            if let Some(s) = self.strip_slice(&l, cx) {
+                area = area.child(s);
+            }
+            // errors just written, by their columns' feet
+            for toast in self.toasts_overlay(&l, cx) {
+                area = area.child(toast);
+            }
+            // a blank page just made: its address to be typed, at once
+            let blank = self.node.state.windows.iter().find(|(w, win)| win.showing().body == Body::Page(apex_core::Source::Url) && !self.url_asked.contains(*w) && self.node.window_path(**w).is_empty()).map(|(w, _)| *w);
+            if let Some(w) = blank {
+                self.url_asked.insert(w);
+                self.url_edit_start(w, cx);
+            }
+            // the B4 menu: fading in as it opens; let go, the choice blinking
+            // and then the whole fading out (`menu.rs`)
+            // (the clock B2's ran text goes by too, `app::RAN`)
+            const MENU_IN: f32 = 90.;
+            const BLINK: (f32, f32) = (app::RAN.0, app::RAN.1);
+            const MENU_OUT: (f32, f32) = (app::RAN.2, app::RAN.3);
+            if let Some(m) = &self.menu {
+                let ms = self.menu_opened.map_or(MENU_IN, |t| t.elapsed().as_secs_f32() * 1000.);
+                if ms < MENU_IN {
+                    window.request_animation_frame();
+                }
+                area = area.child(menu_element(m, self.overlay_mark(), (ms / MENU_IN).clamp(0., 1.), false));
+            } else if let Some((m, at, chosen)) = &self.menu_closing {
+                let ms = at.elapsed().as_secs_f32() * 1000.;
+                let start = if *chosen { MENU_OUT.0 } else { 0. };
+                if ms < MENU_OUT.1 {
+                    window.request_animation_frame();
+                    let blink_off = *chosen && ms >= BLINK.0 && ms < BLINK.1;
+                    let opacity = 1. - ((ms - start) / (MENU_OUT.1 - start)).clamp(0., 1.);
+                    area = area.child(menu_element(m, gpui::div().into_any_element(), opacity, blink_off));
+                }
+            }
+            // (a page's view lives while its body does: a face's hidden under
+            // another, and there, as it was left, when it shows again)
+            let node = &self.node;
+            self.webs.settle(&webs_shown, |at| node.pane(at).is_some());
+            // (and a file shown as itself is read while it is drawn)
+            let drawn = std::mem::take(&mut *self.media_drawn.borrow_mut());
+            self.medias.borrow_mut().keep(&drawn);
+            let pdfs_shown = std::mem::take(&mut *self.pdf_drawn.borrow_mut());
+            let node = &self.node;
+            self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
+            self.image_zoom.borrow_mut().retain(|at, _| node.pane(*at).is_some());
+            let root = root.child(area);
             let root = root.child(self.title_bar(&me, window, cx));
+            // what a click with ⌘ or ⌥ held would do, by its pill
+            let root = root.children(self.hint_says_element(vp));
+            // where this window stands, when it does not lead: what it means
+            // and what to do (`standing`)
+            let root = root.children(self.standing_banner(cx));
             let root = match outgoing {
                 Some(o) => root.child(o),
                 None => root,
             };
-        // a command's dot, at the end of the prompt row the pointer is on
-        let root = root.children(self.run_dot_element());
-        let root = match self.selector_panel(cx) {
+            let root = match self.selector_panel(cx) {
                 Some(panel) => root.child(panel),
                 None => root,
             };
+            let root = match self.finder_panel(cx) {
+                Some(panel) => root.child(panel),
+                None => root,
+            };
+            let root = match self.quick_panel(cx) {
+                Some(panel) => root.child(panel),
+                None => root,
+            };
+            let root = match self.commands_panel(cx) {
+                Some(panel) => root.child(panel),
+                None => root,
+            };
+            // ^F's list under the caret
+            let root = match self.completion_panel(cx) {
+                Some(panel) => root.child(panel),
+                None => root,
+            };
+            // a tag's path or label being typed, and the path's picker
+            let root = root.children(self.tag_overlays(window, cx));
+            // a process's card, under its pill
+            let root = root.children(self.proc_card());
+            // a page's outline, out beside its scrollbar (gone once a row
+            // sent from it has blinked)
+            self.outline_settle(window);
+            let root = root.children(self.outline_panel(cx));
+            // a window held while a drop goes to the host: how far it has got
+            let root = root.children(self.held_panels(window, cx));
+            // the title bar's crumbs' folders
+            let root = root.children(self.cwd_panel(cx));
+            let root = root.children(self.web_panel(cx));
             // the overview (⌘⇧\), over everything
             let root = match self.overview_overlay(window, cx) {
                 Some(o) => root.child(gpui::deferred(o).with_priority(3)),
                 None => root,
             };
+            // a session's row under the pointer in the sidebar: its card;
+            // a window's row the pointer rests on: its card
             let root = match self.session_hover(cx) {
+                Some(p) => root.child(gpui::deferred(p).with_priority(3)),
+                None => root,
+            };
+            let root = match self.window_preview() {
                 Some(p) => root.child(gpui::deferred(p).with_priority(3)),
                 None => root,
             };
@@ -354,647 +954,50 @@ impl Render for Acme {
                 Some(c) => root.child(gpui::deferred(c).with_priority(3)),
                 None => root,
             };
-            return root.into_any_element();
-        }
-
-        // acme's tiling placed everything; draw each piece where it says
-        // the tiling's layout, with whatever has just moved on its way
-        let l = self.glided_layout();
-        if self.glide.any() {
-            window.request_animation_frame();
-        }
-        let at = |x: i32, y: i32, w: i32, h: i32, el: gpui::AnyElement| {
-            div().absolute().left(px(x as f32)).top(px(y as f32)).w(px(w.max(0) as f32)).h(px(h.max(0) as f32)).overflow_hidden().child(el)
-        };
-        let fill = |x: f32, y: f32, w: f32, h: f32, c: u32| div().absolute().left(px(x)).top(px(y)).w(px(w.max(0.))).h(px(h.max(0.))).bg(gpui::rgb(c));
-        // the system's pointers, as a Mac app's (the innermost hitbox's
-        // style wins): the arrow over text as over everything else -- in
-        // apex a click in text does far more than place an insertion
-        // point, which is all the I-beam says; the open hand over what
-        // drags (a window's handle, a column's box, the session's), the
-        // closed hand everywhere while one is held; over a page, the
-        // page's own
-        use gpui::CursorStyle;
-        let dragging = self.dragging_box();
-        // the line between columns held: the pointer says left and right;
-        // between windows, up and down
-        let held = if self.dragging_edge() {
-            CursorStyle::ResizeLeftRight
-        } else if self.dragging_win_edge() {
-            CursorStyle::ResizeUpDown
-        } else {
-            CursorStyle::ClosedHand
-        };
-        // over what a ⌘- or ⌥-click would take: the link's hand, badged
-        // with where the click opens or goes to when the host has said
-        let hand = self.hint_hand();
-        let hold = |c: CursorStyle| if dragging { held } else { hand.unwrap_or(c) };
-        let pointer = if dragging {
-            held
-        } else if let Some(hand) = hand {
-            hand
-        } else if self.over_page(window) {
-            cursor::NATIVE_CURSOR // the page's own, set as it asks
-        } else {
-            CursorStyle::Arrow
-        };
-        // a drop from another app leaves its drag's cursor, which gpui,
-        // asking the arrow before and after, never sets again: set once
-        // the window is active (a drop from the Finder activates it a
-        // moment later)
-        if self.dropped && window.is_window_active() {
-            self.dropped = false;
-            crate::dragdata::cursor_again(window, pointer);
-        }
-        // a lane down a text's left: its handle (a row high) or its
-        // scrollbar (all the way down), with its own pointer
-        let lane = |h: Option<f32>, c: CursorStyle| {
-            let d = div().absolute().left(px(0.)).top(px(0.)).w(px(crate::text_element::LANE)).cursor(c);
-            match h {
-                Some(h) => d.h(px(h)),
-                None => d.h_full(),
-            }
-        };
-        let mut area = rest(div().relative().left(px(slide_off))).overflow_hidden().cursor(pointer);
-        // whether a bunny is drawn: her eyes follow the mouse, so it moving
-        // draws again
-        let mut bunnies = false;
-        // web windows drawn this frame keep their native views; the rest hide
-        let mut webs_shown = std::collections::HashSet::new();
-        // the ground the windows stand on, and the one the keys go to
-        let ground = text_element::ground(&t);
-        let key_window = self.key_window();
-        let mut rings = Vec::new();
-        // a face looked under (⌃⌥ held): the body under it drawn in its
-        // window's place, for as long
-        let peeked = self.peeked();
-        for (ci, col) in l.cols.iter().enumerate() {
-            // hidden behind a column grown to the whole row (B3 on its box)
-            if !l.shows(ci) {
-                continue;
-            }
-            // a strip (folded, or stashed at the right): its box and
-            // its windows' boxes down it, tags without text, bodies without
-            // anything in them -- no text to wrap into a strip's width, no
-            // terminal to shrink to one column, no page to squeeze
-            let strip = apex_core::tiling::is_strip(col.r);
-            // the column on the ground: its windows are cards on it, the
-            // ground showing between them where acme drew black borders
-            area = area.child(fill(col.r.x0 as f32, col.r.y0 as f32, col.r.dx() as f32, col.r.dy() as f32, ground));
-            // a strip (`strips.rs`): stashed, the edges of sheets on their
-            // sides, the whole of it the column's box; folded, a slim
-            // card where it stands, its windows' handles down it
-            if strip {
-                let el = if col.stashed { self.strip_element(ci, cx) } else { self.folded_element(ci, cx) };
-                area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), col.r.dy(), el));
-                continue;
-            }
-            // (a window grown to the whole column with others behind it
-            // is the column: its tag where the column's was, which is
-            // not drawn until they are given back)
-            if !col.hiding() {
-                area = area.child(at(col.r.x0, col.r.y0, col.r.dx(), font, TextElement { acme: me.clone(), view: ViewId::ColTag(col.id) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
-            }
-            // what is hidden behind: under the foot of a window grown to
-            // the whole column, the edges of the windows behind it; at
-            // the right of a column grown to the whole row, of the
-            // columns behind it -- in the room the tiling keeps
-            let behind = apex_core::tiling::BEHIND;
-            if let Some(s) = col.full.filter(|_| col.hiding()).and_then(|f| col.wins.iter().find(|s| s.window == f.window)) {
-                let el = self.behind_element(crate::strips::Behind::Window(s.window), col.wins.len() - 1, cx);
-                area = area.child(at(s.r.x0 + CARD_X, s.r.y1 - CARD_Y, s.r.dx() - 2 * CARD_X, behind, el));
-            }
-            if l.full == Some(col.id) && l.cols.len() > 1 {
-                area = area.child(fill(col.r.x1 as f32, col.r.y0 as f32, behind as f32, col.r.dy() as f32, ground));
-                let el = self.behind_element(crate::strips::Behind::Column(col.id), l.cols.len() - 1, cx);
-                area = area.child(at(col.r.x1 - CARD_X, col.r.y0 + font, behind, col.r.dy() - font, el));
-            }
-            // a column with no windows: a faint word on what to do there,
-            // where there is room for it (it takes no clicks: the ground's
-            // buttons are acme's as ever)
-            if col.wins.is_empty() && col.r.dx() >= EMPTY_W && col.r.dy() - font >= EMPTY_H {
-                // the space bunny above the hints, where there is room for it too
-                let bunny = col.r.dy() - font >= EMPTY_H + bunny::HEIGHT as i32 + 40;
-                bunnies |= bunny;
-                area = area.child(at(col.r.x0, col.r.y0 + font, col.r.dx(), col.r.dy() - font, empty_column(&t, bunny)));
-            }
-            for s in &col.wins {
-                if col.hides(s.window) {
-                    continue; // behind the window grown to the whole column
-                }
-                // one window, drawn as the body it shows: its tag the
-                // window's, its body, strip and lane that body's (`shows`;
-                // looked under, the body under what shows)
-                let w = s.window;
-                let peeking = peeked.filter(|(top, _)| top.window == w).map(|(_, under)| under);
-                let Ok(win) = self.node.state.window(w) else { continue };
-                let shows = peeking.unwrap_or_else(|| win.shown());
-                let Some(pane) = win.pane_of(shows.face) else { continue };
-                let tag_h = if s.body.dy() > 0 { s.body.y0 - s.r.y0 } else { s.r.dy() };
-                // a card inset in the window's space, the ground round it:
-                // the tag its top (and all of it when folded), the body
-                // the rest
-                let folded = s.body.dy() <= 0;
-                // (the window that is the column, others behind it: its
-                // top the column's, square and with no ground over it)
-                let whole = col.hiding();
-                let over = if whole { 0 } else { CARD_Y };
-                let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + over, s.r.dx() - 2 * CARD_X);
-                let th = if folded { tag_h - over - CARD_Y } else { tag_h - over };
-                let (bx, bw, bh) = (s.body.x0 + CARD_X, s.body.dx() - 2 * CARD_X, s.body.dy() - CARD_Y);
-                // an input strip (DESIGN.md "Lenses"): a box at the body's
-                // foot, rounded, apart from what is under it -- so it reads
-                // as a place to write -- as many lines as its text takes
-                // (one to six). Over a text it floats, the text's last line
-                // able to go to the top of its window; a terminal, which
-                // cannot scroll past its last row, and a page, a native
-                // view apex draws nothing over, stop above it, the box in
-                // a band of its own at the foot.
-                let float = match pane.input.filter(|_| s.body.dy() > 0 && !strip) {
-                    Some(ib) => {
-                        let text = self.node.state.buffer(ib).map(|b| b.text.to_string()).unwrap_or_default();
-                        let lh = self.node.tiling.body_font_height(w).max(1);
-                        // the rows its text wraps to, shaped as the text is
-                        // drawn: its face, and the width the text element
-                        // in the box wraps at (the box less its border, its
-                        // pads and the button, less the element's margin)
-                        let wd = bw - text_element::LANE as i32 - 2 * STRIP_MARGIN;
-                        let room = (wd as f32 - 2. - (STRIP_PAD as f32 - 1.) - (STRIP_PAD as f32 + SEND) - text_element::MARGIN - 4.).max(10.);
-                        let lines = input_rows(window, &text, win.mono, px(room));
-                        // one line to six, room over and under them enough
-                        // for the button by the last
-                        let vpad = STRIP_PAD.max((SEND as i32 - lh) / 2 + 4);
-                        let h = lines.clamp(STRIP_MIN, STRIP_MAX) as i32 * lh + 2 * vpad;
-                        (h + 2 * STRIP_MARGIN < bh - lh).then_some((h, lh, vpad))
-                    }
-                    None => None,
-                };
-                // the room it takes at the body's foot, the margin under it
-                // and over it with it
-                let foot = float.map_or(0, |(h, _, _)| h + 2 * STRIP_MARGIN);
-                // (known to the body before it is laid out, this frame: a
-                // document keeps that much room after its last line, so its
-                // end can be brought up from under the strip floating there)
-                if foot > 0 {
-                    self.strip_room.insert(w, foot as f32);
-                }
-                let banded = matches!(pane.body, Body::Term(_) | Body::Page(_));
-                let float_el = float.map(|(h, lh, vpad)| {
-                    let x = bx + text_element::LANE as i32 + STRIP_MARGIN;
-                    let wd = bw - text_element::LANE as i32 - 2 * STRIP_MARGIN;
-                    let y = s.body.y0 + bh - STRIP_MARGIN - h;
-                    // the send button: what ⌘↩ in the box does, at its
-                    // right, its middle level with its last line's; quiet
-                    // while there is nothing to send
-                    let empty = pane.input.and_then(|b| self.node.state.buffer(b).ok()).is_none_or(|b| b.text.to_string().trim().is_empty());
-                    let send = div()
-                        .id(("send", w.0))
-                        .flex_none()
-                        .size(px(SEND))
-                        .rounded(px(SEND / 2.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if empty { gpui::rgb(t.body_border) } else { gpui::rgb(t.accent) })
-                        .cursor(if empty { CursorStyle::Arrow } else { CursorStyle::PointingHand })
-                        .child(icons::element("up", 12., t.body_bg))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |acme, _, _, cx| {
-                                cx.stop_propagation();
-                                acme.execute(shows.ctx(), "Send", cx);
-                                cx.notify();
-                            }),
-                        );
-                    // (inside its border, a point each side: the text's
-                    // lines in the middle, the button by the last)
-                    let inset = (vpad - 1) as f32;
-                    let send_bottom = inset + lh as f32 / 2. - SEND / 2.;
-                    let active = self.caret_view == Some(shows.input());
-                    let boxed = div()
-                        .size_full()
-                        .relative()
-                        .rounded(px(STRIP_RADIUS))
-                        .overflow_hidden()
-                        .bg(gpui::rgb(t.body_bg))
-                        .border_1()
-                        .border_color(gpui::rgb(t.body_border))
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(inset))
-                                .bottom(px(inset))
-                                .left(px(STRIP_PAD as f32 - 1.))
-                                .right(px(STRIP_PAD as f32 + SEND))
-                                .child(TextElement { acme: me.clone(), view: shows.input() }.into_any_element()),
-                        )
-                        .child(div().absolute().right(px(STRIP_PAD as f32 - 3.)).bottom(px(send_bottom)).child(send))
-                        // the keys are this box's (the pointer on its
-                        // window): its border a little thicker and in the
-                        // accent, as the caret and the ring are -- the
-                        // border's own ink is too near the paper for a point
-                        // more of it to be seen -- drawn over the plain one
-                        // so nothing in it moves
-                        .children(active.then(|| div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(STRIP_RADIUS)).border(px(STRIP_ACTIVE)).border_color(gpui::rgb(t.accent))));
-                    // the pointer as over any text: acme's arrow
-                    at(x, y, wd, h, boxed.into_any_element()).cursor(hold(CursorStyle::Arrow))
-                });
-                let bh = if banded { bh - foot } else { bh };
-                // (the tag is the window's, and says what it shows: looked
-                // under, it is as it was)
-                if win.showing().body == Body::Page(apex_core::Source::Url) && !strip {
-                    // a page's header: its handle, back and forward, and
-                    // its address, in the tag's place
-                    area = area.child(at(tx, ty, tw, th, self.web_header(w, th as f32, tw as f32, cx)));
-                } else {
-                    area = area.child(at(tx, ty, tw, th, TextElement { acme: me.clone(), view: ViewId::Tag(w) }.into_any_element()).cursor(hold(CursorStyle::Arrow)).child(lane(Some(font as f32), hold(CursorStyle::OpenHand))));
-                }
-                // the window the keys go to: a soft ring round its card,
-                // drawn over it once every window is
-                // (dashed while what is drawn is the body under a face,
-                // which the keys would not go to)
-                if key_window == Some(w) || peeking.is_some() {
-                    // (strong enough to be seen at the edge of the eye, which
-                    // is where it is looked for: at 0.55 it was under 3:1 on
-                    // every paper but Acme's, whose own ink is left as it is)
-                    let strong = if theme::palette() == theme::Palette::Acme { 0.55 } else { 0.9 };
-                    let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).when(whole, |d| d.rounded_t(px(0.))).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
-                    rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
-                }
-                if s.body.dy() > 0 && strip {
-                    area = area.child(at(bx, s.body.y0, bw, bh, div().size_full().bg(gpui::rgb(t.body_bg)).into_any_element()));
-                } else if s.body.dy() > 0 {
-                    let body = match pane.body {
-                        // a file shown as itself: what has come of it
-                        // (the version of them its buffer holds)
-                        Body::Text(_) if self.node.is_bytes(shows) => {
-                            let path = self.node.path_of(shows);
-                            let want = self.node.bytes_of(shows).map(|b| b.id.clone()).unwrap_or_default();
-                            self.media_body(shows, &path, &want, cx)
+            let holes = self.overlay_bounds.clone();
+            let cuts = self.web_cuts.clone();
+            let me3 = me.clone();
+            let cutter = gpui::deferred(
+                div().absolute().top(px(0.)).left(px(0.)).w(px(0.)).h(px(0.)).child(canvas(
+                    move |_, _, cx| {
+                        let holes: Vec<(Bounds<gpui::Pixels>, gpui::Pixels)> = holes.borrow().iter().chain(cuts.borrow().iter()).copied().collect();
+                        me3.update(cx, |acme, _| {
+                            acme.webs.set_holes(&holes);
+                            acme.pdfs.set_holes(&holes);
+                            // the pages go quiet with the rest while the
+                            // picker or the finder has the window; a page
+                            // held while a drop goes, by itself
+                            let dialog = acme.selector.is_some() || acme.finder.is_some() || acme.commands.is_some();
+                            let held = acme.held_veils();
+                            acme.webs.set_veils(|at| if dialog { Some(shell::veil()) } else { held.get(&at.window).copied() });
+                        });
+                    },
+                    |_, _, _, _| {},
+                )),
+            )
+            .with_priority(3);
+            // a button held from a press in the window: the pointer is still
+            // followed off it, as X's implicit grab (and AppKit's drag) keep
+            // sending the moves, so a sweep goes on scrolling and tracking
+            // there. The root's on_mouse_move sees only moves over it
+            let me4 = me.clone();
+            let follow = div().absolute().top(px(0.)).left(px(0.)).w(px(0.)).h(px(0.)).child(canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let me = me4.clone();
+                    window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, window, cx| {
+                        let vp = window.viewport_size();
+                        let p = e.position;
+                        let inside = p.x >= px(0.) && p.y >= px(0.) && p.x < vp.width && p.y < vp.height;
+                        if phase != gpui::DispatchPhase::Bubble || inside || e.pressed_button.is_none() {
+                            return;
                         }
-                        Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
-                        Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
-                        // a tool's page with its tool gone: a placeholder
-                        // saying so (no view; the page comes back with it)
-                        Body::Page(_) if self.page_orphaned(shows).is_some() => {
-                            let tool = self.page_orphaned(shows).unwrap_or_default();
-                            div()
-                                .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .px(px(24.))
-                                .bg(gpui::rgb(t.column))
-                                .font_family(crate::fonts::ui())
-                                .text_size(px(13.))
-                                .text_color(gpui::rgb(t.text_dim))
-                                .child(format!("This page is served by {tool}, which is not running. It comes back when {tool} starts again."))
-                                .into_any_element()
-                        }
-                        // a page that did not come: what was asked for and
-                        // why, in the view's place (the view, hidden, still
-                        // follows the window's name and its Get)
-                        Body::Page(apex_core::Source::Url) if self.webs.failure(shows).is_some() => {
-                            let me2 = me.clone();
-                            let follow = canvas(
-                                move |bounds, window, cx| {
-                                    me2.update(cx, |acme, _| acme.web_place(shows, bounds, window));
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full();
-                            div().size_full().relative().bg(gpui::rgb(t.column)).child(follow).children(self.web_failure(shows, cx)).into_any_element()
-                        }
-                        Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_)) => {
-                            // the native view goes where this canvas lands;
-                            // over it the pointer is the page's own (a style
-                            // whose cursor sets nothing, the innermost hitbox's
-                            // style winning), so links get the hand
-                            // (a page that is a face has a view of its own,
-                            // apart from its window's own body's)
-                            webs_shown.insert(shows);
-                            let me2 = me.clone();
-                            // the paper under the view: what shows while an
-                            // overlay (the picker, the finder, the tools
-                            // menu) has the native view hidden, else the
-                            // root's black would
-                            let paper = if matches!(pane.body, Body::Page(apex_core::Source::Buffer(_))) { t.body_bg } else { t.column };
-                            // acme's scrollbar in a lane down the page's
-                            // left, under the handle, as a text's is down
-                            // its text's (WEB.md §2.2): the outline's stops
-                            // down it (`outline`)
-                            let me_bar = me.clone();
-                            let bar = canvas(
-                                move |bounds, window, cx| {
-                                    me_bar.update(cx, |acme, _| {
-                                        acme.web_bars.insert(shows, bounds);
-                                        let (t0, t1) = acme.webs.thumb(shows);
-                                        let (used, again) = acme.scroller(shows.view(), (t0 * 1e6) as u64);
-                                        let open = acme.lane_open(shows.view()) || acme.outline.open == Some(shows);
-                                        // the outline's marks, kept between its changes
-                                        let stops = acme.lane_marks(shows, f32::from(bounds.size.height), window.scale_factor());
-                                        let chosen = acme.lane_chosen(shows);
-                                        // the places its Look's word is, as it said them
-                                        let (ticks, here) = acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor());
-                                        (t0, t1, used || open, open, again, stops, chosen, ticks, here)
-                                    })
-                                },
-                                move |bounds, (t0, t1, used, aimed, again, stops, chosen, ticks, here), window, _| {
-                                    lane::paint_lane(window, bounds, lane::Lane { ground: paper, s0: t0, s1: t1, used, aimed, ticks: &ticks, here, marks: stops.as_deref(), chosen });
-                                    if let Some(at) = again {
-                                        text_element::draw_again_at(window, at);
-                                    }
-                                },
-                            )
-                            .flex_none()
-                            .w(px(text_element::LANE))
-                            .h_full();
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_row()
-                                .bg(gpui::rgb(paper))
-                                .child(bar)
-                                // in by the key ring's width at the right and
-                                // foot, which the native view would cover
-                                .child(
-                                    div().flex_1().h_full().pr(px(crate::web::PAGE_INSET)).pb(px(crate::web::PAGE_INSET)).cursor(cursor::NATIVE_CURSOR).child(
-                                        canvas(
-                                            move |bounds, window, cx| {
-                                                me2.update(cx, |acme, _| {
-                                                    acme.web_place(shows, bounds, window);
-                                                });
-                                            },
-                                            |_, _, _, _| {},
-                                        )
-                                        .size_full(),
-                                    ),
-                                )
-                                .into_any_element()
-                        }
-                    };
-                    // the arrow over text and terminals, and down the
-                    // scrollbar; a page keeps its own pointer
-                    let body = if matches!(pane.body, Body::Page(apex_core::Source::Url) | Body::Page(apex_core::Source::Buffer(_))) {
-                        at(bx, s.body.y0, bw, bh, body).child(lane(None, hold(CursorStyle::Arrow)))
-                    } else if matches!(pane.body, Body::Term(_)) {
-                        at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow))
-                    } else {
-                        at(bx, s.body.y0, bw, bh, body).cursor(hold(CursorStyle::Arrow)).child(lane(None, hold(CursorStyle::Arrow)))
-                    };
-                    area = area.child(body);
-                    // the band a terminal's or a page's box stands in: the
-                    // body's paper, the box afloat on it, the card's foot
-                    // corners its own
-                    if banded && foot > 0 {
-                        // the paper of what is over it: a page from the web's own
-                        let paper = if pane.body == Body::Page(apex_core::Source::Url) { t.column } else { t.body_bg };
-                        let band = div().size_full().bg(gpui::rgb(paper)).rounded_bl(px(text_element::CARD_RADIUS)).rounded_br(px(text_element::CARD_RADIUS));
-                        area = area.child(at(bx, s.body.y0 + bh, bw, foot, band.into_any_element()));
-                    }
-                    // a conversation scrolled up from its end: the pill back to
-                    // it, in the middle over its foot (over the strip, where
-                    // there is one), on top of the text and under nothing
-                    if let Some(pill) = self.end_pill(shows, cx) {
-                        const PILL: i32 = 30;
-                        let y = s.body.y0 + bh - if banded { 0 } else { foot } - PILL - 10;
-                        // (its row a little taller than it: room for its shadow
-                        // and the dot at its corner, which reach past it)
-                        if y > s.body.y0 {
-                            area = area.child(at(bx, y - 6, bw, PILL + 12, pill.into_any_element()));
-                        }
-                    }
-                    if let Some(f) = float_el {
-                        area = area.child(f);
-                    }
-                }
-            }
-        }
-        for r in rings {
-            area = area.child(r);
-        }
-        self.bunnies = bunnies;
-        // a window just taken by reference (⌘⇧C with nothing selected in
-        // it): all of it pulses, tag and body (`shimmer`)
-        if let Some((w, t)) = self.copied.and_then(|c| match c.at {
-            shimmer::Where::Bar(w) => shimmer::phase(c.since.elapsed()).map(|t| (w, t)),
-            _ => None,
-        }) {
-            if let Some(s) = l.slot(w) {
-                let pulse = gpui::canvas(|_, _, _| {}, move |b, _, window, _| {
-                    shimmer::paint(window, &[b], t);
-                    window.request_animation_frame();
-                })
-                .size_full();
-                area = area.child(at(s.r.x0, s.r.y0, s.r.dx(), s.r.dy(), pulse.into_any_element()));
-            }
-        }
-        // the lines between the windows in a column, as between columns:
-        // a drag of one makes the windows above and below taller and
-        // shorter (a window's box moves it too, and more)
-        for (ci, col) in l.cols.iter().enumerate() {
-            if !l.shows(ci) || l.full.is_some() || col.full.is_some() || apex_core::tiling::is_strip(col.r) {
-                continue;
-            }
-            for s in col.wins.iter().skip(1) {
-                let w = s.window;
-                let edge = div().size_full().cursor(hold(CursorStyle::ResizeUpDown)).on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_win_edge(w, e.position, e.click_count, cx)),
-                );
-                area = area.child(at(s.r.x0, s.r.y0 - 6, s.r.dx(), 7, edge.into_any_element()));
-            }
-        }
-        // the lines between the columns: a drag of one makes the columns
-        // on either side wider and narrower (the column's box moves it
-        // too, and more)
-        for (ci, col) in l.cols.iter().enumerate() {
-            if ci == 0 || !l.shows(ci) || l.full.is_some() {
-                continue;
-            }
-            let c = col.id;
-            let edge = div().size_full().cursor(hold(CursorStyle::ResizeLeftRight)).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.press_edge(c, e.position, e.click_count, cx)),
-            );
-            area = area.child(at(col.r.x0 - 6, col.r.y0, 7, col.r.dy(), edge.into_any_element()));
-        }
-        // where what is held would land: shaded, as Manifold shows where
-        // a dragged sheet would go. Over a page, holes along its edges
-        // only, so the outline shows and the page stays (its shade does
-        // not reach the page)
-        if let Some(r) = self.drag_preview() {
-            let edge = |d: gpui::Div| d.absolute().child(self.web_cut_by(px(1.)));
-            let shade = div()
-                .size_full()
-                .rounded(px(6.))
-                .bg(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.12))
-                .border_2()
-                .border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(0.6))
-                // (4 wide, from 2 outside: the border, whether placed
-                // inside it or not)
-                .child(edge(div().top(px(-2.)).left(px(-2.)).right(px(-2.)).h(px(4.))))
-                .child(edge(div().bottom(px(-2.)).left(px(-2.)).right(px(-2.)).h(px(4.))))
-                .child(edge(div().top(px(-2.)).bottom(px(-2.)).left(px(-2.)).w(px(4.))))
-                .child(edge(div().top(px(-2.)).bottom(px(-2.)).right(px(-2.)).w(px(4.))));
-            area = area.child(at(r.x0, r.y0, r.dx(), r.dy(), shade.into_any_element()));
-        }
-        // a strip under the pointer: its column, live, beside it
-        if let Some(s) = self.strip_slice(&l, cx) {
-            area = area.child(s);
-        }
-        // errors just written, by their columns' feet
-        for toast in self.toasts_overlay(&l, cx) {
-            area = area.child(toast);
-        }
-        // a blank page just made: its address to be typed, at once
-        let blank = self.node.state.windows.iter().find(|(w, win)| win.showing().body == Body::Page(apex_core::Source::Url) && !self.url_asked.contains(*w) && self.node.window_path(**w).is_empty()).map(|(w, _)| *w);
-        if let Some(w) = blank {
-            self.url_asked.insert(w);
-            self.url_edit_start(w, cx);
-        }
-        // the B4 menu: fading in as it opens; let go, the choice blinking
-        // and then the whole fading out (`menu.rs`)
-        // (the clock B2's ran text goes by too, `app::RAN`)
-        const MENU_IN: f32 = 90.;
-        const BLINK: (f32, f32) = (app::RAN.0, app::RAN.1);
-        const MENU_OUT: (f32, f32) = (app::RAN.2, app::RAN.3);
-        if let Some(m) = &self.menu {
-            let ms = self.menu_opened.map_or(MENU_IN, |t| t.elapsed().as_secs_f32() * 1000.);
-            if ms < MENU_IN {
-                window.request_animation_frame();
-            }
-            area = area.child(menu_element(m, self.overlay_mark(), (ms / MENU_IN).clamp(0., 1.), false));
-        } else if let Some((m, at, chosen)) = &self.menu_closing {
-            let ms = at.elapsed().as_secs_f32() * 1000.;
-            let start = if *chosen { MENU_OUT.0 } else { 0. };
-            if ms < MENU_OUT.1 {
-                window.request_animation_frame();
-                let blink_off = *chosen && ms >= BLINK.0 && ms < BLINK.1;
-                let opacity = 1. - ((ms - start) / (MENU_OUT.1 - start)).clamp(0., 1.);
-                area = area.child(menu_element(m, gpui::div().into_any_element(), opacity, blink_off));
-            }
-        }
-        // (a page's view lives while its body does: a face's hidden under
-        // another, and there, as it was left, when it shows again)
-        let node = &self.node;
-        self.webs.settle(&webs_shown, |at| node.pane(at).is_some());
-        // (and a file shown as itself is read while it is drawn)
-        let drawn = std::mem::take(&mut *self.media_drawn.borrow_mut());
-        self.medias.borrow_mut().keep(&drawn);
-        let pdfs_shown = std::mem::take(&mut *self.pdf_drawn.borrow_mut());
-        let node = &self.node;
-        self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
-        self.image_zoom.borrow_mut().retain(|at, _| node.pane(*at).is_some());
-        let root = root.child(area);
-        let root = root.child(self.title_bar(&me, window, cx));
-        // what a click with ⌘ or ⌥ held would do, by its pill
-        let root = root.children(self.hint_says_element(vp));
-        // where this window stands, when it does not lead: what it means
-        // and what to do (`standing`)
-        let root = root.children(self.standing_banner(cx));
-        let root = match outgoing {
-            Some(o) => root.child(o),
-            None => root,
-        };
-        let root = match self.selector_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        let root = match self.finder_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        let root = match self.quick_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        let root = match self.commands_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        // ^F's list under the caret
-        let root = match self.completion_panel(cx) {
-            Some(panel) => root.child(panel),
-            None => root,
-        };
-        // a tag's path or label being typed, and the path's picker
-        let root = root.children(self.tag_overlays(window, cx));
-        // a process's card, under its pill
-        let root = root.children(self.proc_card());
-        // a page's outline, out beside its scrollbar (gone once a row
-        // sent from it has blinked)
-        self.outline_settle(window);
-        let root = root.children(self.outline_panel(cx));
-        // a window held while a drop goes to the host: how far it has got
-        let root = root.children(self.held_panels(window, cx));
-        // the title bar's crumbs' folders
-        let root = root.children(self.cwd_panel(cx));
-        let root = root.children(self.web_panel(cx));
-        // the overview (⌘⇧\), over everything
-        let root = match self.overview_overlay(window, cx) {
-            Some(o) => root.child(gpui::deferred(o).with_priority(3)),
-            None => root,
-        };
-        // a session's row under the pointer in the sidebar: its card;
-        // a window's row the pointer rests on: its card
-        let root = match self.session_hover(cx) {
-            Some(p) => root.child(gpui::deferred(p).with_priority(3)),
-            None => root,
-        };
-        let root = match self.window_preview() {
-            Some(p) => root.child(gpui::deferred(p).with_priority(3)),
-            None => root,
-        };
-        // ctrl-tab's cards, control held
-        let root = match self.switcher_overlay(window, cx) {
-            Some(c) => root.child(gpui::deferred(c).with_priority(3)),
-            None => root,
-        };
-        let holes = self.overlay_bounds.clone();
-        let cuts = self.web_cuts.clone();
-        let me3 = me.clone();
-        let cutter = gpui::deferred(
-            div().absolute().top(px(0.)).left(px(0.)).w(px(0.)).h(px(0.)).child(canvas(
-                move |_, _, cx| {
-                    let holes: Vec<(Bounds<gpui::Pixels>, gpui::Pixels)> = holes.borrow().iter().chain(cuts.borrow().iter()).copied().collect();
-                    me3.update(cx, |acme, _| {
-                        acme.webs.set_holes(&holes);
-                        acme.pdfs.set_holes(&holes);
-                        // the pages go quiet with the rest while the
-                        // picker or the finder has the window; a page
-                        // held while a drop goes, by itself
-                        let dialog = acme.selector.is_some() || acme.finder.is_some() || acme.commands.is_some();
-                        let held = acme.held_veils();
-                        acme.webs.set_veils(|at| if dialog { Some(shell::veil()) } else { held.get(&at.window).copied() });
+                        me.update(cx, |acme, cx| acme.mouse_move(e, window, cx));
                     });
                 },
-                |_, _, _, _| {},
-            )),
-        )
-        .with_priority(3);
-        // a button held from a press in the window: the pointer is still
-        // followed off it, as X's implicit grab (and AppKit's drag) keep
-        // sending the moves, so a sweep goes on scrolling and tracking
-        // there. The root's on_mouse_move sees only moves over it
-        let me4 = me.clone();
-        let follow = div().absolute().top(px(0.)).left(px(0.)).w(px(0.)).h(px(0.)).child(canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let me = me4.clone();
-                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, window, cx| {
-                    let vp = window.viewport_size();
-                    let p = e.position;
-                    let inside = p.x >= px(0.) && p.y >= px(0.) && p.x < vp.width && p.y < vp.height;
-                    if phase != gpui::DispatchPhase::Bubble || inside || e.pressed_button.is_none() {
-                        return;
-                    }
-                    me.update(cx, |acme, cx| acme.mouse_move(e, window, cx));
-                });
-            },
-        ));
-        root.child(follow).child(cutter).into_any_element()
+            ));
+            root.child(follow).child(cutter).into_any_element()
+        })
     }
 }
 

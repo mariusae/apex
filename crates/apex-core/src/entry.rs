@@ -124,7 +124,7 @@ pub enum BufferOp {
     /// it to Put, nothing for Del to ask about (a transcript, a tool's
     /// window, errors, a preview).
     /// A file that is not text has its `bytes`, and no text.
-    Create { name: String, text: String, disk_hash: Option<String>, kind: WinKind, scratch: bool, bytes: Option<crate::buffer::Bytes> },
+    Create { name: String, text: crate::text::Text, disk_hash: Option<String>, kind: WinKind, scratch: bool, bytes: Option<crate::buffer::Bytes> },
     /// Replace `nd` runes at `q0` (of the text at `version`) with `text`.
     /// Consecutive edits with the same `group` undo together.
     Edit { version: Version, q0: usize, nd: usize, text: String, group: GroupId },

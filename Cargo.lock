@@ -288,6 +288,7 @@ dependencies = [
 name = "apex-core"
 version = "0.1.0"
 dependencies = [
+ "apex-blob",
  "apex-edit",
  "blake3",
  "criterion",

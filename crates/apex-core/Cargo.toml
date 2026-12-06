@@ -7,6 +7,7 @@ description = "apex editor core: buffers, views, the replicated state machine, l
 
 [dependencies]
 apex-edit = { path = "../apex-edit" }
+apex-blob = { path = "../apex-blob" }
 ropey = "1"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }

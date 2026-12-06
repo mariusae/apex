@@ -454,12 +454,12 @@ impl Node {
     // ---- buffers, windows, columns -------------------------------------------
 
     /// A file's buffer (or a tag's, a column's: no file, no matter).
-    pub fn create_buffer(&mut self, log: &mut Log, name: &str, text: &str, disk_hash: Option<String>) -> Result<BufferId> {
+    pub fn create_buffer(&mut self, log: &mut Log, name: &str, text: impl Into<Text>, disk_hash: Option<String>) -> Result<BufferId> {
         self.create_buffer_as(log, name, text, disk_hash, WinKind::File, false)
     }
 
     /// A buffer of the kind given, scratch or not.
-    pub fn create_buffer_as(&mut self, log: &mut Log, name: &str, text: &str, disk_hash: Option<String>, kind: WinKind, scratch: bool) -> Result<BufferId> {
+    pub fn create_buffer_as(&mut self, log: &mut Log, name: &str, text: impl Into<Text>, disk_hash: Option<String>, kind: WinKind, scratch: bool) -> Result<BufferId> {
         let id = BufferId(self.alloc());
         self.create_shard(log, Shard::Buffer(id))?;
         self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: text.into(), disk_hash, kind, scratch, bytes: None }))?;
@@ -472,7 +472,7 @@ impl Node {
         let id = BufferId(self.alloc());
         self.create_shard(log, Shard::Buffer(id))?;
         let disk_hash = Some(bytes.id.clone());
-        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: String::new(), disk_hash, kind: WinKind::File, scratch: false, bytes: Some(bytes) }))?;
+        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: Text::default(), disk_hash, kind: WinKind::File, scratch: false, bytes: Some(bytes) }))?;
         Ok(id)
     }
 
@@ -1414,9 +1414,17 @@ impl Node {
 
     /// Replace a buffer's whole content (a `Get`, a watcher reload) in one
     /// undo group, keeping views where the text still allows.
-    pub fn set_content(&mut self, log: &mut Log, buffer: BufferId, text: &str) -> Result<()> {
-        let len = self.state.buffer(buffer)?.text.len();
-        self.replace_text(log, buffer, 0, len, text)
+    /// A large text read again is changed where its chunks differ, and
+    /// no more of either is read (`Text::same_ends`).
+    pub fn set_content(&mut self, log: &mut Log, buffer: BufferId, text: impl Into<Text>) -> Result<()> {
+        let new: Text = text.into();
+        let old = &self.state.buffer(buffer)?.text;
+        let (p, s) = old.same_ends(&new);
+        let (len, n) = (old.len(), new.len());
+        let p = p.min(len).min(n);
+        let s = s.min(len - p).min(n - p);
+        let mid = new.slice(p, n - s);
+        self.replace_text(log, buffer, p, len - p - s, &mid)
     }
 
     /// A directory's buffer, just read (`hash` the disk's), laid out in
