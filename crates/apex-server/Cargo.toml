@@ -7,6 +7,7 @@ description = "apex server: terminals, files, processes and the plumber, over th
 
 [dependencies]
 apex-core = { path = "../apex-core" }
+apex-blob = { path = "../apex-blob" }
 apex-edit = { path = "../apex-edit" }
 ghostty-vt-sys = { path = "../ghostty-vt-sys" }
 polling = "3"

@@ -1,0 +1,12 @@
+[package]
+name = "apex-blob"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "A file's bytes as apex keeps and moves them: chunks named by their hash, a version a manifest of them, a change a patch against the last"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+blake3 = { version = "1", features = ["pure"] } # no C or assembly: cross-compiles anywhere
+zstd = "0.13" # C, built by Zig's cc for the Linux daemon (.cargo/config.toml)

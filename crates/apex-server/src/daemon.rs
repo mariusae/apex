@@ -238,6 +238,11 @@ enum IoStream {
     Watch { path: PathBuf, version: u64, sent: u64 },
     /// `PUT file://`: the body so far, written when the stream ends.
     Put { path: PathBuf, body: Vec<u8> },
+    /// `apex-blob:` (`blobs`): what it asks, its body so far, and whether
+    /// it is being answered (on a thread of its own).
+    Blob { ask: crate::blobs::Ask, body: Vec<u8>, started: bool },
+    /// `GET apex-blob:file:PATH` watched: each version of it as it comes.
+    BlobWatch { path: PathBuf },
     /// `CONNECT host:port`: a byte tunnel; the socket once connected,
     /// what the client sent before that, whether the 200 went out.
     Tunnel { sock: Option<std::net::TcpStream>, pending: Vec<u8>, headed: bool },
@@ -313,6 +318,9 @@ const VERB_ANSWER: std::time::Duration = std::time::Duration::from_secs(10);
 /// its page goes, before doing what it would with no owner.
 const ASK_ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The most the host's store of files' bytes keeps.
+const BLOBS_CAP: u64 = 8 << 30;
+
 pub struct Daemon {
     socket: PathBuf,
     /// The host's init file for new sessions (`~/.apex/init`).
@@ -354,6 +362,11 @@ pub struct Daemon {
     unsaved: BTreeSet<String>,
     rx: Receiver<Event>,
     tx: Sender<Event>,
+    /// The host's store of files' bytes (`blobs`, DESIGN.md "Bytes"):
+    /// what it has read, as the apps were sent it. This user's cache on
+    /// this machine; a test's daemon one of its own. None: it could not
+    /// be made, and `apex-blob:` says so.
+    blobs: Option<std::sync::Arc<apex_blob::Store>>,
 }
 
 /// How often the daemon looks for sessions to write down: the most
@@ -411,7 +424,9 @@ impl Daemon {
                 }
             });
         }
-        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx };
+        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx, blobs: None };
+        let root = if d.dumps.is_some() { apex_blob::store::default_root() } else { std::env::temp_dir().join(format!("apex-blobs-{}-{}", std::process::id(), d.socket.display().to_string().len())) };
+        d.blobs = apex_blob::Store::open(root, BLOBS_CAP).map(std::sync::Arc::new).map_err(|e| eprintln!("apexd: the store of files' bytes: {e}")).ok();
         if d.dumps.is_some() {
             d.restore_sessions();
             d.keep_saving();
@@ -1424,6 +1439,7 @@ impl Daemon {
                 Some(IoStream::Put { body, .. }) | Some(IoStream::Fetch { body, .. }) => body.extend_from_slice(&bytes),
                 Some(IoStream::Drop(part)) => part.write(&bytes),
                 Some(IoStream::ClipPut { body, .. }) | Some(IoStream::ClipAnswer { body, .. }) => body.extend_from_slice(&bytes),
+                Some(IoStream::Blob { body, started: false, .. }) => body.extend_from_slice(&bytes),
                 Some(IoStream::Tunnel { sock: Some(sock), .. }) => {
                     use std::io::Write;
                     let _ = sock.write_all(&bytes);
@@ -1449,6 +1465,15 @@ impl Daemon {
                         }
                         return;
                     }
+                    // the body whole: answered now (one with none was at once)
+                    Some(IoStream::Blob { started, .. }) => {
+                        if !*started {
+                            *started = true;
+                            self.blob_answer(id, stream);
+                        }
+                        return;
+                    }
+                    Some(IoStream::BlobWatch { .. }) => return,
                     _ => {}
                 }
                 let Some(st) = c.streams.remove(&stream) else { return };
@@ -1475,7 +1500,8 @@ impl Daemon {
                         }
                         self.io_finish(id, stream, 200, Vec::new());
                     }
-                    IoStream::Tunnel { .. } | IoStream::Fetch { .. } | IoStream::Relay { .. } => {}
+                    IoStream::Tunnel { .. } | IoStream::Fetch { .. } | IoStream::Relay { .. } | IoStream::Blob { .. } => {}
+                    IoStream::BlobWatch { path } => self.unwatch_unused(name, &path),
                 }
             }
             IoFrame::Reset { .. } => {
@@ -1508,6 +1534,9 @@ impl Daemon {
         }
         if let Some(want) = url.strip_prefix("apex-clip:") {
             return self.clip_request(id, name, stream, method, want);
+        }
+        if let Some(rest) = url.strip_prefix(crate::blobs::SCHEME) {
+            return self.blob_request(id, name, stream, method, rest, headers);
         }
         if url.starts_with("http://") || url.starts_with("https://") {
             let bodyless = matches!(method, "GET" | "HEAD" | "DELETE" | "OPTIONS");
@@ -1839,12 +1868,58 @@ impl Daemon {
                     self.send(conn, ServerMsg::Io { stream, frame: IoFrame::Reset { reason: "the other end went".into() } });
                 }
             }
-            IoStream::Watch { path, .. } => self.unwatch_unused(name, &path),
+            IoStream::Watch { path, .. } | IoStream::BlobWatch { path } => self.unwatch_unused(name, &path),
             IoStream::Tunnel { sock: Some(s), .. } => {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
             _ => {}
         }
+    }
+
+    /// `METHOD apex-blob:REST` (`blobs`): a file's version, chunks, a
+    /// patch, a file written. Answered on a thread, the host's store
+    /// being disk and hashing: at once, or once a body it has is whole.
+    /// A watched file's versions come as it changes (`file_changed`).
+    fn blob_request(&mut self, id: u64, name: &str, stream: u32, method: &str, rest: &str, headers: &[(String, String)]) {
+        let ask = match crate::blobs::Ask::of(method, rest, headers) {
+            Ok(a) => a,
+            Err(e) => return self.io_finish(id, stream, 400, e.into_bytes()),
+        };
+        if self.blobs.is_none() {
+            return self.io_finish(id, stream, 503, b"the host has no store of files' bytes".to_vec());
+        }
+        if let crate::blobs::Ask::File { path, watch: true, .. } = &ask {
+            if let Some(s) = self.sessions.get_mut(name) {
+                s.server.subscribe(&s.view, path);
+            }
+            if let Some(c) = self.conns.get_mut(&id) {
+                c.streams.insert(stream, IoStream::BlobWatch { path: path.clone() });
+            }
+            // (its first version, and the stream stays)
+            let (tx, store) = (self.tx.clone(), self.blobs.clone().expect("here"));
+            thread::spawn(move || {
+                crate::blobs::answer(&store, &ask, &[], &mut |status, headers| drop(tx.send(Event::Io(id, stream, IoUp::Head { status, headers }))), &mut |b| drop(tx.send(Event::Io(id, stream, IoUp::Data(b)))));
+            });
+            return;
+        }
+        let now = !ask.has_body();
+        if let Some(c) = self.conns.get_mut(&id) {
+            c.streams.insert(stream, IoStream::Blob { ask, body: Vec::new(), started: now });
+        }
+        if now {
+            self.blob_answer(id, stream);
+        }
+    }
+
+    /// An `apex-blob:` stream answered, on a thread, and ended.
+    fn blob_answer(&mut self, id: u64, stream: u32) {
+        let Some(IoStream::Blob { ask, body, .. }) = self.conns.get_mut(&id).and_then(|c| c.streams.get_mut(&stream)) else { return };
+        let (ask, body) = (ask.clone(), std::mem::take(body));
+        let (tx, Some(store)) = (self.tx.clone(), self.blobs.clone()) else { return };
+        thread::spawn(move || {
+            crate::blobs::answer(&store, &ask, &body, &mut |status, headers| drop(tx.send(Event::Io(id, stream, IoUp::Head { status, headers }))), &mut |b| drop(tx.send(Event::Io(id, stream, IoUp::Data(b)))));
+            let _ = tx.send(Event::Io(id, stream, IoUp::End));
+        });
     }
 
     /// Answer a stream and end it: a status, a body, the end.
@@ -1859,6 +1934,23 @@ impl Daemon {
     /// A subscribed file changed: every watch stream on it, in every
     /// connection of the session, carries the file again.
     fn file_changed(&mut self, sid: u64, path: &Path) {
+        // those watching its bytes (`apex-blob:`): its version, read into
+        // the store on a thread, to each
+        let blob_watchers: Vec<(u64, u32)> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.session == Some(sid))
+            .flat_map(|(id, c)| c.streams.iter().filter(|(_, st)| matches!(st, IoStream::BlobWatch { path: p } if p == path)).map(|(sn, _)| (*id, *sn)))
+            .collect();
+        if let (false, Some(store)) = (blob_watchers.is_empty(), self.blobs.clone()) {
+            let (tx, path) = (self.tx.clone(), path.to_path_buf());
+            thread::spawn(move || {
+                let said = crate::blobs::version(&store, &path).encode();
+                for (id, stream) in blob_watchers {
+                    let _ = tx.send(Event::Io(id, stream, IoUp::Data(said.clone())));
+                }
+            });
+        }
         let watched = |c: &Conn| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } if p == path));
         if !self.conns.values().any(watched) {
             return;
@@ -1892,7 +1984,7 @@ impl Daemon {
     fn unwatch_unused(&mut self, name: &str, path: &Path) {
         let Some(s) = self.sessions.get_mut(name) else { return };
         let sid = s.id;
-        let wanted = self.conns.values().any(|c| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } if p == path)));
+        let wanted = self.conns.values().any(|c| c.session == Some(sid) && c.streams.values().any(|st| matches!(st, IoStream::Watch { path: p, .. } | IoStream::BlobWatch { path: p } if p == path)));
         if !wanted {
             s.server.unsubscribe(&s.view, path);
         }

@@ -2958,6 +2958,72 @@ on a file's name and one on that row is the file's directory. A
 directory's own window has no such row.
 
 
+## Bytes
+
+*Step 1 of 5 built: the store, the transfer, the app's side. The rest
+planned, in order, below.* A file's bytes go between the session's
+host and an app one way, whatever the file is and however it is shown:
+a PDF drawn, an image, a page's resources, a document's pictures, a
+diff's sides, a Quick Look preview, a text. How a window shows them is
+the drawing's concern ("Files shown as themselves" is that); how they
+are kept, moved and changed is this, and is the same for all.
+
+- **Chunks named by their hash** (`apex-blob`): bytes are cut where
+  their content says (FastCDC, `chunk.rs`: 16 KB to 256 KB, 64 KB on
+  average, its gear table fixed for good), so an edit moves only the
+  cuts near it and two versions of a file share most of their chunks.
+  Each is named by its blake3 hash.
+- **A version is a manifest**: its chunks in order with their lengths,
+  named by its own hash -- the version's id, which says two copies are
+  the same without either being whole.
+- **Stores**, of chunks and manifests by name, on disk: the host's, of
+  what it has read and been sent; an app's, a cache of what it has been
+  sent, kept between sessions (`~/Library/Caches/apex/blobs`). Each is
+  a cache under a cap, let go of oldest first, and checks what it reads
+  against its name.
+- **A patch** (zstd `--patch-from`, a window over both versions, with
+  long-distance matching): a version as made from one the other side
+  has whole. Most of a file rewritten as it was -- a PDF saved with a
+  highlight more -- comes to little more than what is new.
+
+**On the plane it is `apex-blob:`** (`blobs.rs`), its answers records
+(`wire.rs`: a length, then a version said, a chunk, or hashes):
+`GET apex-blob:file:PATH` is what the file is now (its id and
+manifest), and with `Watch` again at each change (from `Have`, the one
+the app has); `POST apex-blob:get` the chunks named; `POST
+apex-blob:missing` which of those named the host lacks; `POST
+apex-blob:put` chunks sent; `GET`/`PUT apex-blob:patch?from=A&to=B` a
+version as a patch; `PUT apex-blob:file:PATH` with `Blob: ID` the file
+written as that version. The host answers on threads (its store is
+disk and hashing); an app reaches it through `blobs::Host`, over the
+plane or, a session in its own process, straight to a store by the
+host's own answers -- `read`, `fetch` (the chunks it lacks, or a patch
+when much is missing and it has a version to patch from) and `push`,
+`write` (a patch from the version both have, else the chunks the host
+lacks).
+
+*Planned:*
+
+2. **Every reader and writer on it, and `file://` gone.** PDFs and
+   images, a page's `apexfile://` resources, a document's pictures,
+   the diff view, Quick Look previews; then the daemon's `GET`/`PUT
+   file://`, its watch and `Since` are taken out. One way to move a
+   file's bytes is left.
+3. **A buffer is bytes.** A buffer of a file that is not text holds a
+   version (an op of the log: "now this blob"), not its bytes; Get,
+   Put, dirty, Undo and a change on disk are a text's. `Media` is no
+   kind: it is how the window is drawn, as `doc` is, chosen by what
+   the bytes are. An SVG is text drawn as a picture.
+4. **A PDF's marks in its bytes.** Highlight and Note change the PDF
+   (PDFKit makes the bytes, a patch goes up), `%notes` is a lens both
+   ways on what the PDF's annotations say, and the window's own text
+   is no longer where they are.
+5. **A large text over its chunks.** The text a rope whose leaves are
+   held or stand for a chunk (its hash, and its bytes, runes and
+   lines), fetched as a view, a search or an edit needs it; a text's
+   chunks cut at line ends; its version its manifest's id. Loaded
+   lazily, as the view goes.
+
 ## Files shown as themselves
 
 *Built: the model, images and SVG, the rest of a file shown as what it
