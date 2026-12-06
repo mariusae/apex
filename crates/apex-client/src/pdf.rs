@@ -437,6 +437,37 @@ impl Pdfs {
     }
 }
 
+/// The text of the PDF `bytes` are, as PDFKit reads it: each page's,
+/// with a form feed between pages (acme's page break). None for bytes
+/// that are no PDF it can read.
+pub fn text(bytes: &[u8]) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: a document of its own, made and released here; PDFKit
+    // queries on the main thread
+    unsafe {
+        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
+        let d: *mut Object = msg_send![class!(PDFDocument), alloc];
+        let d: *mut Object = msg_send![d, initWithData: data];
+        if d.is_null() {
+            return None;
+        }
+        let n: usize = msg_send![d, pageCount];
+        let mut pages = Vec::with_capacity(n);
+        for i in 0..n {
+            let page: *mut Object = msg_send![d, pageAtIndex: i];
+            let t = if page.is_null() { None } else { string_of(msg_send![page, string]) };
+            pages.push(t.unwrap_or_default().replace('\r', "\n").trim_end().to_string());
+        }
+        let _: () = msg_send![d, release];
+        Some(pages.join("\n\u{c}\n") + "\n")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bytes;
+        None
+    }
+}
+
 /// Document `d`'s table of contents as an outline: each entry at the
 /// page it goes to (from 1), as deep as it is (from 1), with its title
 /// for its id (`names::slugs`: `@introduction`, the second of a title

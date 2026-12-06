@@ -2962,8 +2962,8 @@ directory's own window has no such row.
 
 *Built: the model, images and SVG, the rest of a file shown as what it
 is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
-on its text, its outline from its own table of contents. Planned, in
-order: the `%text` lens, and highlights and notes (`%notes`, Put).*
+on its text, its outline from its own table of contents, the `%text`
+lens. Planned: highlights and notes (`%notes`, Put).*
 
 A file that is not text -- a PDF, an image, an SVG, anything with a NUL
 in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
@@ -3039,6 +3039,14 @@ its bar where the view is scrolled to.
   gives that. A PDF with no table of contents has no outline: its pages
   are addressed by number. The text written on the window is no place
   its outline is: an Edit program's `@` finds no sections there.
+- **`%text` is a lens on it**: its text as PDFKit reads it, page after
+  page with a form feed between, in a scratch buffer named as the PDF
+  is (so what is relative in it is beside the PDF, and nothing in it is
+  put over the PDF). Every PDF's window has the lens in its tag, as a
+  file Preview converts has `preview`: the client brings the rule
+  (`Text`, `RuleAction::Client` `pdftext`), and answers it from the
+  bytes it shows. Here the text is text: Edit, finer addresses
+  (`paper.pdf%text:/Theorem 3/`), ⌘⇧C and the rest are a text's.
 
 ## Lenses
 

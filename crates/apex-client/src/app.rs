@@ -1761,6 +1761,21 @@ impl Acme {
     /// The rules are its own, gone when it detaches.
     pub(crate) fn arm(link: &mut Link) {
         link.send(&ClientMsg::ClientConfig { term: crate::theme::term_colors() });
+        // a PDF's lens `text`: what PDFKit reads of it (`pdf_text`)
+        let text = PlumbRule { says: Vec::new(), start: None, lens: Some("text".into()),
+            verb: "Text".into(),
+            owner: None,
+            unlisted: false,
+            tag: false,
+            text: None,
+            file: Some(r"(?i)\.pdf$".into()),
+            kind: Some(WinKind::Media),
+            isfile: None,
+            isdir: None,
+            action: RuleAction::Client { verb: "pdftext".into(), args: "$win".into() },
+            win: None, to: None,
+        };
+        link.send(&ClientMsg::RuleAdd { rule: text, priority: -10, mine: true });
         let urls = PlumbRule { says: Vec::new(), start: None, lens: None,
             verb: "plumb".into(),
             owner: None,
@@ -1810,6 +1825,28 @@ impl Acme {
             };
             link.send(&ClientMsg::RuleAdd { rule, priority: -10, mine: true });
         }
+    }
+
+    /// `Text` on a PDF: the lens `text`, its text as PDFKit reads it,
+    /// page after page with a form feed between, in a scratch buffer
+    /// (DESIGN.md "Files shown as themselves"). Read from the bytes shown
+    /// here: a PDF not come yet has none to give.
+    fn pdf_text(&mut self, id: u64, w: WindowId) {
+        let own = FaceRef::from(w);
+        let path = self.node.path_of(own);
+        let result = match self.medias.borrow().read(&path) {
+            None => Err(format!("Text: {path}: not read yet")),
+            Some(r) => crate::pdf::text(&r.bytes).ok_or_else(|| format!("Text: {path}: no text to read")),
+        };
+        let result = result.and_then(|text| {
+            let by = self.node.attachment;
+            // (named as the PDF is, scratch: what is relative in it is
+            // so beside the PDF, and nothing in it is put over the PDF)
+            let name = path.clone();
+            apex_server::proposal::apply(&mut self.node, &mut self.log, Proposal::Face { window: w, by, body: apex_server::proposal::FaceBody::Scratch { name, text }, name: "text".into() }).map_err(|e| e.to_string())
+        });
+        self.sync();
+        self.send(ClientMsg::Applied { id, result });
     }
 
     /// `Snarfout`: the last command's output in a terminal (its text read
@@ -1881,6 +1918,10 @@ impl Acme {
                         self.previews.push((id, args.clone(), app, stream));
                     }
                 }
+                "pdftext" => match args.trim().parse::<u64>() {
+                    Ok(n) => self.pdf_text(id, WindowId(n)),
+                    Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("pdftext: {args}: not a window")) }),
+                },
                 "snarfout" => match args.trim().parse::<u64>() {
                     Ok(n) => self.snarfout(id, WindowId(n)),
                     Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("snarfout: {args}: not a window")) }),
