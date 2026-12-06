@@ -462,8 +462,44 @@ impl Node {
     pub fn create_buffer_as(&mut self, log: &mut Log, name: &str, text: &str, disk_hash: Option<String>, kind: WinKind, scratch: bool) -> Result<BufferId> {
         let id = BufferId(self.alloc());
         self.create_shard(log, Shard::Buffer(id))?;
-        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: text.into(), disk_hash, kind, scratch }))?;
+        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: text.into(), disk_hash, kind, scratch, bytes: None }))?;
         Ok(id)
+    }
+
+    /// A buffer of file `name`, which is not text: its `bytes`, as they
+    /// are on disk.
+    pub fn create_bytes_buffer(&mut self, log: &mut Log, name: &str, bytes: crate::buffer::Bytes) -> Result<BufferId> {
+        let id = BufferId(self.alloc());
+        self.create_shard(log, Shard::Buffer(id))?;
+        let disk_hash = Some(bytes.id.clone());
+        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Create { name: name.into(), text: String::new(), disk_hash, kind: WinKind::File, scratch: false, bytes: Some(bytes) }))?;
+        Ok(id)
+    }
+
+    /// Buffer `buffer`'s bytes now `bytes`: a step of its own.
+    pub fn set_bytes(&mut self, log: &mut Log, buffer: BufferId, bytes: crate::buffer::Bytes) -> Result<()> {
+        let version = self.state.buffer(buffer)?.version;
+        let group = self.new_group();
+        self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Bytes { version, bytes, group })).map(|_| ())
+    }
+
+    /// Whether body `at` shows a file's bytes (`Buffer::bytes`): drawn
+    /// as what they are -- a PDF, an image -- by the client.
+    pub fn is_bytes(&self, at: impl Into<FaceRef>) -> bool {
+        let at = at.into();
+        match self.pane(at).map(|w| w.body) {
+            Some(Body::Text(b)) => self.state.buffer(b).is_ok_and(|b| b.bytes.is_some()),
+            _ => false,
+        }
+    }
+
+    /// The bytes body `at` shows, if it shows a file's bytes.
+    pub fn bytes_of(&self, at: impl Into<FaceRef>) -> Option<&crate::buffer::Bytes> {
+        let at = at.into();
+        match self.pane(at)?.body {
+            Body::Text(b) => self.state.buffer(b).ok()?.bytes.as_ref(),
+            _ => None,
+        }
     }
 
     /// The words a tag made now begins with: the session's setting
@@ -812,7 +848,7 @@ impl Node {
     pub fn reload_page(&mut self, log: &mut Log, w: impl Into<FaceRef>) -> Result<()> {
         let w = w.into();
         // (a page, or a file drawn as itself: read again)
-        if !self.state.pane(w)?.is_page() && self.kind_of(w) != WinKind::Media {
+        if !self.state.pane(w)?.is_page() && !self.is_bytes(w) {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
         self.append_pane(log, w, WindowOp::Reload)
@@ -828,7 +864,7 @@ impl Node {
         let entry = matches!(scroll, Some(Scroll::Outline(_))) && win.is_page();
         // (a file shown as itself goes to a page, `Line`, or an entry of
         // its outline)
-        let media = self.kind_of(w) == WinKind::Media;
+        let media = self.is_bytes(w);
         if !matches!(win.body, Body::Page(Source::Buffer(_))) && !entry && !media {
             return Err(CoreError::Missing(format!("window {w}: not a buffer page")));
         }
@@ -1554,7 +1590,7 @@ impl Node {
             Some(Body::Page(Source::Url)) => Kind::Web,
             Some(Body::Page(Source::Buffer(_))) => Kind::Page,
             _ if self.kind_of(at) == WinKind::Dir => Kind::Dir,
-            _ if self.kind_of(at) == WinKind::Media => Kind::Media,
+            _ if self.is_bytes(at) => Kind::Media,
             _ => Kind::Text,
         }
     }
@@ -1573,10 +1609,7 @@ impl Node {
         let at = at.into();
         let Some(w) = self.pane(at) else { return WinKind::File };
         match w.body {
-            Body::Text(b) | Body::Page(Source::Buffer(b)) => match self.state.buffer(b).map(|b| b.kind).unwrap_or_default() {
-                WinKind::Media if at.face.is_some() => WinKind::File,
-                k => k,
-            },
+            Body::Text(b) | Body::Page(Source::Buffer(b)) => self.state.buffer(b).map(|b| b.kind).unwrap_or_default(),
             Body::Term(_) => WinKind::Term,
             Body::Page(Source::Url) => WinKind::Page,
         }
@@ -1945,7 +1978,7 @@ impl Node {
         let win = self.state.pane(w)?;
         // (a file shown as itself has its outline from its client too:
         // a PDF's table of contents, each entry at its page)
-        if !win.is_page() && self.kind_of(w) != WinKind::Media {
+        if !win.is_page() && !self.is_bytes(w) {
             return Err(CoreError::Missing(format!("window {w}: not a page")));
         }
         let outline = items.map(|items| crate::buffer::Outline { by, items, show });
@@ -1972,7 +2005,7 @@ impl Node {
         let win = self.pane(w)?;
         let o = match win.body {
             // (a file shown as itself: its client's, on the pane, at pages)
-            Body::Text(_) if self.kind_of(w) == WinKind::Media => win.outline.as_ref()?,
+            Body::Text(_) if self.is_bytes(w) => win.outline.as_ref()?,
             Body::Text(b) => self.state.buffer(b).ok()?.outline.as_ref()?,
             Body::Page(_) => win.outline.as_ref()?,
             Body::Term(_) => return None,
@@ -2059,7 +2092,7 @@ impl Node {
     /// (`Pane::diff`): what is on screen is not the runes that would be
     /// typed among.
     pub fn read_only(&self, view: ViewId) -> bool {
-        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc || x.diff)
+        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc || x.diff || matches!(x.body, Body::Text(b) if self.state.buffer(b).is_ok_and(|b| b.bytes.is_some())))
     }
 
     /// Is what window `w` shows drawn as a document (`Pane::doc`)?
@@ -2069,6 +2102,9 @@ impl Node {
 
     /// The user's edit in `view` refused when it is `read_only`.
     fn writable(&self, view: ViewId) -> Result<()> {
+        if self.read_only(view) && view.face().is_some_and(|at| self.is_bytes(at)) {
+            return Err(CoreError::Missing("read-only: a file's bytes, not text".into()));
+        }
         if self.read_only(view) {
             return Err(CoreError::Missing("read-only: this window's text is its tool's; type in its input strip".into()));
         }
@@ -2284,7 +2320,10 @@ impl Node {
     }
 
     pub fn undo(&mut self, log: &mut Log, view: ViewId) -> Result<bool> {
-        self.writable(view)?;
+        // (a file's bytes have no text to type, and are undone all the same)
+        if !view.face().is_some_and(|at| self.is_bytes(at)) {
+            self.writable(view)?;
+        }
         self.end_typing();
         let b = self.view_buffer(view)?;
         let version = self.state.buffer(b)?.version;
@@ -2299,7 +2338,10 @@ impl Node {
     }
 
     pub fn redo(&mut self, log: &mut Log, view: ViewId) -> Result<bool> {
-        self.writable(view)?;
+        // (a file's bytes have no text to type, and are undone all the same)
+        if !view.face().is_some_and(|at| self.is_bytes(at)) {
+            self.writable(view)?;
+        }
         self.end_typing();
         let b = self.view_buffer(view)?;
         let version = self.state.buffer(b)?.version;
@@ -2780,7 +2822,7 @@ impl Node {
     pub fn found_by_client(&self, ctx: ExecCtx) -> Option<WindowId> {
         let at = ctx.at()?;
         let win = self.pane(at)?;
-        (win.is_page() || matches!(win.body, Body::Term(_)) || self.kind_of(at) == WinKind::Media).then_some(at.window)
+        (win.is_page() || matches!(win.body, Body::Term(_)) || self.is_bytes(at)).then_some(at.window)
     }
 
     /// A Look in a page, a terminal or a file shown as itself (a PDF):
@@ -2876,11 +2918,11 @@ impl Node {
         // named, and the pointer goes to what it shows
         let w = at.window;
         let top = self.shown(w);
-        let is_page = |n: &Self, x: FaceRef| n.pane(x).is_some_and(|x| x.is_page()) || n.kind_of(x) == WinKind::Media;
+        let is_page = |n: &Self, x: FaceRef| n.pane(x).is_some_and(|x| x.is_page()) || n.is_bytes(x);
         // a file shown as itself: its page `n` for `name:n` (`page_of`),
         // as the client shows it; its text is what is written on it, not
         // what an address means
-        if self.kind_of(at) == WinKind::Media {
+        if self.is_bytes(at) {
             // (`@ID`, an entry of its outline: that entry's page)
             let entry = match &loc.pos {
                 Pos::Addr(a) => self.page_entry(at, a).ok(),

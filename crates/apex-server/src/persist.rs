@@ -84,4 +84,13 @@ impl Host for Loader<'_> {
     fn term(&mut self, log: &mut Log, dir: &str, history: &str, resume: Option<&apex_core::dump::DumpResume>) -> Option<TermId> {
         self.server.restored_term(log, dir, history, self.shell.as_deref(), self.scrollback, resume)
     }
+
+    fn bytes(&mut self, name: &str) -> Option<apex_core::buffer::Bytes> {
+        let path = Path::new(name);
+        (path.is_file() && crate::files::head(path).is_ok_and(|h| crate::files::is_media(path, &h))).then(|| crate::bytes_of(&self.server.blobs, path).ok()).flatten()
+    }
+
+    fn has_bytes(&mut self, id: &str) -> bool {
+        apex_blob::Hash::parse(id).is_some_and(|h| self.server.blobs.has(&h) && self.server.blobs.missing(&h).is_empty())
+    }
 }

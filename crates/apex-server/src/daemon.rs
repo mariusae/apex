@@ -510,6 +510,9 @@ impl Daemon {
         let key = log.id().expect("a fresh log has its identity");
         log.set_label(label);
         let (mut server, srx) = Server::new(&log);
+        if let Some(b) = &self.blobs {
+            server.blobs = b.clone();
+        }
         if let Some(dir) = dir {
             server.cd(dir)?;
         }
@@ -599,6 +602,9 @@ impl Daemon {
         let mut log = Log::with_id(&key);
         log.set_label(&d.label);
         let (mut server, srx) = Server::new(&log);
+        if let Some(b) = &self.blobs {
+            server.blobs = b.clone();
+        }
         // (a directory gone since: the daemon's)
         if !d.cwd.is_empty() {
             let _ = server.cd(&d.cwd);
@@ -1123,7 +1129,8 @@ impl Daemon {
                 let col = s.view.state.layout.column_of(base).or_else(|| s.view.state.layout.cols.last().map(|c| c.id));
                 let (Some(col), Some(by)) = (col, self.conns.get(&id).and_then(|c| c.attachment)) else { return };
                 props.push(match s.server.open_file(col, Some(base), &dir, &file, None) {
-                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, .. }) => Proposal::Face { window: base, by, body: FaceBody::File { name, kind, text, hash, select_line }, name: "editor".into() },
+                    // (a file's bytes are a window of their own)
+                    Ok(Proposal::OpenWindow { name, kind, text, hash, select_line, bytes: None, .. }) => Proposal::Face { window: base, by, body: FaceBody::File { name, kind, text, hash, select_line }, name: "editor".into() },
                     Ok(p) => p,
                     Err(e) => Proposal::Errors { dir: Some(dir.to_string_lossy().to_string()), text: format!("{e}\n") },
                 });

@@ -2328,11 +2328,12 @@ fn a_directory_lists_its_names_in_columns_to_fit_its_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A file that is not text opens as itself (`WinKind::Media`): a PDF, an
-/// image, an SVG, anything with a NUL in it. Its window's text is what
-/// is written on it -- nothing yet -- not the file's bytes as U+FFFD;
-/// Get has the client read it again, and its text is never Put as the
-/// file. Text in another encoding is text still.
+/// A file that is not text opens as itself: a PDF, an image, an SVG,
+/// anything with a NUL in it. Its buffer holds its bytes, a version in
+/// the host's store (`Buffer::bytes`), not the file as U+FFFD; a change
+/// to them is dirty, undone, Put and Got as a text's is, and the file
+/// changing on disk is followed or flagged as a text's is. Text in
+/// another encoding is text still.
 #[test]
 fn a_file_that_is_not_text_opens_as_itself() {
     let (mut log, mut node, col, mut server, _rx) = session();
@@ -2344,7 +2345,10 @@ fn a_file_that_is_not_text_opens_as_itself() {
     std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
     for name in ["paper.pdf", "logo.svg", "shot.png", "blob.bin"] {
         let w = open(&server, &mut log, &mut node, col, &dir, name);
-        assert_eq!((node.window_kind(w), body_text(&node, w).as_str(), dirty(&node, w)), (WinKind::Media, "", false), "{name}");
+        assert_eq!((node.window_kind(w), body_text(&node, w).as_str(), dirty(&node, w), node.is_bytes(w)), (WinKind::File, "", false, true), "{name}");
+        let held = node.bytes_of(w).unwrap();
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        assert_eq!((held.id.clone(), held.len), (apex_blob::Manifest::of(&bytes).0.id().hex(), bytes.len() as u64), "{name}");
         assert_eq!(node.window_path(w), dir.join(name).display().to_string());
     }
     let latin = open(&server, &mut log, &mut node, col, &dir, "latin.txt");
@@ -2377,20 +2381,44 @@ fn a_file_that_is_not_text_opens_as_itself() {
     assert_eq!(node.reference_to(pdf, entries[1].id.as_deref()).as_deref(), Some(format!("{path}:@results").as_str()));
     // (and what is written on it is no place its outline is)
     assert!(node.sections(pdf).is_empty());
-    // what is written on it seen again, as `%notes` is: a face on its
-    // own text, which is text to type in, not the PDF drawn again
-    perform(&mut node, &mut log, vec![Proposal::Face { window: pdf, by, body: apex_server::proposal::FaceBody::Own, name: "notes".into() }]);
+    // what is written on it, `%notes`: text of its own beside it
+    perform(&mut node, &mut log, vec![Proposal::Face { window: pdf, by, body: apex_server::proposal::FaceBody::Scratch { name: path.clone(), text: "1 the words\n".into() }, name: "notes".into() }]);
     let notes = node.state.window(pdf).unwrap().faces.iter().find(|f| f.name == "notes").map(|f| apex_core::FaceRef::of(pdf, f.id)).unwrap();
-    assert_eq!((node.kind_of(pdf), node.kind_of(notes)), (WinKind::Media, WinKind::File));
+    assert!(node.is_bytes(pdf) && !node.is_bytes(notes) && node.kind_of(notes) == WinKind::File);
     perform(&mut node, &mut log, vec![Proposal::Unface { face: notes }]);
-    // Get: the client reads it again (the window's reload moves on)
-    let reloads = |node: &Node| node.state.window(pdf).unwrap().pane.reload;
-    let before = reloads(&node);
+    // a change made in a client (a highlight): a version the host has,
+    // the buffer's -- dirty, undone, done again, and put
+    let b = node.state.window(pdf).unwrap().body_buffer().unwrap();
+    let was = node.bytes_of(pdf).unwrap().clone();
+    let marked = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n2 0 obj << /Subtype /Highlight >>\n".to_vec();
+    let (id, _) = server.blobs.add(&marked).unwrap();
+    let now = apex_core::buffer::Bytes { id: id.hex(), len: marked.len() as u64 };
+    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: now.clone(), clean: false }]);
+    assert!(dirty(&node, pdf) && node.bytes_of(pdf) == Some(&now));
+    node.undo(&mut log, ViewId::Body(pdf)).unwrap();
+    assert!(!dirty(&node, pdf) && node.bytes_of(pdf) == Some(&was), "back to the file's");
+    node.redo(&mut log, ViewId::Body(pdf)).unwrap();
+    assert!(dirty(&node, pdf));
+    type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
+    assert_eq!(std::fs::read(dir.join("paper.pdf")).unwrap(), marked);
+    assert!(!dirty(&node, pdf), "{:?}", errors_text(&node));
+    // our own write is no change; another's, the buffer follows when it
+    // is clean, and is flagged stale when it is not
+    let file = dir.join("paper.pdf");
+    assert!(server.pump(&mut log, &node, ServerEvent::File(file.clone())).is_empty());
+    std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n").unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
+    perform(&mut node, &mut log, props);
+    let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
+    assert!(!dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
+    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: now.clone(), clean: false }]);
+    std::fs::write(&file, b"%PDF-1.7\nand again\n").unwrap();
+    let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
+    perform(&mut node, &mut log, props);
+    assert!(node.state.buffer(b).unwrap().stale && node.bytes_of(pdf) == Some(&now));
+    // Get: the file as it is, whatever was held
     type_and(&mut server, &mut log, &mut node, pdf, "", "Get");
-    assert_eq!(reloads(&node), before + 1);
-    // what is written on it is not the file
-    type_and(&mut server, &mut log, &mut node, pdf, "a note\n", "Put");
-    assert!(errors_text(&node).contains("not text"), "{:?}", errors_text(&node));
-    assert!(std::fs::read(dir.join("paper.pdf")).unwrap().starts_with(b"%PDF-1.7"));
+    let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
+    assert!(!dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale && node.bytes_of(pdf).unwrap().id == on_disk);
     let _ = std::fs::remove_dir_all(&dir);
 }

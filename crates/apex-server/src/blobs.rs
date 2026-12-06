@@ -217,6 +217,25 @@ pub trait Host: Send + Sync {
     fn write(&self, path: &str, id: Hash) -> Result<(), String>;
 }
 
+/// Version `id` whole, by its id alone: its manifest as `store` has it
+/// or the host sends it, then `fetch`.
+pub fn fetch_id(host: &dyn Host, store: &Store, id: Hash, base: Option<Hash>, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    let m = match store.manifest(&id) {
+        Some(m) => m,
+        None => {
+            let mut got = None;
+            host.get(&[id], &mut |h, b| {
+                if h == id {
+                    got = Some(b);
+                }
+            })?;
+            let b = got.ok_or_else(|| format!("{id:?}: the host has no such version"))?;
+            Manifest::decode(&b).ok_or_else(|| format!("{id:?}: not a version"))?
+        }
+    };
+    fetch(host, store, id, &m, base, progress)
+}
+
 /// Version `id` (its manifest `m`) whole, from `store`, the host sent
 /// what it lacks: a patch from `base`, a version it holds whole, when
 /// much is missing, else the chunks. `progress` told how much of what

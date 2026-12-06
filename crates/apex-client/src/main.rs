@@ -626,10 +626,11 @@ impl Render for Acme {
                 } else if s.body.dy() > 0 {
                     let body = match pane.body {
                         // a file shown as itself: what has come of it
-                        Body::Text(_) if self.node.kind_of(shows) == apex_core::WinKind::Media => {
+                        // (the version of them its buffer holds)
+                        Body::Text(_) if self.node.is_bytes(shows) => {
                             let path = self.node.path_of(shows);
-                            let reload = pane.reload;
-                            self.media_body(shows, &path, reload, cx)
+                            let want = self.node.bytes_of(shows).map(|b| b.id.clone()).unwrap_or_default();
+                            self.media_body(shows, &path, &want, cx)
                         }
                         Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
                         Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),

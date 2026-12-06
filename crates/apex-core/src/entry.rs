@@ -123,10 +123,15 @@ pub enum BufferOp {
     /// shows), what it is, and whether it is scratch -- no file behind
     /// it to Put, nothing for Del to ask about (a transcript, a tool's
     /// window, errors, a preview).
-    Create { name: String, text: String, disk_hash: Option<String>, kind: WinKind, scratch: bool },
+    /// A file that is not text has its `bytes`, and no text.
+    Create { name: String, text: String, disk_hash: Option<String>, kind: WinKind, scratch: bool, bytes: Option<crate::buffer::Bytes> },
     /// Replace `nd` runes at `q0` (of the text at `version`) with `text`.
     /// Consecutive edits with the same `group` undo together.
     Edit { version: Version, q0: usize, nd: usize, text: String, group: GroupId },
+    /// The buffer's bytes now `bytes` (of the text at `version`), a
+    /// version the host's store holds whole: Highlight in a PDF, Get,
+    /// the file changed on disk. Undone as an edit is.
+    Bytes { version: Version, bytes: crate::buffer::Bytes, group: GroupId },
     /// Undo the most recent group (its inverse is derived from history).
     Undo { version: Version },
     /// Redo the most recently undone group.
@@ -580,10 +585,9 @@ pub enum WinKind {
     /// A page (`Body::Page`): a web page, a file shown as one (a
     /// Markdown preview, a diff).
     Page,
-    /// A file that is not text (a PDF, an image, an SVG, anything else
-    /// with no text in it), drawn by the client as itself. Its buffer's
-    /// text is not the file's: it is what is written on it, its
-    /// annotations, a line each, edited, undone and Put as any text is.
+    /// What a file that is not text was before its buffer held its
+    /// bytes (`Buffer::bytes`, a `File`'s): read in a dump an older apex
+    /// wrote, and opened as such a file again. Nothing is made of it.
     Media,
 }
 

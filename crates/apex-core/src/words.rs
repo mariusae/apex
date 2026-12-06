@@ -51,7 +51,7 @@ pub enum Kind {
     Web,
     /// A page drawn from a buffer: a preview, a diff.
     Page,
-    /// A file shown as itself: a PDF, an image (`WinKind::Media`).
+    /// A file shown as itself: a PDF, an image (`Buffer::bytes`).
     Media,
 }
 

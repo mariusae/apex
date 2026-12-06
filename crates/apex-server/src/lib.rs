@@ -314,6 +314,32 @@ pub struct Server {
     /// error), in which state, as `status_flags` last saw them; none
     /// before it first looked.
     asking: Option<HashMap<WindowId, apex_core::status::State>>,
+    /// The host's store of files' bytes (`blobs`, DESIGN.md "Bytes"):
+    /// what a buffer of a file that is not text holds is a version
+    /// here. The daemon's own; a server in a test's or an app's process
+    /// has one of its own (`here_store`) unless it is given one.
+    pub blobs: std::sync::Arc<apex_blob::Store>,
+}
+
+/// A store for a server none was given: this process's, in its temp
+/// directory.
+pub fn here_store() -> std::sync::Arc<apex_blob::Store> {
+    static STORE: std::sync::OnceLock<std::sync::Arc<apex_blob::Store>> = std::sync::OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let root = std::env::temp_dir().join(format!("apex-here-blobs-{}", std::process::id()));
+            std::sync::Arc::new(apex_blob::Store::open(root, 8 << 30).expect("a store of files' bytes"))
+        })
+        .clone()
+}
+
+/// The version of a file's bytes, as a buffer holds it: its id in
+/// hex, and its length.
+pub fn bytes_of(store: &apex_blob::Store, path: &Path) -> Result<apex_core::buffer::Bytes, String> {
+    match blobs::version(store, path) {
+        apex_blob::wire::Said::Version { id, manifest } => Ok(apex_core::buffer::Bytes { id: id.hex(), len: manifest.len() }),
+        apex_blob::wire::Said::Gone(why) => Err(why),
+    }
 }
 
 impl Server {
@@ -374,6 +400,7 @@ impl Server {
             watches,
             put_warned: HashMap::new(),
             known: Default::default(),
+            blobs: here_store(),
             gone: BTreeSet::new(),
             failed: None,
             edit: apex_edit::Edit::new(),
@@ -479,17 +506,17 @@ impl Server {
     /// leader reuses a window already showing it.
     pub fn open_file(&self, col: ColumnId, from: Option<WindowId>, dir: &Path, name: &str, select_line: Option<usize>) -> Result<Proposal, String> {
         let path = resolve(dir, name);
-        // a file that is not text is drawn by the client as itself: what
-        // its window's buffer holds is what is written on it, nothing
-        // to begin with (`WinKind::Media`)
+        // a file that is not text: its buffer holds its bytes, a version
+        // in the store, and the client draws them as what they are
         if path.is_file() && files::head(&path).is_ok_and(|h| files::is_media(&path, &h)) {
-            let hash = Text::new("").content_hash();
-            return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::Media, text: String::new(), hash, select_line });
+            let bytes = bytes_of(&self.blobs, &path)?;
+            let hash = bytes.id.clone();
+            return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::File, text: String::new(), hash, select_line, bytes: Some(bytes) });
         }
         let (display, text) = self.read_path(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let hash = Text::new(&text).content_hash();
         let kind = if path.is_dir() { WinKind::Dir } else { WinKind::File };
-        Ok(Proposal::OpenWindow { col, from, name: display, kind, text, hash, select_line })
+        Ok(Proposal::OpenWindow { col, from, name: display, kind, text, hash, select_line, bytes: None })
     }
 
     fn put(&mut self, view: &Node, w: FaceRef, arg: Option<&str>) -> Result<Vec<Proposal>, String> {
@@ -498,10 +525,7 @@ impl Server {
         let (buf_name, text, version) = (buf.name.clone(), buf.text.to_string(), buf.version);
         // a scratch window (errors, a preview, a transcript) or a
         // directory has no file to be written to, unless one is named
-        // what is written on a file drawn as itself is not its text
-        if buf.kind == WinKind::Media {
-            return Err(format!("Put: {buf_name}: not text"));
-        }
+        let bytes = buf.bytes.clone();
         if arg.is_none() && (buf.scratch || buf.kind != WinKind::File) {
             return Err("Put: no file name".into());
         }
@@ -530,8 +554,19 @@ impl Server {
         // text without them, and the buffer loses them too, as an undo
         // step of its own
         let autoindent = view.state.window(w.window).map(|x| x.autoindent).unwrap_or(false);
-        let (text, runs) = if autoindent { apex_core::text::trim_trailing_blanks(&text) } else { (text, Vec::new()) };
-        let hash = Text::new(&text).content_hash();
+        // (bytes are written as they are: the version, from the store)
+        let (data, hash, runs) = match &bytes {
+            Some(b) => {
+                let id = apex_blob::Hash::parse(&b.id).ok_or("Put: not a version")?;
+                let data = self.blobs.read(&id).ok_or_else(|| format!("Put: {name}: not all of its bytes are here"))?;
+                (data, b.id.clone(), Vec::new())
+            }
+            None => {
+                let (text, runs) = if autoindent { apex_core::text::trim_trailing_blanks(&text) } else { (text, Vec::new()) };
+                let hash = Text::new(&text).content_hash();
+                (text.into_bytes(), hash, runs)
+            }
+        };
         // the file as it is this moment, not as the watcher last said: a
         // change it has yet to tell of is not written over unasked, and a
         // warning is for what was there when it was given
@@ -542,13 +577,14 @@ impl Server {
         };
         let warned = self.put_warned.get(&b).filter(|(n, _)| *n == name).map(|(_, was)| was.clone());
         let basis = files::Basis { hash: disk_hash, stale, seen, lossy, renamed, warned };
-        if let Err(r) = files::may_write(&name, &files::at(&target), &basis, &hash) {
+        let at = if bytes.is_some() { files::bytes_at(&target) } else { files::at(&target) };
+        if let Err(r) = files::may_write(&name, &at, &basis, &hash) {
             if let Some(was) = r.warned {
                 self.put_warned.insert(b, (name, was));
             }
             return Err(r.text);
         }
-        files::write(&target, text.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+        files::write(&target, &data).map_err(|e| format!("{name}: {e}"))?;
         self.put_warned.remove(&b);
         self.gone.remove(&b);
         self.known().wrote(&target);
@@ -563,10 +599,11 @@ impl Server {
 
     fn get(&self, view: &Node, w: FaceRef) -> Result<Proposal, String> {
         let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Get: not a text window")?;
-        let (name, kind) = view.state.buffer(b).map(|b| (b.name.clone(), b.kind)).map_err(|e| e.to_string())?;
-        // a file drawn as itself is read again by the client that draws it
-        if kind == WinKind::Media {
-            return Ok(Proposal::Reload { window: w.window.into() });
+        let (name, is_bytes) = view.state.buffer(b).map(|b| (b.name.clone(), b.bytes.is_some())).map_err(|e| e.to_string())?;
+        // bytes: the version on disk, whatever was held
+        if is_bytes {
+            let bytes = bytes_of(&self.blobs, Path::new(&name))?;
+            return Ok(Proposal::SetBytes { buffer: b, version: None, bytes, clean: true });
         }
         let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
         let hash = Text::new(&text).content_hash();
@@ -1402,6 +1439,9 @@ impl Server {
     fn path_changed(&mut self, view: &Node, path: &Path) -> Vec<Proposal> {
         let name = path.to_string_lossy().to_string();
         let Some(buf) = view.state.buffers.values().find(|b| b.name == name && b.kind == WinKind::File && !b.scratch) else { return Vec::new() };
+        if buf.bytes.is_some() {
+            return self.bytes_changed(buf, path);
+        }
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             // was there, now gone (deleted, renamed away): the text stays,
@@ -1423,6 +1463,39 @@ impl Server {
         }
         self.known().read(path, utf8);
         self.content_changed(buf, text)
+    }
+
+    /// A file whose buffer holds its bytes changed on disk: its version
+    /// now, the buffer's if it is clean, else the stale flag; gone, as a
+    /// text's file is.
+    fn bytes_changed(&mut self, buf: &apex_core::buffer::Buffer, path: &Path) -> Vec<Proposal> {
+        let bytes = match bytes_of(&self.blobs, path) {
+            Ok(b) => b,
+            Err(_) if !path.exists() => {
+                let Some(hash) = buf.disk_hash.clone().filter(|_| !buf.stale) else { return Vec::new() };
+                self.gone.insert(buf.id);
+                return vec![Proposal::Stale { buffer: buf.id, hash }];
+            }
+            Err(_) => return Vec::new(),
+        };
+        let back = self.gone.remove(&buf.id) && buf.stale;
+        if self.watches.written.get(path) == Some(&bytes.id) && !back {
+            return Vec::new(); // our own write
+        }
+        if buf.disk_hash.as_deref() == Some(bytes.id.as_str()) {
+            if back && !buf.marked {
+                return vec![Proposal::Clean { buffer: buf.id, version: buf.clean_version, hash: Some(bytes.id) }];
+            }
+            return Vec::new();
+        }
+        if buf.dirty() {
+            if buf.stale && !back {
+                return Vec::new();
+            }
+            vec![Proposal::Stale { buffer: buf.id, hash: bytes.id }]
+        } else {
+            vec![Proposal::SetBytes { buffer: buf.id, version: Some(buf.version), bytes, clean: true }]
+        }
     }
 
     /// What the disk now says a buffer's content is: nothing new, a

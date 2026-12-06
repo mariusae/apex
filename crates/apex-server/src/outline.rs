@@ -55,7 +55,7 @@ pub struct Entry {
 pub fn of(node: &Node, w: FaceRef, now_ms: u64) -> Option<Vec<Entry>> {
     let win = node.pane(w)?;
     let items = node.outline(w)?;
-    let media = node.kind_of(w) == apex_core::WinKind::Media;
+    let media = node.is_bytes(w);
     let len = match win.body {
         Body::Text(b) => node.state.buffer(b).ok()?.text.len(),
         _ => 0,

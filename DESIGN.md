@@ -2957,8 +2957,9 @@ directory's own window has no such row.
 
 ## Bytes
 
-*Steps 1 and 2 of 5 built: the store, the transfer, every reader and
-writer on it, and `file://` gone. The rest planned, in order, below.* A file's bytes go between the session's
+*Steps 1 to 4 of 5 built: the store, the transfer, every reader and
+writer on it and `file://` gone, a buffer of bytes, a PDF's marks in
+its bytes. The SVG as text, and step 5, planned below.* A file's bytes go between the session's
 host and an app one way, whatever the file is and however it is shown:
 a PDF drawn, an image, a page's resources, a document's pictures, a
 diff's sides, a Quick Look preview, a text. How a window shows them is
@@ -3002,61 +3003,90 @@ lacks).
 Every reader and writer is on it (`hostfiles.rs` in the app, its
 store `~/Library/Caches/apex/blobs` for every session and kept between
 them; `Remote::read_file`, `write_file` for tools and the CLI): a PDF
-or an image read and watched (each version fetched against the last
-shown, so a PDF rewritten on the host comes as a patch), a PDF's Put
-(a patch from the version shown), a page's `apexfile://` resources
+or an image read (each version its buffer holds fetched against the
+last shown, so a PDF rewritten on the host comes as a patch), a PDF
+changed here (a patch from the version shown), a page's `apexfile://` resources
 and the reload on their change, a document's pictures, the diff
 view's file, Quick Look's copy, `apex cat` and `apex put`. A watch
 says a version once: the host may say the file whenever it may have
 moved, and a version not the last said is the change. The daemon
 answers `file://` with a 501 (protocol 89): there is no other way.
 
+**A buffer is bytes** (protocol 90). A buffer of a file that is not
+text holds a version of its bytes (`Buffer::bytes`: its id and
+length), not text, and no window's text is the file's as U+FFFD. The
+version is said in the log -- the buffer made with it
+(`BufferOp::Create`'s `bytes`), and each one after a step of its own
+(`BufferOp::Bytes`, a `Rec` with the bytes before and after) -- and
+is one the host's store holds whole: the daemon's when it reads the
+file (`bytes_of`), a client's once it has pushed it (`push`). So what
+a text has, bytes have, by the same means:
+
+- **Dirty** is the version against the file's (`disk_hash` is the
+  version's id for bytes: `disk_form_hash`); undone back to it, clean.
+- **Undo, Redo** go from version to version.
+- **Put** is the daemon's: the version, from its store, written as the
+  file, asked about first as a text's write is (`files::bytes_at`,
+  `may_write`).
+- **Get** and **a change on disk** are the file's version now
+  (`Proposal::SetBytes`, clean): the buffer's when it is clean, else
+  the stale flag (`bytes_changed`).
+- **A dump** writes the version held; read again, the file as it is
+  and, a change unput the store still has, that over it, dirty (and
+  stale if the file moved since). A dump of an older apex's file shown
+  as itself (`WinKind::Media`, its text its marks) is the file's bytes.
+
+`Media` is no kind: such a window is a `File`'s, drawn as what its
+bytes are by the client (`Node::is_bytes`), which fetches the version
+the buffer holds by its id (`blobs::fetch_id`) -- not the file, which
+it no longer watches: a change comes in the log.
+
+**A PDF's marks are in its bytes.** Highlight and Note change the PDF:
+PDFKit makes the document again from the bytes shown with the mark on
+it (`pdf::with_mark`), they go to the host as a patch from the version
+shown, and are the buffer's next version (`pdf_edit`, `pdf_landed`).
+`%notes` is a lens both ways on the marks the PDF has (`pdf::marks`):
+written from the PDF and again whenever the PDF changes, while it is
+as it was written; Put in it writes what it says into the PDF
+(`with_marks`), a change as a mark is, and puts the PDF.
+
 *Planned:*
 
-3. **A buffer is bytes.** A buffer of a file that is not text holds a
-   version (an op of the log: "now this blob"), not its bytes; Get,
-   Put, dirty, Undo and a change on disk are a text's. `Media` is no
-   kind: it is how the window is drawn, as `doc` is, chosen by what
-   the bytes are. An SVG is text drawn as a picture.
-4. **A PDF's marks in its bytes.** Highlight and Note change the PDF
-   (PDFKit makes the bytes, a patch goes up), `%notes` is a lens both
-   ways on what the PDF's annotations say, and the window's own text
-   is no longer where they are.
-5. **A large text over its chunks.** The text a rope whose leaves are
-   held or stand for a chunk (its hash, and its bytes, runes and
-   lines), fetched as a view, a search or an edit needs it; a text's
-   chunks cut at line ends; its version its manifest's id. Loaded
-   lazily, as the view goes.
+- **An SVG is text drawn as a picture**, its window a text's drawn as
+  `doc` is, chosen by what the text is. (Now its bytes, as an image's.)
+- **A large text over its chunks** (step 5). The text a rope whose
+  leaves are held or stand for a chunk (its hash, and its bytes, runes
+  and lines), fetched as a view, a search or an edit needs it; a
+  text's chunks cut at line ends; its version its manifest's id.
+  Loaded lazily, as the view goes.
 
 ## Files shown as themselves
 
 *Built: the model, images and SVG, the rest of a file shown as what it
 is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
 on its text, its outline from its own table of contents, the `%text`
-lens, highlights and notes (`%notes`, Put).*
+lens, highlights and notes in the PDF (`%notes`, Put).*
 
 A file that is not text -- a PDF, an image, an SVG, anything with a NUL
 in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
 tells it by its first bytes (`files::is_media`; an SVG by its name: it
-is text, and opens as the picture it is) and opens a window of kind
-`WinKind::Media` on it at once, empty. The window is a text window in
-every way the model has -- named by the file's path, found again by it,
-dumped, Zerox'd, closed -- and its buffer's text is not the file's: it
-is what is written on the file, its annotations, a line each, nothing
-to begin with. So what is written on a file is dirty, undone and Put as
-any text is, and Del asks before it is lost.
+is text, and opens as the picture it is) and opens a window on it at
+once whose buffer holds its bytes ("Bytes": `Buffer::bytes`). The
+window is a file's window in every way the model has -- named by the
+file's path, found again by it, dumped, Zerox'd, closed, dirty,
+undone, Put, Got -- and Del asks before a change unput is lost.
 
 The client draws the file in the text's place (`media.rs`). The window
 is there from the first: what has come of the file shows in it -- its
 name, a bar, "1.2 of 4.8 MB" -- read from the session's host over its
 I/O plane (from this machine's disk when the session is here) on a
 thread of its own, and decoded there; a read that fails says why in the
-same place, with Get to try again. It is read by being watched
-(`apex-blob:`, "Bytes"): the host says its version now and at each
-change, each fetched as what this app has not of it, and shown in its
-place once whole, the last one shown until then. Get has the client read it
-anew (`Proposal::Reload`; the daemon reads nothing). One file is read
-once however many windows show it, and let go when none does.
+same place, with Get to try again. What is read is the version its
+buffer holds (`apex-blob:`, "Bytes"), fetched as what this app has not
+of it, and shown in its place once whole, the last one shown until
+then; another version in the buffer (Undo, Get, a change on the host)
+is read in its turn. One file is read once however many windows show
+it, and let go when none does.
 
 - **Images** (PNG, JPEG, GIF's first frame, WebP) at their own size or
   smaller, never larger, in the middle of the window.
@@ -3069,8 +3099,8 @@ once however many windows show it, and let go when none does.
   machine's, else a copy of what was read. Open does the same in any
   of these windows.
 
-Nothing typed goes into the window: it has no text to type in. Put of
-its text as the file is refused ("not text").
+Nothing typed goes into the window: it has no text to type in. ⌘Z
+and ⌘⇧Z are its Undo and Redo.
 
 **A PDF** is drawn by PDFKit (`pdf.rs`): a `PDFView` of its own for
 each body showing one, laid over gpui's view where the body is, as a
@@ -3125,34 +3155,26 @@ is drawn at twice its size, so it is sharp up to that.
   (`Text`, `RuleAction::Client` `pdftext`), and answers it from the
   bytes it shows. Here the text is text: Edit, finer addresses
   (`paper.pdf%text:/Theorem 3/`), ⌘⇧C and the rest are a text's.
-- **Its marks are what is written on it.** The window's text is its
-  highlights and notes, a line each: the page, then the words marked
-  (`12 every bounded sequence`), and under it, each line indented by a
-  tab, what is noted of them; a page alone is a note on the page
-  (`pdf::parse`, `write`). Any other line is no mark. They are drawn
-  as PDFKit annotations, a pale yellow (seen by its lightness), each
-  where its words are first found on its page, whatever breaks the
-  page's text has between them (`pdf::locate`); a note says itself on
-  its highlight, and a note with no words found is a note at the
-  page's top left.
+- **Its marks are its own**: highlights and notes, PDFKit annotations
+  in the file, drawn as PDFKit draws them. New ones are a pale yellow
+  (seen by its lightness).
   - **`Highlight`** in its tag marks what is selected in it; **`Note`**
     does, and puts on `%notes` with the caret on a new indented line
-    under the mark (on nothing selected, the page shown). Both are the
-    client's rules (`pdfhighlight`, `pdfnote`), as `Text` is.
-  - **`%notes`** is its own text seen again (`FaceBody::Own`), to write
-    in: a face on a file shown as itself is text (`Node::kind_of`),
-    though the window's own body is the PDF.
-  - **Put** (⌘S, from the window or `%notes`) writes the marks into the
-    file: PDFKit makes the document again from the bytes shown, with
-    the highlights and notes it had taken off and these on, and it
-    goes to the host as a patch from the version shown (`apex-blob:`,
-    "Bytes") on a thread; the window is clean as of what was put once it is there.
-    The daemon's Put still refuses: this is the client's, which has the
-    PDF.
-  - **Opened, or read again** (Get, a change on the host), the marks
-    the file has of its own are the window's text -- unless what is
-    written there is unput, which stays, to be put over them. So a PDF
-    annotated elsewhere opens with its highlights and notes written out.
+    under the mark (on nothing selected, a note on the page shown).
+    Both are the client's rules (`pdfhighlight`, `pdfnote`), as `Text`
+    is, and each is a change to the PDF ("Bytes"): dirty until Put,
+    undone with Undo.
+  - **`%notes`** writes them out, a line each: the page, then the words
+    marked (`12 every bounded sequence`), and under it, each line
+    indented by a tab, what is noted of them; a page alone is a note on
+    the page (`pdf::parse`, `write`). Any other line is no mark. A
+    scratch lens, written from the PDF as it is and again as it
+    changes, until it is typed in; **Put** in it makes the PDF's marks
+    what it says -- each where its words are first found on its page,
+    whatever breaks the page's text has between them (`pdf::locate`),
+    a note with no words found a note at the page's top left -- and
+    puts the PDF.
+  - **Put** in the PDF's own window is any file's: the version held.
 
 ## Lenses
 

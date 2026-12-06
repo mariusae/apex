@@ -768,13 +768,14 @@ impl State {
 
     fn apply_buffer(&mut self, id: BufferId, op: &BufferOp) -> Result<Applied, ApplyError> {
         match op {
-            BufferOp::Create { name, text, disk_hash, kind, scratch } => {
+            BufferOp::Create { name, text, disk_hash, kind, scratch, bytes } => {
                 if self.buffers.contains_key(&id) {
                     return Err(ApplyError::Exists(format!("buffer {id}")));
                 }
                 let mut b = Buffer::new(id, name, text, disk_hash.clone());
                 b.kind = *kind;
                 b.scratch = *scratch;
+                b.bytes = bytes.clone();
                 self.buffers.insert(id, b);
             }
             BufferOp::Edit { version, q0, nd, text, group } => {
@@ -783,6 +784,13 @@ impl State {
                     return Err(ApplyError::Version { shard: Shard::Buffer(id), expected: b.version, got: *version });
                 }
                 b.edit(*q0, *nd, text, *group);
+            }
+            BufferOp::Bytes { version, bytes, group } => {
+                let b = self.buffer_mut(id)?;
+                if b.version != *version {
+                    return Err(ApplyError::Version { shard: Shard::Buffer(id), expected: b.version, got: *version });
+                }
+                b.set_bytes(bytes.clone(), *group);
             }
             BufferOp::Undo { version } => {
                 let b = self.buffer_mut(id)?;

@@ -134,6 +134,66 @@ fn unsaved_text_over_a_file_changed_since_is_stale() {
     assert!(body(&node2, w).stale);
 }
 
+/// Files' bytes as the host has them: each file's version now, and
+/// the versions its store holds.
+struct Bytes {
+    files: BTreeMap<String, apex_core::buffer::Bytes>,
+    held: Vec<String>,
+}
+
+impl Host for Bytes {
+    fn read(&mut self, _: &str) -> Option<(String, String)> {
+        None
+    }
+    fn term(&mut self, _: &mut Log, _: &str, _: &str, _: Option<&dump::DumpResume>) -> Option<TermId> {
+        None
+    }
+    fn bytes(&mut self, name: &str) -> Option<apex_core::buffer::Bytes> {
+        self.files.get(name).cloned()
+    }
+    fn has_bytes(&mut self, id: &str) -> bool {
+        self.held.iter().any(|h| h == id)
+    }
+}
+
+#[test]
+fn a_files_bytes_are_read_again_and_a_change_unput_is_held_over_them() {
+    let v = |id: &str| apex_core::buffer::Bytes { id: id.into(), len: 9 };
+    let (mut log, mut node, col) = session();
+    let b = node.create_bytes_buffer(&mut log, "/w/paper.pdf", v("one")).unwrap();
+    let w = node.open_window(&mut log, col, b).unwrap();
+    let b2 = node.create_bytes_buffer(&mut log, "/w/shot.png", v("png")).unwrap();
+    let w2 = node.open_window(&mut log, col, b2).unwrap();
+    node.set_bytes(&mut log, b, v("marked")).unwrap();
+    assert!(body(&node, w).dirty() && !body(&node, w2).dirty());
+    let d = again(&dump::dump(&node.state, &mut |_| None));
+    // the PDF changed on disk since, the change still in the store: held
+    // over the file as it is, dirty and stale; the image read again
+    let (mut log2, mut node2) = bare();
+    let mut host = Bytes { files: BTreeMap::from([("/w/paper.pdf".into(), v("two")), ("/w/shot.png".into(), v("png2"))]), held: vec!["marked".into()] };
+    node2.load_dump(&mut log2, &d, &mut host).unwrap();
+    let (w, w2) = (named(&node2, "/w/paper.pdf")[0], named(&node2, "/w/shot.png")[0]);
+    assert_eq!(body(&node2, w).bytes, Some(v("marked")));
+    assert!(body(&node2, w).dirty() && body(&node2, w).stale);
+    assert_eq!(body(&node2, w2).bytes, Some(v("png2")));
+    assert!(!body(&node2, w2).dirty());
+    // undone, the file as it is now
+    node2.undo(&mut log2, ViewId::Body(w)).unwrap();
+    assert_eq!(body(&node2, w).bytes, Some(v("two")));
+    // a dump an older apex wrote, of a file drawn as itself (its text
+    // its marks): the file's bytes now
+    let mut old = d.clone();
+    for b in &mut old.buffers {
+        b.bytes = None;
+        b.kind = WinKind::Media;
+        b.text = Some("3 some words\n".into());
+    }
+    let (mut log3, mut node3) = bare();
+    node3.load_dump(&mut log3, &old, &mut host).unwrap();
+    let w = named(&node3, "/w/paper.pdf")[0];
+    assert_eq!((body(&node3, w).bytes.clone(), body(&node3, w).text.to_string(), body(&node3, w).kind), (Some(v("two")), String::new(), WinKind::File));
+}
+
 #[test]
 fn a_file_marked_changed_is_still_marked() {
     let (mut log, mut node, col) = session();

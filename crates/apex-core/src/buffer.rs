@@ -16,12 +16,25 @@ pub struct View {
     pub origin: usize,
 }
 
-/// One edit as recorded for undo: what was there and what replaced it.
+/// A version of a file's bytes, as the host's store has it (DESIGN.md
+/// "Bytes"): its id (`apex_blob::Hash`, in hex) and how long it is.
+/// What a buffer of a file that is not text holds in place of text.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Bytes {
+    pub id: String,
+    pub len: u64,
+}
+
+/// One edit as recorded for undo: what was there and what replaced it
+/// -- runes, or a buffer's bytes, one version for another.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Rec {
     pub q0: usize,
     pub deleted: String,
     pub inserted: String,
+    /// The bytes before and after, where this was a change of them.
+    #[serde(default)]
+    pub bytes: Option<(Bytes, Bytes)>,
 }
 
 impl Rec {
@@ -185,6 +198,11 @@ pub struct Buffer {
     /// preview): nothing to Put, nothing for Del to ask about.
     pub scratch: bool,
     pub text: Text,
+    /// The version of the file's bytes it holds, for a file that is not
+    /// text (`BufferOp::Bytes`): drawn as what they are, its text then
+    /// nothing. Dirty, Undo, Put and Get are of these as of a text.
+    #[serde(default)]
+    pub bytes: Option<Bytes>,
     /// Number of modifying entries applied.
     pub version: Version,
     /// Version at the last load or Put.
@@ -255,6 +273,7 @@ impl Buffer {
             kind: crate::entry::WinKind::File,
             scratch: false,
             text: Text::new(text),
+            bytes: None,
             version: 0,
             clean_version: 0,
             disk_hash,
@@ -274,6 +293,9 @@ impl Buffer {
     /// is compared with: a directory's names, however its columns lay
     /// them out (`listing::names`), else the text itself.
     pub fn disk_form_hash(&self) -> String {
+        if let Some(b) = &self.bytes {
+            return b.id.clone();
+        }
         if self.kind == crate::entry::WinKind::Dir {
             Text::new(&crate::listing::names(&self.text.to_string())).content_hash()
         } else {
@@ -317,6 +339,24 @@ impl Buffer {
         self.version += 1;
     }
 
+    /// The bytes now `bytes`, a step of its own under `group` (undone as
+    /// an edit is).
+    pub fn set_bytes(&mut self, bytes: Bytes, group: GroupId) {
+        let was = self.bytes.replace(bytes.clone()).unwrap_or(Bytes { id: String::new(), len: 0 });
+        let rec = Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: Some((was, bytes)) };
+        match self.undo.last_mut() {
+            Some(g) if g.id == group => g.recs.push(rec),
+            _ => {
+                self.undo.push(Group { id: group, recs: vec![rec] });
+                if self.undo.len() > MAX_UNDO {
+                    self.undo.remove(0);
+                }
+            }
+        }
+        self.redo.clear();
+        self.version += 1;
+    }
+
     /// Splice the text and adjust every view; returns the record.
     fn splice(&mut self, q0: usize, nd: usize, text: &str) -> Rec {
         let q0 = q0.min(self.text.len());
@@ -325,7 +365,7 @@ impl Buffer {
         self.text.replace(q0, nd, text);
         let ni = text.chars().count();
         self.adjust_views(q0, nd, ni);
-        Rec { q0, deleted, inserted: text.to_string() }
+        Rec { q0, deleted, inserted: text.to_string(), bytes: None }
     }
 
     /// Mark `name` set to `q0..q1` by `by` at `at`, in place of the one
@@ -444,6 +484,10 @@ impl Buffer {
         let g = self.undo.pop()?;
         let mut range = (0, 0);
         for rec in g.recs.iter().rev() {
+            if let Some((was, _)) = &rec.bytes {
+                self.bytes = Some(was.clone());
+                continue;
+            }
             self.text.replace(rec.q0, rec.inserted_len(), &rec.deleted);
             self.adjust_views(rec.q0, rec.inserted_len(), rec.deleted_len());
             range = (rec.q0, rec.q0 + rec.deleted_len());
@@ -457,6 +501,10 @@ impl Buffer {
         let g = self.redo.pop()?;
         let mut range = (0, 0);
         for rec in &g.recs {
+            if let Some((_, now)) = &rec.bytes {
+                self.bytes = Some(now.clone());
+                continue;
+            }
             self.text.replace(rec.q0, rec.deleted_len(), &rec.inserted);
             self.adjust_views(rec.q0, rec.deleted_len(), rec.inserted_len());
             range = (rec.q0, rec.q0 + rec.inserted_len());
@@ -487,6 +535,10 @@ impl Buffer {
         h.update(self.name.as_bytes());
         h.update(&[0, self.kind as u8, self.scratch as u8]);
         self.text.hash_into(h);
+        if let Some(b) = &self.bytes {
+            h.update(b.id.as_bytes());
+            h.update(&b.len.to_le_bytes());
+        }
         h.update(&self.version.to_le_bytes());
         h.update(&self.clean_version.to_le_bytes());
         h.update(&[self.stale as u8, self.marked as u8]);
@@ -511,6 +563,10 @@ impl Buffer {
                     h.update(&[0]);
                     h.update(r.inserted.as_bytes());
                     h.update(&[0]);
+                    if let Some((a, b)) = &r.bytes {
+                        h.update(a.id.as_bytes());
+                        h.update(b.id.as_bytes());
+                    }
                 }
             }
         }
@@ -692,6 +748,24 @@ mod tests {
             b.set_mark(&format!("n{i}"), 0, 1, AttachmentId(1), 0);
         }
         assert_eq!(b.marks.len(), MAX_MARKS + 1);
+    }
+
+    #[test]
+    fn bytes_are_changed_undone_and_clean_as_a_text_is() {
+        let v = |id: &str| Bytes { id: id.into(), len: 3 };
+        let mut b = Buffer::new(BufferId(1), "/a.pdf", "", Some("one".into()));
+        b.bytes = Some(v("one"));
+        assert!(!b.dirty());
+        b.set_bytes(v("two"), GroupId(1));
+        assert!(b.dirty() && b.bytes == Some(v("two")));
+        b.undo();
+        assert_eq!(b.bytes, Some(v("one")));
+        assert!(!b.dirty(), "back to what is on disk");
+        b.redo();
+        assert_eq!(b.bytes, Some(v("two")));
+        b.clean_version = b.version;
+        b.disk_hash = Some("two".into());
+        assert!(!b.dirty());
     }
 
     #[test]

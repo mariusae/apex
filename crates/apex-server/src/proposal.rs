@@ -19,6 +19,10 @@ pub enum Proposal {
         text: String,
         hash: String,
         select_line: Option<usize>,
+        /// A file that is not text: its bytes, its buffer's in place of
+        /// text (`Buffer::bytes`).
+        #[serde(default)]
+        bytes: Option<apex_core::buffer::Bytes>,
     },
     /// A face put on `window` by `by` (`state::Face`): another body of
     /// the window, shown in its place until the face is taken away, the
@@ -94,6 +98,11 @@ pub enum Proposal {
     /// buffer is still at `version` (a watched file changed) — a buffer
     /// edited meanwhile is flagged stale instead.
     SetContent { buffer: BufferId, version: Option<Version>, text: String, hash: String },
+    /// A buffer's bytes now `bytes`, a version the host's store holds
+    /// whole: a change made in a client (Highlight in a PDF), or, `clean`,
+    /// what is on disk (Get, the file changed) -- only if the buffer is
+    /// still at `version`, when one is given, else flagged stale.
+    SetBytes { buffer: BufferId, version: Option<Version>, bytes: apex_core::buffer::Bytes, clean: bool },
     /// The file on disk equals the buffer at `version` (`Put`).
     /// The buffer is clean at this version, and this is what stands on
     /// disk -- `None` when nothing does, as for a window a tool writes.
@@ -293,7 +302,7 @@ pub enum FaceBody {
 /// searched in, if any.
 pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<WindowId>, CoreError> {
     match p {
-        Proposal::OpenWindow { col, from, name, kind, text, hash, select_line } => {
+        Proposal::OpenWindow { col, from, name, kind, text, hash, select_line, bytes } => {
             if let Some(at) = node.body_at(&name, kind) {
                 // acme's openfile: show it (a window with no lines grows a
                 // few), and jump the mouse to the selection
@@ -303,7 +312,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 node.warp = Some(Warp::Sel(at.view()));
                 return Ok(Some(at.window));
             }
-            let b = node.create_buffer_as(log, &name, &text, Some(hash.clone()), kind, false)?;
+            let b = match bytes {
+                Some(bytes) => node.create_bytes_buffer(log, &name, bytes)?,
+                None => node.create_buffer_as(log, &name, &text, Some(hash.clone()), kind, false)?,
+            };
             let w = node.make_window(log, from, col, b)?;
             // a directory in columns to fit where it landed
             node.columnate_dir(log, b, hash)?;
@@ -408,6 +420,27 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             let version = node.state.buffer(buffer)?.version;
             node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash.clone()) }))?;
             node.columnate_dir(log, buffer, hash)?;
+            Ok(None)
+        }
+        Proposal::SetBytes { buffer, version, bytes, clean } => {
+            let b = node.state.buffer(buffer)?;
+            if b.bytes.is_none() {
+                return Err(CoreError::Missing(format!("buffer {buffer}: not a file's bytes")));
+            }
+            if clean && version.is_some_and(|v| v != b.version) && b.dirty() {
+                if !b.stale {
+                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Stale { disk_hash: bytes.id }))?;
+                }
+                return Ok(None);
+            }
+            let id = bytes.id.clone();
+            if b.bytes.as_ref() != Some(&bytes) {
+                node.set_bytes(log, buffer, bytes)?;
+            }
+            if clean {
+                let version = node.state.buffer(buffer)?.version;
+                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(id) }))?;
+            }
             Ok(None)
         }
         Proposal::Clean { buffer, version, hash } => {
@@ -646,7 +679,7 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
 
 fn select(node: &mut Node, log: &mut Log, w: FaceRef, line: Option<usize>) -> Result<(), CoreError> {
     // a file shown as itself: its page `n`, as the client shows it
-    if node.kind_of(w) == WinKind::Media {
+    if node.is_bytes(w) {
         if let Some(n) = line.and_then(|n| apex_core::node::page_of(&Pos::Line(n))) {
             node.scroll_page(log, w, Some(Scroll::Line(n)))?;
         }

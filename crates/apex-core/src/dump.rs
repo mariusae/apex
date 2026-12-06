@@ -92,6 +92,10 @@ pub struct DumpBuffer {
     pub marks: Vec<DumpMark>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub minted: u64,
+    /// A file that is not text: the version of its bytes the buffer
+    /// held (`Buffer::bytes`), unput when it is not `disk_hash`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<crate::buffer::Bytes>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -275,9 +279,9 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
     for b in shown.iter().filter_map(|b| state.buffers.get(b)) {
         // what is on disk as it was read is read again (a buffer never
         // read nor put has no file to be read from)
-        let on_disk = matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty();
+        let on_disk = (matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty()) || b.bytes.is_some();
         let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
-        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked, marks, minted: b.minted });
+        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone() });
     }
     let l = &state.layout;
     d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
@@ -293,6 +297,16 @@ pub trait Host {
     /// into it before its shell starts, and `resume` the program to start
     /// in it again, when one said how.
     fn term(&mut self, log: &mut Log, dir: &str, history: &str, resume: Option<&DumpResume>) -> Option<TermId>;
+    /// A file that is not text as a buffer holds it (`Buffer::bytes`):
+    /// the version of its bytes now; none when it is gone, or is text.
+    fn bytes(&mut self, _name: &str) -> Option<crate::buffer::Bytes> {
+        None
+    }
+    /// Whether the host's store holds version `id` of a file's bytes
+    /// whole, to be had again.
+    fn has_bytes(&mut self, _id: &str) -> bool {
+        false
+    }
 }
 
 impl Node {
@@ -322,7 +336,29 @@ impl Node {
         // the buffers: read again, or as written
         let mut bufs: BTreeMap<u64, BufferId> = BTreeMap::new();
         for b in &d.buffers {
-            let id = match &b.text {
+            // a file's bytes (or, written by an older apex, a file drawn
+            // as itself, whose text was its marks): as it is now, and
+            // what was held over it, unput, while the store has it
+            let disk = (b.bytes.is_some() || b.kind == WinKind::Media).then(|| host.bytes(&b.name)).flatten();
+            let held = b.bytes.clone().filter(|h| b.disk_hash.as_deref() != Some(h.id.as_str()) && host.has_bytes(&h.id));
+            let id = match (disk, held) {
+                (Some(now), held) => {
+                    let id = self.create_bytes_buffer(log, &b.name, now.clone())?;
+                    if let Some(h) = held.filter(|h| *h != now) {
+                        self.set_bytes(log, id, h)?;
+                        if b.disk_hash.as_deref().is_some_and(|was| was != now.id) {
+                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Stale { disk_hash: now.id.clone() }))?;
+                        }
+                    }
+                    id
+                }
+                (None, Some(h)) => {
+                    let id = self.create_bytes_buffer(log, &b.name, h)?;
+                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
+                    id
+                }
+                _ if b.bytes.is_some() || b.kind == WinKind::Media => self.create_buffer_as(log, &b.name, "", None, WinKind::File, b.scratch)?,
+                _ => match &b.text {
                 None => {
                     let (name, text) = host.read(&b.name).unwrap_or_else(|| (b.name.clone(), String::new()));
                     let hash = Text::new(&text).content_hash();
@@ -347,6 +383,7 @@ impl Node {
                     id
                 }
                 Some(text) => self.create_buffer_as(log, &b.name, text, b.disk_hash.clone(), b.kind, b.scratch)?,
+                },
             };
             // its marks, where they were (held to the text there is: a
             // file read again may be another than the one marked), and

@@ -671,7 +671,7 @@ impl Acme {
         }
         let scroll = self.outline_scroll(w)?;
         // a PDF: each entry at its page, down the pages it has
-        if self.node.kind_of(w) == apex_core::WinKind::Media {
+        if self.node.is_bytes(w) {
             let heads = entries.into_iter().map(|e| TocHead { level: e.level, title: e.title, top: match e.at { apex_server::outline::At::Sheet(n) => f64::from(n.max(1) - 1), _ => 0. }, crop: e.crop, detail: e.detail, failed: e.failed, send: None, id: e.id }).collect();
             let toc = Toc { height: scroll.1, heads, show: self.node.outline_show(w) };
             let current = toc.current(Some(scroll));
@@ -704,7 +704,7 @@ impl Acme {
     /// pixels, a terminal's rows of history, a text's lines.
     fn outline_scroll(&self, w: FaceRef) -> Option<(f64, f64, f64)> {
         // (a PDF's, in pages, where it is shown here)
-        if self.node.kind_of(w) == apex_core::WinKind::Media {
+        if self.node.is_bytes(w) {
             return self.pdfs.scroll(w);
         }
         match self.node.pane(w)?.body {
@@ -743,7 +743,7 @@ impl Acme {
             apex_core::Body::Term(_) if n < 2 => return None,
             apex_core::Body::Term(_) => {}
             // (a PDF's: its entries' pages and how many there are)
-            apex_core::Body::Text(_) if self.node.kind_of(w) == apex_core::WinKind::Media => self.pdfs.scroll(w)?.1.to_bits().hash(&mut h),
+            apex_core::Body::Text(_) if self.node.is_bytes(w) => self.pdfs.scroll(w)?.1.to_bits().hash(&mut h),
             apex_core::Body::Text(b) => self.node.state.buffer(b).ok()?.version.hash(&mut h),
             apex_core::Body::Page(_) => {
                 let said = self.webs.said(w).filter(|t| t.heads.len() == n && n >= 2)?;
@@ -798,7 +798,7 @@ impl Acme {
         let Some(body) = self.node.pane(w).map(|x| x.body) else { return false };
         // a PDF: to the entry's page before or after the one at the top;
         // past the first, the first page, past the last, the last
-        if self.node.kind_of(w) == apex_core::WinKind::Media {
+        if self.node.is_bytes(w) {
             let (Some(entries), Some((_, pages, _)), Some(now)) = (self.node.outline(w), self.pdfs.scroll(w), self.pdfs.page(w)) else { return false };
             let ats: Vec<u32> = entries.iter().map(|e| e.at as u32).collect();
             let to = if up { ats.iter().rev().copied().find(|&a| a < now).unwrap_or(1) } else { ats.iter().copied().find(|&a| a > now).unwrap_or(pages as u32) };
@@ -861,7 +861,7 @@ impl Acme {
     /// heading; a text with the item's line at its top, dot there.
     pub fn outline_go(&mut self, w: FaceRef, i: usize) {
         // a PDF: to the entry's page
-        if self.node.kind_of(w) == apex_core::WinKind::Media {
+        if self.node.is_bytes(w) {
             if let Some(apex_server::outline::At::Sheet(n)) = apex_server::outline::of(&self.node, w, 0).and_then(|es| es.get(i).map(|e| e.at)) {
                 self.go_sheet(w, n);
             }

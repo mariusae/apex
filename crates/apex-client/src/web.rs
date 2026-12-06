@@ -540,7 +540,6 @@ pub struct WebHost {
     loading: Option<std::time::Instant>,
     /// Watch streams on the host files this page fetched, by path.
     watches: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
-    plane: Option<IoPlane>,
     /// Where the page last said it was scrolled: top, length, and how much
     /// shows, for the scrollbar beside it.
     scroll: Option<(f64, f64, f64)>,
@@ -1874,7 +1873,7 @@ impl Webs {
                 if zoom != 1.0 {
                     let _ = view.zoom(zoom);
                 }
-                self.hosts.insert(w, WebHost { failed: None, zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, plane: self.plane.clone(), scroll: None, title: None, restoring: None, toc: None, looks: Looks::default(), look_ticks: Default::default(), veil: None, says: None });
+                self.hosts.insert(w, WebHost { failed: None, zoom, zoomed: None, view, url, bounds: Some(bounds), shown: visible, holes: Vec::new(), html, followed: None, reloads: None, owned: None, loading, watches, scroll: None, title: None, restoring: None, toc: None, looks: Looks::default(), look_ticks: Default::default(), veil: None, says: None });
             }
             Err(e) => eprintln!("web: {w}: {e}"),
         }

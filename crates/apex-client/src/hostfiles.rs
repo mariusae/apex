@@ -1,7 +1,8 @@
 //! Files' bytes as this app has them from the session's host (DESIGN.md
 //! "Bytes", `apex_server::blobs`): the one way any part of it reads a
-//! file of the host's or writes one -- a PDF, an image, a page's
-//! resource, a document's picture, a diff's side, a Quick Look copy.
+//! file of the host's or sends one -- a PDF, an image, a page's
+//! resource, a document's picture, a diff's side, a Quick Look copy, a
+//! PDF changed here.
 //!
 //! Its store is the app's cache of what it has been sent
 //! (`~/Library/Caches/apex/blobs`), one for every session and kept
@@ -74,13 +75,12 @@ pub fn read(plane: Option<IoPlane>, path: &str, most: u64, progress: &mut dyn Fn
     }
 }
 
-/// File `path` on the host written as `bytes`, made from version `base`
-/// (which goes as a patch from it). Its new version.
-pub fn write(plane: Option<IoPlane>, path: &str, base: Option<Hash>, bytes: &[u8]) -> Result<Hash, String> {
+/// `bytes` sent to the host, made from version `base` (a patch from
+/// it, else the chunks it lacks): their version, which the host now
+/// holds whole.
+pub fn push(plane: Option<IoPlane>, base: Option<Hash>, bytes: &[u8]) -> Result<Hash, String> {
     let host = host(plane);
-    let id = blobs::write(&*host, &store(), path, base.or_else(|| last_of(path)), bytes)?;
-    read_as(path, id);
-    Ok(id)
+    blobs::push(&*host, &store(), base, bytes)
 }
 
 /// Whether an error from `read` is that the file is not there.

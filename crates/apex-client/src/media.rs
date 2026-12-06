@@ -1,4 +1,4 @@
-//! Files shown as themselves (`WinKind::Media`, DESIGN.md "Files shown
+//! Files shown as themselves (`Buffer::bytes`, DESIGN.md "Files shown
 //! as themselves"): a PDF, an image, an SVG, anything else that is not
 //! text. Their windows are made at once, empty, and what is shown in
 //! them is read here: from the session's host over its I/O plane (from
@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use apex_blob::wire::Said;
 
 use crate::pictures::Picture;
 
@@ -71,8 +70,9 @@ enum Event {
 
 struct File {
     state: State,
-    /// The window's `Get`s seen (`Pane::reload`): another reads it anew.
-    reload: u64,
+    /// The version its buffer holds (`Buffer::bytes`), the one being
+    /// read or shown: another is read in its place.
+    want: String,
     /// Which read this is; what an earlier one says is not heard.
     generation: u64,
     stop: Arc<AtomicBool>,
@@ -92,27 +92,31 @@ pub struct Medias {
 }
 
 impl Medias {
-    /// What is shown of `path` for a window that has asked `reload`
-    /// times (its `Get`s): asked for now when it was not, or asked again
-    /// when `reload` moved on. `plane` and `wake` are for a read that
-    /// starts.
-    pub fn shown(&mut self, path: &str, reload: u64, plane: impl FnOnce() -> Plane, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Shown<'_> {
+    /// What is shown of `path` for a window whose buffer holds version
+    /// `want` of its bytes: read now when it was not, or when it is not
+    /// the one read. `plane` and `wake` are for a read that starts.
+    pub fn shown(&mut self, path: &str, want: &str, plane: impl FnOnce() -> Plane, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Shown<'_> {
         self.land();
-        let again = self.files.get(path).is_none_or(|f| f.reload < reload);
+        let again = self.files.get(path).is_none_or(|f| f.want != want);
         if again {
             let generation = self.files.get(path).map_or(1, |f| f.generation + 1);
             if let Some(f) = self.files.get(path) {
                 f.stop.store(true, Ordering::Relaxed);
             }
             let stop = Arc::new(AtomicBool::new(false));
-            // (what was shown stays shown while it is read again)
+            // (what was shown stays shown while another is read, and is
+            // what that one is fetched against)
             let state = match self.files.remove(path).map(|f| f.state) {
                 Some(State::Ready(r)) => State::Ready(r),
                 _ => State::Loading { got: 0, of: None },
             };
-            self.files.insert(path.to_string(), File { state, reload, generation, stop: stop.clone(), used: Instant::now() });
-            let (events, path2, plane) = (self.events.clone(), path.to_string(), plane());
-            std::thread::spawn(move || read_and_watch(plane, &path2, generation, &events, &stop, wake.as_deref()));
+            let base = match &state {
+                State::Ready(r) => r.id,
+                _ => None,
+            };
+            self.files.insert(path.to_string(), File { state, want: want.to_string(), generation, stop: stop.clone(), used: Instant::now() });
+            let (events, path2, want, plane) = (self.events.clone(), path.to_string(), want.to_string(), plane());
+            std::thread::spawn(move || read_version(plane, &path2, &want, base, generation, &events, &stop, wake.as_deref()));
         }
         let f = self.files.get_mut(path).expect("asked for");
         f.used = Instant::now();
@@ -120,6 +124,14 @@ impl Medias {
             State::Loading { got, of } => Shown::Loading { got: *got, of: *of },
             State::Ready(r) => Shown::Ready(r),
             State::Failed(e) => Shown::Failed(e),
+        }
+    }
+
+    /// A read that failed let go of, to be tried again when it is next
+    /// shown (Get in its window).
+    pub fn forget_failed(&mut self, path: &str) {
+        if self.files.get(path).is_some_and(|f| matches!(f.state, State::Failed(_))) {
+            self.files.remove(path);
         }
     }
 
@@ -160,61 +172,44 @@ impl Medias {
     }
 }
 
-/// Read `path` whole, saying how much has come, then watch it, until
-/// `stop`: the host says each version it comes to, and each is fetched
-/// as what this app has not of it -- a patch from the one before, or
-/// the chunks it lacks (`hostfiles`, DESIGN.md "Bytes").
-fn read_and_watch(plane: Plane, path: &str, generation: u64, events: &Events, stop: &AtomicBool, wake: Option<&(dyn Fn() + Send + Sync)>) {
+/// Version `want` of `path`'s bytes read whole, saying how much has
+/// come: as what this app has not of it (`hostfiles`, DESIGN.md
+/// "Bytes") -- a patch from `base`, the one shown, or the chunks it
+/// lacks.
+#[allow(clippy::too_many_arguments)]
+fn read_version(plane: Plane, path: &str, want: &str, base: Option<apex_blob::Hash>, generation: u64, events: &Events, stop: &AtomicBool, wake: Option<&(dyn Fn() + Send + Sync)>) {
     let say = |e: Event| {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
         events.lock().unwrap().push((path.to_string(), generation, e));
         if let Some(w) = wake {
             w();
         }
     };
+    let Some(id) = apex_blob::Hash::parse(want) else { return say(Event::Failed(format!("{want}: not a version"))) };
     let host = crate::hostfiles::host(plane);
     let store = crate::hostfiles::store();
-    let watch = host.watch(path, None);
-    // the last version shown: what the next is fetched against
-    let mut last: Option<apex_blob::Hash> = None;
     say(Event::Progress { got: 0, of: None });
-    while !stop.load(Ordering::Relaxed) {
-        match watch.rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(Said::Version { id, manifest }) => {
-                if Some(id) == last {
-                    continue;
-                }
-                let len = manifest.len();
-                if len > MOST {
-                    say(Event::Failed(format!("too large to show here ({})", size(len))));
-                    continue;
-                }
-                let first = last.is_none();
-                // (said no more often than a frame or so; and only the
-                // first time: a change comes in place of what is shown)
-                let mut told = Instant::now() - Duration::from_secs(1);
-                let mut progress = |got: u64, lacking: u64| {
-                    if first && told.elapsed() >= Duration::from_millis(50) {
-                        told = Instant::now();
-                        say(Event::Progress { got: len - lacking + got, of: Some(len) });
-                    }
-                };
-                let base = last.or_else(|| crate::hostfiles::last_of(path));
-                match apex_server::blobs::fetch(&*host, &store, id, &manifest, base, &mut progress) {
-                    Ok(bytes) => {
-                        last = Some(id);
-                        crate::hostfiles::read_as(path, id);
-                        let mut r = content(path, bytes);
-                        r.id = Some(id);
-                        say(Event::Done(r));
-                    }
-                    Err(e) => say(Event::Failed(e)),
-                }
-            }
-            // (gone after it was shown: what was shown stays)
-            Ok(Said::Gone(why)) => say(Event::Failed(why)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(_) => break,
+    // (said no more often than a frame or so; and only the first time:
+    // another version comes in place of what is shown)
+    let first = base.is_none();
+    let mut told = Instant::now() - Duration::from_secs(1);
+    let mut progress = |got: u64, lacking: u64| {
+        if first && told.elapsed() >= Duration::from_millis(50) {
+            told = Instant::now();
+            say(Event::Progress { got, of: Some(lacking) });
         }
+    };
+    match apex_server::blobs::fetch_id(&*host, &store, id, base.or_else(|| crate::hostfiles::last_of(path)), &mut progress) {
+        Ok(bytes) if bytes.len() as u64 > MOST => say(Event::Failed(format!("too large to show here ({})", size(bytes.len() as u64)))),
+        Ok(bytes) => {
+            crate::hostfiles::read_as(path, id);
+            let mut r = content(path, bytes);
+            r.id = Some(id);
+            say(Event::Done(r));
+        }
+        Err(e) => say(Event::Failed(e)),
     }
 }
 
@@ -345,36 +340,25 @@ mod tests {
     }
 
     #[test]
-    fn a_file_here_is_read_with_its_progress() {
+    fn a_version_is_read_by_its_id_with_its_progress() {
         let dir = std::env::temp_dir().join(format!("apex-media-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("big.bin");
         let bytes: Vec<u8> = (0..(3u32 << 20) + 5).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
-        let events: Events = Default::default();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (p, ev, st) = (path.to_str().unwrap().to_string(), events.clone(), stop.clone());
-        let reader = std::thread::spawn(move || read_and_watch(None, &p, 1, &ev, &st, None));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let done = loop {
-            if let Some(r) = events.lock().unwrap().iter().find_map(|(_, _, e)| match e {
-                Event::Done(r) => Some(r.clone()),
-                _ => None,
-            }) {
-                break r;
-            }
-            assert!(Instant::now() < deadline, "read");
-            std::thread::sleep(Duration::from_millis(20));
+        // the version as the host has it (in this process: here)
+        let id = match apex_server::blobs::version(&crate::hostfiles::store(), &path) {
+            apex_blob::wire::Said::Version { id, .. } => id,
+            apex_blob::wire::Said::Gone(why) => panic!("{why}"),
         };
-        stop.store(true, Ordering::Relaxed);
-        reader.join().unwrap();
+        let events: Events = Default::default();
+        let stop = AtomicBool::new(false);
+        read_version(None, path.to_str().unwrap(), &id.hex(), None, 1, &events, &stop, None);
+        let said = std::mem::take(&mut *events.lock().unwrap());
+        let Some((_, _, Event::Done(done))) = said.iter().find(|(_, _, e)| matches!(e, Event::Done(_))) else { panic!("read") };
         assert_eq!(*done.bytes, bytes);
-        assert!(done.id.is_some());
-        let said: Vec<_> = events.lock().unwrap().iter().filter_map(|(_, _, e)| match e {
-            Event::Progress { got, of } => Some((*got, *of)),
-            _ => None,
-        }).collect();
-        assert_eq!(said.first(), Some(&(0, None)), "the window says something at once");
+        assert_eq!(done.id, Some(id));
+        assert!(matches!(said.first(), Some((_, _, Event::Progress { got: 0, of: None }))), "the window says something at once");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -393,10 +377,10 @@ use crate::app::Acme;
 use apex_core::FaceRef;
 
 impl Acme {
-    /// The body of a window on a file shown as itself (`at`, its file
-    /// `path`, read again at each of its `reload`s): what has come of it
-    /// so far, in the window's place from the moment it is made.
-    pub fn media_body(&self, at: FaceRef, path: &str, reload: u64, cx: &mut Context<Self>) -> AnyElement {
+    /// The body of a window on a file's bytes (`at`, its file `path`,
+    /// the version its buffer holds `want`): what has come of them so
+    /// far, in the window's place from the moment it is made.
+    pub fn media_body(&self, at: FaceRef, path: &str, want: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
         self.media_drawn.borrow_mut().insert(path.to_string());
         let backend = &self.backend;
@@ -415,6 +399,11 @@ impl Acme {
                     d.on_mouse_down(
                         b,
                         cx.listener(move |this, _, _, cx| {
+                            // (a read that failed is tried again)
+                            if word == "Get" {
+                                let path = this.node.path_of(at);
+                                this.medias.borrow_mut().forget_failed(&path);
+                            }
                             this.execute(at.ctx(), word, cx);
                             cx.stop_propagation();
                             cx.notify();
@@ -424,7 +413,7 @@ impl Acme {
             )
         };
         let mut medias = self.medias.borrow_mut();
-        match medias.shown(path, reload, plane, self.wake.clone()) {
+        match medias.shown(path, want, plane, self.wake.clone()) {
             Shown::Loading { got, of } => {
                 // how much has come, as a bar when how much there is is
                 // known, else in words
@@ -527,9 +516,7 @@ impl Acme {
         let place = gpui::canvas(
             move |bounds, window, cx| {
                 me.update(cx, |acme, _| {
-                    // the marks drawn are what the window's text says
-                    let marks = acme.node.pane(at).and_then(|p| p.body_buffer()).and_then(|b| acme.node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
-                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper, &marks);
+                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper);
                     acme.pdfs.release_keys(window);
                     if acme.pdfs.news() {
                         window.refresh();

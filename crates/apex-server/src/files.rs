@@ -53,7 +53,7 @@ impl Known {
 pub const HEAD: usize = 8192;
 
 /// Whether a file is not text but something drawn as itself
-/// (`WinKind::Media`), by its first bytes (`head`, up to `HEAD` of
+/// (`Buffer::bytes`), by its first bytes (`head`, up to `HEAD` of
 /// them): a PDF, a PNG, a JPEG, a GIF, a WebP, a HEIC or AVIF, an SVG
 /// (text, but a picture: it opens as one), or anything with a NUL in it.
 /// A file that is mostly text in another encoding is still text, shown
@@ -104,6 +104,16 @@ pub fn at(path: &Path) -> At {
             let (text, utf8) = decode(bytes);
             At::Holds { hash: Text::new(&text).content_hash(), utf8 }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Absent,
+        Err(_) => At::Unknown,
+    }
+}
+
+/// What is at `path` as a buffer of its bytes has it: their version's
+/// id (`Buffer::bytes`).
+pub fn bytes_at(path: &Path) -> At {
+    match std::fs::read(path) {
+        Ok(bytes) => At::Holds { hash: apex_blob::Manifest::of(&bytes).0.id().hex(), utf8: true },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Absent,
         Err(_) => At::Unknown,
     }

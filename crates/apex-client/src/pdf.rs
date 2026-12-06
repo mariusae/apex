@@ -59,15 +59,6 @@ struct Host {
     /// Its table of contents, read when the document is made, not yet
     /// said to the session (`take_outlines`).
     outline: Option<Vec<apex_core::OutlineItem>>,
-    /// The marks the file has of its own, as the window's text writes
-    /// them, read when the document is made, not yet taken (`take_read`).
-    read: Option<String>,
-    /// The window's text the marks drawn are of, and those drawn: each
-    /// annotation, on its page, as it was added (to take away again).
-    #[cfg(target_os = "macos")]
-    drawn: Option<String>,
-    #[cfg(target_os = "macos")]
-    added: Vec<(*mut Object, *mut Object)>,
 }
 
 #[derive(Default)]
@@ -108,7 +99,7 @@ impl Pdfs {
     /// it is not there; going to the page its window says when it says
     /// so anew (`scroll`: its count of scrolls and the last).
     #[cfg(target_os = "macos")]
-    pub fn place(&mut self, at: FaceRef, bounds: Bounds<Pixels>, window: &Window, bytes: &Arc<Vec<u8>>, scroll: (u64, Option<apex_core::Scroll>), paper: u32, marks: &str) {
+    pub fn place(&mut self, at: FaceRef, bounds: Bounds<Pixels>, window: &Window, bytes: &Arc<Vec<u8>>, scroll: (u64, Option<apex_core::Scroll>), paper: u32) {
         let Some(parent) = gpui_view(window) else { return };
         let doc = (Arc::as_ptr(bytes) as usize, bytes.len());
         // SAFETY: AppKit on the main thread; the view is retained while
@@ -129,7 +120,7 @@ impl Pdfs {
                 let _: () = msg_send![view, setBackgroundColor: color(paper)];
                 let _: () = msg_send![parent, addSubview: view];
                 crate::web::hit::own(view, true);
-                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None, pages: 0, outline: None, read: None, drawn: None, added: Vec::new() });
+                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None, pages: 0, outline: None });
             }
             let h = self.hosts.get_mut(&at).expect("made");
             if h.doc != doc {
@@ -145,11 +136,6 @@ impl Pdfs {
                 h.doc = doc;
                 h.pages = if d.is_null() { 0 } else { msg_send![d, pageCount] };
                 h.outline = Some(if d.is_null() { Vec::new() } else { contents(d) });
-                // the marks it has of its own are the window's text's to
-                // draw: taken off it, and said (`take_read`)
-                h.read = Some(if d.is_null() { String::new() } else { write(&strip(d)) });
-                h.added.clear();
-                h.drawn = None;
                 if let Some(n) = page {
                     go_to_page(h.view, n);
                 }
@@ -167,16 +153,6 @@ impl Pdfs {
                 let _: () = msg_send![h.view, setHidden: false];
                 h.shown = true;
             }
-            if h.drawn.as_deref() != Some(marks) {
-                let doc: *mut Object = msg_send![h.view, document];
-                for (page, a) in h.added.drain(..) {
-                    let _: () = msg_send![page, removeAnnotation: a];
-                }
-                if !doc.is_null() {
-                    h.added = draw(doc, &parse(marks));
-                }
-                h.drawn = Some(marks.to_string());
-            }
             if scroll.0 != h.scrolls {
                 h.scrolls = scroll.0;
                 if let Some(apex_core::Scroll::Line(n)) = scroll.1 {
@@ -187,7 +163,7 @@ impl Pdfs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn place(&mut self, _at: FaceRef, _bounds: Bounds<Pixels>, _window: &Window, _bytes: &Arc<Vec<u8>>, _scroll: (u64, Option<apex_core::Scroll>), _paper: u32, _marks: &str) {}
+    pub fn place(&mut self, _at: FaceRef, _bounds: Bounds<Pixels>, _window: &Window, _bytes: &Arc<Vec<u8>>, _scroll: (u64, Option<apex_core::Scroll>), _paper: u32) {}
 
     /// The views not drawn this frame hidden, those of bodies gone
     /// dropped.
@@ -444,15 +420,9 @@ impl Pdfs {
     }
 
     /// Whether a PDF has been read with something for the session not
-    /// yet taken (`take_outlines`, `take_read`): another frame to take it.
+    /// yet taken (`take_outlines`): another frame to take it.
     pub fn news(&self) -> bool {
-        self.hosts.values().any(|h| h.outline.is_some() || h.read.is_some())
-    }
-
-    /// The marks each PDF made since this was last asked has of its
-    /// own, as its window's text writes them (`write`).
-    pub fn take_read(&mut self) -> Vec<(FaceRef, String)> {
-        self.hosts.iter_mut().filter_map(|(at, h)| h.read.take().map(|r| (*at, r))).collect()
+        self.hosts.values().any(|h| h.outline.is_some())
     }
 
     /// What is selected in body `at`'s PDF, and the page it starts on:
@@ -617,16 +587,45 @@ pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether two texts say the same marks, the words compared as one
-/// line each (a PDF read back may break them otherwise).
-pub fn same_marks(a: &str, b: &str) -> bool {
-    parse(a) == parse(b)
+/// The highlights and notes PDF `bytes` has, as marks (`%notes`
+/// writes them). None for bytes that are no PDF PDFKit reads.
+pub fn marks(bytes: &[u8]) -> Option<Vec<Mark>> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: a document of its own, made and released here
+    unsafe {
+        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
+        let d: *mut Object = msg_send![class!(PDFDocument), alloc];
+        let d: *mut Object = msg_send![d, initWithData: data];
+        if d.is_null() {
+            return None;
+        }
+        let out = strip(d, false);
+        let _: () = msg_send![d, release];
+        Some(out)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bytes;
+        None
+    }
 }
 
 /// The PDF `bytes` are with `marks` on it and no others of the kinds
-/// marks are (highlights, notes): what Put writes. None for bytes that
-/// are no PDF PDFKit can read and write.
+/// marks are (highlights, notes): `%notes` put. None for bytes that are
+/// no PDF PDFKit can read and write.
 pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
+    remade(bytes, marks, true)
+}
+
+/// The PDF `bytes` are with `mark` on it besides those it has:
+/// Highlight, Note.
+pub fn with_mark(bytes: &[u8], mark: &Mark) -> Option<Vec<u8>> {
+    remade(bytes, std::slice::from_ref(mark), false)
+}
+
+/// The PDF `bytes` are made again by PDFKit, `marks` drawn on it --
+/// over none of the kinds they are, when `only`.
+fn remade(bytes: &[u8], marks: &[Mark], only: bool) -> Option<Vec<u8>> {
     #[cfg(target_os = "macos")]
     // SAFETY: a document of its own, made and released here; PDFKit on
     // the main thread
@@ -637,7 +636,9 @@ pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
         if d.is_null() {
             return None;
         }
-        strip(d);
+        if only {
+            strip(d, true);
+        }
         draw(d, marks);
         let out: *mut Object = msg_send![d, dataRepresentation];
         let r = (!out.is_null()).then(|| {
@@ -650,7 +651,7 @@ pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (bytes, marks);
+        let _ = (bytes, marks, only);
         None
     }
 }
@@ -663,11 +664,11 @@ struct NsRange {
     length: usize,
 }
 
-/// The highlights and notes on document `d`, taken off it, as marks:
-/// a highlight's words those under it, line by line (its quadrilaterals,
-/// else its bounds); a note's what it says.
+/// The highlights and notes on document `d`, as marks, and taken off
+/// it when `take`: a highlight's words those under it, line by line
+/// (its quadrilaterals, else its bounds); a note's what it says.
 #[cfg(target_os = "macos")]
-unsafe fn strip(d: *mut Object) -> Vec<Mark> {
+unsafe fn strip(d: *mut Object, take: bool) -> Vec<Mark> {
     let mut out = Vec::new();
     let n: usize = msg_send![d, pageCount];
     for i in 0..n {
@@ -720,7 +721,7 @@ unsafe fn strip(d: *mut Object) -> Vec<Mark> {
                 _ => {}
             }
         }
-        for a in gone {
+        for a in gone.into_iter().filter(|_| take) {
             let _: () = msg_send![page, removeAnnotation: a];
         }
     }
@@ -1008,8 +1009,8 @@ mod tests {
         );
         assert_eq!(write(&marks), "12 the words highlighted\n\ta note on them\n\tand more\n3\n\ta note on the page\n");
         assert_eq!(parse(&write(&marks)), marks);
-        assert!(same_marks("4 a  b\n", "4 a\nb\n") == false, "a line of its own is no part of the words");
-        assert!(same_marks("4 a  b\n", "4 a b\n"));
+        assert!(parse("4 a  b\n") != parse("4 a\nb\n"), "a line of its own is no part of the words");
+        assert_eq!(parse("4 a  b\n"), parse("4 a b\n"));
     }
 
     #[test]
