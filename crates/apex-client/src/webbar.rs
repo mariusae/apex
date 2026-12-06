@@ -668,6 +668,13 @@ impl Acme {
     /// its header for a moment. False when the pointer is on no such
     /// page: the keys are the text's then, as everywhere else.
     pub fn zoom_page(&mut self, by: i8, window: &gpui::Window, cx: &mut Context<Self>) -> bool {
+        // an image under the pointer: its own scale
+        if let Some(p) = crate::web::native_mouse(window) {
+            if self.zoom_image(p, by) {
+                cx.notify();
+                return true;
+            }
+        }
         // a PDF under the pointer: PDFKit's own steps
         if let Some(at) = crate::web::native_mouse(window).and_then(|p| self.pdfs.at_point(p)) {
             if self.pdfs.zoom(at, by) {

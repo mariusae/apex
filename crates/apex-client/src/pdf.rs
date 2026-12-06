@@ -354,6 +354,57 @@ impl Pdfs {
         }
     }
 
+    /// Whether body `at` is a PDF shown here.
+    pub fn has(&self, at: FaceRef) -> bool {
+        self.hosts.contains_key(&at)
+    }
+
+    /// Body `at`'s view scrolled by `dy` (the screen's points; up for
+    /// less than 0), or so that `frac` of the way down is at its top:
+    /// acme's B1 and B3, and B2, in its lane.
+    pub fn scroll_by(&self, at: FaceRef, dy: f64) {
+        self.scroll_with(at, |top, _, scale| top + dy * scale);
+    }
+
+    pub fn scroll_to_fraction(&self, at: FaceRef, frac: f64) {
+        self.scroll_with(at, |_, total, _| frac.clamp(0., 1.) * total);
+    }
+
+    /// The view's top put where `to` says, from where it is, how long
+    /// the whole is, and how many of the document's units a point of
+    /// the screen is (its zoom): kept within the whole.
+    fn scroll_with(&self, at: FaceRef, to: impl FnOnce(f64, f64, f64) -> f64) {
+        #[cfg(target_os = "macos")]
+        {
+            let Some(h) = self.hosts.get(&at) else { return };
+            // SAFETY: plain AppKit geometry and scrolling, main thread
+            unsafe {
+                let doc: *mut Object = msg_send![h.view, documentView];
+                if doc.is_null() {
+                    return;
+                }
+                let scroll: *mut Object = msg_send![doc, enclosingScrollView];
+                if scroll.is_null() {
+                    return;
+                }
+                let clip: *mut Object = msg_send![scroll, contentView];
+                let seen: R = msg_send![clip, bounds];
+                let frame: R = msg_send![clip, frame];
+                let whole: R = msg_send![doc, frame];
+                let flipped: bool = msg_send![doc, isFlipped];
+                let total = whole.size.y.max(1.);
+                let scale = seen.size.y / frame.size.y.max(1.);
+                let top = if flipped { seen.origin.y } else { total - seen.origin.y - seen.size.y };
+                let top = to(top, total, scale).clamp(0., (total - seen.size.y).max(0.));
+                let y = if flipped { top } else { total - top - seen.size.y };
+                let _: () = msg_send![clip, scrollToPoint: P { x: seen.origin.x, y }];
+                let _: () = msg_send![scroll, reflectScrolledClipView: clip];
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (at, to);
+    }
+
     /// Where body `at`'s view is scrolled to, as the fractions of its
     /// whole the top and bottom of what shows are at (the lane's thumb).
     pub fn thumb(&self, at: FaceRef) -> (f32, f32) {

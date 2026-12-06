@@ -19,6 +19,9 @@ use apex_server::proto::{FileFrame, IoFrame};
 
 use crate::pictures::Picture;
 
+/// The room about an image in its window.
+const PAD: f32 = 12.;
+
 /// The largest file read at all; one larger is said to be too large.
 pub const MOST: u64 = 512 << 20;
 /// How long a read may wait for the host to say anything.
@@ -502,17 +505,34 @@ impl Acme {
             }
             Shown::Ready(r) => match &r.content {
                 Content::Image(p) => {
-                    // at its own size or smaller, never larger, in the middle
                     let (wide, high) = (p.wide, p.high);
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p(px(12.))
-                        .bg(rgb(t.body_bg))
-                        .child(img(gpui::ImageSource::Render(p.image.clone())).max_w(px(wide)).max_h(px(high)).size_full().object_fit(ObjectFit::Contain))
-                        .into_any_element()
+                    let picture = img(gpui::ImageSource::Render(p.image.clone()));
+                    // where it is drawn, and the scale it fits at there,
+                    // for ⌘+ ⌘− (`zoom_image`)
+                    let me = cx.entity();
+                    let measure = gpui::canvas(
+                        move |bounds, _, cx| {
+                            let fit = ((f32::from(bounds.size.width) - 2. * PAD) / wide).min((f32::from(bounds.size.height) - 2. * PAD) / high).clamp(0.01, 1.);
+                            me.read(cx).image_bodies.borrow_mut().insert(at, (bounds, fit));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full();
+                    let zoom = self.image_zoom.borrow().get(&at).copied();
+                    let body = match zoom {
+                        // at its own size or smaller, never larger, in the middle
+                        None => div().size_full().flex().items_center().justify_center().p(px(PAD)).child(picture.max_w(px(wide)).max_h(px(high)).size_full().object_fit(ObjectFit::Contain)),
+                        // zoomed: at that scale, scrolled about in when larger
+                        Some(z) => div().size_full().child(
+                            div()
+                                .id(("image-zoom", at.window.0))
+                                .size_full()
+                                .overflow_scroll()
+                                .child(div().min_w_full().min_h_full().flex().items_center().justify_center().p(px(PAD)).child(picture.flex_none().w(px(wide * z)).h(px(high * z)))),
+                        ),
+                    };
+                    div().relative().size_full().bg(rgb(t.body_bg)).child(measure).child(body).into_any_element()
                 }
                 Content::Pdf => {
                     let bytes = r.bytes.clone();
@@ -533,6 +553,26 @@ impl Acme {
                 }
             },
         }
+    }
+
+    /// ⌘+ ⌘− ⌘0 over an image (the window's point `point`): a step
+    /// bigger or smaller, from the scale it is at (fitted, the first
+    /// time), or fitted to its window again. False when no image is
+    /// there.
+    pub fn zoom_image(&mut self, point: gpui::Point<gpui::Pixels>, by: i8) -> bool {
+        let Some((at, fit)) = self.image_bodies.borrow().iter().find(|(at, (b, _))| b.contains(&point) && self.node.pane(**at).is_some()).map(|(at, (_, f))| (*at, *f)) else { return false };
+        let mut zoom = self.image_zoom.borrow_mut();
+        match by {
+            0 => {
+                zoom.remove(&at);
+            }
+            _ => {
+                let now = zoom.get(&at).copied().unwrap_or(fit);
+                let next = if by > 0 { now * 1.25 } else { now / 1.25 };
+                zoom.insert(at, next.clamp(0.05, 16.));
+            }
+        }
+        true
     }
 
     /// A PDF's body: PDFKit's view where it lands (`pdf.rs`), the lane
@@ -563,13 +603,24 @@ impl Acme {
         .size_full();
         // the lane: where the view is, and the PDF's table of contents
         // down it as a text's outline is (`lane_marks`)
+        // (a page's lane, as the session's clicks and wheel find it:
+        // `web_bars`, `web_scrollbar_click`)
         let bar = gpui::canvas(
             move |bounds, window, cx| {
                 let scale = window.scale_factor();
-                me_bar.update(cx, |acme, _| (acme.pdfs.thumb(at), acme.lane_marks(at, f32::from(bounds.size.height), scale), acme.lane_chosen(at)))
+                me_bar.update(cx, |acme, _| {
+                    acme.web_bars.insert(at, bounds);
+                    let (t0, t1) = acme.pdfs.thumb(at);
+                    let (used, again) = acme.scroller(at.view(), (t0 * 1e6) as u64);
+                    let open = acme.lane_open(at.view()) || acme.outline.open == Some(at);
+                    (t0, t1, used || open, open, again, acme.lane_marks(at, f32::from(bounds.size.height), scale), acme.lane_chosen(at))
+                })
             },
-            move |bounds, ((t0, t1), marks, chosen), window, _| {
-                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: paper, s0: t0, s1: t1, used: false, aimed: false, ticks: &[], here: None, marks: marks.as_deref(), chosen });
+            move |bounds, (t0, t1, used, aimed, again, marks, chosen), window, _| {
+                crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: paper, s0: t0, s1: t1, used, aimed, ticks: &[], here: None, marks: marks.as_deref(), chosen });
+                if let Some(at) = again {
+                    crate::text_element::draw_again_at(window, at);
+                }
             },
         )
         .flex_none()
@@ -590,11 +641,18 @@ impl Acme {
             .flex()
             .flex_row()
             .bg(rgb(paper))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Right, e, cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Middle, e, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(bar)
-            .child(div().flex_1().h_full().pr(px(crate::web::PAGE_INSET)).pb(px(crate::web::PAGE_INSET)).child(place))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .pr(px(crate::web::PAGE_INSET))
+                    .pb(px(crate::web::PAGE_INSET))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Right, e, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Middle, e, cx)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .child(place),
+            )
             .into_any_element()
     }
 

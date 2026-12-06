@@ -3007,8 +3007,16 @@ each body showing one, laid over gpui's view where the body is, as a
 page's WKWebView is, and cut where something is drawn over it (the
 outline, a menu: `set_holes`, the layer mask `web::mask`). Its pages
 run one after another, fitted to the window's width; ⌘+ ⌘− ⌘0 with the
-pointer over it are PDFKit's zoom. The lane down its left is a text's,
-its bar where the view is scrolled to.
+pointer over it are PDFKit's zoom. The lane down its left is a page's
+(`web_bars`): its bar where the view is scrolled to, B1 B2 B3 and the
+wheel there acme's, scrolling PDFKit's view (`Pdfs::scroll_by`,
+`scroll_to_fraction`), its outline's lists out beside it.
+
+**An image** is shown at its own size or smaller, fitted to its
+window. ⌘+ ⌘− with the pointer over it make it a step (a quarter)
+bigger or smaller, from the scale it is at, and it scrolls about in
+its window when it is larger; ⌘0 fits it again (`zoom_image`). An SVG
+is drawn at twice its size, so it is sharp up to that.
 
 - **B1 is PDFKit's**: a selection in the PDF's text. Keys stay apex's:
   a press in the view would make it the window's first responder, and

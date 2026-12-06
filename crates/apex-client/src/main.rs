@@ -171,6 +171,7 @@ impl Render for Acme {
         self.layouts.clear();
         self.term_layouts.clear();
         self.web_bars.clear();
+        self.image_bodies.borrow_mut().clear();
         self.web_heads.clear();
         self.strip_room.clear();
         self.status_pills.borrow_mut().clear();
@@ -883,6 +884,7 @@ impl Render for Acme {
         let pdfs_shown = std::mem::take(&mut *self.pdf_drawn.borrow_mut());
         let node = &self.node;
         self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
+        self.image_zoom.borrow_mut().retain(|at, _| node.pane(*at).is_some());
         let root = root.child(area);
         let root = root.child(self.title_bar(&me, window, cx));
         // what a click with ⌘ or ⌥ held would do, by its pill

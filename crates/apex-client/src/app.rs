@@ -761,6 +761,11 @@ pub struct Acme {
     /// its buffer, the version put and its hash, and how it went.
     pub pdf_puts: std::sync::Arc<std::sync::Mutex<Vec<(BufferId, Version, String, Result<(), String>)>>>,
     pub pdf_drawn: std::cell::RefCell<std::collections::HashSet<FaceRef>>,
+    /// Images zoomed (⌘+ ⌘−), each at its scale of its own size (none:
+    /// fitted to its window), and where each image's body was drawn and
+    /// the scale it was fitted at there (`media::zoom_image`).
+    pub image_zoom: std::cell::RefCell<HashMap<FaceRef, f32>>,
+    pub image_bodies: std::cell::RefCell<HashMap<FaceRef, (Bounds<Pixels>, f32)>>,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
     /// `codes`), and whether it is on the block's copy handle: the handle
@@ -2379,6 +2384,8 @@ impl Acme {
             pdfs: Default::default(),
             pdf_puts: Default::default(),
             pdf_drawn: Default::default(),
+            image_zoom: Default::default(),
+            image_bodies: Default::default(),
             fold_press: None,
             code_hover: None,
             code_copied: None,
@@ -7067,6 +7074,15 @@ impl Acme {
         let down = f64::from(f32::from(pos.y - b.top()));
         // at least a line, as acme scrolls at least one
         let step = down.max(16.);
+        // a PDF's lane: its view, by PDFKit's scrolling
+        if self.pdfs.has(w) {
+            match dir {
+                -1 => self.pdfs.scroll_by(w, -step),
+                1 => self.pdfs.scroll_by(w, step),
+                _ => self.pdfs.scroll_to_fraction(w, (down / f64::from(f32::from(b.size.height)).max(1.)).clamp(0., 1.)),
+            }
+            return;
+        }
         match dir {
             -1 => self.webs.scroll_by(w, -step),
             1 => self.webs.scroll_by(w, step),
@@ -7110,7 +7126,11 @@ impl Acme {
                 ScrollDelta::Lines(p) => -f64::from(f32::from(p.y)) * 40.,
                 ScrollDelta::Pixels(p) => -f64::from(f32::from(p.y)),
             };
-            self.webs.scroll_by(w, dy);
+            if self.pdfs.has(w) {
+                self.pdfs.scroll_by(w, dy);
+            } else {
+                self.webs.scroll_by(w, dy);
+            }
             return;
         }
         // a body under the trackpad (a device that says how far, in pixels):
