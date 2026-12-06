@@ -564,12 +564,12 @@ pub enum Key {
     /// Escape: put away, at once, whatever is typed -- as the windows'
     /// menu goes.
     Close,
-    /// Return, and ⌥Return: to the row chosen, as B3 on it, and put
-    /// away. (⌥ is B3's modifier at a trackpad.)
+    /// Return, and ⌘Return: to the row chosen, as B3 on it, and put
+    /// away. (⌘ is B3's modifier: ⌘-click looks.)
     Go,
-    /// ⌘Return: the row chosen sent, as B2 on it -- a prompt asked
-    /// again, a command run again. (⌘ is B2's modifier, and ⌘↩ is Send
-    /// in an input strip.)
+    /// ⌥Return: the row chosen sent, as B2 on it -- a prompt asked
+    /// again, a command run again. (⌥ is B2's modifier: ⌥-click runs.
+    /// The keys go by the mouse's here, a row being a thing clicked.)
     Send,
     /// ↑ ↓ and the lists' other moves (`list::Move`): another row chosen.
     Move(crate::list::Move),
@@ -580,7 +580,7 @@ pub enum Key {
 pub fn key(key: &str, mods: &gpui::Modifiers) -> Key {
     match key {
         "escape" => Key::Close,
-        "enter" if mods.platform => Key::Send,
+        "enter" if mods.alt => Key::Send,
         "enter" => Key::Go,
         _ => crate::list::Move::of(key, mods.control, mods.platform, mods.shift).map_or(Key::Field, Key::Move),
     }
@@ -2011,9 +2011,9 @@ mod tests {
         // escape puts it away, at once; return goes to the row chosen
         assert_eq!(key("escape", &plain), Key::Close);
         assert_eq!(key("enter", &plain), Key::Go);
-        // with the mouse's modifiers: ⌥ goes, as B3; ⌘ sends, as B2
+        // with the mouse's modifiers: ⌘ goes, as B3; ⌥ sends, as B2
         let alt = gpui::Modifiers { alt: true, ..Default::default() };
-        assert_eq!((key("enter", &alt), key("enter", &cmd)), (Key::Go, Key::Send));
+        assert_eq!((key("enter", &alt), key("enter", &cmd)), (Key::Send, Key::Go));
         // the arrows and the lists' other moves choose a row
         assert_eq!(key("up", &plain), Key::Move(Move::Up));
         assert_eq!(key("down", &plain), Key::Move(Move::Down));
