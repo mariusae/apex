@@ -757,6 +757,9 @@ pub struct Acme {
     pub media_drawn: std::cell::RefCell<std::collections::HashSet<String>>,
     /// PDFs' views (`pdf`), and the bodies drawn as one this frame.
     pub pdfs: crate::pdf::Pdfs,
+    /// PDFs being put with their marks (`pdf_put`), as each put ends:
+    /// its buffer, the version put and its hash, and how it went.
+    pub pdf_puts: std::sync::Arc<std::sync::Mutex<Vec<(BufferId, Version, String, Result<(), String>)>>>,
     pub pdf_drawn: std::cell::RefCell<std::collections::HashSet<FaceRef>>,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
@@ -1776,6 +1779,24 @@ impl Acme {
             win: None, to: None,
         };
         link.send(&ClientMsg::RuleAdd { rule: text, priority: -10, mine: true });
+        // and its marks: Highlight and Note in its tag, `notes` its lens
+        // on what is written on it (`pdf_mark`, `pdf_notes`)
+        for (verb, client, lens, tag) in [("Highlight", "pdfhighlight", None, true), ("Note", "pdfnote", None, true), ("Notes", "pdfnotes", Some("notes"), false)] {
+            let rule = PlumbRule { says: Vec::new(), start: None, lens: lens.map(String::from),
+                verb: verb.into(),
+                owner: None,
+                unlisted: false,
+                tag,
+                text: None,
+                file: Some(r"(?i)\.pdf$".into()),
+                kind: Some(WinKind::Media),
+                isfile: None,
+                isdir: None,
+                action: RuleAction::Client { verb: client.into(), args: "$win".into() },
+                win: None, to: None,
+            };
+            link.send(&ClientMsg::RuleAdd { rule, priority: -10, mine: true });
+        }
         let urls = PlumbRule { says: Vec::new(), start: None, lens: None,
             verb: "plumb".into(),
             owner: None,
@@ -1918,6 +1939,14 @@ impl Acme {
                         self.previews.push((id, args.clone(), app, stream));
                     }
                 }
+                "pdfhighlight" | "pdfnote" => match args.trim().parse::<u64>() {
+                    Ok(n) => self.pdf_mark(id, WindowId(n), verb == "pdfnote"),
+                    Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("{verb}: {args}: not a window")) }),
+                },
+                "pdfnotes" => match args.trim().parse::<u64>() {
+                    Ok(n) => self.pdf_notes(id, WindowId(n)),
+                    Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("pdfnotes: {args}: not a window")) }),
+                },
                 "pdftext" => match args.trim().parse::<u64>() {
                     Ok(n) => self.pdf_text(id, WindowId(n)),
                     Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("pdftext: {args}: not a window")) }),
@@ -2348,6 +2377,7 @@ impl Acme {
             medias: Default::default(),
             media_drawn: Default::default(),
             pdfs: Default::default(),
+            pdf_puts: Default::default(),
             pdf_drawn: Default::default(),
             fold_press: None,
             code_hover: None,
@@ -2549,6 +2579,28 @@ impl Acme {
         }
         // a PDF's table of contents, read as it came: its outline, said
         // to the session as a page's headings are (`WebEvent::Toc`)
+        // the marks a PDF has of its own, as it was read: the window's
+        // text, where nothing written on it is unput (else what was
+        // written stays, to be put over them)
+        for (at, text) in self.pdfs.take_read() {
+            let Some(b) = self.node.pane(at).and_then(|p| p.body_buffer()) else { continue };
+            let Ok(buf) = self.node.state.buffer(b) else { continue };
+            if buf.dirty() || crate::pdf::same_marks(&buf.text.to_string(), &text) {
+                continue;
+            }
+            let hash = Text::new(&text).content_hash();
+            perform(&mut self.node, &mut self.log, vec![Proposal::SetContent { buffer: b, version: None, text, hash }]);
+        }
+        // PDFs put: clean as of what was put, or why not
+        let puts = std::mem::take(&mut *self.pdf_puts.lock().unwrap());
+        for (buffer, version, hash, result) in puts {
+            match result {
+                Ok(()) => {
+                    perform(&mut self.node, &mut self.log, vec![Proposal::Clean { buffer, version, hash: Some(hash) }]);
+                }
+                Err(e) => self.notice(&format!("Put: {e}\n")),
+            }
+        }
         for (at, items) in self.pdfs.take_outlines() {
             let by = self.node.attachment;
             let items = (!items.is_empty()).then_some(items);
@@ -8128,7 +8180,117 @@ impl Acme {
                 }
             }
         }
+        // Put of a PDF, from its window or from what is written on it
+        // (`%notes`): its marks written into it (`pdf_put`)
+        if text.trim() == "Put" {
+            if let Some(w) = ctx.at().map(|at| at.window).filter(|w| self.is_pdf(*w)) {
+                if let Err(e) = self.pdf_put(w) {
+                    self.notice(&format!("Put: {e}\n"));
+                }
+                cx.notify();
+                return;
+            }
+        }
         self.execute_named(ctx, text, from, cx)
+    }
+
+    /// Whether window `w` is a PDF, shown as itself.
+    pub fn is_pdf(&self, w: WindowId) -> bool {
+        let own = FaceRef::from(w);
+        self.node.kind_of(own) == WinKind::Media && matches!(self.medias.borrow().read(&self.node.path_of(own)).map(|r| &r.content), Some(crate::media::Content::Pdf))
+    }
+
+    /// Put, of PDF `w`: the marks its text says written into the file
+    /// (DESIGN.md "Files shown as themselves") -- PDFKit makes the
+    /// document again with them on it and none of the kinds they are
+    /// besides, and it goes to the host over the session's plane, on a
+    /// thread; the window is clean as of what was put once it is there
+    /// (`sync`). The file changing then is read again as any change is.
+    fn pdf_put(&mut self, w: WindowId) -> Result<(), String> {
+        let own = FaceRef::from(w);
+        let path = self.node.path_of(own);
+        let b = self.node.pane(own).and_then(|p| p.body_buffer()).ok_or("no text")?;
+        let buf = self.node.state.buffer(b).map_err(|e| e.to_string())?;
+        let (text, version) = (buf.text.to_string(), buf.version);
+        let bytes = self.medias.borrow().read(&path).map(|r| r.bytes.clone()).ok_or_else(|| format!("{path}: not read yet"))?;
+        let out = crate::pdf::with_marks(&bytes, &crate::pdf::parse(&text)).ok_or_else(|| format!("{path}: PDFKit could not write it"))?;
+        let plane = self.io_plane().ok_or("no session to put it to")?;
+        let hash = Text::new(&text).content_hash();
+        let done = self.pdf_puts.clone();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let r = match plane.put_paced("PUT", &apex_server::remote::file_url(&path), &[], &out, std::time::Duration::from_secs(120)) {
+                Ok((s, _)) if (200..300).contains(&s) => Ok(()),
+                Ok((s, body)) => Err(format!("{path}: {s} {}", String::from_utf8_lossy(&body).trim())),
+                Err(e) => Err(format!("{path}: {e}")),
+            };
+            done.lock().unwrap().push((b, version, hash, r));
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+        Ok(())
+    }
+
+    /// `Highlight` and `Note` in PDF `w`: a mark on what is selected in
+    /// it (its page and words), as a line of the window's text; `Note`
+    /// on nothing selected, on the page shown. A note is written in
+    /// `%notes`: put on, the caret on the note's line.
+    fn pdf_mark(&mut self, id: u64, w: WindowId, note: bool) {
+        let own = FaceRef::from(w);
+        let mark = match (self.pdfs.selected(own), note) {
+            (Some((page, quote)), _) => Some(crate::pdf::Mark { page, quote, note: String::new() }),
+            (None, true) => self.pdfs.page(own).map(|page| crate::pdf::Mark { page, ..Default::default() }),
+            (None, false) => None,
+        };
+        let Some(mark) = mark else {
+            self.send(ClientMsg::Applied { id, result: Err("Highlight: nothing selected in the PDF".into()) });
+            return;
+        };
+        let Some(b) = self.node.pane(own).and_then(|p| p.body_buffer()) else {
+            self.send(ClientMsg::Applied { id, result: Err(format!("no window {w}")) });
+            return;
+        };
+        let text = self.node.state.buffer(b).map(|b| b.text.to_string()).unwrap_or_default();
+        let mut line = crate::pdf::write(std::slice::from_ref(&mark));
+        if note {
+            line.push('\t');
+        }
+        let at = text.chars().count() + usize::from(!text.is_empty() && !text.ends_with('\n'));
+        if at > text.chars().count() {
+            line.insert(0, '\n');
+        }
+        let len = text.chars().count();
+        let result = self.node.insert_text(&mut self.log, b, len, &line).map_err(|e| e.to_string());
+        let caret = len + line.chars().count();
+        let result = result.and_then(|_| if note { self.notes_on(w, Some(caret)) } else { Ok(()) });
+        self.sync();
+        self.send(ClientMsg::Applied { id, result: result.map(|_| None) });
+    }
+
+    /// PDF `w`'s lens `notes` put on: what is written on it (its marks,
+    /// `pdf::parse`), its own text seen again, to write in; the caret at
+    /// `caret` there, if given.
+    fn notes_on(&mut self, w: WindowId, caret: Option<usize>) -> Result<(), String> {
+        let on = |n: &Node| n.state.window(w).ok().and_then(|win| win.faces.iter().find(|f| f.name == "notes").map(|f| FaceRef::of(w, f.id)));
+        if on(&self.node).is_none() {
+            let by = self.node.attachment;
+            apex_server::proposal::apply(&mut self.node, &mut self.log, Proposal::Face { window: w, by, body: apex_server::proposal::FaceBody::Own, name: "notes".into() }).map_err(|e| e.to_string())?;
+        }
+        let at = on(&self.node).ok_or("no notes")?;
+        if let Some(q) = caret {
+            self.node.select(&mut self.log, at.view(), q, q).map_err(|e| e.to_string())?;
+            self.node.seltext = Some(at.view());
+            self.want_visible.insert(at.view());
+        }
+        Ok(())
+    }
+
+    /// `Notes` on a PDF: its lens `notes` (`notes_on`).
+    fn pdf_notes(&mut self, id: u64, w: WindowId) {
+        let result = self.notes_on(w, None);
+        self.sync();
+        self.send(ClientMsg::Applied { id, result: result.map(|_| Some(w)) });
     }
 
     /// `execute_from`, nothing asked first.

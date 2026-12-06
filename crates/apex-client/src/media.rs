@@ -549,8 +549,13 @@ impl Acme {
         let place = gpui::canvas(
             move |bounds, window, cx| {
                 me.update(cx, |acme, _| {
-                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper);
+                    // the marks drawn are what the window's text says
+                    let marks = acme.node.pane(at).and_then(|p| p.body_buffer()).and_then(|b| acme.node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
+                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper, &marks);
                     acme.pdfs.release_keys(window);
+                    if acme.pdfs.news() {
+                        window.refresh();
+                    }
                 });
             },
             |_, _, _, _| {},

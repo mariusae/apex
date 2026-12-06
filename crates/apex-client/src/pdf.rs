@@ -59,6 +59,15 @@ struct Host {
     /// Its table of contents, read when the document is made, not yet
     /// said to the session (`take_outlines`).
     outline: Option<Vec<apex_core::OutlineItem>>,
+    /// The marks the file has of its own, as the window's text writes
+    /// them, read when the document is made, not yet taken (`take_read`).
+    read: Option<String>,
+    /// The window's text the marks drawn are of, and those drawn: each
+    /// annotation, on its page, as it was added (to take away again).
+    #[cfg(target_os = "macos")]
+    drawn: Option<String>,
+    #[cfg(target_os = "macos")]
+    added: Vec<(*mut Object, *mut Object)>,
 }
 
 #[derive(Default)]
@@ -99,7 +108,7 @@ impl Pdfs {
     /// it is not there; going to the page its window says when it says
     /// so anew (`scroll`: its count of scrolls and the last).
     #[cfg(target_os = "macos")]
-    pub fn place(&mut self, at: FaceRef, bounds: Bounds<Pixels>, window: &Window, bytes: &Arc<Vec<u8>>, scroll: (u64, Option<apex_core::Scroll>), paper: u32) {
+    pub fn place(&mut self, at: FaceRef, bounds: Bounds<Pixels>, window: &Window, bytes: &Arc<Vec<u8>>, scroll: (u64, Option<apex_core::Scroll>), paper: u32, marks: &str) {
         let Some(parent) = gpui_view(window) else { return };
         let doc = (Arc::as_ptr(bytes) as usize, bytes.len());
         // SAFETY: AppKit on the main thread; the view is retained while
@@ -120,7 +129,7 @@ impl Pdfs {
                 let _: () = msg_send![view, setBackgroundColor: color(paper)];
                 let _: () = msg_send![parent, addSubview: view];
                 crate::web::hit::own(view, true);
-                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None, pages: 0, outline: None });
+                self.hosts.insert(at, Host { view, doc: (0, 0), bounds: None, shown: true, scrolls: 0, holes: Vec::new(), look: None, pages: 0, outline: None, read: None, drawn: None, added: Vec::new() });
             }
             let h = self.hosts.get_mut(&at).expect("made");
             if h.doc != doc {
@@ -136,6 +145,11 @@ impl Pdfs {
                 h.doc = doc;
                 h.pages = if d.is_null() { 0 } else { msg_send![d, pageCount] };
                 h.outline = Some(if d.is_null() { Vec::new() } else { contents(d) });
+                // the marks it has of its own are the window's text's to
+                // draw: taken off it, and said (`take_read`)
+                h.read = Some(if d.is_null() { String::new() } else { write(&strip(d)) });
+                h.added.clear();
+                h.drawn = None;
                 if let Some(n) = page {
                     go_to_page(h.view, n);
                 }
@@ -153,6 +167,16 @@ impl Pdfs {
                 let _: () = msg_send![h.view, setHidden: false];
                 h.shown = true;
             }
+            if h.drawn.as_deref() != Some(marks) {
+                let doc: *mut Object = msg_send![h.view, document];
+                for (page, a) in h.added.drain(..) {
+                    let _: () = msg_send![page, removeAnnotation: a];
+                }
+                if !doc.is_null() {
+                    h.added = draw(doc, &parse(marks));
+                }
+                h.drawn = Some(marks.to_string());
+            }
             if scroll.0 != h.scrolls {
                 h.scrolls = scroll.0;
                 if let Some(apex_core::Scroll::Line(n)) = scroll.1 {
@@ -163,7 +187,7 @@ impl Pdfs {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn place(&mut self, _at: FaceRef, _bounds: Bounds<Pixels>, _window: &Window, _bytes: &Arc<Vec<u8>>, _scroll: (u64, Option<apex_core::Scroll>), _paper: u32) {}
+    pub fn place(&mut self, _at: FaceRef, _bounds: Bounds<Pixels>, _window: &Window, _bytes: &Arc<Vec<u8>>, _scroll: (u64, Option<apex_core::Scroll>), _paper: u32, _marks: &str) {}
 
     /// The views not drawn this frame hidden, those of bodies gone
     /// dropped.
@@ -368,6 +392,48 @@ impl Pdfs {
         self.hosts.iter_mut().filter_map(|(at, h)| h.outline.take().map(|o| (*at, o))).collect()
     }
 
+    /// Whether a PDF has been read with something for the session not
+    /// yet taken (`take_outlines`, `take_read`): another frame to take it.
+    pub fn news(&self) -> bool {
+        self.hosts.values().any(|h| h.outline.is_some() || h.read.is_some())
+    }
+
+    /// The marks each PDF made since this was last asked has of its
+    /// own, as its window's text writes them (`write`).
+    pub fn take_read(&mut self) -> Vec<(FaceRef, String)> {
+        self.hosts.iter_mut().filter_map(|(at, h)| h.read.take().map(|r| (*at, r))).collect()
+    }
+
+    /// What is selected in body `at`'s PDF, and the page it starts on:
+    /// for a mark (`Highlight`, `Note`), its words as one line.
+    pub fn selected(&self, at: FaceRef) -> Option<(u32, String)> {
+        #[cfg(target_os = "macos")]
+        {
+            let h = self.hosts.get(&at)?;
+            // SAFETY: plain PDFKit queries, main thread
+            unsafe {
+                let sel: *mut Object = msg_send![h.view, currentSelection];
+                let doc: *mut Object = msg_send![h.view, document];
+                if sel.is_null() || doc.is_null() {
+                    return None;
+                }
+                let pages: *mut Object = msg_send![sel, pages];
+                let page: *mut Object = if pages.is_null() { std::ptr::null_mut() } else { msg_send![pages, firstObject] };
+                if page.is_null() {
+                    return None;
+                }
+                let i: usize = msg_send![doc, indexForPage: page];
+                let words = one_line(&string_of(msg_send![sel, string])?);
+                (!words.is_empty()).then_some((i as u32 + 1, words))
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = at;
+            None
+        }
+    }
+
     /// Where body `at`'s view is, in pages: the page at its top (and
     /// how far into it), how many there are, how many show -- as its
     /// outline reckons it, every page taken as high as the rest.
@@ -435,6 +501,318 @@ impl Pdfs {
         #[cfg(not(target_os = "macos"))]
         let _ = holes;
     }
+}
+
+/// A mark on a PDF, as the window's text writes it (DESIGN.md "Files
+/// shown as themselves"): a line of its page and the words it is on,
+/// `12 the words highlighted`, and under it, each line indented by a
+/// tab, what is noted of them. No words is a note on the page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub page: u32,
+    pub quote: String,
+    pub note: String,
+}
+
+/// The marks the window's text says: each line that starts with a page
+/// number, and the lines indented under it its note. Any other line is
+/// no mark, and nothing is under it.
+pub fn parse(text: &str) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
+    let mut open = false;
+    for line in text.lines() {
+        if let Some(note) = line.strip_prefix('\t').filter(|_| open) {
+            let m = out.last_mut().expect("open");
+            if !m.note.is_empty() {
+                m.note.push('\n');
+            }
+            m.note.push_str(note.trim_end());
+            continue;
+        }
+        let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
+        let rest = &line[digits..];
+        match line[..digits].parse::<u32>() {
+            Ok(page) if page > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)) => {
+                out.push(Mark { page, quote: one_line(rest), note: String::new() });
+                open = true;
+            }
+            _ => open = false,
+        }
+    }
+    out
+}
+
+/// The window's text of `marks` (`parse`'s inverse).
+pub fn write(marks: &[Mark]) -> String {
+    let mut out = String::new();
+    for m in marks {
+        out.push_str(&m.page.to_string());
+        if !m.quote.is_empty() {
+            out.push(' ');
+            out.push_str(&m.quote);
+        }
+        out.push('\n');
+        for line in m.note.lines() {
+            out.push('\t');
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Words as one line: every run of blanks and line ends one space.
+pub fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether two texts say the same marks, the words compared as one
+/// line each (a PDF read back may break them otherwise).
+pub fn same_marks(a: &str, b: &str) -> bool {
+    parse(a) == parse(b)
+}
+
+/// The PDF `bytes` are with `marks` on it and no others of the kinds
+/// marks are (highlights, notes): what Put writes. None for bytes that
+/// are no PDF PDFKit can read and write.
+pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: a document of its own, made and released here; PDFKit on
+    // the main thread
+    unsafe {
+        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
+        let d: *mut Object = msg_send![class!(PDFDocument), alloc];
+        let d: *mut Object = msg_send![d, initWithData: data];
+        if d.is_null() {
+            return None;
+        }
+        strip(d);
+        draw(d, marks);
+        let out: *mut Object = msg_send![d, dataRepresentation];
+        let r = (!out.is_null()).then(|| {
+            let n: usize = msg_send![out, length];
+            let p: *const u8 = msg_send![out, bytes];
+            std::slice::from_raw_parts(p, n).to_vec()
+        });
+        let _: () = msg_send![d, release];
+        r
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bytes, marks);
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NsRange {
+    location: usize,
+    length: usize,
+}
+
+/// The highlights and notes on document `d`, taken off it, as marks:
+/// a highlight's words those under it, line by line (its quadrilaterals,
+/// else its bounds); a note's what it says.
+#[cfg(target_os = "macos")]
+unsafe fn strip(d: *mut Object) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let n: usize = msg_send![d, pageCount];
+    for i in 0..n {
+        let page: *mut Object = msg_send![d, pageAtIndex: i];
+        if page.is_null() {
+            continue;
+        }
+        let all: *mut Object = msg_send![page, annotations];
+        let count: usize = if all.is_null() { 0 } else { msg_send![all, count] };
+        let mut gone = Vec::new();
+        for j in 0..count {
+            let a: *mut Object = msg_send![all, objectAtIndex: j];
+            let ty = string_of(msg_send![a, type]).unwrap_or_default();
+            let note = string_of(msg_send![a, contents]).unwrap_or_default().trim().to_string();
+            match ty.as_str() {
+                "Highlight" => {
+                    let b: R = msg_send![a, bounds];
+                    let quads: *mut Object = msg_send![a, quadrilateralPoints];
+                    let qn: usize = if quads.is_null() { 0 } else { msg_send![quads, count] };
+                    let mut rects = Vec::new();
+                    for k in (0..qn / 4 * 4).step_by(4) {
+                        let ps: Vec<P> = (k..k + 4)
+                            .map(|q| {
+                                let v: *mut Object = msg_send![quads, objectAtIndex: q];
+                                let p: P = msg_send![v, pointValue];
+                                P { x: p.x + b.origin.x, y: p.y + b.origin.y }
+                            })
+                            .collect();
+                        let (x0, x1) = ps.iter().fold((f64::MAX, f64::MIN), |(a, z), p| (a.min(p.x), z.max(p.x)));
+                        let (y0, y1) = ps.iter().fold((f64::MAX, f64::MIN), |(a, z), p| (a.min(p.y), z.max(p.y)));
+                        rects.push(R { origin: P { x: x0, y: y0 }, size: P { x: x1 - x0, y: y1 - y0 } });
+                    }
+                    if rects.is_empty() {
+                        rects.push(b);
+                    }
+                    let words: Vec<String> = rects
+                        .iter()
+                        .filter_map(|r| {
+                            let sel: *mut Object = msg_send![page, selectionForRect: *r];
+                            if sel.is_null() { None } else { string_of(msg_send![sel, string]) }
+                        })
+                        .collect();
+                    out.push(Mark { page: i as u32 + 1, quote: one_line(&words.join(" ")), note });
+                    gone.push(a);
+                }
+                "Text" => {
+                    out.push(Mark { page: i as u32 + 1, quote: String::new(), note });
+                    gone.push(a);
+                }
+                _ => {}
+            }
+        }
+        for a in gone {
+            let _: () = msg_send![page, removeAnnotation: a];
+        }
+    }
+    out
+}
+
+/// `marks` drawn on document `d`: each one's words highlighted where
+/// they are first found on its page, its note said on the highlight;
+/// a note with no words (or words not found), a note at the page's top
+/// left. The annotations added, each with its page.
+#[cfg(target_os = "macos")]
+unsafe fn draw(d: *mut Object, marks: &[Mark]) -> Vec<(*mut Object, *mut Object)> {
+    let mut added = Vec::new();
+    let count: usize = msg_send![d, pageCount];
+    let nil: *mut Object = std::ptr::null_mut();
+    for m in marks {
+        if m.page == 0 || m.page as usize > count {
+            continue;
+        }
+        let page: *mut Object = msg_send![d, pageAtIndex: m.page as usize - 1];
+        if page.is_null() {
+            continue;
+        }
+        let lines = if m.quote.is_empty() { Vec::new() } else { found(page, &m.quote) };
+        if !lines.is_empty() {
+            let x0 = lines.iter().map(|r| r.origin.x).fold(f64::MAX, f64::min);
+            let y0 = lines.iter().map(|r| r.origin.y).fold(f64::MAX, f64::min);
+            let x1 = lines.iter().map(|r| r.origin.x + r.size.x).fold(f64::MIN, f64::max);
+            let y1 = lines.iter().map(|r| r.origin.y + r.size.y).fold(f64::MIN, f64::max);
+            let whole = R { origin: P { x: x0, y: y0 }, size: P { x: x1 - x0, y: y1 - y0 } };
+            let a: *mut Object = msg_send![class!(PDFAnnotation), alloc];
+            let a: *mut Object = msg_send![a, initWithBounds: whole forType: ns("Highlight") withProperties: nil];
+            if a.is_null() {
+                continue;
+            }
+            // each line's quadrilateral, from the whole's origin: its top
+            // left, top right, bottom left, bottom right
+            let quads: *mut Object = msg_send![class!(NSMutableArray), array];
+            for r in &lines {
+                let (l, b, rr, t) = (r.origin.x - x0, r.origin.y - y0, r.origin.x + r.size.x - x0, r.origin.y + r.size.y - y0);
+                for p in [P { x: l, y: t }, P { x: rr, y: t }, P { x: l, y: b }, P { x: rr, y: b }] {
+                    let v: *mut Object = msg_send![class!(NSValue), valueWithPoint: p];
+                    let _: () = msg_send![quads, addObject: v];
+                }
+            }
+            let _: () = msg_send![a, setQuadrilateralPoints: quads];
+            let _: () = msg_send![a, setColor: highlight()];
+            if !m.note.is_empty() {
+                let _: () = msg_send![a, setContents: ns(&m.note)];
+            }
+            let _: () = msg_send![page, addAnnotation: a];
+            added.push((page, a));
+            let _: () = msg_send![a, release];
+            continue;
+        }
+        // a note on the page, at its top left; words not found go with it
+        let said = match (m.quote.is_empty(), m.note.is_empty()) {
+            (true, _) => m.note.clone(),
+            (false, true) => m.quote.clone(),
+            (false, false) => format!("{}\n{}", m.quote, m.note),
+        };
+        if said.is_empty() {
+            continue;
+        }
+        let pb: R = msg_send![page, boundsForBox: 0i64];
+        let at = R { origin: P { x: pb.origin.x + 12., y: pb.origin.y + pb.size.y - 32. }, size: P { x: 20., y: 20. } };
+        let a: *mut Object = msg_send![class!(PDFAnnotation), alloc];
+        let a: *mut Object = msg_send![a, initWithBounds: at forType: ns("Text") withProperties: nil];
+        if a.is_null() {
+            continue;
+        }
+        let _: () = msg_send![a, setContents: ns(&said)];
+        let _: () = msg_send![a, setColor: highlight()];
+        let _: () = msg_send![page, addAnnotation: a];
+        added.push((page, a));
+        let _: () = msg_send![a, release];
+    }
+    added
+}
+
+/// Where `quote` first is on `page`, line by line (page space): its
+/// words matched as one line each, whatever breaks the page's text has
+/// between them.
+#[cfg(target_os = "macos")]
+unsafe fn found(page: *mut Object, quote: &str) -> Vec<R> {
+    let Some(text) = string_of(msg_send![page, string]) else { return Vec::new() };
+    let Some((at, len)) = locate(&text, quote) else { return Vec::new() };
+    let sel: *mut Object = msg_send![page, selectionForRange: NsRange { location: at, length: len }];
+    if sel.is_null() {
+        return Vec::new();
+    }
+    let lines: *mut Object = msg_send![sel, selectionsByLine];
+    let n: usize = if lines.is_null() { 0 } else { msg_send![lines, count] };
+    (0..n)
+        .filter_map(|i| {
+            let l: *mut Object = msg_send![lines, objectAtIndex: i];
+            let r: R = msg_send![l, boundsForPage: page];
+            (r.size.x > 0. && r.size.y > 0.).then_some(r)
+        })
+        .collect()
+}
+
+/// Where `quote` is in `text`, in UTF-16 units (an NSRange's): its
+/// start and length, each run of blanks in either one space.
+pub fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
+    let quote = one_line(quote);
+    if quote.is_empty() {
+        return None;
+    }
+    // the text as one line, each of its chars with where it was
+    let mut flat = String::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    let mut u = 0;
+    let mut blank = true;
+    for c in text.chars() {
+        let n = c.len_utf16();
+        if c.is_whitespace() {
+            if !blank {
+                flat.push(' ');
+                at.push((u, n));
+                blank = true;
+            }
+        } else {
+            flat.push(c);
+            at.push((u, n));
+            blank = false;
+        }
+        u += n;
+    }
+    let byte = flat.find(&quote)?;
+    let first = flat[..byte].chars().count();
+    let last = first + quote.chars().count() - 1;
+    let (start, _) = at[first];
+    let (end, n) = at[last];
+    Some((start, end + n - start))
+}
+
+/// The colour a mark is drawn in: a pale yellow, seen by its lightness
+/// over the page whatever one's eyes make of its hue.
+#[cfg(target_os = "macos")]
+fn highlight() -> *mut Object {
+    // SAFETY: a plain NSColor, autoreleased
+    unsafe { msg_send![class!(NSColor), colorWithSRGBRed: 1.0f64 green: 0.88f64 blue: 0.35f64 alpha: 0.55f64] }
 }
 
 /// The text of the PDF `bytes` are, as PDFKit reads it: each page's,
@@ -560,4 +938,36 @@ fn color(rgb: u32) -> *mut Object {
     let c = |s: u32| f64::from((rgb >> s) & 0xff) / 255.;
     // SAFETY: a plain NSColor, autoreleased
     unsafe { msg_send![class!(NSColor), colorWithSRGBRed: c(16) green: c(8) blue: c(0) alpha: 1.0f64] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_are_a_page_and_words_a_line_and_their_note_indented_under_it() {
+        let text = "12 the words  highlighted\n\ta note on them\n\tand more\n3\n\ta note on the page\nnot a mark\n\tnor under one\n0 no page\n7x nor this\n";
+        let marks = parse(text);
+        assert_eq!(
+            marks,
+            vec![
+                Mark { page: 12, quote: "the words highlighted".into(), note: "a note on them\nand more".into() },
+                Mark { page: 3, quote: String::new(), note: "a note on the page".into() },
+            ]
+        );
+        assert_eq!(write(&marks), "12 the words highlighted\n\ta note on them\n\tand more\n3\n\ta note on the page\n");
+        assert_eq!(parse(&write(&marks)), marks);
+        assert!(same_marks("4 a  b\n", "4 a\nb\n") == false, "a line of its own is no part of the words");
+        assert!(same_marks("4 a  b\n", "4 a b\n"));
+    }
+
+    #[test]
+    fn words_are_found_however_the_page_breaks_them_in_utf16() {
+        let page = "Theorem 3. Every\nbounded sequence has\r\na convergent subsequence.";
+        assert_eq!(locate(page, "Every bounded"), Some((11, 13)));
+        assert_eq!(locate(page, "has a  convergent"), Some((34, 17)));
+        assert_eq!(locate(page, "nowhere"), None);
+        // (a character of two UTF-16 units before them moves them by two)
+        assert_eq!(locate("𝔸 x y", "x y"), Some((3, 3)));
+    }
 }

@@ -2963,7 +2963,7 @@ directory's own window has no such row.
 *Built: the model, images and SVG, the rest of a file shown as what it
 is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
 on its text, its outline from its own table of contents, the `%text`
-lens. Planned: highlights and notes (`%notes`, Put).*
+lens, highlights and notes (`%notes`, Put).*
 
 A file that is not text -- a PDF, an image, an SVG, anything with a NUL
 in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
@@ -3047,6 +3047,34 @@ its bar where the view is scrolled to.
   (`Text`, `RuleAction::Client` `pdftext`), and answers it from the
   bytes it shows. Here the text is text: Edit, finer addresses
   (`paper.pdf%text:/Theorem 3/`), ⌘⇧C and the rest are a text's.
+- **Its marks are what is written on it.** The window's text is its
+  highlights and notes, a line each: the page, then the words marked
+  (`12 every bounded sequence`), and under it, each line indented by a
+  tab, what is noted of them; a page alone is a note on the page
+  (`pdf::parse`, `write`). Any other line is no mark. They are drawn
+  as PDFKit annotations, a pale yellow (seen by its lightness), each
+  where its words are first found on its page, whatever breaks the
+  page's text has between them (`pdf::locate`); a note says itself on
+  its highlight, and a note with no words found is a note at the
+  page's top left.
+  - **`Highlight`** in its tag marks what is selected in it; **`Note`**
+    does, and puts on `%notes` with the caret on a new indented line
+    under the mark (on nothing selected, the page shown). Both are the
+    client's rules (`pdfhighlight`, `pdfnote`), as `Text` is.
+  - **`%notes`** is its own text seen again (`FaceBody::Own`), to write
+    in: a face on a file shown as itself is text (`Node::kind_of`),
+    though the window's own body is the PDF.
+  - **Put** (⌘S, from the window or `%notes`) writes the marks into the
+    file: PDFKit makes the document again from the bytes shown, with
+    the highlights and notes it had taken off and these on, and it
+    goes to the host over the session's plane (`PUT file://`) on a
+    thread; the window is clean as of what was put once it is there.
+    The daemon's Put still refuses: this is the client's, which has the
+    PDF.
+  - **Opened, or read again** (Get, a change on the host), the marks
+    the file has of its own are the window's text -- unless what is
+    written there is unput, which stays, to be put over them. So a PDF
+    annotated elsewhere opens with its highlights and notes written out.
 
 ## Lenses
 

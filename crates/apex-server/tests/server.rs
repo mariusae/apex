@@ -2377,6 +2377,12 @@ fn a_file_that_is_not_text_opens_as_itself() {
     assert_eq!(node.reference_to(pdf, entries[1].id.as_deref()).as_deref(), Some(format!("{path}:@results").as_str()));
     // (and what is written on it is no place its outline is)
     assert!(node.sections(pdf).is_empty());
+    // what is written on it seen again, as `%notes` is: a face on its
+    // own text, which is text to type in, not the PDF drawn again
+    perform(&mut node, &mut log, vec![Proposal::Face { window: pdf, by, body: apex_server::proposal::FaceBody::Own, name: "notes".into() }]);
+    let notes = node.state.window(pdf).unwrap().faces.iter().find(|f| f.name == "notes").map(|f| apex_core::FaceRef::of(pdf, f.id)).unwrap();
+    assert_eq!((node.kind_of(pdf), node.kind_of(notes)), (WinKind::Media, WinKind::File));
+    perform(&mut node, &mut log, vec![Proposal::Unface { face: notes }]);
     // Get: the client reads it again (the window's reload moves on)
     let reloads = |node: &Node| node.state.window(pdf).unwrap().pane.reload;
     let before = reloads(&node);

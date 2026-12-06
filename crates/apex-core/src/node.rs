@@ -1567,10 +1567,16 @@ impl Node {
     }
 
     /// What body `at` is (`window_kind`, of one body).
+    /// A face on a file shown as itself, on the text written on it (a
+    /// PDF's `%notes`), is that text: a file's, not the file as itself.
     pub fn kind_of(&self, at: impl Into<FaceRef>) -> WinKind {
+        let at = at.into();
         let Some(w) = self.pane(at) else { return WinKind::File };
         match w.body {
-            Body::Text(b) | Body::Page(Source::Buffer(b)) => self.state.buffer(b).map(|b| b.kind).unwrap_or_default(),
+            Body::Text(b) | Body::Page(Source::Buffer(b)) => match self.state.buffer(b).map(|b| b.kind).unwrap_or_default() {
+                WinKind::Media if at.face.is_some() => WinKind::File,
+                k => k,
+            },
             Body::Term(_) => WinKind::Term,
             Body::Page(Source::Url) => WinKind::Page,
         }

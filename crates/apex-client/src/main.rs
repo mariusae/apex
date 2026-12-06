@@ -624,7 +624,7 @@ impl Render for Acme {
                 } else if s.body.dy() > 0 {
                     let body = match pane.body {
                         // a file shown as itself: what has come of it
-                        Body::Text(b) if self.node.state.buffer(b).is_ok_and(|x| x.kind == apex_core::WinKind::Media) => {
+                        Body::Text(_) if self.node.kind_of(shows) == apex_core::WinKind::Media => {
                             let path = self.node.path_of(shows);
                             let reload = pane.reload;
                             self.media_body(shows, &path, reload, cx)

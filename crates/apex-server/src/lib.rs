@@ -565,7 +565,7 @@ impl Server {
         let (name, kind) = view.state.buffer(b).map(|b| (b.name.clone(), b.kind)).map_err(|e| e.to_string())?;
         // a file drawn as itself is read again by the client that draws it
         if kind == WinKind::Media {
-            return Ok(Proposal::Reload { window: w });
+            return Ok(Proposal::Reload { window: w.window.into() });
         }
         let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
         let hash = Text::new(&text).content_hash();
