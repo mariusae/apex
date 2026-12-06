@@ -357,7 +357,14 @@ impl Node {
                     self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
                     id
                 }
-                _ if b.bytes.is_some() || b.kind == WinKind::Media => self.create_buffer_as(log, &b.name, "", None, WinKind::File, b.scratch)?,
+                // (gone, or text now -- an SVG is: its text as it is)
+                _ if b.bytes.is_some() || b.kind == WinKind::Media => match host.read(&b.name) {
+                    Some((name, text)) => {
+                        let hash = Text::new(&text).content_hash();
+                        self.create_buffer_as(log, &name, &text, Some(hash), WinKind::File, b.scratch)?
+                    }
+                    None => self.create_buffer_as(log, &b.name, "", None, WinKind::File, b.scratch)?,
+                },
                 _ => match &b.text {
                 None => {
                     let (name, text) = host.read(&b.name).unwrap_or_else(|| (b.name.clone(), String::new()));

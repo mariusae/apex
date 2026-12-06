@@ -770,6 +770,9 @@ pub struct Acme {
     /// the scale it was fitted at there (`media::zoom_image`).
     pub image_zoom: std::cell::RefCell<HashMap<FaceRef, f32>>,
     pub image_bodies: std::cell::RefCell<HashMap<FaceRef, (Bounds<Pixels>, f32)>>,
+    /// Each SVG's picture, drawn of its text at that version
+    /// (`picture_body`): None for a text that draws nothing.
+    pub svgs: std::cell::RefCell<HashMap<BufferId, (Version, Option<crate::pictures::Picture>)>>,
     fold_press: Option<(FaceRef, usize, (usize, usize))>,
     /// The code block of a document the pointer is on (which of its
     /// `codes`), and whether it is on the block's copy handle: the handle
@@ -1789,6 +1792,22 @@ impl Acme {
             win: None, to: None,
         };
         link.send(&ClientMsg::RuleAdd { rule: text, priority: -10, mine: true });
+        // an SVG's lens `source`: its own text, to write in, the window
+        // being the picture it draws (`svg_source`)
+        let source = PlumbRule { says: Vec::new(), start: None, lens: Some("source".into()),
+            verb: "Source".into(),
+            owner: None,
+            unlisted: false,
+            tag: true,
+            text: None,
+            file: Some(r"(?i)\.svg$".into()),
+            kind: Some(WinKind::File),
+            isfile: None,
+            isdir: None,
+            action: RuleAction::Client { verb: "svgsource".into(), args: "$win".into() },
+            win: None, to: None,
+        };
+        link.send(&ClientMsg::RuleAdd { rule: source, priority: -10, mine: true });
         // and its marks: Highlight and Note in its tag, `notes` its lens
         // on what is written on it (`pdf_mark`, `pdf_notes`)
         for (verb, client, lens, tag) in [("Highlight", "pdfhighlight", None, true), ("Note", "pdfnote", None, true), ("Notes", "pdfnotes", Some("notes"), false)] {
@@ -1862,6 +1881,20 @@ impl Acme {
     /// page after page with a form feed between, in a scratch buffer
     /// (DESIGN.md "Files shown as themselves"). Read from the bytes shown
     /// here: a PDF not come yet has none to give.
+    /// `Source` in an SVG's window: its own text, seen again, to write
+    /// in (`FaceBody::Own`), the picture drawn of it as it changes.
+    fn svg_source(&mut self, id: u64, w: WindowId) {
+        let on = self.node.state.window(w).is_ok_and(|x| x.faces.iter().any(|f| f.name == "source"));
+        let result = if on {
+            Ok(Some(w))
+        } else {
+            let by = self.node.attachment;
+            apex_server::proposal::apply(&mut self.node, &mut self.log, Proposal::Face { window: w, by, body: apex_server::proposal::FaceBody::Own, name: "source".into() }).map_err(|e| e.to_string())
+        };
+        self.sync();
+        self.send(ClientMsg::Applied { id, result });
+    }
+
     fn pdf_text(&mut self, id: u64, w: WindowId) {
         let own = FaceRef::from(w);
         let path = self.node.path_of(own);
@@ -1956,6 +1989,10 @@ impl Acme {
                 "pdfnotes" => match args.trim().parse::<u64>() {
                     Ok(n) => self.pdf_notes(id, WindowId(n)),
                     Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("pdfnotes: {args}: not a window")) }),
+                },
+                "svgsource" => match args.trim().parse::<u64>() {
+                    Ok(n) => self.svg_source(id, WindowId(n)),
+                    Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("svgsource: {args}: not a window")) }),
                 },
                 "pdftext" => match args.trim().parse::<u64>() {
                     Ok(n) => self.pdf_text(id, WindowId(n)),
@@ -2372,6 +2409,7 @@ impl Acme {
             pdf_drawn: Default::default(),
             image_zoom: Default::default(),
             image_bodies: Default::default(),
+            svgs: Default::default(),
             fold_press: None,
             code_hover: None,
             code_copied: None,

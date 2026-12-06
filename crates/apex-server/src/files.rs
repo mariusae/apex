@@ -54,14 +54,13 @@ pub const HEAD: usize = 8192;
 
 /// Whether a file is not text but something drawn as itself
 /// (`Buffer::bytes`), by its first bytes (`head`, up to `HEAD` of
-/// them): a PDF, a PNG, a JPEG, a GIF, a WebP, a HEIC or AVIF, an SVG
-/// (text, but a picture: it opens as one), or anything with a NUL in it.
+/// them): a PDF, a PNG, a JPEG, a GIF, a WebP, a HEIC or AVIF, or
+/// anything with a NUL in it. (An SVG is text, drawn as a picture of it:
+/// `Node::is_picture`.)
 /// A file that is mostly text in another encoding is still text, shown
 /// with U+FFFD as before (`decode`).
-pub fn is_media(path: &Path, head: &[u8]) -> bool {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    ext == "svg"
-        || head.starts_with(b"%PDF-")
+pub fn is_media(_path: &Path, head: &[u8]) -> bool {
+    head.starts_with(b"%PDF-")
         || head.starts_with(b"\x89PNG\r\n\x1a\n")
         || head.starts_with(&[0xff, 0xd8, 0xff])
         || head.starts_with(b"GIF87a")

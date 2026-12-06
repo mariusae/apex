@@ -432,34 +432,9 @@ impl Acme {
             }
             Shown::Ready(r) => match &r.content {
                 Content::Image(p) => {
-                    let (wide, high) = (p.wide, p.high);
-                    let picture = img(gpui::ImageSource::Render(p.image.clone()));
-                    // where it is drawn, and the scale it fits at there,
-                    // for ⌘+ ⌘− (`zoom_image`)
-                    let me = cx.entity();
-                    let measure = gpui::canvas(
-                        move |bounds, _, cx| {
-                            let fit = ((f32::from(bounds.size.width) - 2. * PAD) / wide).min((f32::from(bounds.size.height) - 2. * PAD) / high).clamp(0.01, 1.);
-                            me.read(cx).image_bodies.borrow_mut().insert(at, (bounds, fit));
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full();
-                    let zoom = self.image_zoom.borrow().get(&at).copied();
-                    let body = match zoom {
-                        // at its own size or smaller, never larger, in the middle
-                        None => div().size_full().flex().items_center().justify_center().p(px(PAD)).child(picture.max_w(px(wide)).max_h(px(high)).size_full().object_fit(ObjectFit::Contain)),
-                        // zoomed: at that scale, scrolled about in when larger
-                        Some(z) => div().size_full().child(
-                            div()
-                                .id(("image-zoom", at.window.0))
-                                .size_full()
-                                .overflow_scroll()
-                                .child(div().min_w_full().min_h_full().flex().items_center().justify_center().p(px(PAD)).child(picture.flex_none().w(px(wide * z)).h(px(high * z)))),
-                        ),
-                    };
-                    div().relative().size_full().bg(rgb(t.body_bg)).child(measure).child(body).into_any_element()
+                    let p = p.clone();
+                    drop(medias);
+                    self.image_element(at, &p, cx)
                 }
                 Content::Pdf => {
                     let bytes = r.bytes.clone();
@@ -479,6 +454,81 @@ impl Acme {
                         .into_any_element()
                 }
             },
+        }
+    }
+
+    /// An image drawn in body `at`: at its own size or smaller, in the
+    /// middle, or at the scale ⌘+ ⌘− have it at (`zoom_image`).
+    fn image_element(&self, at: FaceRef, p: &Picture, cx: &mut Context<Self>) -> AnyElement {
+        let t = crate::theme::theme();
+        let (wide, high) = (p.wide, p.high);
+        let picture = img(gpui::ImageSource::Render(p.image.clone()));
+        // where it is drawn, and the scale it fits at there, for ⌘+ ⌘−
+        let me = cx.entity();
+        let measure = gpui::canvas(
+            move |bounds, _, cx| {
+                let fit = ((f32::from(bounds.size.width) - 2. * PAD) / wide).min((f32::from(bounds.size.height) - 2. * PAD) / high).clamp(0.01, 1.);
+                me.read(cx).image_bodies.borrow_mut().insert(at, (bounds, fit));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let zoom = self.image_zoom.borrow().get(&at).copied();
+        let body = match zoom {
+            // at its own size or smaller, never larger, in the middle
+            None => div().size_full().flex().items_center().justify_center().p(px(PAD)).child(picture.max_w(px(wide)).max_h(px(high)).size_full().object_fit(ObjectFit::Contain)),
+            // zoomed: at that scale, scrolled about in when larger
+            Some(z) => div().size_full().child(
+                div()
+                    .id(("image-zoom", at.window.0))
+                    .size_full()
+                    .overflow_scroll()
+                    .child(div().min_w_full().min_h_full().flex().items_center().justify_center().p(px(PAD)).child(picture.flex_none().w(px(wide * z)).h(px(high * z)))),
+            ),
+        };
+        div().relative().size_full().bg(rgb(t.body_bg)).child(measure).child(body).into_any_element()
+    }
+
+    /// An SVG's own window: the picture its text draws (`is_picture`),
+    /// drawn again as the text changes -- written in its `%source` lens,
+    /// Got, changed on disk. A text that draws nothing says so.
+    pub fn picture_body(&self, at: FaceRef, cx: &mut Context<Self>) -> AnyElement {
+        let t = crate::theme::theme();
+        let Some(b) = self.node.pane(at).and_then(|p| p.body_buffer()) else { return div().into_any_element() };
+        let Ok(buf) = self.node.state.buffer(b) else { return div().into_any_element() };
+        let version = buf.version;
+        let drawn = {
+            let mut svgs = self.svgs.borrow_mut();
+            match svgs.get(&b) {
+                Some((v, p)) if *v == version => p.clone(),
+                _ => {
+                    // (a large one waits for its text, as reading it does)
+                    let p = svg(buf.text.to_string().as_bytes());
+                    svgs.insert(b, (version, p.clone()));
+                    p
+                }
+            }
+        };
+        match drawn {
+            Some(p) => self.image_element(at, &p, cx),
+            None => {
+                let name = buf.name.rsplit('/').find(|p| !p.is_empty()).unwrap_or(&buf.name).to_string();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .px(px(24.))
+                    .font_family(crate::fonts::ui())
+                    .text_size(px(13.))
+                    .bg(rgb(t.body_bg))
+                    .child(div().max_w_full().truncate().text_size(px(15.)).text_color(rgb(t.text)).child(name))
+                    .child(div().text_color(rgb(t.text_dim)).child("an SVG that does not draw: Source shows its text"))
+                    .into_any_element()
+            }
         }
     }
 

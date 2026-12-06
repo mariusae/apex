@@ -634,6 +634,8 @@ impl Render for Acme {
                                 let want = self.node.bytes_of(shows).map(|b| b.id.clone()).unwrap_or_default();
                                 self.media_body(shows, &path, &want, cx)
                             }
+                            // an SVG: the picture its text draws
+                            Body::Text(_) if self.node.is_picture(shows) => self.picture_body(shows, cx),
                             Body::Text(_) => TextElement { acme: me.clone(), view: shows.view() }.into_any_element(),
                             Body::Term(t) => TermElement { peek: peeking.is_some(), acme: me.clone(), window: w, term: t }.into_any_element(),
                             // a tool's page with its tool gone: a placeholder
@@ -889,6 +891,7 @@ impl Render for Acme {
             let node = &self.node;
             self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
             self.image_zoom.borrow_mut().retain(|at, _| node.pane(*at).is_some());
+            self.svgs.borrow_mut().retain(|b, _| node.state.buffers.contains_key(b));
             let root = root.child(area);
             let root = root.child(self.title_bar(&me, window, cx));
             // what a click with ⌘ or ⌥ held would do, by its pill

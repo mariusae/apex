@@ -2959,8 +2959,8 @@ directory's own window has no such row.
 
 *Built, all five steps: the store, the transfer, every reader and
 writer on it and `file://` gone, a buffer of bytes, a PDF's marks in
-its bytes, a large text over its chunks. The SVG as text planned
-below.* A file's bytes go between the session's
+its bytes, a large text over its chunks; and an SVG text drawn as a
+picture ("Files shown as themselves").* A file's bytes go between the session's
 host and an app one way, whatever the file is and however it is shown:
 a PDF drawn, an image, a page's resources, a document's pictures, a
 diff's sides, a Quick Look preview, a text. How a window shows them is
@@ -3096,23 +3096,17 @@ there are no longer the file's). A chunk the host no longer has reads
 as blanks (said on the client's stderr): the daemon keeps a text's
 chunks whenever it sends it.
 
-*Planned:*
-
-- **An SVG is text drawn as a picture**, its window a text's drawn as
-  `doc` is, chosen by what the text is. (Now its bytes, as an image's.)
-
 ## Files shown as themselves
 
-*Built: the model, images and SVG, the rest of a file shown as what it
-is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
+*Built: the model, images, SVG as a picture of its text with its
+`%source` lens, the rest of a file shown as what it is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
 on its text, its outline from its own table of contents, the `%text`
 lens, highlights and notes in the PDF (`%notes`, Put).*
 
-A file that is not text -- a PDF, an image, an SVG, anything with a NUL
-in its first 8 KB -- is not opened as text full of U+FFFD. The daemon
-tells it by its first bytes (`files::is_media`; an SVG by its name: it
-is text, and opens as the picture it is) and opens a window on it at
-once whose buffer holds its bytes ("Bytes": `Buffer::bytes`). The
+A file that is not text -- a PDF, an image, anything with a NUL in its
+first 8 KB -- is not opened as text full of U+FFFD. The daemon tells it
+by its first bytes (`files::is_media`) and opens a window on it at once
+whose buffer holds its bytes ("Bytes": `Buffer::bytes`). The
 window is a file's window in every way the model has -- named by the
 file's path, found again by it, dumped, Zerox'd, closed, dirty,
 undone, Put, Got -- and Del asks before a change unput is lost.
@@ -3131,9 +3125,17 @@ it, and let go when none does.
 
 - **Images** (PNG, JPEG, GIF's first frame, WebP) at their own size or
   smaller, never larger, in the middle of the window.
-- **SVG** drawn by resvg at twice its size (no more than 4096 a side).
-  Nothing it names is read: no file, no address; an image in it only
-  as `data:`; fonts the system's.
+- **An SVG is text**, and its window the picture the text draws
+  (`Node::is_picture`: a file window's own body, named `.svg`), drawn
+  by resvg at twice its size (no more than 4096 a side) of the text as
+  the buffer has it, again at each version. Nothing it names is read:
+  no file, no address; an image in it only as `data:`; fonts the
+  system's. The text is a text's -- dirty, undone (⌘Z in the picture
+  too), Put, Got, followed on disk -- and is read only in the picture.
+  **`Source`** in its tag (the client's rule `svgsource`; the address
+  `logo.svg%source`) puts on its own text again as a lens to write in
+  (`FaceBody::Own`), and the picture follows what is typed there.
+  Text that draws nothing says so in the picture's place.
 - **Anything else** says what it is, by how it starts ("a ZIP archive",
   "a HEIC image"), and its size, with **Open**: the file handed to the
   app the Mac opens it with -- the file itself when the session is this

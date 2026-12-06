@@ -2343,7 +2343,11 @@ fn a_file_that_is_not_text_opens_as_itself() {
     std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
     std::fs::write(dir.join("blob.bin"), b"abc\0def").unwrap();
     std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
-    for name in ["paper.pdf", "logo.svg", "shot.png", "blob.bin"] {
+    // an SVG is text, its window a picture drawn of it, read only there
+    let svg = open(&server, &mut log, &mut node, col, &dir, "logo.svg");
+    assert_eq!((body_text(&node, svg).as_str(), node.is_bytes(svg), node.is_picture(svg), dirty(&node, svg)), ("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", false, true, false));
+    assert!(node.read_only(ViewId::Body(svg)));
+    for name in ["paper.pdf", "shot.png", "blob.bin"] {
         let w = open(&server, &mut log, &mut node, col, &dir, name);
         assert_eq!((node.window_kind(w), body_text(&node, w).as_str(), dirty(&node, w), node.is_bytes(w)), (WinKind::File, "", false, true), "{name}");
         let held = node.bytes_of(w).unwrap();

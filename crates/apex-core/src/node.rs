@@ -493,6 +493,19 @@ impl Node {
         }
     }
 
+    /// Whether body `at` is a picture drawn of its text: an SVG file's
+    /// own window (DESIGN.md "Files shown as themselves"). Its text is a
+    /// text's -- dirty, undone, Put, Got -- and is written in another
+    /// view of it, its `%source` lens; here it is read only.
+    pub fn is_picture(&self, at: impl Into<FaceRef>) -> bool {
+        let at = at.into();
+        at.face.is_none()
+            && match self.pane(at).map(|w| w.body) {
+                Some(Body::Text(b)) => self.state.buffer(b).is_ok_and(|b| b.bytes.is_none() && b.kind == WinKind::File && b.name.to_ascii_lowercase().ends_with(".svg")),
+                _ => false,
+            }
+    }
+
     /// The bytes body `at` shows, if it shows a file's bytes.
     pub fn bytes_of(&self, at: impl Into<FaceRef>) -> Option<&crate::buffer::Bytes> {
         let at = at.into();
@@ -2100,7 +2113,7 @@ impl Node {
     /// (`Pane::diff`): what is on screen is not the runes that would be
     /// typed among.
     pub fn read_only(&self, view: ViewId) -> bool {
-        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc || x.diff || matches!(x.body, Body::Text(b) if self.state.buffer(b).is_ok_and(|b| b.bytes.is_some())))
+        view.is_body() && view.face().and_then(|at| self.pane(at)).is_some_and(|x| x.input.is_some() || x.doc || x.diff || matches!(x.body, Body::Text(b) if self.state.buffer(b).is_ok_and(|b| b.bytes.is_some()))) || view.face().is_some_and(|at| self.is_picture(at))
     }
 
     /// Is what window `w` shows drawn as a document (`Pane::doc`)?
@@ -2112,6 +2125,9 @@ impl Node {
     fn writable(&self, view: ViewId) -> Result<()> {
         if self.read_only(view) && view.face().is_some_and(|at| self.is_bytes(at)) {
             return Err(CoreError::Missing("read-only: a file's bytes, not text".into()));
+        }
+        if self.read_only(view) && view.face().is_some_and(|at| self.is_picture(at)) {
+            return Err(CoreError::Missing("read-only: a picture; its text is in Source".into()));
         }
         if self.read_only(view) {
             return Err(CoreError::Missing("read-only: this window's text is its tool's; type in its input strip".into()));
@@ -2329,7 +2345,7 @@ impl Node {
 
     pub fn undo(&mut self, log: &mut Log, view: ViewId) -> Result<bool> {
         // (a file's bytes have no text to type, and are undone all the same)
-        if !view.face().is_some_and(|at| self.is_bytes(at)) {
+        if !view.face().is_some_and(|at| self.is_bytes(at) || self.is_picture(at)) {
             self.writable(view)?;
         }
         self.end_typing();
@@ -2347,7 +2363,7 @@ impl Node {
 
     pub fn redo(&mut self, log: &mut Log, view: ViewId) -> Result<bool> {
         // (a file's bytes have no text to type, and are undone all the same)
-        if !view.face().is_some_and(|at| self.is_bytes(at)) {
+        if !view.face().is_some_and(|at| self.is_bytes(at) || self.is_picture(at)) {
             self.writable(view)?;
         }
         self.end_typing();
