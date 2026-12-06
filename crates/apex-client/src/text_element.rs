@@ -4070,7 +4070,7 @@ impl Element for TextElement {
             // processes; a column's tag is all the user's, past its
             // grip) to the row's right. On the columns' ground, not a
             // card with a body under it: rounded all round
-            if let (Kind::Top, true, Some(line)) = (pp.kind, pp.key_caret.is_some(), pp.lines.first()) {
+            if let (Kind::Top | Kind::ColTag, true, Some(line)) = (pp.kind, pp.key_caret.is_some(), pp.lines.first()) {
                 let th = crate::theme::theme();
                 if let Some(light) = th.written_on(ground(&th)) {
                     let lay = &line.layout.unwrapped_layout;
