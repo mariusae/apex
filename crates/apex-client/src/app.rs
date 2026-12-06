@@ -1362,6 +1362,25 @@ impl Acme {
         })
     }
 
+    /// The session at `url` has been ended: it is nowhere to go any
+    /// more, at once -- not a recent session, not among those its host
+    /// last said it had (here, and in what is kept of that), which
+    /// would leave it in the sidebar as one to open until the host was
+    /// next asked. The host is asked again, for what it has now.
+    pub(crate) fn session_ended(&mut self, url: &SessionUrl, cx: &mut Context<Self>) {
+        use crate::shell::{Host, Loading};
+        let same = |a: &SessionUrl| a.provider == url.provider && a.arg == url.arg && a.session == url.session;
+        crate::shell::write_recent(&crate::shell::recent().into_iter().filter(|u| !same(u)).collect::<Vec<_>>());
+        let host = Host::of(url);
+        if let Some((h, l)) = self.sidebar_hosts.iter_mut().find(|(h, _)| *h == host) {
+            let left: Vec<_> = l.sessions().iter().filter(|s| !same(&h.url_of(s))).cloned().collect();
+            crate::shell::note_sessions(h, &left);
+            *l = Loading::Seeded(left);
+        }
+        self.sidebar_refresh(cx);
+        cx.notify();
+    }
+
     /// `End`: end this window's session on its host, off the UI thread,
     /// then close the window; a refusal (unsaved windows) is reported.
     fn end_session(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -1385,6 +1404,9 @@ impl Acme {
             let r = ending.await;
             let _ = cx.update(|cx| {
                 let _ = this.update(cx, |acme, cx| {
+                    if r.is_ok() {
+                        acme.session_ended(&url, cx);
+                    }
                     match r {
                         Ok(()) if acme.url == url => {
                             crate::shell::log_line(&format!("ended {url}: leaving it"));
@@ -7338,10 +7360,7 @@ impl Acme {
                     Ok(()) => {
                         crate::shell::log_line(&format!("ended {url}, from the sidebar"));
                         Pool::let_go(cx, id);
-                        // not a recent session any more: it would come
-                        // back from there as one to open
-                        let same = |a: &SessionUrl| a.provider == url.provider && a.arg == url.arg && a.session == url.session;
-                        crate::shell::write_recent(&crate::shell::recent().into_iter().filter(|u| !same(u)).collect::<Vec<_>>());
+                        acme.session_ended(&url, cx);
                     }
                     Err(e) => acme.notice(&format!("End {}: {e}\n", url.session)),
                 }
