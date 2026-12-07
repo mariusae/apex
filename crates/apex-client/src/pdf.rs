@@ -610,6 +610,34 @@ pub fn marks(bytes: &[u8]) -> Option<Vec<Mark>> {
     }
 }
 
+/// The marks of a PDF changed both here and on disk, made one: the
+/// disk's (`theirs`), less those taken away here and with those put on
+/// here -- each against `base`, the marks of the version both were made
+/// from. A mark is what it says, its page, words and note; a note
+/// changed is a mark taken away and one put on, so a mark both sides
+/// changed is there as each has it, and nothing either side wrote is
+/// lost. Marks are counted, not only compared: the same words marked
+/// twice are two.
+pub fn merge(base: &[Mark], ours: &[Mark], theirs: &[Mark]) -> Vec<Mark> {
+    // what is left of `of` once each in `less` takes one like it away
+    let less = |of: &[Mark], less: &[Mark]| {
+        let mut left: Vec<Mark> = of.to_vec();
+        for m in less {
+            if let Some(i) = left.iter().position(|x| x == m) {
+                left.remove(i);
+            }
+        }
+        left
+    };
+    let gone = less(base, ours);
+    let new = less(ours, base);
+    let mut out = less(theirs, &gone);
+    // (one put on both sides is there once)
+    let already = less(theirs, base);
+    out.extend(less(&new, &already));
+    out
+}
+
 /// The PDF `bytes` are with `marks` on it and no others of the kinds
 /// marks are (highlights, notes): `%notes` put. None for bytes that are
 /// no PDF PDFKit can read and write.
@@ -1021,5 +1049,70 @@ mod tests {
         assert_eq!(locate(page, "nowhere"), None);
         // (a character of two UTF-16 units before them moves them by two)
         assert_eq!(locate("𝔸 x y", "x y"), Some((3, 3)));
+    }
+
+    #[test]
+    fn marks_made_here_and_on_disk_are_merged_nothing_written_lost() {
+        let m = |page: u32, quote: &str, note: &str| Mark { page, quote: quote.into(), note: note.into() };
+        let (a, b, c) = (m(1, "a", ""), m(2, "b", "on b"), m(3, "c", ""));
+        let base = vec![a.clone(), b.clone()];
+        // here: c put on, a taken away; there: d put on
+        let d = m(4, "d", "");
+        let ours = vec![b.clone(), c.clone()];
+        let theirs = vec![a.clone(), b.clone(), d.clone()];
+        assert_eq!(merge(&base, &ours, &theirs), vec![b.clone(), d.clone(), c.clone()]);
+        // a note changed on both sides: there as each has it
+        let (b1, b2) = (m(2, "b", "mine"), m(2, "b", "theirs"));
+        assert_eq!(merge(&base, &[a.clone(), b1.clone()], &[a.clone(), b2.clone()]), vec![a.clone(), b2.clone(), b1.clone()]);
+        // the same put on both sides: once; taken away on both: gone
+        assert_eq!(merge(&base, &[b.clone(), c.clone()], &[b.clone(), c.clone()]), vec![b.clone(), c.clone()]);
+        // the same words marked twice here: two
+        assert_eq!(merge(&[], &[c.clone(), c.clone()], &[c.clone()]), vec![c.clone(), c.clone()]);
+        // no base known: all of ours that the disk has not, nothing taken away
+        assert_eq!(merge(&[], &[a.clone(), c.clone()], &[a.clone(), d.clone()]), vec![a, d, c]);
+    }
+
+    /// A PDF of one page that says `text`, made by hand.
+    fn one_page(text: &str) -> Vec<u8> {
+        let stream = format!("BT /F1 18 Tf 72 700 Td ({text}) Tj ET");
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut at = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            at.push(out.len());
+            out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for a in at {
+            out.extend(format!("{a:010} 00000 n \n").bytes());
+        }
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).bytes());
+        out
+    }
+
+    /// Marked here and on disk from one version, merged: both sides'
+    /// marks on the disk's PDF, as `Put` over a change on disk makes it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pdf_marked_here_and_on_disk_is_merged_with_both_marks() {
+        let base = one_page("the quick brown fox jumps over the lazy dog");
+        let Some(m0) = marks(&base) else { return eprintln!("PDFKit did not read it here") };
+        assert!(m0.is_empty());
+        let mark = |quote: &str, note: &str| Mark { page: 1, quote: quote.into(), note: note.into() };
+        let ours = with_mark(&base, &mark("quick brown", "mine")).expect("marked here");
+        let theirs = with_mark(&base, &mark("lazy dog", "theirs")).expect("marked there");
+        let (o, t) = (marks(&ours).unwrap(), marks(&theirs).unwrap());
+        assert_eq!(o.len(), 1, "{o:?}");
+        let merged = with_marks(&theirs, &merge(&m0, &o, &t)).expect("merged");
+        let got = marks(&merged).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().any(|m| m.quote.contains("quick") && m.note == "mine") && got.iter().any(|m| m.quote.contains("lazy") && m.note == "theirs"), "{got:?}");
     }
 }

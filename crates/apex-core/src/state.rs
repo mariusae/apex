@@ -815,6 +815,7 @@ impl State {
                 let b = self.buffer_mut(id)?;
                 b.clean_version = *version;
                 b.disk_hash = disk_hash.clone();
+                b.clean_hash = disk_hash.clone();
                 b.stale = false;
                 b.marked = false;
             }

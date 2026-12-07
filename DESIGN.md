@@ -3056,11 +3056,42 @@ it no longer watches: a change comes in the log.
 **A PDF's marks are in its bytes.** Highlight and Note change the PDF:
 PDFKit makes the document again from the bytes shown with the mark on
 it (`pdf::with_mark`), they go to the host as a patch from the version
-shown, and are the buffer's next version (`pdf_edit`, `pdf_landed`).
-`%notes` is a lens both ways on the marks the PDF has (`pdf::marks`):
-written from the PDF and again whenever the PDF changes, while it is
-as it was written; Put in it writes what it says into the PDF
-(`with_marks`), a change as a mark is, and puts the PDF.
+shown, and are the buffer's next version. `%notes` is a lens both ways
+on the marks the PDF has (`pdf::marks`): written from the PDF and
+again whenever the PDF changes, while it is as it was written; Put in
+it writes what it says into the PDF (`with_marks`), a change as a mark
+is, and puts the PDF.
+
+*A change made here is what it does, not its bytes* (protocol 92;
+`PdfQueue`, `pdf_change`). The client keeps a PDF's changes in order,
+one on its way to the host at a time, each made on whatever bytes the
+buffer holds when its turn comes:
+
+- **Drawn at once.** The PDF is drawn as the bytes held with every
+  change still here made on them; the log names a version only once
+  the host has it whole, as before, so Undo, Put and another UI can
+  always have it.
+- **Nothing made quickly is lost.** A change that lands on a buffer
+  that moved meanwhile (another mark landing first, Undo, Get, a change
+  on disk) is made again on what it holds now -- three times, then
+  given up with a word in the errors window.
+- **Put waits for them**: Put in the PDF, or in `%notes`, is done
+  once the changes before it are the buffer's.
+- **Highlight, Note and Notes are the client's**, done where they are
+  clicked, not asked of the session and answered back (the rules that
+  name them stay, for `apex` and B2 elsewhere).
+- **Put over a change on disk merges** (`PdfChange::Merge`,
+  `pdf::merge`): the buffer keeps the disk's version as of its last
+  load or Put (`Buffer::clean_hash`), which a change on disk does not
+  move. The marks of that version, of the buffer's and of the disk's are
+  merged three ways -- the disk's, less those taken away here, with
+  those put on here; a note changed on both sides is there as each has
+  it -- and written on the disk's PDF. The buffer takes the disk's
+  version, clean (as Get gives it), then the merge over it, which is put:
+  nothing either side marked is lost, and an Undo is the disk's
+  version alone. (No refusal first: nothing is overwritten. Get is the
+  disk's, as ever.) The host no longer holding the version both came
+  from, the merge is of two: what here has that the disk has not.
 
 **A large text over its chunks** (protocol 91). Every file is cut
 one way (`chunk::line_cut`): where FastCDC cuts, then at the end of the

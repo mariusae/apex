@@ -2420,6 +2420,21 @@ fn a_file_that_is_not_text_opens_as_itself() {
     let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
     perform(&mut node, &mut log, props);
     assert!(node.state.buffer(b).unwrap().stale && node.bytes_of(pdf) == Some(&now));
+    // what the change here was made from is kept, the disk's moved on
+    let theirs = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
+    let buf = node.state.buffer(b).unwrap();
+    assert_eq!((buf.clean_hash.as_deref(), buf.disk_hash.as_deref()), (Some(on_disk.as_str()), Some(theirs.as_str())));
+    // a merge, as the client makes one (`PdfChange::Merge`): the disk's
+    // version, clean, and the merged over it -- put with nothing to ask
+    let merged = b"%PDF-1.7\nand again, and marked here\n".to_vec();
+    let (mid, _) = server.blobs.add(&merged).unwrap();
+    let len = std::fs::metadata(&file).unwrap().len();
+    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: theirs.clone(), len }, clean: true }]);
+    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: mid.hex(), len: merged.len() as u64 }, clean: false }]);
+    assert!(dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale);
+    type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
+    assert_eq!(std::fs::read(&file).unwrap(), merged, "{:?}", errors_text(&node));
+    assert!(!dirty(&node, pdf) && node.state.buffer(b).unwrap().clean_hash.as_deref() == Some(mid.hex().as_str()));
     // Get: the file as it is, whatever was held
     type_and(&mut server, &mut log, &mut node, pdf, "", "Get");
     let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();

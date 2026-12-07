@@ -5,6 +5,7 @@
 //! client's code path is the same, only the [`Backend`] differs.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui::{
     point, px, Bounds, ClipboardItem, TouchPhase, Context, FocusHandle, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
@@ -757,9 +758,10 @@ pub struct Acme {
     pub media_drawn: std::cell::RefCell<std::collections::HashSet<String>>,
     /// PDFs' views (`pdf`), and the bodies drawn as one this frame.
     pub pdfs: crate::pdf::Pdfs,
-    /// Changes to PDFs made here (`pdf_edit`), each its new version
-    /// once the host has it, to be the buffer's.
-    pub pdf_edits: std::sync::Arc<std::sync::Mutex<Vec<PdfEdit>>>,
+    /// Changes to PDFs made here and not yet their buffers' (`pdf_change`).
+    pub pdf_queues: HashMap<WindowId, PdfQueue>,
+    /// What their threads have said (`pdf_landed`).
+    pub pdf_events: std::sync::Arc<std::sync::Mutex<Vec<PdfEvent>>>,
     /// Each PDF's `%notes` as it was last written from the PDF: of which
     /// version, and what was written. A lens still so is written again
     /// when the PDF changes; one typed in is the user's.
@@ -1983,11 +1985,11 @@ impl Acme {
                     }
                 }
                 "pdfhighlight" | "pdfnote" => match args.trim().parse::<u64>() {
-                    Ok(n) => self.pdf_mark(id, WindowId(n), verb == "pdfnote"),
+                    Ok(n) => self.pdf_mark(Some(id), WindowId(n), verb == "pdfnote"),
                     Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("{verb}: {args}: not a window")) }),
                 },
                 "pdfnotes" => match args.trim().parse::<u64>() {
-                    Ok(n) => self.pdf_notes(id, WindowId(n)),
+                    Ok(n) => self.pdf_notes(Some(id), WindowId(n)),
                     Err(_) => self.send(ClientMsg::Applied { id, result: Err(format!("pdfnotes: {args}: not a window")) }),
                 },
                 "svgsource" => match args.trim().parse::<u64>() {
@@ -2404,7 +2406,8 @@ impl Acme {
             medias: Default::default(),
             media_drawn: Default::default(),
             pdfs: Default::default(),
-            pdf_edits: Default::default(),
+            pdf_queues: Default::default(),
+            pdf_events: Default::default(),
             notes_made: HashMap::new(),
             pdf_drawn: Default::default(),
             image_zoom: Default::default(),
@@ -2612,7 +2615,7 @@ impl Acme {
         // to the session as a page's headings are (`WebEvent::Toc`)
         // PDFs changed here, their new versions at the host: the
         // buffers' (`pdf_edit`), then what was to follow
-        self.pdf_landed();
+        self.pdf_tick();
         self.notes_follow();
         for (at, items) in self.pdfs.take_outlines() {
             let by = self.node.attachment;
@@ -8218,6 +8221,20 @@ impl Acme {
                 return;
             }
         }
+        // a PDF's own: Put after the changes made here on their way, and
+        // merged over a change on disk (`pdf_put_any`); its marks made
+        // here at once, not asked of the session and answered back
+        if let Some(w) = ctx.at().filter(|at| at.face.is_none() && self.is_pdf(at.window)).map(|at| at.window) {
+            match text.trim() {
+                "Put" => self.pdf_put_any(w),
+                "Highlight" => self.pdf_mark(None, w, false),
+                "Note" => self.pdf_mark(None, w, true),
+                "Notes" => self.pdf_notes(None, w),
+                _ => return self.execute_named(ctx, text, from, cx),
+            }
+            cx.notify();
+            return;
+        }
         self.execute_named(ctx, text, from, cx)
     }
 
@@ -8251,66 +8268,291 @@ impl Acme {
         Ok((b, buf.version, r.bytes.clone(), id))
     }
 
-    /// A change to PDF `w` made here, `bytes` its new bytes, made from
-    /// version `base` at buffer version `version`: sent to the host as
-    /// what changed (a patch from `base`, `hostfiles::push`), on a
-    /// thread; once it is there, the buffer's bytes (`pdf_landed`), and
-    /// `then`. Dirty, undone and Put as an edit of a text is.
-    fn pdf_edit(&mut self, w: WindowId, buffer: BufferId, version: Version, base: apex_blob::Hash, bytes: Vec<u8>, then: AfterEdit) {
-        let (plane, done, wake) = (self.io_plane(), self.pdf_edits.clone(), self.wake.clone());
-        std::thread::spawn(move || {
-            let result = crate::hostfiles::push(plane, Some(base), &bytes).map(|id| apex_core::buffer::Bytes { id: id.hex(), len: bytes.len() as u64 });
-            done.lock().unwrap().push(PdfEdit { window: w, buffer, version, result, bytes, then });
-            if let Some(wake) = wake {
-                wake();
-            }
-        });
+    /// A change to PDF `w` made here: drawn at once (`PdfQueue::preview`),
+    /// and in its turn made on the bytes the buffer holds then, sent to
+    /// the host as what changed (a patch from them, `hostfiles::push`)
+    /// and, once it is there, the buffer's next version (`pdf_landed`),
+    /// then `then`. Dirty, undone and Put as an edit of a text is.
+    fn pdf_change(&mut self, w: WindowId, change: PdfChange, then: AfterEdit) {
+        self.pdf_queues.entry(w).or_default().ops.push_back(PdfOp { change, then, tries: 0 });
+        self.pdf_preview(w);
+        self.pdf_pump(w);
     }
 
-    /// The PDFs changed here whose versions the host has now: each its
-    /// buffer's bytes, if the buffer is as it was when the change was
-    /// made, and then what was to follow.
+    /// Put PDF `w` once its changes made here are its buffer's (at once,
+    /// with none on their way).
+    fn pdf_put(&mut self, w: WindowId) {
+        match self.pdf_queues.get_mut(&w) {
+            Some(q) if !q.ops.is_empty() => q.put = true,
+            _ => {
+                if let Err(why) = self.node.exec_from(&mut self.log, ExecCtx::Window(w), "Put", None) {
+                    self.notice(&format!("Put: {why}\n"));
+                }
+            }
+        }
+    }
+
+    /// `change` made on `bytes`; a merge on the versions it read.
+    fn pdf_made(change: &PdfChange, bytes: &[u8], read: Option<&(apex_blob::Hash, Arc<Vec<u8>>, Option<Arc<Vec<u8>>>)>) -> Result<Vec<u8>, String> {
+        let out = match change {
+            PdfChange::Mark(m) => crate::pdf::with_mark(bytes, m),
+            PdfChange::Marks(ms) => crate::pdf::with_marks(bytes, ms),
+            PdfChange::Merge { ours } => {
+                let (_, theirs, base) = read.ok_or("not read yet")?;
+                let ours = match ours {
+                    Some(o) => o.clone(),
+                    None => crate::pdf::marks(bytes).ok_or("PDFKit could not read it")?,
+                };
+                let base = base.as_ref().and_then(|b| crate::pdf::marks(b)).unwrap_or_default();
+                let now = crate::pdf::marks(theirs).ok_or("PDFKit could not read the file on disk")?;
+                crate::pdf::with_marks(theirs, &crate::pdf::merge(&base, &ours, &now))
+            }
+        };
+        out.ok_or_else(|| "PDFKit could not write it".to_string())
+    }
+
+    /// What PDF `w` is drawn as while it has changes here: the bytes its
+    /// buffer holds with each made on them (a merge's, once read).
+    fn pdf_preview(&mut self, w: WindowId) {
+        let Some(q) = self.pdf_queues.get(&w) else { return };
+        if q.ops.is_empty() {
+            self.pdf_queues.get_mut(&w).expect("here").preview = None;
+            return;
+        }
+        // (the bytes held not read yet: what was drawn stays)
+        let Ok((_, _, bytes, id)) = self.pdf_now(w) else { return };
+        let mut out: Option<Vec<u8>> = None;
+        for op in &q.ops {
+            let on: &[u8] = out.as_deref().unwrap_or(&bytes);
+            match Self::pdf_made(&op.change, on, q.read.as_ref()) {
+                Ok(b) => out = Some(b),
+                // (a merge not read yet: shown as it will be, once it is)
+                Err(_) => break,
+            }
+        }
+        self.pdf_queues.get_mut(&w).expect("here").preview = out.map(|b| (id, Arc::new(b)));
+    }
+
+    /// PDF `w`'s first change on its way, if none is: made on the bytes
+    /// the buffer holds now, and sent. A merge reads the file's version
+    /// on disk, and the one both came from, first.
+    fn pdf_pump(&mut self, w: WindowId) {
+        loop {
+            let Some(q) = self.pdf_queues.get(&w) else { return };
+            if q.busy {
+                return;
+            }
+            let Some(op) = q.ops.front() else {
+                let put = q.put;
+                self.pdf_queues.remove(&w);
+                if put {
+                    self.pdf_put(w);
+                }
+                return;
+            };
+            // (the version held not read yet: when it is, `pdf_tick`)
+            let Ok((b, version, bytes, id)) = self.pdf_now(w) else { return };
+            let path = self.node.path_of(FaceRef::from(w));
+            let mut theirs = None;
+            if let PdfChange::Merge { .. } = op.change {
+                let Ok(buf) = self.node.state.buffer(b) else { return };
+                let disk = buf.disk_hash.as_deref().and_then(apex_blob::Hash::parse);
+                match disk {
+                    // no longer over a change on disk (Get, Undo to it,
+                    // the file back as it was): the merge is not wanted
+                    Some(d) if buf.stale => {
+                        if q.read.as_ref().is_none_or(|(at, _, _)| *at != d) {
+                            // the disk's version, and the one both came from
+                            let base = buf.clean_hash.as_deref().and_then(apex_blob::Hash::parse);
+                            let (plane, events, wake) = (self.io_plane(), self.pdf_events.clone(), self.wake.clone());
+                            self.pdf_queues.get_mut(&w).expect("here").busy = true;
+                            std::thread::spawn(move || {
+                                let host = crate::hostfiles::host(plane);
+                                let store = crate::hostfiles::store();
+                                let result = apex_server::blobs::fetch_id(&*host, &store, d, Some(id), &mut |_, _| {}).map(|t| {
+                                    let base = base.and_then(|b| apex_server::blobs::fetch_id(&*host, &store, b, Some(id), &mut |_, _| {}).ok());
+                                    (d, Arc::new(t), base.map(Arc::new))
+                                });
+                                events.lock().unwrap().push(PdfEvent::Read { window: w, result });
+                                if let Some(wake) = wake {
+                                    wake();
+                                }
+                            });
+                            return;
+                        }
+                        let t = q.read.as_ref().expect("read");
+                        theirs = Some((t.0, apex_core::buffer::Bytes { id: t.0.hex(), len: t.1.len() as u64 }));
+                    }
+                    // (the marks said in `%notes` still the PDF's, plainly)
+                    _ => {
+                        let q = self.pdf_queues.get_mut(&w).expect("here");
+                        q.read = None;
+                        q.put = true;
+                        let op = q.ops.front_mut().expect("first");
+                        match &mut op.change {
+                            PdfChange::Merge { ours: Some(o) } => op.change = PdfChange::Marks(std::mem::take(o)),
+                            _ => {
+                                q.ops.pop_front();
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            let q = self.pdf_queues.get(&w).expect("here");
+            let op = q.ops.front().expect("first");
+            match Self::pdf_made(&op.change, &bytes, q.read.as_ref()) {
+                Err(why) => {
+                    self.notice(&format!("{path}: {why}\n"));
+                    let q = self.pdf_queues.get_mut(&w).expect("here");
+                    q.ops.pop_front();
+                    q.read = None;
+                    self.pdf_preview(w);
+                }
+                Ok(out) => {
+                    // (a merge is made from the disk's version, which
+                    // both have: a patch from it)
+                    let base = theirs.as_ref().map_or(id, |(t, _)| *t);
+                    let theirs = theirs.map(|(_, b)| b);
+                    let (plane, events, wake) = (self.io_plane(), self.pdf_events.clone(), self.wake.clone());
+                    self.pdf_queues.get_mut(&w).expect("here").busy = true;
+                    std::thread::spawn(move || {
+                        let result = crate::hostfiles::push(plane, Some(base), &out).map(|id| apex_core::buffer::Bytes { id: id.hex(), len: out.len() as u64 });
+                        events.lock().unwrap().push(PdfEvent::Pushed { window: w, buffer: b, version, result, bytes: Arc::new(out), theirs });
+                        if let Some(wake) = wake {
+                            wake();
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The PDFs' changes made here, each frame: what their threads said
+    /// (`pdf_landed`), what is drawn of them kept to the bytes held, and
+    /// the next sent.
+    fn pdf_tick(&mut self) {
+        self.pdf_landed();
+        let ws: Vec<WindowId> = self.pdf_queues.keys().copied().collect();
+        for w in ws {
+            if self.node.state.window(w).is_err() {
+                self.pdf_queues.remove(&w);
+                continue;
+            }
+            // the version held read, drawn or not: the next change is
+            // made on it (`media_drawn` keeps the read while it is)
+            let own = FaceRef::from(w);
+            if let Some(want) = self.node.bytes_of(own).map(|b| b.id.clone()) {
+                let path = self.node.path_of(own);
+                let plane = self.io_plane();
+                let _ = self.medias.borrow_mut().shown(&path, &want, || plane, self.wake.clone());
+                self.media_drawn.borrow_mut().insert(path);
+            }
+            let held = self.pdf_now(w).ok().map(|(_, _, _, id)| id);
+            let drawn = self.pdf_queues.get(&w).and_then(|q| q.preview.as_ref().map(|(id, _)| *id));
+            if held.is_some() && held != drawn {
+                self.pdf_preview(w);
+            }
+            self.pdf_pump(w);
+        }
+    }
+
+    /// What PDF `w` is drawn as instead of the bytes `held` (their id),
+    /// while changes made here are on their way.
+    pub fn pdf_preview_of(&self, w: WindowId, held: Option<apex_blob::Hash>) -> Option<Arc<Vec<u8>>> {
+        self.pdf_queues.get(&w)?.preview.as_ref().filter(|(id, _)| Some(*id) == held).map(|(_, b)| b.clone())
+    }
+
+    /// What the PDFs' threads have said: a merge's versions read; a
+    /// change at the host, the buffer's next version if the buffer is as
+    /// it was when it was made -- else made again on what it holds now,
+    /// a few times -- and then what was to follow.
     fn pdf_landed(&mut self) {
-        let landed = std::mem::take(&mut *self.pdf_edits.lock().unwrap());
+        let landed = std::mem::take(&mut *self.pdf_events.lock().unwrap());
         for e in landed {
-            let bytes = match e.result {
+            let (window, buffer, version, result, bytes, theirs) = match e {
+                PdfEvent::Read { window, result } => {
+                    let Some(q) = self.pdf_queues.get_mut(&window) else { continue };
+                    q.busy = false;
+                    match result {
+                        Ok(r) => q.read = Some(r),
+                        Err(why) => {
+                            q.ops.pop_front();
+                            self.notice(&format!("{}: Put: the file on disk could not be read to merge with: {why}\n", self.node.path_of(FaceRef::from(window))));
+                        }
+                    }
+                    self.pdf_preview(window);
+                    continue;
+                }
+                PdfEvent::Pushed { window, buffer, version, result, bytes, theirs } => (window, buffer, version, result, bytes, theirs),
+            };
+            let path = self.node.path_of(FaceRef::from(window));
+            let Some(q) = self.pdf_queues.get_mut(&window) else { continue };
+            q.busy = false;
+            let new = match result {
                 Ok(b) => b,
                 Err(why) => {
-                    self.notice(&format!("{}: {why}\n", self.node.path_of(FaceRef::from(e.window))));
+                    q.ops.pop_front();
+                    q.read = None;
+                    self.notice(&format!("{path}: {why}\n"));
+                    self.pdf_preview(window);
                     continue;
                 }
             };
-            if self.node.state.buffer(e.buffer).map(|b| b.version) != Ok(e.version) {
-                self.notice(&format!("{}: changed meanwhile; do it again\n", self.node.path_of(FaceRef::from(e.window))));
+            // the buffer moved meanwhile: made again on what it holds
+            if self.node.state.buffer(buffer).map(|b| b.version) != Ok(version) {
+                let op = q.ops.front_mut().expect("the one sent");
+                op.tries += 1;
+                if op.tries >= 3 {
+                    q.ops.pop_front();
+                    q.read = None;
+                    self.notice(&format!("{path}: changed again and again while a change to it was sent; do it again\n"));
+                }
+                self.pdf_preview(window);
                 continue;
             }
-            let id = bytes.id.clone();
-            if let Err(why) = self.node.set_bytes(&mut self.log, e.buffer, bytes) {
+            let op = q.ops.pop_front().expect("the one sent");
+            q.read = None;
+            // a merge: the disk's version first, clean (as Get has it),
+            // and over it the merge, a change here to Put
+            if let Some(t) = theirs {
+                let by = Proposal::SetBytes { buffer, version: None, bytes: t, clean: true };
+                if let Err(why) = apex_server::proposal::apply(&mut self.node, &mut self.log, by) {
+                    self.notice(&format!("{path}: {why}\n"));
+                    continue;
+                }
+                if let Some(q) = self.pdf_queues.get_mut(&window) {
+                    q.put = true;
+                }
+            }
+            let id = new.id.clone();
+            if let Err(why) = self.node.set_bytes(&mut self.log, buffer, new) {
                 self.notice(&format!("{why}\n"));
                 continue;
             }
-            match e.then {
+            match op.then {
                 AfterEdit::Nothing => {}
                 // the notes as they were put are those of the PDF now
                 AfterEdit::Put => {
-                    if let Some(text) = self.notes_face(e.window).and_then(|at| self.node.pane(at)?.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.to_string()) {
-                        self.notes_made.insert(e.window, (id, text));
+                    if let Some(text) = self.notes_face(window).and_then(|at| self.node.pane(at)?.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.to_string()) {
+                        self.notes_made.insert(window, (id, text));
                     }
-                    if let Err(why) = self.node.exec_from(&mut self.log, ExecCtx::Window(e.window), "Put", None) {
-                        self.notice(&format!("Put: {why}\n"));
+                    if let Some(q) = self.pdf_queues.get_mut(&window) {
+                        q.put = true;
                     }
                 }
                 // a note: the notes written anew, and a line to write it
                 // on under its mark, the caret there
                 AfterEdit::Note(mark) => {
-                    let text = crate::pdf::marks(&e.bytes).map(|m| crate::pdf::write(&m)).unwrap_or_default();
-                    if let Err(why) = self.notes_written(e.window, &id, &text) {
+                    let text = crate::pdf::marks(&bytes).map(|m| crate::pdf::write(&m)).unwrap_or_default();
+                    if let Err(why) = self.notes_written(window, &id, &text) {
                         self.notice(&format!("Note: {why}\n"));
                         continue;
                     }
                     let head = crate::pdf::write(std::slice::from_ref(&mark));
                     let head = head.lines().next().unwrap_or_default();
-                    let Some(at) = self.notes_face(e.window) else { continue };
+                    let Some(at) = self.notes_face(window) else { continue };
                     let Some(b) = self.node.pane(at).and_then(|p| p.body_buffer()) else { continue };
                     let lines: Vec<&str> = text.split_inclusive('\n').collect();
                     let Some(i) = lines.iter().rposition(|l| l.trim_end() == head) else { continue };
@@ -8378,23 +8620,47 @@ impl Acme {
     }
 
     /// Put in PDF `w`'s `%notes`: the marks written there are the PDF's
-    /// (`pdf::with_marks`), a change to it (`pdf_edit`), and then it is
-    /// put.
+    /// (`pdf::with_marks`), a change to it (`pdf_change`), and then it
+    /// is put -- over a change on disk, merged with it (`pdf_put_any`).
     fn notes_put(&mut self, w: WindowId) -> Result<(), String> {
-        let (b, version, bytes, id) = self.pdf_now(w)?;
+        self.pdf_now(w)?;
         let at = self.notes_face(w).ok_or("no notes")?;
         let text = self.node.pane(at).and_then(|p| p.body_buffer()).and_then(|b| self.node.state.buffer(b).ok()).map(|b| b.text.to_string()).unwrap_or_default();
-        let path = self.node.path_of(FaceRef::from(w));
-        let out = crate::pdf::with_marks(&bytes, &crate::pdf::parse(&text)).ok_or_else(|| format!("{path}: PDFKit could not write it"))?;
-        self.pdf_edit(w, b, version, id, out, AfterEdit::Put);
+        let marks = crate::pdf::parse(&text);
+        if self.pdf_stale(w) {
+            self.pdf_change(w, PdfChange::Merge { ours: Some(marks) }, AfterEdit::Put);
+        } else {
+            self.pdf_change(w, PdfChange::Marks(marks), AfterEdit::Put);
+        }
         Ok(())
+    }
+
+    /// Whether PDF `w`'s file changed on disk under changes made here.
+    fn pdf_stale(&self, w: WindowId) -> bool {
+        let b = self.node.pane(FaceRef::from(w)).and_then(|p| p.body_buffer());
+        b.and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale && b.bytes.is_some())
+    }
+
+    /// Put in PDF `w`'s body: after the changes on their way; over a
+    /// change on disk, the marks made here merged with the file's
+    /// (`PdfChange::Merge`), so neither side's are lost.
+    fn pdf_put_any(&mut self, w: WindowId) {
+        if self.pdf_stale(w) && self.pdf_now(w).is_ok() {
+            self.pdf_change(w, PdfChange::Merge { ours: None }, AfterEdit::Nothing);
+            if let Some(q) = self.pdf_queues.get_mut(&w) {
+                q.put = true;
+            }
+            return;
+        }
+        self.pdf_put(w);
     }
 
     /// `Highlight` and `Note` in PDF `w`: a mark on what is selected in
     /// it (its page and words), drawn into the PDF, a change to it
-    /// (`pdf_edit`); `Note` on nothing selected, on the page shown, and
+    /// (`pdf_change`); `Note` on nothing selected, on the page shown, and
     /// written in `%notes`, put on, the caret on a line under the mark.
-    fn pdf_mark(&mut self, id: u64, w: WindowId, note: bool) {
+    /// `id`: the session's ask, when it asked (a rule's verb), answered.
+    fn pdf_mark(&mut self, id: Option<u64>, w: WindowId, note: bool) {
         let own = FaceRef::from(w);
         let mark = match (self.pdfs.selected(own), note) {
             (Some((page, quote)), _) => Some(crate::pdf::Mark { page, quote, note: String::new() }),
@@ -8403,20 +8669,26 @@ impl Acme {
         };
         let result = (|| {
             let mark = mark.ok_or("Highlight: nothing selected in the PDF")?;
-            let (b, version, bytes, base) = self.pdf_now(w)?;
+            self.pdf_now(w)?;
             // (a note with no words is the page's: one there is a mark too)
             let shown = if mark.quote.is_empty() { crate::pdf::Mark { note: " ".into(), ..mark.clone() } } else { mark.clone() };
-            let out = crate::pdf::with_mark(&bytes, &shown).ok_or("PDFKit could not write it")?;
             let then = if note { AfterEdit::Note(mark) } else { AfterEdit::Nothing };
-            self.pdf_edit(w, b, version, base, out, then);
+            self.pdf_change(w, PdfChange::Mark(shown), then);
             Ok::<_, String>(())
         })();
-        self.send(ClientMsg::Applied { id, result: result.map(|_| None) });
+        match id {
+            Some(id) => self.send(ClientMsg::Applied { id, result: result.map(|_| None) }),
+            None => {
+                if let Err(why) = result {
+                    self.notice(&format!("{why}\n"));
+                }
+            }
+        }
     }
 
     /// `Notes` on a PDF: its lens `notes`, what is written on it, its
     /// marks a line each (`pdf::write`), to write in and Put.
-    fn pdf_notes(&mut self, id: u64, w: WindowId) {
+    fn pdf_notes(&mut self, id: Option<u64>, w: WindowId) {
         let result = self.pdf_now(w).and_then(|(_, _, bytes, v)| {
             let text = crate::pdf::marks(&bytes).map(|m| crate::pdf::write(&m)).unwrap_or_default();
             // (on already: as it is)
@@ -8426,7 +8698,14 @@ impl Acme {
             self.notes_written(w, &v.hex(), &text)
         });
         self.sync();
-        self.send(ClientMsg::Applied { id, result: result.map(|_| Some(w)) });
+        match id {
+            Some(id) => self.send(ClientMsg::Applied { id, result: result.map(|_| Some(w)) }),
+            None => {
+                if let Err(why) = result {
+                    self.notice(&format!("Notes: {why}\n"));
+                }
+            }
+        }
     }
 
     /// `execute_from`, nothing asked first.
@@ -8776,26 +9055,77 @@ fn spawn_quiet(prog: &str, args: &[&str]) -> Result<std::process::Child, String>
         .map_err(|e| format!("{prog} {}: {e}", args.join(" ")))
 }
 
-/// A remote file being previewed from a local copy.
-/// A change to a PDF made here, its version at the host (`pdf_edit`).
-pub struct PdfEdit {
-    window: WindowId,
-    buffer: BufferId,
-    /// The buffer's version it was made at: another, and it is dropped.
-    version: Version,
-    result: Result<apex_core::buffer::Bytes, String>,
-    bytes: Vec<u8>,
+/// A change to a PDF made here (`pdf_change`): what it does, made on
+/// whatever bytes the buffer holds when its turn comes -- so one made
+/// while another is on its way, or while the buffer moved under it
+/// (Undo, Get, a change on disk), is made again on what is there, not
+/// lost -- and what follows it.
+pub struct PdfOp {
+    change: PdfChange,
     then: AfterEdit,
+    /// How often it found the buffer moved on as it landed.
+    tries: u32,
+}
+
+/// What a change to a PDF does to its bytes.
+pub enum PdfChange {
+    /// Highlight, Note: a mark more.
+    Mark(crate::pdf::Mark),
+    /// `%notes` put: these marks and no others.
+    Marks(Vec<crate::pdf::Mark>),
+    /// Put over a change on disk: the disk's version with the marks
+    /// made here since the version both came from put on it, those
+    /// taken away here taken from it (`pdf::merge`). `ours`: the marks
+    /// here, when they are said (`%notes`), else the PDF's.
+    Merge { ours: Option<Vec<crate::pdf::Mark>> },
+}
+
+/// A PDF's changes made here and not yet its buffer's, oldest first,
+/// one on its way to the host at a time.
+#[derive(Default)]
+pub struct PdfQueue {
+    ops: std::collections::VecDeque<PdfOp>,
+    /// The first on its way to the host (`hostfiles::push`), or its
+    /// merge's versions being read.
+    busy: bool,
+    /// A merge's versions as read: the disk's (by its id) and that of
+    /// the version both came from, if the host still has it.
+    read: Option<(apex_blob::Hash, Arc<Vec<u8>>, Option<Arc<Vec<u8>>>)>,
+    /// Put once the last of them is the buffer's.
+    put: bool,
+    /// What is drawn meanwhile: the bytes the buffer holds (their id),
+    /// every change here made on them -- a mark shows as it is made,
+    /// not once the host has it.
+    preview: Option<(apex_blob::Hash, Arc<Vec<u8>>)>,
+}
+
+/// What a thread of a PDF's changes says, back on the app's.
+pub enum PdfEvent {
+    /// The first change made, its version now the host's.
+    Pushed {
+        window: WindowId,
+        buffer: BufferId,
+        /// The buffer's version it was made at.
+        version: Version,
+        result: Result<apex_core::buffer::Bytes, String>,
+        bytes: Arc<Vec<u8>>,
+        /// A merge: the disk's version, which the buffer takes first, clean.
+        theirs: Option<apex_core::buffer::Bytes>,
+    },
+    /// A merge's versions read.
+    Read { window: WindowId, result: Result<(apex_blob::Hash, Arc<Vec<u8>>, Option<Arc<Vec<u8>>>), String> },
 }
 
 /// What follows a change to a PDF once it is the buffer's.
 pub enum AfterEdit {
     Nothing,
-    /// `%notes` put: the PDF put.
+    /// `%notes` put: the notes are the PDF's now, and it is put.
     Put,
     /// `Note`: a line to write it on in `%notes`, under its mark.
     Note(crate::pdf::Mark),
 }
+
+/// A remote file being previewed from a local copy.
 
 pub struct Live {
     copy: PathBuf,

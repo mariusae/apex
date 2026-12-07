@@ -208,6 +208,11 @@ pub struct Buffer {
     /// Version at the last load or Put.
     pub clean_version: Version,
     pub disk_hash: Option<String>,
+    /// `disk_hash` as of the last load or Put, which a change on disk
+    /// (`stale`) does not move: what the buffer's changes since were
+    /// made from, to merge them with the disk's (a PDF's marks).
+    #[serde(default)]
+    pub clean_hash: Option<String>,
     /// The file on disk changed underneath while the buffer was dirty.
     pub stale: bool,
     /// Changed, as far as Put cares, though the text may not have:
@@ -276,6 +281,7 @@ impl Buffer {
             bytes: None,
             version: 0,
             clean_version: 0,
+            clean_hash: disk_hash.clone(),
             disk_hash,
             stale: false,
             marked: false,
