@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use hayro::hayro_syntax::Pdf;
 
+pub mod marks;
 pub mod outline;
 pub mod pool;
 pub mod raster;

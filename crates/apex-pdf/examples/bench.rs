@@ -44,6 +44,39 @@ fn main() {
     }
     files.sort();
     let threads: u16 = std::env::var("PDF_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(apex_pdf::raster::threads);
+    // --mark OUTDIR: each file with a highlight on its first words of
+    // page 1 and a note on its last page, written, read back, and kept
+    if let Some(dir) = args.iter().position(|a| a == "--mark").and_then(|i| args.get(i + 1)) {
+        use apex_pdf::marks::{self, Change, Mark};
+        std::fs::create_dir_all(dir).unwrap();
+        for f in &files {
+            let bytes = std::fs::read(f).unwrap();
+            let Ok(doc) = Document::open(Arc::new(bytes.clone())) else { continue };
+            let had = marks::read(&doc);
+            let t = doc.text(0);
+            let quote = marks::one_line(&t.text(0..t.chars.len().min(60)));
+            let quote: String = quote.split(' ').take(4).collect::<Vec<_>>().join(" ");
+            let (a, b) = (Mark { page: 1, quote: quote.clone(), note: "noted".into() }, Mark { page: doc.pages() as u32, quote: String::new(), note: "a note — here".into() });
+            let at = Instant::now();
+            let out = marks::write(&bytes, &[Change::Add(&a), Change::Add(&b)]);
+            let took = ms(at);
+            let name = f.file_name().unwrap().to_string_lossy();
+            match out {
+                None => println!("{name}: could not be written to"),
+                Some(out) => {
+                    let ok = out.starts_with(&bytes);
+                    let got = Document::open(Arc::new(out.clone())).map(|d| (d.pages(), marks::read(&d)));
+                    let good = got.as_ref().is_ok_and(|(n, m)| *n == doc.pages() && m.len() == had.len() + 2 && m.contains(&a) && m.contains(&b));
+                    println!("{name}: {} existing, wrote in {took:.1} ms, +{} bytes, appended only: {ok}, read back: {good} ({quote:?})", had.len(), out.len() - bytes.len());
+                    if !good {
+                        println!("   {:?}", got.map(|(n, m)| (n, m.into_iter().filter(|m| !had.contains(m)).collect::<Vec<_>>())).map_err(|e| format!("{e:?}")));
+                    }
+                    std::fs::write(std::path::Path::new(dir).join(&*name), out).unwrap();
+                }
+            }
+        }
+        return;
+    }
     // --outline: the first file's table of contents
     if args.iter().any(|a| a == "--outline") {
         let doc = Document::open(Arc::new(std::fs::read(&files[0]).unwrap())).unwrap();
