@@ -93,6 +93,11 @@ pub struct Entry {
     /// Its label, shown for it where it has one (a terminal's, a tool's
     /// pane's).
     pub label: Option<String>,
+    /// What the menu's row calls it (`sidebar::title`, a closed one's
+    /// `Closed::title`), where that is neither of those: a terminal by
+    /// what its program calls its work (an agent's conversation), a page
+    /// by its own title. What is shown is what is found by.
+    pub title: Option<String>,
     /// The window, when one is open on it.
     pub window: Option<WindowId>,
     pub kind: WinKind,
@@ -118,12 +123,14 @@ pub enum Goes {
 
 impl Entry {
     /// `query`'s score against the entry: the best of its path, its label
-    /// alone (a name of its own: `rust-analyzer`, `$EDITOR for git`), and
-    /// the two together (a query that is some of each).
+    /// alone (a name of its own: `rust-analyzer`, `$EDITOR for git`), the
+    /// two together (a query that is some of each), and what its row
+    /// calls it, when that is something else again.
     fn score(&self, query: &str) -> Option<f64> {
         let path = score(query, &self.name);
-        let Some(l) = self.label.as_deref().filter(|l| !l.is_empty()) else { return path };
-        [path, score(query, l), score(query, &format!("{} {l}", self.name))].into_iter().flatten().reduce(f64::max)
+        let title = self.title.as_deref().filter(|t| !t.is_empty()).and_then(|t| score(query, t));
+        let Some(l) = self.label.as_deref().filter(|l| !l.is_empty()) else { return [path, title].into_iter().flatten().reduce(f64::max) };
+        [path, title, score(query, l), score(query, &format!("{} {l}", self.name))].into_iter().flatten().reduce(f64::max)
     }
 
     /// The path as a row shows it: its last part (a folder's with its
@@ -934,7 +941,8 @@ fn session_entries(node: &Node, closed: Vec<Closed>, id: TabId, label: Option<St
         if name.is_empty() && label.is_none() {
             continue;
         }
-        out.push(Entry { name, label, window: Some(w), kind, tab: tab.clone(), closed: None });
+        let title = Some(crate::sidebar::title(node, w, None, 44));
+        out.push(Entry { name, label, title, window: Some(w), kind, tab: tab.clone(), closed: None });
     }
     let open = out.len();
     for c in closed {
@@ -942,7 +950,7 @@ fn session_entries(node: &Node, closed: Vec<Closed>, id: TabId, label: Option<St
         // the store says; a terminal is never the one that was closed)
         let again = !matches!(c, Closed::Term { .. } | Closed::Win { .. }) && out[..open].iter().any(|e| e.name == c.name() && e.kind == c.kind());
         if !again {
-            out.push(Entry { name: c.name().to_string(), label: c.label(), window: None, kind: c.kind(), tab: tab.clone(), closed: Some(c) });
+            out.push(Entry { name: c.name().to_string(), label: c.label(), title: Some(c.title()), window: None, kind: c.kind(), tab: tab.clone(), closed: Some(c) });
         }
     }
     out
@@ -1058,7 +1066,13 @@ impl Acme {
         if self.again(Which::Menu, cx) {
             return;
         }
-        let entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
+        let mut entries = session_entries(&self.node, recently_closed(&self.url), self.tab, None);
+        // (a page by what it calls itself, which the app knows)
+        for e in &mut entries {
+            if let Some(w) = e.window {
+                e.title = Some(crate::sidebar::title(&self.node, w, self.webs.title(self.node.shown(w)), 44));
+            }
+        }
         let (open, closed): (Vec<Entry>, Vec<Entry>) = entries.into_iter().partition(|e| e.window.is_some());
         // the sections of the subject's window, named as its row names it
         let within = self.subject.window;
@@ -1685,7 +1699,7 @@ impl Acme {
 impl Finder {
     /// The finder across the tabs over `n` open windows, in no tab.
     pub(crate) fn with(n: usize) -> Finder {
-        let entries = (0..n).map(|i| Entry { name: format!("/x/w{i}.rs"), label: None, window: Some(WindowId(i as u64 + 1)), kind: WinKind::File, tab: None, closed: None }).collect();
+        let entries = (0..n).map(|i| Entry { name: format!("/x/w{i}.rs"), label: None, title: None, window: Some(WindowId(i as u64 + 1)), kind: WinKind::File, tab: None, closed: None }).collect();
         Finder::new(entries, Vec::new(), None, None, None)
     }
 }
@@ -1697,7 +1711,7 @@ mod tests {
 
     /// An open window of this session, as the menu has it.
     fn open(name: &str, w: u64) -> Entry {
-        Entry { name: name.into(), label: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None }
+        Entry { name: name.into(), label: None, title: None, window: Some(WindowId(w)), kind: WinKind::File, tab: None, closed: None }
     }
 
     /// An open window in tab `tab`, as the finder across the tabs has it.
@@ -1707,7 +1721,7 @@ mod tests {
 
     /// One closed in this session.
     fn gone(c: Closed) -> Entry {
-        Entry { name: c.name().to_string(), label: c.label(), window: None, kind: c.kind(), tab: None, closed: Some(c) }
+        Entry { name: c.name().to_string(), label: c.label(), title: None, window: None, kind: c.kind(), tab: None, closed: Some(c) }
     }
 
     fn file(path: &str) -> Closed {
@@ -1781,6 +1795,12 @@ mod tests {
         let picks = f.picks();
         assert_eq!(rows(&f).len(), 1, "{picks:?}");
         assert!(matches!(&picks[0], Pick::Entry(e) if e.window == Some(WindowId(2))));
+        // what its row calls it, when that is neither: a terminal by its
+        // program's name for its work (an agent's conversation)
+        let agent = Entry { title: Some("update-del-lens-behaviour".into()), kind: WinKind::Term, ..e("/src/apex/", Some("claude"), 4) };
+        let mut f = Finder::menu(vec![e("/src/apex/notes.md", None, 1), agent, e("/src/apex/a/x.rs", None, 3)], Vec::new(), Vec::new(), Menu::default());
+        typed(&mut f, "update");
+        assert!(matches!(f.picks().first(), Some(Pick::Entry(e)) if e.window == Some(WindowId(4))), "{:?}", f.picks());
         // a folder's last part with its slash, and the folder it is in
         assert_eq!(e("/src/apex/", None, 1).split(), ("apex/".to_string(), "/src/".to_string()));
         assert_eq!(e("/src/apex/notes.md", None, 1).split(), ("notes.md".to_string(), "/src/apex/".to_string()));
