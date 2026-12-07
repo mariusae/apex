@@ -49,6 +49,14 @@ struct Tile {
     part: Part,
 }
 
+/// A place in a document's text: a page (from 0) and a place between
+/// its characters (`PageText`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub page: usize,
+    pub at: usize,
+}
+
 /// What the view has been doing: for whoever wants to say how fast it is.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -82,8 +90,17 @@ pub struct PdfView {
     small: HashMap<usize, Tile>,
     /// Images let go, their textures still to be (`paint` does).
     dropped: Vec<Arc<RenderImage>>,
-    /// The view's size and pixels to the point when last painted.
+    /// The view's size and pixels to the point when last painted, and
+    /// where it was.
     seen: Option<(gpui::Size<Pixels>, f32)>,
+    origin: gpui::Point<Pixels>,
+    /// What is selected: where it was begun and where it has got to.
+    sel: Option<(Place, Place)>,
+    /// A press that took a word or a line: what it took, which a drag
+    /// after it grows from.
+    held: Option<(Place, Place)>,
+    /// The selection's colour (0xRRGGBB), washed over the page.
+    pub selection: u32,
     pub stats: Stats,
     /// The paper's colour, and the ground's between pages (0xRRGGBB).
     pub paper: u32,
@@ -108,7 +125,7 @@ impl PdfView {
             y += h + GAP;
             wide = wide.max(w);
         }
-        PdfView { doc, client, inbox, tops, wide: wide + GAP * 2., high: y, zoom: Zoom::Width, top: 0., left: 0., down: true, sharp: HashMap::new(), small: HashMap::new(), dropped: Vec::new(), seen: None, stats: Stats::default(), paper: 0xFFFFFF, ground: 0xE9E9E9 }
+        PdfView { doc, client, inbox, tops, wide: wide + GAP * 2., high: y, zoom: Zoom::Width, top: 0., left: 0., down: true, sharp: HashMap::new(), small: HashMap::new(), dropped: Vec::new(), seen: None, origin: gpui::Point::default(), sel: None, held: None, selection: 0x3A7BD5, stats: Stats::default(), paper: 0xFFFFFF, ground: 0xE9E9E9 }
     }
 
     pub fn document(&self) -> &Arc<Document> {
@@ -200,6 +217,196 @@ impl PdfView {
         self.clamp();
     }
 
+    /// Where page `i`'s top left is in the window, when the view is at
+    /// `origin`, `wide` across, at `s` pixels to the point on a screen
+    /// of `sf` to the pixel: on a whole pixel of the screen's.
+    fn page_at(&self, i: usize, origin: gpui::Point<Pixels>, wide: Pixels, s: f32, sf: f32) -> (f32, f32) {
+        let vw = f32::from(wide) / s;
+        let x0 = f32::from(origin.x) + if self.wide <= vw { (vw - self.wide) / 2. * s } else { -self.left * s };
+        let snap = |v: f32| (v * sf).round() / sf;
+        (snap(x0 + (self.wide - self.doc.size(i).0) / 2. * s), snap(f32::from(origin.y) + (self.tops[i] - self.top) * s))
+    }
+
+    /// The page under `p` (the window's), or nearest it up or down, and
+    /// `p` in that page's points.
+    fn on_page(&self, p: gpui::Point<Pixels>) -> Option<(usize, f32, f32)> {
+        let (sz, s) = self.seen?;
+        let y = self.top + f32::from(p.y - self.origin.y) / s;
+        let i = self.tops.partition_point(|t| *t <= y).saturating_sub(1);
+        // (in the gap under a page, nearer the next: the next)
+        let i = if i + 1 < self.tops.len() && y > self.tops[i] + self.doc.size(i).1 + GAP / 2. { i + 1 } else { i };
+        let (ox, oy) = self.page_at(i, self.origin, sz.width, s, 1.);
+        Some((i, (f32::from(p.x) - ox) / s, (f32::from(p.y) - oy) / s))
+    }
+
+    /// The place in the text nearest `p` (the window's). None where the
+    /// page there has no text.
+    pub fn place_at(&self, p: gpui::Point<Pixels>) -> Option<Place> {
+        let (page, x, y) = self.on_page(p)?;
+        Some(Place { page, at: self.doc.text(page).at(x, y)? })
+    }
+
+    /// Is `p` on a page's text: within a character's box (and a little
+    /// round it)? Where the pointer is an I-beam, and a press selects.
+    pub fn on_text(&self, p: gpui::Point<Pixels>) -> bool {
+        let Some((page, x, y)) = self.on_page(p) else { return false };
+        let t = self.doc.text(page);
+        t.at(x, y).is_some_and(|i| {
+            let line = t.line(i);
+            t.rects(line).iter().any(|b| x >= b[0] - 4. && x <= b[2] + 4. && y >= b[1] - 2. && y <= b[3] + 2.)
+        })
+    }
+
+    /// A press at `p`, the `clicks`th there: a selection begun -- at
+    /// the place, or (the second) with the word there, or (the third)
+    /// the line.
+    pub fn press(&mut self, p: gpui::Point<Pixels>, clicks: usize) {
+        self.held = None;
+        let Some(at) = self.place_at(p) else {
+            self.sel = None;
+            return;
+        };
+        let t = self.doc.text(at.page);
+        let r = match clicks {
+            0 | 1 => at.at..at.at,
+            2 => t.word(at.at),
+            _ => t.line(at.at),
+        };
+        let ends = (Place { page: at.page, at: r.start }, Place { page: at.page, at: r.end });
+        self.sel = Some(ends);
+        if clicks > 1 {
+            self.held = Some(ends);
+        }
+    }
+
+    /// The pointer dragged to `p` with the button down: the selection
+    /// to there (by whole words, or lines, after a press that took one).
+    pub fn drag(&mut self, p: gpui::Point<Pixels>) {
+        let (Some(to), Some((anchor, _))) = (self.place_at(p), self.sel) else { return };
+        self.sel = Some(match self.held {
+            None => (anchor, to),
+            Some((a, b)) => {
+                let lines = {
+                    let t = self.doc.text(a.page);
+                    let l = t.line(a.at);
+                    l.start == a.at && l.end == b.at && t.word(a.at) != l
+                };
+                let t = self.doc.text(to.page);
+                let unit = if lines { t.line(to.at) } else { t.word(to.at) };
+                if to < a {
+                    (b, Place { page: to.page, at: unit.start })
+                } else if to > b {
+                    (a, Place { page: to.page, at: unit.end })
+                } else {
+                    (a, b)
+                }
+            }
+        });
+    }
+
+    /// The selection's ends, the earlier first; None when nothing is
+    /// selected (a place alone is nothing).
+    pub fn selected(&self) -> Option<(Place, Place)> {
+        let (a, b) = self.sel?;
+        (a != b).then(|| (a.min(b), a.max(b)))
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.sel = None;
+        self.held = None;
+    }
+
+    /// Characters `from` to `to` selected, and brought into view if
+    /// they are not in it.
+    pub fn select(&mut self, from: Place, to: Place) {
+        self.sel = Some((from, to));
+        self.held = None;
+        self.reveal(from.min(to));
+    }
+
+    /// The text selected: each page's part, a line's end between pages.
+    pub fn selection_text(&self) -> Option<String> {
+        let (a, b) = self.selected()?;
+        let mut out = String::new();
+        for page in a.page..=b.page {
+            let t = self.doc.text(page);
+            let from = if page == a.page { a.at } else { 0 };
+            let to = if page == b.page { b.at } else { t.chars.len() };
+            out.push_str(&t.text(from..to));
+            if page < b.page && !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// What is at `p` to act on: the selection when `p` is in it, else
+    /// the word there.
+    pub fn word_at(&self, p: gpui::Point<Pixels>) -> Option<String> {
+        let at = self.place_at(p)?;
+        if let Some((a, b)) = self.selected() {
+            if a <= at && at <= b {
+                return self.selection_text();
+            }
+        }
+        let t = self.doc.text(at.page);
+        let w = t.word(at.at);
+        (!w.is_empty()).then(|| t.text(w))
+    }
+
+    /// Place `at` into view, a third of the way down it, if it is not.
+    fn reveal(&mut self, at: Place) {
+        let Some((sz, s)) = self.seen else { return };
+        let t = self.doc.text(at.page);
+        let Some(b) = t.boxes.get(at.at.min(t.boxes.len().saturating_sub(1))) else { return };
+        let (y0, y1) = (self.tops[at.page] + b[1], self.tops[at.page] + b[3]);
+        let vh = f32::from(sz.height) / s;
+        if y0 < self.top || y1 > self.top + vh {
+            self.down = y0 >= self.top;
+            self.top = y0 - vh / 3.;
+            self.clamp();
+        }
+    }
+
+    /// `what` looked for from the selection on (`back`: before it), or
+    /// from the view's top with nothing selected, round the document's
+    /// end: selected and shown where it is. False where it is nowhere.
+    pub fn find(&mut self, what: &str, back: bool) -> bool {
+        let from = match self.selected() {
+            Some((a, b)) => {
+                if back {
+                    (a.page, a.at)
+                } else {
+                    (b.page, b.at)
+                }
+            }
+            None => (self.page().0, 0),
+        };
+        self.find_from(what, from, back)
+    }
+
+    /// `what` as it is being typed: looked for from where the selection
+    /// begins (so a longer word that still matches stays where it is),
+    /// or from the view's top. Nothing typed: nothing selected.
+    pub fn find_typed(&mut self, what: &str) -> bool {
+        if what.trim().is_empty() {
+            self.clear_selection();
+            return true;
+        }
+        let from = self.selected().map_or((self.page().0, 0), |(a, _)| (a.page, a.at));
+        self.find_from(what, from, false)
+    }
+
+    fn find_from(&mut self, what: &str, from: (usize, usize), back: bool) -> bool {
+        match self.doc.find(what, from, back) {
+            Some((page, r)) => {
+                self.select(Place { page, at: r.start }, Place { page, at: r.end });
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The pages any of which is between `y0` and `y1` points down.
     fn between(&self, y0: f32, y1: f32) -> std::ops::Range<usize> {
         let a = self.tops.partition_point(|t| *t <= y0).saturating_sub(1);
@@ -257,6 +464,7 @@ impl PdfView {
     pub fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let s = self.scale_in(bounds.size.width);
         self.seen = Some((bounds.size, s));
+        self.origin = bounds.origin;
         self.clamp();
         let sf = window.scale_factor();
         let device = s * sf;
@@ -275,10 +483,6 @@ impl PdfView {
             self.dropped.extend(self.small.remove(&p).map(|t| t.image));
         }
 
-        // the whole's left edge in the window: centred when narrower
-        // than the view
-        let x0 = f32::from(bounds.left()) + if self.wide <= vw { (vw - self.wide) / 2. * s } else { -self.left * s };
-        let snap = |v: f32| (v * sf).round() / sf;
         let mut wants: Vec<Key> = Vec::new();
         let mut sharp_wants: Vec<Key> = Vec::new();
         window.paint_quad(fill(bounds, gpui::rgb(self.ground)));
@@ -286,8 +490,7 @@ impl PdfView {
             for i in visible.clone() {
                 let (w, h) = self.doc.size(i);
                 let (dw, dh) = Raster::pixels(&self.doc, i, device);
-                let ox = snap(x0 + (self.wide - w) / 2. * s);
-                let oy = snap(f32::from(bounds.top()) + (self.tops[i] - self.top) * s);
+                let (ox, oy) = self.page_at(i, bounds.origin, bounds.size.width, s, sf);
                 let page = Bounds::new(point(px(ox), px(oy)), size(px(dw as f32 / sf), px(dh as f32 / sf)));
                 window.paint_quad(fill(page, gpui::rgb(self.paper)));
                 // the part of the page in view, in its points
@@ -313,6 +516,16 @@ impl PdfView {
                 }
                 if let Some(t) = have {
                     put(window, page, t, sf, device);
+                }
+                // what is selected on it, washed over
+                if let Some((a, b)) = self.selected().filter(|(a, b)| a.page <= i && i <= b.page) {
+                    let t = self.doc.text(i);
+                    let from = if i == a.page { a.at } else { 0 };
+                    let to = if i == b.page { b.at } else { t.chars.len() };
+                    for r in t.rects(from..to) {
+                        let at = Bounds::from_corners(point(px(ox + r[0] * s), px(oy + r[1] * s)), point(px(ox + r[2] * s), px(oy + r[3] * s)));
+                        window.paint_quad(fill(at, gpui::rgb(self.selection).opacity(0.3)));
+                    }
                 }
             }
         });

@@ -4,7 +4,9 @@
 //!
 //! The wheel scrolls; ↑ ↓ a third of the view, space and Page Down two
 //! thirds (shift-space and Page Up back), Home and End the ends; ⌘+ ⌘−
-//! zoom about the pointer and ⌘0 is the width again. The line at the
+//! zoom about the pointer and ⌘0 is the width again. A drag selects text
+//! (a double click a word, a triple a line), ⌘C copies it, and ⌘G looks
+//! for what is selected again (⌘⇧G back). The line at the
 //! foot says the page, the zoom, and how long the last bitmap took to
 //! draw and to arrive from when it was asked for (and the worst wait
 //! for a sharp page so far).
@@ -23,6 +25,8 @@ struct Viewer {
     body: Bounds<Pixels>,
     pointer: Point<Pixels>,
     opened: std::time::Duration,
+    /// The last ⌘G: whether it found, and how long it took.
+    looked: Option<(bool, std::time::Duration)>,
 }
 
 impl Viewer {
@@ -41,6 +45,19 @@ impl Viewer {
             "space" => self.view.scroll_by(0., if m.shift { -high } else { high } * 2. / 3.),
             "home" => self.view.scroll_to_fraction(0.),
             "end" => self.view.scroll_to_fraction(1.),
+            "c" if m.platform => {
+                if let Some(text) = self.view.selection_text() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }
+            // ⌘G: what is selected, looked for again (⇧: the one before)
+            "g" if m.platform => {
+                if let Some(what) = self.view.selection_text() {
+                    let t = std::time::Instant::now();
+                    let found = self.view.find(&what, m.shift);
+                    self.looked = Some((found, t.elapsed()));
+                }
+            }
             "left" => self.view.scroll_by(-80., 0.),
             "right" => self.view.scroll_by(80., 0.),
             _ => return,
@@ -66,13 +83,30 @@ impl Render for Viewer {
             ms(s.waited),
             ms(s.worst)
         );
+        let line = match self.looked {
+            Some((found, took)) => format!("{line}   look: {} in {:.2} ms", if found { "found" } else { "nowhere" }, ms(took)),
+            None => line,
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, _| this.pointer = e.position))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                this.pointer = e.position;
+                if e.pressed_button == Some(gpui::MouseButton::Left) {
+                    this.view.drag(e.position);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.view.press(e.position, e.click_count);
+                    cx.notify();
+                }),
+            )
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(40.));
                 this.view.scroll_by(-f32::from(d.x), -f32::from(d.y));
@@ -119,9 +153,10 @@ fn main() {
                 cx.new(|cx| {
                     let pool = Pool::new(0);
                     let view = PdfView::new(doc.clone(), &pool, waker(cx, |_: &mut Viewer, cx| cx.notify()));
+                    doc.read_ahead();
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
-                    Viewer { view, _pool: pool, focus, body: Bounds::default(), pointer: Point::default(), opened }
+                    Viewer { view, _pool: pool, focus, body: Bounds::default(), pointer: Point::default(), opened, looked: None }
                 })
             },
         )

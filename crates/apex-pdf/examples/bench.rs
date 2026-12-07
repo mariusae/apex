@@ -44,6 +44,23 @@ fn main() {
     }
     files.sort();
     let threads: u16 = std::env::var("PDF_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(apex_pdf::raster::threads);
+    // --text N: that page of the first file as it is read, and how
+    // long reading each page of the file takes
+    if let Some(n) = args.iter().position(|a| a == "--text").map(|i| args[i + 1].parse::<usize>().unwrap()) {
+        let doc = Document::open(Arc::new(std::fs::read(&files[0]).unwrap())).unwrap();
+        let t = apex_pdf::text::PageText::read(&doc, n - 1);
+        print!("{}", t.text(0..t.chars.len()));
+        let mut times = Vec::new();
+        let mut chars = 0;
+        for i in 0..doc.pages() {
+            let t = Instant::now();
+            chars += apex_pdf::text::PageText::read(&doc, i).chars.len();
+            times.push(ms(t));
+        }
+        let all: f64 = times.iter().sum();
+        eprintln!("-- {} pages, {chars} characters read in {all:.0} ms: a page's median {:.2} ms, slowest {:.1}", doc.pages(), at(&mut times, 0.5), at(&mut times, 1.));
+        return;
+    }
     // --page N: that page of the first file alone, over and over (to
     // look at with a profiler)
     if let Some(n) = args.iter().position(|a| a == "--page").map(|i| args[i + 1].parse::<usize>().unwrap()) {
