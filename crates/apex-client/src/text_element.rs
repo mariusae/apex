@@ -4022,7 +4022,20 @@ impl Element for TextElement {
             if pp.ran.is_some() || pp.head_swept.is_some_and(|f| f < 1.) || pp.copied.is_some() || pp.head_copied.is_some() || pp.bar_copied.is_some() {
                 window.request_animation_frame();
             }
-            let pal = palette(pp.kind);
+            let mut pal = palette(pp.kind);
+            // a tag the keys are not going to: its selection at rest, half
+            // back to the ground it is on -- as its written ground is the
+            // bar's own then, the tag with the keys the one that stands out
+            if pp.kind != Kind::Body && pp.key_caret.is_none() {
+                let th = crate::theme::theme();
+                if !th.acme {
+                    let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
+                    pal.sel = rgb(mix(th.tag_sel, under, 0.5));
+                }
+            }
+            // the tag's words are in a field now (below): what is drawn on
+            // them is the field's height, and not the bar's round it
+            let fielded = pp.kind == Kind::WinTag && pp.key_caret.is_some() && crate::theme::theme().tag_head().is_some();
             let lh = pp.fontspec.line_height;
             let lift = ink_lift(window, &pp.fontspec);
             // where a status's pill is drawn, for a click on it to find
@@ -4385,7 +4398,10 @@ impl Element for TextElement {
                                         bottom_left: if bottom { r } else { px(0.) },
                                         bottom_right: if bottom { r } else { px(0.) },
                                     };
-                                    let (up, down) = reach(sy);
+                                    // (in the field, a row of it and no more:
+                                    // the bar's colour stays all round the field)
+                                    let in_field = fielded && line.bar.is_none_or(|d| dlo.max(ds) > d);
+                                    let (up, down) = if in_field { (px(0.), px(0.)) } else { reach(sy) };
                                     window.paint_quad(fill(Bounds::from_corners(point(origin.x + x0, sy - up), point(origin.x + x1, sy + lh + down)), color).corner_radii(radii));
                                 }
                             }
