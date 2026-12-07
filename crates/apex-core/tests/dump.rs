@@ -104,7 +104,7 @@ fn a_session_is_made_again_as_it_was() {
     let w = named(&node2, "/w/dirty.txt")[0];
     assert_eq!(body(&node2, w).text.to_string(), "new old\n");
     assert!(body(&node2, w).dirty());
-    assert!(!body(&node2, w).stale);
+    assert!(!body(&node2, w).stale());
     // and undo takes it back to the file
     node2.undo(&mut log2, ViewId::Body(w)).unwrap();
     assert_eq!(body(&node2, w).text.to_string(), "old\n");
@@ -131,7 +131,7 @@ fn unsaved_text_over_a_file_changed_since_is_stale() {
     let w = named(&node2, "/w/f.txt")[0];
     assert_eq!(body(&node2, w).text.to_string(), "mine one\n");
     assert!(body(&node2, w).dirty());
-    assert!(body(&node2, w).stale);
+    assert!(body(&node2, w).stale());
 }
 
 /// Files' bytes as the host has them: each file's version now, and
@@ -174,7 +174,7 @@ fn a_files_bytes_are_read_again_and_a_change_unput_is_held_over_them() {
     node2.load_dump(&mut log2, &d, &mut host).unwrap();
     let (w, w2) = (named(&node2, "/w/paper.pdf")[0], named(&node2, "/w/shot.png")[0]);
     assert_eq!(body(&node2, w).bytes, Some(v("marked")));
-    assert!(body(&node2, w).dirty() && body(&node2, w).stale);
+    assert!(body(&node2, w).dirty() && body(&node2, w).stale());
     assert_eq!(body(&node2, w2).bytes, Some(v("png2")));
     assert!(!body(&node2, w2).dirty());
     // undone, the file as it is now
@@ -207,7 +207,7 @@ fn a_file_marked_changed_is_still_marked() {
     let w = named(&node2, "/w/f.txt")[0];
     assert_eq!(body(&node2, w).text.to_string(), "one\n");
     assert!(body(&node2, w).dirty());
-    assert!(!body(&node2, w).stale);
+    assert!(!body(&node2, w).stale());
 }
 
 #[test]

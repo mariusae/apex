@@ -138,8 +138,10 @@ pub enum BufferOp {
     Redo { version: Version },
     /// The file on disk equals the text at `version`.
     Clean { version: Version, disk_hash: Option<String> },
-    /// The file on disk changed underneath a dirty buffer.
-    Stale { disk_hash: String },
+    /// What is on disk now (none: the file is gone), where the buffer
+    /// did not take it: `disk_hash` alone moves, and the buffer is stale
+    /// while that is neither what it was made from nor what it is.
+    Disk { hash: Option<String> },
     /// Dirty until the next load or Put, though the text has not
     /// changed: acme's 1-2 or 1-3 chord (or Cut or Paste) in a body,
     /// which marks the file even when it cuts nothing.

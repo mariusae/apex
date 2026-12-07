@@ -3957,7 +3957,7 @@ impl Acme {
                 // of its bodies, shown or not, as the fill is (a
                 // directory's only once typed in: clean, it is listed
                 // again itself)
-                let stale = dirty && (win.bodies().any(|(b, p)| self.node.unsaved_of(b) && p.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale)) || (typed_dir && body.is_some_and(|b| b.stale)));
+                let stale = dirty && (win.bodies().any(|(b, p)| self.node.unsaved_of(b) && p.body_buffer().and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale())) || (typed_dir && body.is_some_and(|b| b.stale())));
                 // at work: a tool behind the window, or its page
                 // loading -- its tag's name shimmers
                 let web = pane.body == Body::Page(apex_core::Source::Url);
@@ -8360,7 +8360,7 @@ impl Acme {
                 match disk {
                     // no longer over a change on disk (Get, Undo to it,
                     // the file back as it was): the merge is not wanted
-                    Some(d) if buf.stale => {
+                    Some(d) if buf.stale() => {
                         if q.read.as_ref().is_none_or(|(at, _, _)| *at != d) {
                             // the disk's version, and the one both came from
                             let base = buf.clean_hash.as_deref().and_then(apex_blob::Hash::parse);
@@ -8638,7 +8638,7 @@ impl Acme {
     /// Whether PDF `w`'s file changed on disk under changes made here.
     fn pdf_stale(&self, w: WindowId) -> bool {
         let b = self.node.pane(FaceRef::from(w)).and_then(|p| p.body_buffer());
-        b.and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale && b.bytes.is_some())
+        b.and_then(|b| self.node.state.buffer(b).ok()).is_some_and(|b| b.stale() && b.bytes.is_some() && b.disk_hash.is_some())
     }
 
     /// Put in PDF `w`'s body: after the changes on their way; over a

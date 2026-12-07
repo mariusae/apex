@@ -163,8 +163,9 @@ pub enum Proposal {
     /// Only a UI can; a headless leader refuses, and the server tries the
     /// next rule.
     ClientDo { verb: String, args: String },
-    /// The file on disk changed under a dirty buffer.
-    Stale { buffer: BufferId, hash: String },
+    /// What is on disk now (none: the file is gone), for a buffer that
+    /// is not to take it: a dirty one, or one whose file went.
+    Disk { buffer: BufferId, hash: Option<String> },
     // ---- from tools (the control protocol) ----
     /// As if B2 on `text` in `ctx`.
     Exec { ctx: ExecCtx, text: String },
@@ -412,8 +413,8 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         Proposal::SetContent { buffer, version, text, hash } => {
             let b = node.state.buffer(buffer)?;
             if version.is_some_and(|v| v != b.version) && b.dirty() {
-                if !b.stale {
-                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Stale { disk_hash: hash }))?;
+                if b.disk_hash.as_deref() != Some(hash.as_str()) {
+                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(hash) }))?;
                 }
                 return Ok(None);
             }
@@ -429,8 +430,8 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 return Err(CoreError::Missing(format!("buffer {buffer}: not a file's bytes")));
             }
             if clean && version.is_some_and(|v| v != b.version) && b.dirty() {
-                if !b.stale {
-                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Stale { disk_hash: bytes.id }))?;
+                if b.disk_hash.as_deref() != Some(bytes.id.as_str()) {
+                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(bytes.id) }))?;
                 }
                 return Ok(None);
             }
@@ -632,8 +633,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             }
             Ok(None)
         }
-        Proposal::Stale { buffer, hash } => {
-            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Stale { disk_hash: hash }))?;
+        Proposal::Disk { buffer, hash } => {
+            if node.state.buffer(buffer)?.disk_hash != hash {
+                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash }))?;
+            }
             Ok(None)
         }
         Proposal::Exec { ctx, text } => exec(node, log, ctx, &text, None),

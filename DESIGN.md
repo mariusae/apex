@@ -106,7 +106,7 @@ Four nouns, mirroring acme's files:
 
 | noun | acme equivalent | contents |
 |---|---|---|
-| **Buffer** | `File` | id, name, rope, version, undo history, dirty/stale flags, disk hash |
+| **Buffer** | `File` | id, name, rope, version, undo history, the file as read and as it is now (dirty and stale are said of them) |
 | **Window** | `Window`/`Text` | id, tag view, body view, kind (`text` \| `term` \| `web`), column slot |
 | **Event** | `event` file | the log itself: edits, selections, layout changes, executions |
 | **Command** | writing to `ctl`, B2 | "execute this string in the context of that window" |
@@ -129,7 +129,7 @@ lease never moves):
 
 | shard | one per | entries | default leader |
 |---|---|---|---|
-| `buffer` | buffer | `Create`, `Edit{version, q0, nd, text, group}`, `Undo/Redo{version}`, `Clean{version}`, `Stale{hash}`, `Rename`, `ViewAdd/Del{view}`, `Select{view, q0, q1}`, `Origin{view, off}` | server |
+| `buffer` | buffer | `Create`, `Edit{version, q0, nd, text, group}`, `Undo/Redo{version}`, `Clean{version}`, `Disk{hash?}`, `Rename`, `ViewAdd/Del{view}`, `Select{view, q0, q1}`, `Origin{view, off}` | server |
 | `window` | window | `Create{tag, body}`, `Font`, `Exec{text, handler, at}`, `Status{exec, Done\|Failed\|Unknown}`, `Delete`; *as built also* `Tab`, `Indent`, `TagExpand`, `Live{by}`, `Working{by}` | server |
 | `layout` | session | `Init{top}`, `ColNew/Del/Resize`, `WinPlace{window, col, at}`, `WinRemove`, `WinResize`, `Snarf`, `Exec` from column tags and the top row; *as built also* `Arrange{r, cols}`, `Status`, `Visit{from, to}`, `NavPop{back, at}` (the navigation stacks, `Layout{nav_back, nav_forward}` of `Loc{name, pos}`) | server |
 | `term` | terminal | `Rows{seq, rows: [cells]}`, `Cursor`, `Mode`, `Resize`, `Exit` | server, **pinned** |
@@ -619,7 +619,7 @@ server → client
 
 proposals (tools and the server → the leader; applied by whoever leads)
   OpenWindow{col, from?, name, text, hash, select_line?} · NewWindow{col, name} · TermWindow{col, name, term}
-  SetContent{buffer, version?, text, hash} · Clean · Rename{buffer, window, name} · Stale
+  SetContent{buffer, version?, text, hash} · Clean · Rename{buffer, window, name} · Disk
   Switch{session, window?}                 show another session (by id, prefix or label), at a
                                            window there: the leading UI switches to it
   ReplaceRange{select, dir?, buffer, version, q0, q1, text}
@@ -1259,9 +1259,17 @@ if the hash equals what it last wrote there or the buffer's recorded disk
 hash. A clean buffer gets `SetContent{version}` — *base-versioned*, which
 matters: the daemon's replica lags the UI by a round trip, so it can
 judge a buffer clean that the user has just typed into. The leader
-lowers a `SetContent` whose version has moved on into `Stale` instead,
+lowers a `SetContent` whose version has moved on into `Disk` instead,
 so typing is never overwritten by a reload; `Get` sends an unversioned
-`SetContent`. A dirty buffer gets `Stale{hash}`; `Put` on a stale buffer
+`SetContent`. A dirty buffer gets `Disk{hash}`: what is on disk now,
+each time it changes (none: the file gone). Stale is not a flag but
+said of three hashes a buffer has, the three of a merge: what it was
+made from (`clean_hash`, moved only by a load or a Put), what it is,
+and what is on disk (`disk_hash`). It is stale while the disk's is
+neither of the other two, so a file back as it was read is not stale,
+and a second change under the same edits is the one known (a flag set
+once named the first, and a merge was made with a file no longer
+there). `Put` on a stale buffer
 refuses once with "modified since last read" and writes on the second.
 Directory windows are watched too (the directory itself, for its
 entries): a change under it lists the directory anew when the window
@@ -3042,7 +3050,7 @@ a text has, bytes have, by the same means:
   `may_write`).
 - **Get** and **a change on disk** are the file's version now
   (`Proposal::SetBytes`, clean): the buffer's when it is clean, else
-  the stale flag (`bytes_changed`).
+  only told (`Proposal::Disk`, `bytes_changed`), and the buffer stale.
 - **A dump** writes the version held; read again, the file as it is
   and, a change unput the store still has, that over it, dirty (and
   stale if the file moved since). A dump of an older apex's file shown

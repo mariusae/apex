@@ -256,7 +256,7 @@ fn the_watcher_reloads_clean_buffers_and_flags_dirty_ones() {
     // the OS has started the watch on a new directory: a change the
     // watch missed is found when the file is next looked at
     std::fs::write(&path, "two\n").unwrap();
-    assert!(wait(&mut c, |r| body(r, w) == "two\n"), "{:?}, stale: {}", body(&c, w), c.node.state.buffer(b).unwrap().stale);
+    assert!(wait(&mut c, |r| body(r, w) == "two\n"), "{:?}, stale: {}", body(&c, w), c.node.state.buffer(b).unwrap().stale());
     assert_eq!(body(&c, w), "two\n");
     assert!(!c.node.state.buffer(b).unwrap().dirty());
 
@@ -266,7 +266,7 @@ fn the_watcher_reloads_clean_buffers_and_flags_dirty_ones() {
     c.node.insert(&mut c.log, v, "mine ").unwrap();
     c.flush();
     std::fs::write(&path, "three\n").unwrap();
-    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale));
+    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale()));
     assert_eq!(body(&c, w), "mine two\n");
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Put").unwrap();
     c.flush();
@@ -276,18 +276,18 @@ fn the_watcher_reloads_clean_buffers_and_flags_dirty_ones() {
     c.flush();
     assert!(wait(&mut c, |r| !r.node.state.buffer(b).unwrap().dirty()));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine two\n");
-    assert!(!c.node.state.buffer(b).unwrap().stale);
+    assert!(!c.node.state.buffer(b).unwrap().stale());
     // our own write did not bounce back as a change
     std::thread::sleep(Duration::from_millis(500));
     let _ = c.step(Duration::from_millis(100));
     assert_eq!(body(&c, w), "mine two\n");
-    assert!(!c.node.state.buffer(b).unwrap().stale);
+    assert!(!c.node.state.buffer(b).unwrap().stale());
     // Get on a stale buffer reloads it
     std::fs::write(&path, "four\n").unwrap();
     c.node.select(&mut c.log, v, 0, 0).unwrap();
     c.node.insert(&mut c.log, v, "x").unwrap();
     c.flush();
-    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale));
+    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale()));
     // acme's get: a dirty window is asked once ("modified"), then reloads
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Get").unwrap();
     c.flush();
@@ -295,7 +295,7 @@ fn the_watcher_reloads_clean_buffers_and_flags_dirty_ones() {
     assert_ne!(body(&c, w), "four\n");
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Get").unwrap();
     c.flush();
-    assert!(wait(&mut c, |r| body(r, w) == "four\n" && !r.node.state.buffer(b).unwrap().stale));
+    assert!(wait(&mut c, |r| body(r, w) == "four\n" && !r.node.state.buffer(b).unwrap().stale()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -486,13 +486,13 @@ fn directory_windows_refresh_or_go_stale() {
     c.node.insert(&mut c.log, v, "note ").unwrap();
     c.flush();
     std::fs::write(dir.join("c.txt"), "c\n").unwrap();
-    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale));
+    assert!(wait(&mut c, |r| r.node.state.buffer(b).unwrap().stale()));
     assert_eq!(body(&c, w), "note a.txt\nb.txt\n");
     // Get: listed anew, clean again
     c.node.exec(&mut c.log, ExecCtx::Window(w), "Get").unwrap();
     c.flush();
     assert!(wait(&mut c, |r| body(r, w) == "a.txt\nb.txt\nc.txt\n"), "{}", body(&c, w));
-    assert!(!c.node.state.buffer(b).unwrap().stale && !c.node.state.buffer(b).unwrap().dirty());
+    assert!(!c.node.state.buffer(b).unwrap().stale() && !c.node.state.buffer(b).unwrap().dirty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

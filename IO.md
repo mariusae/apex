@@ -4,7 +4,7 @@ How a file gets into a buffer, how a buffer gets back into the file, and
 what moves between the host and an app on the way: for text and for
 files that are not text (bytes), with the conflicts each step can meet.
 DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
-on disk", §12); this is the protocol, as built at protocol 92.
+on disk", §12); this is the protocol, as built at protocol 93.
 
 ## 1. Rules
 
@@ -23,8 +23,11 @@ on disk", §12); this is the protocol, as built at protocol 92.
    buffer's log only once the host's store holds it whole, so Undo,
    Put and every other attached UI can always resolve it.
 5. **Dirty and stale are worked out from versions, not set as flags.**
-   A Put or a reload records *which* version was clean, so an edit made
-   during a slow Put or reload is never mistaken for clean.
+   A buffer knows three things: what it was made from (base), what it
+   is (ours) and what is on disk (theirs). A Put or a reload records
+   *which* version was clean, so an edit made during a slow Put or
+   reload is never mistaken for clean; the disk's is recorded each time
+   it changes, so what Put warns of or merges with is what is there.
 
 ## 2. Channels
 
@@ -101,30 +104,35 @@ way to a host file's bytes.
 | `bytes` | `Bytes{id, len}`: the version held, for a file that is not text; `text` is then empty |
 | `version` | rises with every modifying entry |
 | `clean_version` | `version` at the last load or Put |
-| `disk_hash` | the file's hash as last known: text hash, or version id for bytes |
-| `clean_hash` | `disk_hash` as of the last load or Put: a change on disk doesn't move it (protocol 92) |
-| `stale` | the file changed on disk while the buffer was dirty |
+| `disk_hash` | **theirs**: the file as it is now, as far as the host has told: text hash, or version id for bytes; none, no file there |
+| `clean_hash` | **base**: `disk_hash` as of the last load or Put; a change on disk doesn't move it |
 | `marked` | dirty by acme's 1-2 chord, whatever the text |
 
-- **dirty** = `marked`, or `version ≠ clean_version` and the content's
-  hash ≠ `disk_hash` (undone back to the file's content is clean).
-- **stale**: set by `Stale{disk_hash}`, cleared by `Clean`. Shown as
-  the gold handle and `Get` in the tag.
+With the content's own hash (**ours**) these are the three of a merge.
+
+- **dirty** = `marked`, or `version ≠ clean_version` and ours ≠ theirs
+  (undone back to the file's content is clean).
+- **stale** = theirs ≠ base and ours ≠ theirs: the file changed, or
+  went, under what is here. Not kept (protocol 93): a file back as it
+  was read, or a text made the disk's, is not stale. Shown as the gold
+  handle and `Get` in the tag.
 
 Entries (buffer shard) that matter here: `Create{name, text, disk_hash,
 kind, scratch, bytes}`, `Edit{version, q0, nd, text, group}`,
 `Bytes{version, bytes, group}`, `Undo`/`Redo{version}`,
-`Clean{version, disk_hash}`, `Stale{disk_hash}`, `Rename`.
+`Clean{version, disk_hash}` (base and theirs, both), `Disk{hash}`
+(theirs alone; none, the file gone), `Rename`.
 
 Proposals the daemon sends for I/O: `OpenWindow`, `SetContent{buffer,
 version?, text, hash}`, `SetBytes{buffer, version?, bytes, clean}`,
 `Clean{buffer, version, hash}`, `PutTrimmed{buffer, version, runs,
-hash}`, `Stale{buffer, hash}`, `SetPath`, `Errors`.
+hash}`, `Disk{buffer, hash}`, `SetPath`, `Errors`.
 
 A proposal carrying `version: Some(v)` was judged against the daemon's
 replica at `v`. The replica lags the leader by a round trip, so the
 leader re-checks it on arrival: if the buffer has moved on and is dirty,
-the reload becomes `Stale` instead of overwriting typing.
+the reload becomes `Disk` (the buffer is stale) instead of overwriting
+typing.
 
 ## 6. Text files
 
@@ -192,8 +200,9 @@ the daemon, seeing it live, applies its replica up to the exec and:
    are trimmed first (acme's `trimspaces`), and the buffer loses them
    too, as an undo step of its own (`PutTrimmed`).
 3. **Check** (`files::at`, `may_write`): the file read and hashed *now*,
-   not trusted to the watcher. Refused once for each thing found, and a
-   second Put overwrites exactly what the first warned of:
+   not trusted to the watcher. A file that is still the buffer's base
+   is the buffer's to write. Otherwise refused once for each thing
+   found, and a second Put overwrites exactly what the first warned of:
    - "changed on disk since it was read; Put again to overwrite, or Get to reload"
    - "no longer on disk; Put again to write it back"
    - "already exists; Put again to overwrite it" (a new name)
@@ -219,15 +228,15 @@ the daemon, seeing it live, applies its replica up to the exec and:
 | buffer | file | proposal |
 |---|---|---|
 | any | hash = `written[path]` (our own Put) | nothing |
-| any | hash = `disk_hash` | nothing (a file gone and back: `Clean`, flag cleared) |
+| any | hash = `disk_hash` | nothing |
 | clean | changed | `SetContent{version: Some(v), text, hash}` |
-| dirty, not stale | changed | `Stale{hash}` |
-| dirty, stale | changed again | nothing |
-| any | gone | `Stale` (gone), Put will ask |
+| dirty | changed, each time | `Disk{hash}` |
+| clean | back, and the buffer's text | `Disk{hash}` |
+| any | gone | `Disk{none}`: stale, Put will ask |
 
 - **Get** proposes `SetContent{version: None}`: the file, whatever is held.
 - **Lowering `SetContent`** (leader): if `version` is given, has moved,
-  and the buffer is dirty, it becomes `Stale`. Otherwise
+  and the buffer is dirty, it becomes `Disk`. Otherwise
   `Node::set_content` replaces only the middle between the common prefix
   and suffix (found by chunk names for a large text, so the unchanged
   chunks aren't read), as one undo group; views adjust through the
@@ -293,8 +302,8 @@ The text paths with versions for hashes:
 When the buffer is stale, Put in the PDF or in `%notes` queues
 `Merge` instead of refusing:
 
-1. Read on a thread: **theirs** = `disk_hash` (the disk's version, which
-   the daemon stored when it saw the change), **base** = `clean_hash`
+1. Read on a thread: **theirs** = `disk_hash` (the disk's version as
+   it is now, which the daemon stored when it saw the change), **base** = `clean_hash`
    (what our changes were made from), if the host still has it.
 2. `pdf::merge(base, ours, theirs)` on the marks: theirs, less the marks
    ours took away from base, plus the marks ours put on (a mark is
@@ -314,10 +323,12 @@ longer stale by the merge's turn, a `%notes` merge becomes a plain
 |---|---|---|
 | typing or another change during Put | stays dirty (`Clean` names the version written) | same |
 | disk changes, buffer clean | reloaded, middle replaced | new version shown, patched |
-| disk changes, buffer dirty | `Stale`; Put refuses once, then overwrites; Get reloads | `Stale`; Put **merges** marks; Get loads the disk's (undoable) |
-| reload arrives after typing | lowered to `Stale` by the leader | same |
+| disk changes, buffer dirty | stale (`Disk`); Put refuses once, then overwrites; Get reloads | stale; Put **merges** marks; Get loads the disk's (undoable) |
+| disk changes again, buffer stale | `Disk` again: theirs is what is there | same |
+| disk back as it was read | not stale; Put writes unasked | same |
+| reload arrives after typing | lowered to `Disk` by the leader | same |
 | disk changes between Put's check and its write | lost (the window is the read-then-rename; no lock) | same |
-| file deleted | `Stale` (gone); Put asks once | same |
+| file deleted | stale (`Disk{none}`); Put asks once | same |
 | change lands on a moved buffer | — (edits are local and immediate) | made again on what's held, up to 3 times |
 | two changes made quickly | — | queued; both land, in order |
 | a chunk or version the host has let go | reads as blanks (said on stderr) | Put fails "not all of its bytes are here" |
@@ -356,6 +367,7 @@ version first; a client of another stops with advice. Recent bumps:
 | 90 | a buffer can hold bytes (`Buffer::bytes`, `BufferOp::Bytes`, `SetBytes`) |
 | 91 | a large text as its chunks (`Text` on the wire as `Wire::Leaves`) |
 | 92 | `Buffer::clean_hash` |
+| 93 | stale worked out, not kept: `Buffer::stale` gone, `BufferOp::Stale` is `Disk{hash?}` |
 
 ## 12. Not done
 

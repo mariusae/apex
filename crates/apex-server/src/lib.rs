@@ -282,9 +282,6 @@ pub struct Server {
     /// What reading the files told that their buffers do not say: which
     /// were there, and which are not the text shown for them (`files`).
     known: std::sync::Arc<std::sync::Mutex<files::Known>>,
-    /// Buffers flagged because their file went (`path_changed`): one that
-    /// comes back as it was is as it was.
-    gone: BTreeSet<BufferId>,
     /// Why the exec being performed failed, though what it did do is to
     /// be applied (`Putall`, with some files written and some not).
     failed: Option<String>,
@@ -401,7 +398,6 @@ impl Server {
             put_warned: HashMap::new(),
             known: Default::default(),
             blobs: here_store(),
-            gone: BTreeSet::new(),
             failed: None,
             edit: apex_edit::Edit::new(),
             running: Default::default(),
@@ -550,7 +546,7 @@ impl Server {
             return Err("Put: no file name".into());
         }
         let renamed = name != buf_name;
-        let (disk_hash, stale) = (buf.disk_hash.clone(), buf.stale);
+        let (disk_hash, stale) = (buf.clean_hash.clone(), buf.stale());
         // acme's trimspaces: autoindent is the leading cause of blanks at
         // the ends of lines, so Put in an autoindent window writes the
         // text without them, and the buffer loses them too, as an undo
@@ -588,7 +584,6 @@ impl Server {
         }
         files::write(&target, &data).map_err(|e| format!("{name}: {e}"))?;
         self.put_warned.remove(&b);
-        self.gone.remove(&b);
         self.known().wrote(&target);
         self.watches.written.insert(target, hash.clone());
         let mut out = Vec::new();
@@ -1453,15 +1448,16 @@ impl Server {
             // that never had a file is only new.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let was_here = self.known().seen.contains(path) || self.watches.written.contains_key(path);
-                let Some(hash) = buf.disk_hash.clone().filter(|_| was_here && !buf.stale) else { return Vec::new() };
-                self.gone.insert(buf.id);
-                return vec![Proposal::Stale { buffer: buf.id, hash }];
+                if !was_here || buf.disk_hash.is_none() {
+                    return Vec::new();
+                }
+                return vec![Proposal::Disk { buffer: buf.id, hash: None }];
             }
             Err(_) => return Vec::new(),
         };
         let (text, utf8) = files::decode(bytes);
         let hash = Text::new(&text).content_hash();
-        if self.watches.written.get(path) == Some(&hash) && !self.gone.contains(&buf.id) {
+        if self.watches.written.get(path) == Some(&hash) && buf.disk_hash.is_some() {
             return Vec::new(); // our own write
         }
         self.known().read(path, utf8);
@@ -1475,27 +1471,24 @@ impl Server {
         let bytes = match bytes_of(&self.blobs, path) {
             Ok(b) => b,
             Err(_) if !path.exists() => {
-                let Some(hash) = buf.disk_hash.clone().filter(|_| !buf.stale) else { return Vec::new() };
-                self.gone.insert(buf.id);
-                return vec![Proposal::Stale { buffer: buf.id, hash }];
+                if buf.disk_hash.is_none() {
+                    return Vec::new();
+                }
+                return vec![Proposal::Disk { buffer: buf.id, hash: None }];
             }
             Err(_) => return Vec::new(),
         };
-        let back = self.gone.remove(&buf.id) && buf.stale;
-        if self.watches.written.get(path) == Some(&bytes.id) && !back {
+        if self.watches.written.get(path) == Some(&bytes.id) && buf.disk_hash.is_some() {
             return Vec::new(); // our own write
         }
         if buf.disk_hash.as_deref() == Some(bytes.id.as_str()) {
-            if back && !buf.marked {
-                return vec![Proposal::Clean { buffer: buf.id, version: buf.clean_version, hash: Some(bytes.id) }];
-            }
             return Vec::new();
         }
-        if buf.dirty() {
-            if buf.stale && !back {
-                return Vec::new();
-            }
-            vec![Proposal::Stale { buffer: buf.id, hash: bytes.id }]
+        // what is there now, each time it changes: a dirty buffer keeps
+        // what it holds, and is stale by it; one holding that very
+        // version (its file gone and back) is as it was
+        if buf.dirty() || buf.bytes.as_ref().is_some_and(|b| b.id == bytes.id) {
+            vec![Proposal::Disk { buffer: buf.id, hash: Some(bytes.id) }]
         } else {
             vec![Proposal::SetBytes { buffer: buf.id, version: Some(buf.version), bytes, clean: true }]
         }
@@ -1506,22 +1499,15 @@ impl Server {
     fn content_changed(&mut self, buf: &apex_core::buffer::Buffer, text: String) -> Vec<Proposal> {
         let text = Text::new(&text);
         let hash = text.content_hash();
-        // a file that went and is back: flagged for going, and no longer
-        let back = self.gone.remove(&buf.id) && buf.stale;
-        if buf.disk_hash.as_deref() == Some(hash.as_str()) || (!buf.dirty() && buf.disk_form_hash() == hash) {
-            // as it was (a program that removes a file to write it): the
-            // flag goes, and the buffer is as clean or as dirty as before
-            // (a marked one keeps its flag: clearing it would unmark it)
-            if back && !buf.marked {
-                return vec![Proposal::Clean { buffer: buf.id, version: buf.clean_version, hash: Some(hash) }];
-            }
+        if buf.disk_hash.as_deref() == Some(hash.as_str()) {
             return Vec::new(); // nothing new
         }
-        if buf.dirty() {
-            if buf.stale && !back {
-                return Vec::new();
-            }
-            vec![Proposal::Stale { buffer: buf.id, hash }]
+        // what is there now, each time it changes: a dirty buffer keeps
+        // its text, and is stale by it; one whose text that is (its file
+        // gone and back, by a program that removes a file to write it)
+        // is as clean or as dirty as it was
+        if buf.dirty() || buf.disk_form_hash() == hash {
+            vec![Proposal::Disk { buffer: buf.id, hash: Some(hash) }]
         } else {
             // valid at the version this replica saw: if the leader has
             // typed since, it flags the buffer stale instead
@@ -1904,7 +1890,7 @@ impl Server {
                 let known = self.known();
                 files::Basis {
                     hash: buf.disk_hash.clone(),
-                    stale: buf.stale,
+                    stale: buf.stale(),
                     seen: known.seen.contains(&path) || self.watches.written.contains_key(&path),
                     lossy: known.lossy.contains(&path),
                     renamed: false,
@@ -1943,7 +1929,6 @@ impl Server {
             self.put_warned.insert(b, was);
         } else if own_hash.is_some() {
             self.put_warned.remove(&b);
-            self.gone.remove(&b);
         }
         let mut props = Vec::new();
         let errdir = Some(dir.clone());

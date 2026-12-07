@@ -209,12 +209,12 @@ pub struct Buffer {
     pub clean_version: Version,
     pub disk_hash: Option<String>,
     /// `disk_hash` as of the last load or Put, which a change on disk
-    /// (`stale`) does not move: what the buffer's changes since were
-    /// made from, to merge them with the disk's (a PDF's marks).
+    /// (`BufferOp::Disk`) does not move: what the buffer's changes since
+    /// were made from. With `disk_hash` and the content these are the
+    /// three of a merge -- base, theirs, ours -- and `stale` is said of
+    /// them, not kept.
     #[serde(default)]
     pub clean_hash: Option<String>,
-    /// The file on disk changed underneath while the buffer was dirty.
-    pub stale: bool,
     /// Changed, as far as Put cares, though the text may not have:
     /// acme's 1-2 chord with nothing selected. The next load or Put
     /// clears it.
@@ -283,7 +283,6 @@ impl Buffer {
             clean_version: 0,
             clean_hash: disk_hash.clone(),
             disk_hash,
-            stale: false,
             marked: false,
             views: BTreeMap::new(),
             outline: None,
@@ -321,6 +320,19 @@ impl Buffer {
         if self.version == self.clean_version {
             return false;
         }
+        self.differs()
+    }
+
+    /// The file changed on disk (or went) under what is here: the disk
+    /// is no longer what this was made from (`clean_hash`), and is not
+    /// what this is either. Worked out, as `dirty` is: the file back as
+    /// it was, or the text made the disk's, and it is not stale.
+    pub fn stale(&self) -> bool {
+        self.disk_hash != self.clean_hash && self.differs()
+    }
+
+    /// The content is not the disk's (`disk_hash`; none: no file there).
+    fn differs(&self) -> bool {
         let Some(disk) = &self.disk_hash else { return true };
         let mut memo = self.hashed.0.lock().unwrap_or_else(|e| e.into_inner());
         if memo.as_ref().is_none_or(|(v, _)| *v != self.version) {
@@ -553,7 +565,11 @@ impl Buffer {
         }
         h.update(&self.version.to_le_bytes());
         h.update(&self.clean_version.to_le_bytes());
-        h.update(&[self.stale as u8, self.marked as u8]);
+        h.update(&[self.marked as u8]);
+        if let Some(d) = &self.clean_hash {
+            h.update(b"c");
+            h.update(d.as_bytes());
+        }
         if let Some(d) = &self.disk_hash {
             h.update(d.as_bytes());
         }

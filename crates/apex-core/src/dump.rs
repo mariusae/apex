@@ -76,8 +76,8 @@ pub struct DumpBuffer {
     pub scratch: bool,
     #[serde(default)]
     pub text: Option<String>,
-    /// The file as it was when last read or put: a file changed under
-    /// unsaved text since is stale.
+    /// The file as it was when last read or put (`Buffer::clean_hash`):
+    /// a file changed under unsaved text since is stale.
     #[serde(default)]
     pub disk_hash: Option<String>,
     /// Marked changed (a 1-2 chord with nothing selected), so dirty
@@ -281,7 +281,7 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
         // read nor put has no file to be read from)
         let on_disk = (matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty()) || b.bytes.is_some();
         let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
-        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.disk_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone() });
+        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.clean_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone() });
     }
     let l = &state.layout;
     d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
@@ -345,9 +345,15 @@ impl Node {
                 (Some(now), held) => {
                     let id = self.create_bytes_buffer(log, &b.name, now.clone())?;
                     if let Some(h) = held.filter(|h| *h != now) {
+                        // made from the version it was (`was`), which the
+                        // disk has moved on from: stale, to be merged
+                        let was = b.disk_hash.clone().filter(|was| *was != now.id);
+                        if was.is_some() {
+                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
+                        }
                         self.set_bytes(log, id, h)?;
-                        if b.disk_hash.as_deref().is_some_and(|was| was != now.id) {
-                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Stale { disk_hash: now.id.clone() }))?;
+                        if was.is_some() {
+                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash: Some(now.id.clone()) }))?;
                         }
                     }
                     id
@@ -378,14 +384,20 @@ impl Node {
                     let disk = host.read(&b.name).map(|(_, t)| t);
                     let hash = disk.as_deref().map(|t| Text::new(t).content_hash());
                     let id = self.create_buffer_as(log, &b.name, disk.as_deref().unwrap_or(""), hash.clone(), b.kind, b.scratch)?;
+                    // made from the file as it was (`was`), which the
+                    // disk has moved on from: that is its base, still
+                    let was = b.disk_hash.clone().filter(|was| hash.as_ref() != Some(was));
+                    if was.is_some() {
+                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
+                    }
                     if disk.as_deref() != Some(text.as_str()) {
                         self.set_content(log, id, text)?;
                     }
                     if b.marked {
                         self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
                     }
-                    if let Some(now) = hash.filter(|h| b.disk_hash.as_ref().is_some_and(|was| was != h)) {
-                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Stale { disk_hash: now }))?;
+                    if was.is_some() {
+                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash }))?;
                     }
                     id
                 }

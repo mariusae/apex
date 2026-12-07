@@ -410,7 +410,7 @@ mod tests {
         let w = node.new_window(&mut log, col, "/tmp/proj/a.rs", "fn a() {}\n").unwrap();
         let b = node.state.window(w).unwrap().body_buffer().unwrap();
         node.insert_text(&mut log, b, 0, "// more\n").unwrap();
-        node.state.buffers.get_mut(&b).unwrap().stale = true;
+        node.state.buffers.get_mut(&b).unwrap().disk_hash = Some("moved".into());
         assert!(node.window_unsaved(w));
         assert_eq!(look(&node, w), None);
         assert_eq!(session_look(&node), None);

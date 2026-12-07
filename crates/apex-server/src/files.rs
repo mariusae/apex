@@ -121,9 +121,10 @@ pub fn bytes_at(path: &Path) -> At {
 /// What a buffer's text was made from, for a write of it to a file.
 #[derive(Clone, Debug, Default)]
 pub struct Basis {
-    /// The hash of the file as the buffer last had it (`disk_hash`).
+    /// The hash of the file the buffer's text was made from
+    /// (`clean_hash`): the file still that is the buffer's to write.
     pub hash: Option<String>,
-    /// The file is known to have changed since.
+    /// The file is known to have changed since, or gone.
     pub stale: bool,
     /// The server has read or written a file of this name.
     pub seen: bool,
@@ -160,7 +161,7 @@ pub fn may_write(name: &str, at: &At, basis: &Basis, text: &str) -> Result<(), R
             Err(Refusal { text: format!("{name}: no longer on disk; Put again to write it back"), warned: Some(None) })
         }
         At::Holds { hash, utf8 } => {
-            let ours = !basis.renamed && !basis.stale && basis.hash.as_deref() == Some(hash.as_str());
+            let ours = !basis.renamed && basis.hash.as_deref() == Some(hash.as_str());
             // however often it is asked: the text is not the file's, and
             // under another name it loses nothing
             if !basis.renamed && !utf8 && (basis.lossy || ours) {

@@ -2180,7 +2180,7 @@ fn a_put_replaces_the_file_whole_and_is_not_a_change_to_it() {
     assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
     assert!(server.pump(&mut log, &node, ServerEvent::Rescan).is_empty());
     let b = node.state.window(w).unwrap().body_buffer().unwrap();
-    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+    assert!(!node.state.buffer(b).unwrap().stale() && !dirty(&node, w));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2218,6 +2218,43 @@ fn putall_writes_what_it_can_and_says_what_it_could_not() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Stale is said of three things -- what the text was made from, what
+/// it is, what is on disk -- and the disk's is recorded each time it
+/// changes: a second change under the same edits is the one Put warns
+/// of, and a file back as it was read is no longer stale, and is put
+/// over unasked.
+#[test]
+fn a_file_changed_twice_under_edits_is_known_as_it_is_now() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("twice");
+    let path = dir.join("f.txt");
+    std::fs::write(&path, "one\n").unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "f.txt");
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    let base = node.state.buffer(b).unwrap().disk_hash.clone();
+    node.insert_text(&mut log, b, 0, "mine ").unwrap();
+    let mut change = |server: &mut Server, log: &mut Log, node: &mut Node, text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let props = server.pump(log, node, ServerEvent::File(path.clone()));
+        perform(node, log, props);
+    };
+    change(&mut server, &mut log, &mut node, "two\n");
+    let first = node.state.buffer(b).unwrap().disk_hash.clone();
+    assert!(node.state.buffer(b).unwrap().stale() && first != base);
+    change(&mut server, &mut log, &mut node, "three\n");
+    let buf = node.state.buffer(b).unwrap();
+    assert!(buf.stale() && buf.disk_hash != first && buf.disk_hash != base, "the second change is the disk's");
+    assert_eq!(buf.clean_hash, base, "and what the text was made from is as it was");
+    // back as it was read: not stale, still dirty, and Put asks nothing
+    change(&mut server, &mut log, &mut node, "one\n");
+    assert!(!node.state.buffer(b).unwrap().stale() && dirty(&node, w));
+    assert!(!node.window_verbs(w).contains(&"Get"));
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine one\n");
+    assert!(!dirty(&node, w));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A file removed (or renamed away) under its window: the text stays, a
 /// clean buffer's too; the window is flagged as one whose file changed,
 /// and Put asks once before writing it back. A name that never had a
@@ -2234,7 +2271,7 @@ fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
     let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
     perform(&mut node, &mut log, props);
     assert_eq!(body_text(&node, w), "one\n");
-    assert!(node.state.buffer(b).unwrap().stale);
+    assert!(node.state.buffer(b).unwrap().stale());
     assert!(node.window_verbs(w).contains(&"Get"));
     // told again, nothing more to say
     assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
@@ -2244,18 +2281,18 @@ fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
     assert!(!path.exists());
     type_and(&mut server, &mut log, &mut node, w, "", "Put");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine one\n");
-    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+    assert!(!node.state.buffer(b).unwrap().stale() && !dirty(&node, w));
 
     // gone and back as it was (a program that removes a file to write
     // it): as it was
     std::fs::remove_file(&path).unwrap();
     let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
     perform(&mut node, &mut log, props);
-    assert!(node.state.buffer(b).unwrap().stale);
+    assert!(node.state.buffer(b).unwrap().stale());
     std::fs::write(&path, "mine one\n").unwrap();
     let props = server.pump(&mut log, &node, ServerEvent::File(path.clone()));
     perform(&mut node, &mut log, props);
-    assert!(!node.state.buffer(b).unwrap().stale && !dirty(&node, w));
+    assert!(!node.state.buffer(b).unwrap().stale() && !dirty(&node, w));
     assert_eq!(body_text(&node, w), "mine one\n");
 
     // a new name, never a file: not flagged, and Put makes it unasked
@@ -2266,7 +2303,7 @@ fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
     let nb = node.state.window(n).unwrap().body_buffer().unwrap();
     let props = server.pump(&mut log, &node, ServerEvent::File(fresh.clone()));
     perform(&mut node, &mut log, props);
-    assert!(!node.state.buffer(nb).unwrap().stale);
+    assert!(!node.state.buffer(nb).unwrap().stale());
     type_and(&mut server, &mut log, &mut node, n, "new\n", "Put");
     assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new\n");
     let _ = std::fs::remove_dir_all(&dir);
@@ -2419,7 +2456,7 @@ fn a_file_that_is_not_text_opens_as_itself() {
     std::fs::write(&file, b"%PDF-1.7\nand again\n").unwrap();
     let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
     perform(&mut node, &mut log, props);
-    assert!(node.state.buffer(b).unwrap().stale && node.bytes_of(pdf) == Some(&now));
+    assert!(node.state.buffer(b).unwrap().stale() && node.bytes_of(pdf) == Some(&now));
     // what the change here was made from is kept, the disk's moved on
     let theirs = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
     let buf = node.state.buffer(b).unwrap();
@@ -2431,13 +2468,13 @@ fn a_file_that_is_not_text_opens_as_itself() {
     let len = std::fs::metadata(&file).unwrap().len();
     perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: theirs.clone(), len }, clean: true }]);
     perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: mid.hex(), len: merged.len() as u64 }, clean: false }]);
-    assert!(dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale);
+    assert!(dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale());
     type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
     assert_eq!(std::fs::read(&file).unwrap(), merged, "{:?}", errors_text(&node));
     assert!(!dirty(&node, pdf) && node.state.buffer(b).unwrap().clean_hash.as_deref() == Some(mid.hex().as_str()));
     // Get: the file as it is, whatever was held
     type_and(&mut server, &mut log, &mut node, pdf, "", "Get");
     let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
-    assert!(!dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale && node.bytes_of(pdf).unwrap().id == on_disk);
+    assert!(!dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale() && node.bytes_of(pdf).unwrap().id == on_disk);
     let _ = std::fs::remove_dir_all(&dir);
 }
