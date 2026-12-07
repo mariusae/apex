@@ -3303,12 +3303,21 @@ fn lay_doc<F: Frame>(window: &Window, set: &F, src: &Source, swept: Option<(usiz
         let mut up: Vec<(usize, f32)> = own[..r0].iter().rev().copied().collect();
         let mut over: f32 = up.iter().map(|r| r.1).sum();
         let mut n = first;
-        while n > 0 && px(over) <= height {
+        // (every line above looked at: the rows reach the text's start)
+        let mut start = true;
+        while n > 0 {
+            if px(over) > height {
+                start = false;
+                break;
+            }
             n -= 1;
             if set.skip(n) {
                 continue;
             }
-            let Some(li) = set.line(window, n, px(0.), None, 1.) else { break };
+            let Some(li) = set.line(window, n, px(0.), None, 1.) else {
+                start = false;
+                break;
+            };
             for r in rows_of(&li).into_iter().rev() {
                 over += r.1;
                 up.push(r);
@@ -3317,6 +3326,15 @@ fn lay_doc<F: Frame>(window: &Window, set: &F, src: &Source, swept: Option<(usiz
         up.reverse();
         top_row = up.len();
         up.extend(own[r0..].iter().copied());
+        // the first row there is starts where the text does, whatever
+        // of it is not drawn (a heading's `# `, lines hidden before it):
+        // that is how a scroll knows the start from rows it has yet to
+        // see (`TextLayout::rows`), and stops at it. Taken for more rows
+        // above, a scroll up from the top found none, and left the top
+        // row part way up for want of them
+        if let (true, Some(r)) = (start, up.first_mut()) {
+            r.0 = 0;
+        }
         for li in &lines[1..] {
             up.extend(rows_of(li));
         }
