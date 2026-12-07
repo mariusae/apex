@@ -66,6 +66,6 @@ started; the top row names running commands.
 ## Files
 
 `watch.rs` watches the parent directories of open files. A change to a
-clean buffer is proposed as a base-versioned `SetContent`; the leader
-turns it into `Stale` if the buffer has moved on, so a lagging replica
+clean buffer is proposed as a base-versioned `Reread`; the leader
+turns it into `Disk` if the buffer has moved on, so a lagging replica
 never overwrites typing. `Put` on a stale buffer refuses once.

@@ -4,7 +4,7 @@ How a file gets into a buffer, how a buffer gets back into the file, and
 what moves between the host and an app on the way: for text and for
 files that are not text (bytes), with the conflicts each step can meet.
 DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
-on disk", §12); this is the protocol, as built at protocol 94.
+on disk", §12); this is the protocol, as built at protocol 95.
 
 ## 1. Rules
 
@@ -132,8 +132,8 @@ kind, scratch, bytes}`, `Edit{version, q0, nd, text, group}`,
 `Clean{version, disk_hash}` (base and theirs, both), `Disk{hash}`
 (theirs alone; none, the file gone), `Rename`.
 
-Proposals the daemon sends for I/O: `OpenWindow`, `SetContent{buffer,
-version?, text, hash}`, `SetBytes{buffer, version?, bytes, clean}`,
+Proposals the daemon sends for I/O: `OpenWindow`, `Reread{buffer, version?,
+read}` (`read`: `Text{text, hash}` or `Bytes{id, len}`),
 `Clean{buffer, version, hash}`, `PutTrimmed{buffer, version, runs,
 hash}`, `Disk{buffer, hash}`, `SetPath`, `Errors`.
 
@@ -195,7 +195,7 @@ Written for people (a dump), a text is always its plain string.
 Typing is the leader's: `Edit` entries, applied at once, shipped to the
 daemon's replica. The daemon never edits a buffer directly; tools do so
 by proposal (`ReplaceRange{version, q0, q1, text}`, checked against the
-version; or intents the leader evaluates: an Edit program, `SetContent`).
+version; or intents the leader evaluates: an Edit program, `Reread`).
 
 ### 6.4 Put (`Server::put`, `files.rs`)
 
@@ -232,19 +232,21 @@ the daemon, seeing it live, applies its replica up to the exec and:
   git replace files by rename), forwarding writes, creations, removals
   and renames, never opens. A periodic rescan covers what changed
   before a watch began.
-- **On an event** the file is read and hashed (`content_changed`):
+- **On an event** the file is read as its buffer holds one (`read_as`:
+  a text and its hash, or its bytes' version) and judged, one way for
+  both (`disk_changed`):
 
 | buffer | file | proposal |
 |---|---|---|
 | any | hash = `written[path]` (our own Put) | nothing |
 | any | hash = `disk_hash` | nothing |
-| clean | changed | `SetContent{version: Some(v), text, hash}` |
+| clean | changed | `Reread{version: Some(v), read}` |
 | dirty | changed, each time | `Disk{hash}` |
 | clean | back, and the buffer's text | `Disk{hash}` |
 | any | gone | `Disk{none}`: stale, Put will ask |
 
-- **Get** proposes `SetContent{version: None}`: the file, whatever is held.
-- **Lowering `SetContent`** (leader): if `version` is given, has moved,
+- **Get** proposes `Reread{version: None}`: the file, whatever is held.
+- **Lowering `Reread`** (leader): if `version` is given, has moved,
   and the buffer is dirty, it becomes `Disk`. Otherwise
   `Node::set_content` replaces only the middle between the common prefix
   and suffix (found by chunk names for a large text, so the unchanged
@@ -298,12 +300,12 @@ Put  → bake: those bytes pushed (a patch from the version held)
 The text paths with versions for hashes:
 
 - **Put**: after the bake. The daemon reads the version from its
-  store, `may_write` with `files::bytes_at` (the disk's version id
+  store, `may_write` with `files::at` (the disk's version id
   now), writes atomically, records `written`, proposes `Clean{version, id}`.
-- **Get**: `SetBytes{version: None, bytes: disk's, clean: true}`, an
+- **Get**: `Reread{version: None, read: Bytes(disk's)}`, an
   undo step of its own.
-- **A change on disk** (`bytes_changed`): as §6.5, with
-  `SetBytes{version: Some(v), clean}` for a clean buffer.
+- **A change on disk**: §6.5's table, the same code; a clean buffer
+  takes `Reread{version: Some(v), read: Bytes}`.
 - **Undo/Redo** move between versions and changes made; the client
   fetches a version by id (normally already in its store).
 
@@ -319,7 +321,7 @@ in `%notes` merges instead of refusing (`pdf_pump`):
    plus the marks ours put on (a mark is page + words + note, counted;
    a note changed on both sides is there as each has it; with no base,
    ours that theirs lacks).
-3. `SetBytes{theirs, clean}` (as Get), then one change over it,
+3. `Reread{Bytes(theirs)}` (as Get), then one change over it,
    `Made::Set(merged)`, then the bake and the Put as in §7.2. Undo
    once gives the disk's version alone.
 
@@ -356,7 +358,7 @@ file moved since. Undo history isn't kept.
 ## 10. Other readers and writers
 
 - **Tools**: `ReplaceRange{version}` (refused on a version mismatch)
-  and intents (`SetContent`, Edit programs, run on daemon threads and
+  and intents (`Reread`, Edit programs, run on daemon threads and
   sharing `Known` with Put).
 - **The CLI and tools' files**: `Remote::read_file` / `write_file`, on
   `apex-blob:` (`apex cat`, `apex put`).
@@ -379,6 +381,7 @@ version first; a client of another stops with advice. Recent bumps:
 | 92 | `Buffer::clean_hash` |
 | 93 | stale worked out, not kept: `Buffer::stale` gone, `BufferOp::Stale` is `Disk{hash?}` |
 | 94 | changes made on bytes are the buffer's: `Buffer::made`, `BufferOp::Made`, a `Rec`'s `made`/`unmade` |
+| 95 | one proposal for a file read: `SetContent` and `SetBytes` are `Reread{read}` |
 
 ## 12. Not done
 

@@ -122,7 +122,7 @@ sequenceDiagram
     D->>D: VT → TermOp rows (the daemon leads terminals)
     D->>UI: Entries{term shard}
     H-->>D: file changed (watch event or 2 s rescan)
-    D->>UI: Propose{SetContent or Stale}
+    D->>UI: Propose{Reread or Disk}
 ```
 
 A few things in these diagrams are what the review below takes apart:
@@ -231,7 +231,7 @@ leader lands in the same apply.
 
 | Proposal | On version conflict |
 |---|---|
-| `SetContent` | marks the buffer `Stale` |
+| `Reread` | tells the buffer of it (`Disk`): stale |
 | `ReplaceRange` | writes the text to +Errors and returns `Ok` |
 | `Insert` | returns `Err` |
 | `PutTrimmed` | silent no-op |
@@ -261,7 +261,7 @@ builtin.
 
 Collapse to `Flag{window, kind: Owner | Live | Working{at} | Notify, on}`.
 
-**Plain "append one op" proposals.** `Clean`, `Stale`, `Snarf`,
+**Plain "append one op" proposals.** `Clean`, `Disk`, `Snarf`,
 `Set` (the key `label`), `SetPath` and `WebNavigate` (which is `SetPath` plus a
 `Visit`) each append a single op under its own name
 (`proposal.rs:217-345`). One allowlisted `Ops(Vec<(Shard, Op)>)` covers

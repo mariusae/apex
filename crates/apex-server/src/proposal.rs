@@ -6,6 +6,31 @@ use serde::{Deserialize, Serialize};
 
 use apex_core::*;
 
+/// A file as read, as a buffer of it holds it: a text and its hash, or
+/// the version of its bytes (which the host's store holds whole).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Read {
+    Text { text: apex_core::text::Text, hash: String },
+    Bytes(apex_core::buffer::Bytes),
+}
+
+impl Read {
+    /// The text `text`, as a file of it would be read.
+    pub fn text(text: impl Into<apex_core::text::Text>) -> Read {
+        let text = text.into();
+        let hash = text.content_hash();
+        Read::Text { text, hash }
+    }
+
+    /// Its name: what `Buffer::disk_hash` is for a buffer of it.
+    pub fn id(&self) -> &str {
+        match self {
+            Read::Text { hash, .. } => hash,
+            Read::Bytes(b) => &b.id,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Proposal {
     /// Open a window showing a file's contents, or a directory's listing
@@ -95,15 +120,13 @@ pub enum Proposal {
     Reload { window: FaceRef },
     /// A buffer page scrolled (a preview following its file's caret).
     PageScroll { window: FaceRef, scroll: Option<apex_core::Scroll> },
-    /// Replace a buffer's content: unconditionally (`Get`), or only if the
-    /// buffer is still at `version` (a watched file changed) — a buffer
-    /// edited meanwhile is flagged stale instead.
-    SetContent { buffer: BufferId, version: Option<Version>, text: apex_core::text::Text, hash: String },
-    /// A buffer's bytes now `bytes`, a version the host's store holds
-    /// whole: a change made in a client (Highlight in a PDF), or, `clean`,
-    /// what is on disk (Get, the file changed) -- only if the buffer is
-    /// still at `version`, when one is given, else flagged stale.
-    SetBytes { buffer: BufferId, version: Option<Version>, bytes: apex_core::buffer::Bytes, clean: bool },
+    /// A buffer's file as it is now (`Read`), for the buffer to take,
+    /// clean: unconditionally (`Get`), or only if the buffer is still at
+    /// `version` (a watched file changed) -- one edited meanwhile is
+    /// only told of it (`Disk`), and is stale. One proposal, whatever a
+    /// file is: a text and a file's bytes differ in how the buffer
+    /// takes them, not in what is asked.
+    Reread { buffer: BufferId, version: Option<Version>, read: Read },
     /// The file on disk equals the buffer at `version` (`Put`).
     /// The buffer is clean at this version, and this is what stands on
     /// disk -- `None` when nothing does, as for a window a tool writes.
@@ -410,40 +433,35 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             node.scroll_page(log, window, scroll)?;
             Ok(None)
         }
-        Proposal::SetContent { buffer, version, text, hash } => {
+        Proposal::Reread { buffer, version, read } => {
             let b = node.state.buffer(buffer)?;
+            let id = read.id().to_string();
             if version.is_some_and(|v| v != b.version) && b.dirty() {
-                if b.disk_hash.as_deref() != Some(hash.as_str()) {
-                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(hash) }))?;
+                if b.disk_hash.as_deref() != Some(id.as_str()) {
+                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(id) }))?;
                 }
                 return Ok(None);
             }
-            node.set_content(log, buffer, text)?;
+            match read {
+                Read::Text { text, .. } => {
+                    if b.bytes.is_some() {
+                        return Err(CoreError::Missing(format!("buffer {buffer}: a file's bytes, not text")));
+                    }
+                    node.set_content(log, buffer, text)?;
+                }
+                Read::Bytes(bytes) => {
+                    if b.bytes.is_none() {
+                        return Err(CoreError::Missing(format!("buffer {buffer}: not a file's bytes")));
+                    }
+                    // (the version it holds, with changes made on it: without them)
+                    if b.bytes.as_ref() != Some(&bytes) || !b.made.is_empty() {
+                        node.set_bytes(log, buffer, bytes)?;
+                    }
+                }
+            }
             let version = node.state.buffer(buffer)?.version;
-            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash.clone()) }))?;
-            node.columnate_dir(log, buffer, hash)?;
-            Ok(None)
-        }
-        Proposal::SetBytes { buffer, version, bytes, clean } => {
-            let b = node.state.buffer(buffer)?;
-            if b.bytes.is_none() {
-                return Err(CoreError::Missing(format!("buffer {buffer}: not a file's bytes")));
-            }
-            if clean && version.is_some_and(|v| v != b.version) && b.dirty() {
-                if b.disk_hash.as_deref() != Some(bytes.id.as_str()) {
-                    node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(bytes.id) }))?;
-                }
-                return Ok(None);
-            }
-            let id = bytes.id.clone();
-            // (the version it holds, with changes made on it: without them)
-            if b.bytes.as_ref() != Some(&bytes) || !b.made.is_empty() {
-                node.set_bytes(log, buffer, bytes)?;
-            }
-            if clean {
-                let version = node.state.buffer(buffer)?.version;
-                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(id) }))?;
-            }
+            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(id.clone()) }))?;
+            node.columnate_dir(log, buffer, id)?;
             Ok(None)
         }
         Proposal::Clean { buffer, version, hash } => {

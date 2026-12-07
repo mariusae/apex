@@ -97,22 +97,14 @@ pub enum At {
     Unknown,
 }
 
-pub fn at(path: &Path) -> At {
+pub fn at(path: &Path, bytes: bool) -> At {
     match std::fs::read(path) {
-        Ok(bytes) => {
-            let (text, utf8) = decode(bytes);
+        // (as a buffer of its bytes has it: their version's id)
+        Ok(b) if bytes => At::Holds { hash: apex_blob::Manifest::of(&b).0.id().hex(), utf8: true },
+        Ok(b) => {
+            let (text, utf8) = decode(b);
             At::Holds { hash: Text::new(&text).content_hash(), utf8 }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Absent,
-        Err(_) => At::Unknown,
-    }
-}
-
-/// What is at `path` as a buffer of its bytes has it: their version's
-/// id (`Buffer::bytes`).
-pub fn bytes_at(path: &Path) -> At {
-    match std::fs::read(path) {
-        Ok(bytes) => At::Holds { hash: apex_blob::Manifest::of(&bytes).0.id().hex(), utf8: true },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Absent,
         Err(_) => At::Unknown,
     }

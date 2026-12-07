@@ -459,14 +459,14 @@ invariant.
 **Proposals may be intents; entries are always concrete.** A proposal is
 either concrete ops against a base version (a formatter that diffed the
 version it read) or an *intent* the leader evaluates against its exact
-current state and lowers into concrete entries: `SetContent{text}` (the
+current state and lowers into concrete entries: `Reread{read}` (the
 result of `Get` or a file-watch reload), an Edit program (`apex edit`), a
 selection by address. Intents have no base-version race, because the leader
 runs them on the live text.
 
 The lease never moves for a server-side action. `Get` on a client-led buffer
 is: leader appends `Exec{Get, handler: server}` → server sees it live, reads
-the file → server `Propose{SetContent}` → leader diffs, appends the edits
+the file → server `Propose{Reread}` → leader diffs, appends the edits
 and `Clean{version}` → server appends `Done`.
 `Put` is the mirror: server applies its replica to `at_seq` (the entries are
 ahead of the exec on the same stream), writes the file, records the hash so
@@ -483,7 +483,7 @@ rather than as an `+Errors` line that scrolls away.
 *As built (`apex-server/src/proposal.rs`).* The server never writes a
 shard it does not lead. Every effect it has on buffers, windows or the
 layout is a value of one `Proposal` enum — `OpenWindow`, `NewWindow`,
-`TermWindow`, `SetContent`, `Clean`, `Rename`, `ReplaceRange{version}`,
+`TermWindow`, `Reread`, `Clean`, `Rename`, `ReplaceRange{version}`,
 `Errors`, `Status`, `Look` — which the leader lowers into entries with
 `proposal::apply`. In-process the client applies proposals the moment the
 server returns them; over the socket they travel as `Propose` messages.
@@ -619,7 +619,7 @@ server → client
 
 proposals (tools and the server → the leader; applied by whoever leads)
   OpenWindow{col, from?, name, text, hash, select_line?} · NewWindow{col, name} · TermWindow{col, name, term}
-  SetContent{buffer, version?, text, hash} · Clean · Rename{buffer, window, name} · Disk
+  Reread{buffer, version?, read} · Clean · Rename{buffer, window, name} · Disk
   Switch{session, window?}                 show another session (by id, prefix or label), at a
                                            window there: the leading UI switches to it
   ReplaceRange{select, dir?, buffer, version, q0, q1, text}
@@ -1099,7 +1099,7 @@ plan 9's rules file: each rule prints as the flags that made it.
 tool attachment named `lsp` that keeps a replica, reads `Entries` before
 applying them to turn `BufferOp::Edit` into incremental `didChange`
 (positions computed against the text as it still is), proposes
-`Select`/`ReplaceRange`/`Errors`/`NewWindow`+`SetContent` for what
+`Select`/`ReplaceRange`/`Errors`/`NewWindow`+`Reread` for what
 servers answer, and installs rules owned by its attachment: B3 on an
 identifier at priority 10, the verbs `Def Refs Type Hov Sig Fmt Rn` in
 the tools menu. Servers from settings (`lsp.LANG`), one per workspace
@@ -1247,7 +1247,7 @@ The server runs where the files are; that is the whole remote story.
   widest name and a '0' out to a tab stop, as many as fit. The daemon reads
   one name a line; the leader, which alone can measure the names in the
   window's font, lays them out as it applies the read (`OpenWindow`,
-  `SetContent`; `Node::columnate_dir`, `tiling::Info::columnate`). The
+  `Reread`; `Node::columnate_dir`, `tiling::Info::columnate`). The
   disk's hash is the one-a-line listing's, and a directory's text is
   compared with it by its names (`listing::names`), so the columns are no
   change and leave the window clean. A window resized keeps its columns
@@ -1256,12 +1256,12 @@ The server runs where the files are; that is the whole remote story.
 *As built (`apex-server/src/watch.rs`).* Parent directories are watched
 with `notify`; the server hashes the file on every event and ignores it
 if the hash equals what it last wrote there or the buffer's recorded disk
-hash. A clean buffer gets `SetContent{version}` — *base-versioned*, which
+hash. A clean buffer gets `Reread{version}` — *base-versioned*, which
 matters: the daemon's replica lags the UI by a round trip, so it can
 judge a buffer clean that the user has just typed into. The leader
-lowers a `SetContent` whose version has moved on into `Disk` instead,
+lowers a `Reread` whose version has moved on into `Disk` instead,
 so typing is never overwritten by a reload; `Get` sends an unversioned
-`SetContent`. A dirty buffer gets `Disk{hash}`: what is on disk now,
+`Reread`. A dirty buffer gets `Disk{hash}`: what is on disk now,
 each time it changes (none: the file gone). Stale is not a flag but
 said of three hashes a buffer has, the three of a merge: what it was
 made from (`clean_hash`, moved only by a load or a Put), what it is,
@@ -3046,15 +3046,20 @@ a text has, bytes have, by the same means:
   version's id for bytes: `disk_form_hash`); undone back to it, clean.
 - **Undo, Redo** go from version to version.
 - **Put** is the daemon's: the version, from its store, written as the
-  file, asked about first as a text's write is (`files::bytes_at`,
+  file, asked about first as a text's write is (`files::at`,
   `may_write`).
 - **Get** and **a change on disk** are the file's version now
-  (`Proposal::SetBytes`, clean): the buffer's when it is clean, else
-  only told (`Proposal::Disk`, `bytes_changed`), and the buffer stale.
+  (`Proposal::Reread`): the buffer's when it is clean, else
+  only told (`Proposal::Disk`, `disk_changed`), and the buffer stale.
 - **A dump** writes the version held; read again, the file as it is
   and, a change unput the store still has, that over it, dirty (and
   stale if the file moved since). A dump of an older apex's file shown
   as itself (`WinKind::Media`, its text its marks) is the file's bytes.
+- **One way for both.** A file read is one thing to the host, a text
+  and its hash or its bytes' version (`proposal::Read`), judged one way
+  when it changes on disk (`Server::disk_changed`) and asked of the
+  leader by one proposal (`Reread`): a text and a file's bytes differ
+  in how a buffer takes them, not in what happens to them.
 - **The store holds what a buffer names.** It is a cache, letting go of
   what was used longest ago, and yet the only place a change not put
   is, and the steps Undo goes back over, and what a merge is made

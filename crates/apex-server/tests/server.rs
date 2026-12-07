@@ -2434,7 +2434,7 @@ fn a_file_that_is_not_text_opens_as_itself() {
     let marked = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n2 0 obj << /Subtype /Highlight >>\n".to_vec();
     let (id, _) = server.blobs.add(&marked).unwrap();
     let now = apex_core::buffer::Bytes { id: id.hex(), len: marked.len() as u64 };
-    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: now.clone(), clean: false }]);
+    node.set_bytes(&mut log, b, now.clone()).unwrap();
     assert!(dirty(&node, pdf) && node.bytes_of(pdf) == Some(&now));
     node.undo(&mut log, ViewId::Body(pdf)).unwrap();
     assert!(!dirty(&node, pdf) && node.bytes_of(pdf) == Some(&was), "back to the file's");
@@ -2477,7 +2477,7 @@ fn a_file_that_is_not_text_opens_as_itself() {
     perform(&mut node, &mut log, props);
     let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
     assert!(!dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
-    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: now.clone(), clean: false }]);
+    node.set_bytes(&mut log, b, now.clone()).unwrap();
     std::fs::write(&file, b"%PDF-1.7\nand again\n").unwrap();
     let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
     perform(&mut node, &mut log, props);
@@ -2491,8 +2491,8 @@ fn a_file_that_is_not_text_opens_as_itself() {
     let merged = b"%PDF-1.7\nand again, and marked here\n".to_vec();
     let (mid, _) = server.blobs.add(&merged).unwrap();
     let len = std::fs::metadata(&file).unwrap().len();
-    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: theirs.clone(), len }, clean: true }]);
-    perform(&mut node, &mut log, vec![Proposal::SetBytes { buffer: b, version: None, bytes: apex_core::buffer::Bytes { id: mid.hex(), len: merged.len() as u64 }, clean: false }]);
+    perform(&mut node, &mut log, vec![Proposal::Reread { buffer: b, version: None, read: apex_server::Read::Bytes(apex_core::buffer::Bytes { id: theirs.clone(), len }) }]);
+    node.set_bytes(&mut log, b, apex_core::buffer::Bytes { id: mid.hex(), len: merged.len() as u64 }).unwrap();
     assert!(dirty(&node, pdf) && !node.state.buffer(b).unwrap().stale());
     type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
     assert_eq!(std::fs::read(&file).unwrap(), merged, "{:?}", errors_text(&node));

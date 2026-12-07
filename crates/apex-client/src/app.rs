@@ -8404,7 +8404,7 @@ impl Acme {
                 // it what the merge makes of its marks, a change here
                 let done = merged.and_then(|merged| {
                     let bytes = apex_core::buffer::Bytes { id: d.hex(), len: theirs.len() as u64 };
-                    apex_server::proposal::apply(&mut self.node, &mut self.log, Proposal::SetBytes { buffer: b, version: None, bytes, clean: true }).map_err(|e| e.to_string())?;
+                    apex_server::proposal::apply(&mut self.node, &mut self.log, Proposal::Reread { buffer: b, version: None, read: apex_server::proposal::Read::Bytes(bytes) }).map_err(|e| e.to_string())?;
                     self.pdf_shows.insert(w, PdfShown { id: d.hex(), made: Vec::new(), bytes: theirs });
                     match merged {
                         Some(m) => self.pdf_make(w, apex_core::buffer::Made::Set(m)),

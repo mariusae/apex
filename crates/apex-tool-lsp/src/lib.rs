@@ -1018,8 +1018,7 @@ impl Tool {
         if self.remote.node.state.buffer(buffer).is_ok_and(|b| b.text.to_string() == text) {
             return;
         }
-        let hash = Text::new(&text).content_hash();
-        let _ = self.propose(Proposal::SetContent { buffer, version: None, text: text.into(), hash }, TIMEOUT);
+        let _ = self.propose(Proposal::Reread { buffer, version: None, read: apex_server::proposal::Read::text(text.as_str()) }, TIMEOUT);
     }
 
     /// The server's work on its window, as its status: working from its

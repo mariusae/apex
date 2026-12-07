@@ -44,7 +44,7 @@ use apex_core::state::ExecStatus;
 use apex_core::plumb::{expand, Bindings};
 use apex_core::*;
 
-pub use proposal::{FaceBody, Proposal};
+pub use proposal::{FaceBody, Proposal, Read};
 pub use term::{TermEvent, TermHost, TermKey};
 pub use proto::Script;
 
@@ -181,7 +181,7 @@ impl apex_edit::Host for EditHost {
         let own = self.own.as_deref() == Some(path);
         let hash = Text::new(text).content_hash();
         if own {
-            if let Err(r) = files::may_write(path, &files::at(Path::new(path)), &self.basis, &hash) {
+            if let Err(r) = files::may_write(path, &files::at(Path::new(path), false), &self.basis, &hash) {
                 if let Some(was) = r.warned {
                     self.refused = Some((path.to_string(), was));
                 }
@@ -581,7 +581,7 @@ impl Server {
         };
         let warned = self.put_warned.get(&b).filter(|(n, _)| *n == name).map(|(_, was)| was.clone());
         let basis = files::Basis { hash: disk_hash, stale, seen, lossy, renamed, warned };
-        let at = if bytes.is_some() { files::bytes_at(&target) } else { files::at(&target) };
+        let at = files::at(&target, bytes.is_some());
         if let Err(r) = files::may_write(&name, &at, &basis, &hash) {
             if let Some(was) = r.warned {
                 self.put_warned.insert(b, (name, was));
@@ -602,16 +602,27 @@ impl Server {
 
     fn get(&self, view: &Node, w: FaceRef) -> Result<Proposal, String> {
         let b = view.state.pane(w).map_err(|e| e.to_string())?.body_buffer().ok_or("Get: not a text window")?;
-        let (name, is_bytes) = view.state.buffer(b).map(|b| (b.name.clone(), b.bytes.is_some())).map_err(|e| e.to_string())?;
-        // bytes: the version on disk, whatever was held
-        if is_bytes {
-            let bytes = bytes_of(&self.blobs, Path::new(&name))?;
-            return Ok(Proposal::SetBytes { buffer: b, version: None, bytes, clean: true });
+        let buf = view.state.buffer(b).map_err(|e| e.to_string())?;
+        // the file as it is, whatever was held
+        let read = self.read_as(buf, Path::new(&buf.name)).map_err(|e| format!("{}: {e}", buf.name))?;
+        Ok(Proposal::Reread { buffer: b, version: None, read })
+    }
+
+    /// The file at `path` read as `buf` holds one: the version of its
+    /// bytes, now in the store, or its text (a directory's, its names).
+    fn read_as(&self, buf: &apex_core::buffer::Buffer, path: &Path) -> std::io::Result<Read> {
+        if buf.bytes.is_some() {
+            // (said as the reading of it would: gone is gone)
+            std::fs::metadata(path)?;
+            return bytes_of(&self.blobs, path).map(Read::Bytes).map_err(std::io::Error::other);
         }
-        let (_, text) = self.read_path(Path::new(&name)).map_err(|e| format!("{name}: {e}"))?;
-        let text = Text::new(&text);
-        let hash = text.content_hash();
-        Ok(Proposal::SetContent { buffer: b, version: None, text, hash })
+        // (a file's buffer is not to take a directory's names, should
+        // one now be where the file was)
+        if buf.kind == WinKind::File && path.is_dir() {
+            return Err(std::io::Error::other("a directory now"));
+        }
+        let (_, text) = self.read_path(path)?;
+        Ok(Read::text(text.as_str()))
     }
 
     // ---- terminals ------------------------------------------------------------
@@ -1398,7 +1409,7 @@ impl Server {
         for buf in view.state.buffers.values().filter(|b| b.kind == WinKind::Dir && b.name.starts_with('/')) {
             let dir = PathBuf::from(&buf.name);
             if let Ok((_, listing)) = self.read_path(&dir) {
-                props.extend(self.content_changed(buf, listing));
+                props.extend(self.disk_changed(buf, Read::text(listing.as_str())));
             }
         }
         let mut files: Vec<PathBuf> = view.state.buffers.values().filter(|b| b.kind == WinKind::File && !b.scratch && b.name.starts_with('/')).map(|b| PathBuf::from(&b.name)).collect();
@@ -1433,7 +1444,7 @@ impl Server {
             }
             if let Some(buf) = view.state.buffers.values().find(|b| b.kind == WinKind::Dir && b.name == d) {
                 if let Ok((_, listing)) = self.read_path(parent) {
-                    props.extend(self.content_changed(buf, listing));
+                    props.extend(self.disk_changed(buf, Read::text(listing.as_str())));
                 }
             }
         }
@@ -1443,17 +1454,14 @@ impl Server {
     fn path_changed(&mut self, view: &Node, path: &Path) -> Vec<Proposal> {
         let name = path.to_string_lossy().to_string();
         let Some(buf) = view.state.buffers.values().find(|b| b.name == name && b.kind == WinKind::File && !b.scratch) else { return Vec::new() };
-        if buf.bytes.is_some() {
-            return self.bytes_changed(buf, path);
-        }
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            // was there, now gone (deleted, renamed away): the text stays,
-            // a clean buffer's too, and is flagged as a dirty one is whose
-            // file changed, so `Get` shows and `Put` asks first. A name
-            // that never had a file is only new.
+        let was_here = buf.bytes.is_some() || self.known().seen.contains(path) || self.watches.written.contains_key(path);
+        let read = match self.read_as(buf, path) {
+            Ok(read) => read,
+            // was there, now gone (deleted, renamed away): what is held
+            // stays, a clean buffer's too, and the buffer is stale as a
+            // dirty one is whose file changed, so `Get` shows and `Put`
+            // asks first. A name that never had a file is only new.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let was_here = self.known().seen.contains(path) || self.watches.written.contains_key(path);
                 if !was_here || buf.disk_hash.is_none() {
                     return Vec::new();
                 }
@@ -1461,63 +1469,29 @@ impl Server {
             }
             Err(_) => return Vec::new(),
         };
-        let (text, utf8) = files::decode(bytes);
-        let hash = Text::new(&text).content_hash();
-        if self.watches.written.get(path) == Some(&hash) && buf.disk_hash.is_some() {
+        if self.watches.written.get(path).map(String::as_str) == Some(read.id()) && buf.disk_hash.is_some() {
             return Vec::new(); // our own write
         }
-        self.known().read(path, utf8);
-        self.content_changed(buf, text)
+        self.disk_changed(buf, read)
     }
 
-    /// A file whose buffer holds its bytes changed on disk: its version
-    /// now, the buffer's if it is clean, else the stale flag; gone, as a
-    /// text's file is.
-    fn bytes_changed(&mut self, buf: &apex_core::buffer::Buffer, path: &Path) -> Vec<Proposal> {
-        let bytes = match bytes_of(&self.blobs, path) {
-            Ok(b) => b,
-            Err(_) if !path.exists() => {
-                if buf.disk_hash.is_none() {
-                    return Vec::new();
-                }
-                return vec![Proposal::Disk { buffer: buf.id, hash: None }];
-            }
-            Err(_) => return Vec::new(),
-        };
-        if self.watches.written.get(path) == Some(&bytes.id) && buf.disk_hash.is_some() {
-            return Vec::new(); // our own write
-        }
-        if buf.disk_hash.as_deref() == Some(bytes.id.as_str()) {
-            return Vec::new();
-        }
-        // what is there now, each time it changes: a dirty buffer keeps
-        // what it holds, and is stale by it; one holding that very
-        // version (its file gone and back) is as it was
-        if buf.dirty() || buf.bytes.as_ref().is_some_and(|b| b.id == bytes.id) {
-            vec![Proposal::Disk { buffer: buf.id, hash: Some(bytes.id) }]
-        } else {
-            vec![Proposal::SetBytes { buffer: buf.id, version: Some(buf.version), bytes, clean: true }]
-        }
-    }
-
-    /// What the disk now says a buffer's content is: nothing new, a
-    /// reload for a clean buffer, or the stale flag for a dirty one.
-    fn content_changed(&mut self, buf: &apex_core::buffer::Buffer, text: String) -> Vec<Proposal> {
-        let text = Text::new(&text);
-        let hash = text.content_hash();
-        if buf.disk_hash.as_deref() == Some(hash.as_str()) {
+    /// What the disk now says a buffer's file is, a text's or a file's
+    /// bytes alike: nothing new; for a clean buffer, to be taken
+    /// (`Reread`); for a dirty one, told (`Disk`), each time it changes --
+    /// it keeps what it holds, and is stale by it. One whose content
+    /// that is already (its file gone and back, by a program that
+    /// removes a file to write it) is as clean or as dirty as it was.
+    fn disk_changed(&mut self, buf: &apex_core::buffer::Buffer, read: Read) -> Vec<Proposal> {
+        let id = read.id();
+        if buf.disk_hash.as_deref() == Some(id) {
             return Vec::new(); // nothing new
         }
-        // what is there now, each time it changes: a dirty buffer keeps
-        // its text, and is stale by it; one whose text that is (its file
-        // gone and back, by a program that removes a file to write it)
-        // is as clean or as dirty as it was
-        if buf.dirty() || buf.disk_form_hash() == hash {
-            vec![Proposal::Disk { buffer: buf.id, hash: Some(hash) }]
+        if buf.dirty() || buf.disk_form_hash() == id {
+            vec![Proposal::Disk { buffer: buf.id, hash: Some(id.to_string()) }]
         } else {
             // valid at the version this replica saw: if the leader has
-            // typed since, it flags the buffer stale instead
-            vec![Proposal::SetContent { buffer: buf.id, version: Some(buf.version), text, hash }]
+            // changed it since, it is only told, and stale
+            vec![Proposal::Reread { buffer: buf.id, version: Some(buf.version), read }]
         }
     }
 
