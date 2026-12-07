@@ -193,6 +193,9 @@ enum IoUp {
     /// A fetch's response head.
     Head { status: u16, headers: Vec<(String, String)> },
     Data(Vec<u8>),
+    /// A piece its thread waited for room for and counted as sent
+    /// (`Pacer::pieces`): the daemon does not count it again.
+    Paced(Vec<u8>),
     End,
     Fail(String),
 }
@@ -218,6 +221,11 @@ struct Conn {
     /// client's pacer.
     paced: std::collections::HashSet<u32>,
     paced_in: u64,
+    /// The pace of what goes the other way: every body the daemon sends
+    /// on the plane is counted, the client says what it has taken
+    /// (`ClientMsg::IoAck`), and an answer's thread waits here for room.
+    /// Closed when the connection goes, which ends those waits.
+    pacer: std::sync::Arc<crate::pace::Pacer>,
 }
 
 /// An open stream on the I/O plane.
@@ -842,10 +850,15 @@ impl Daemon {
             Err(_) => return,
         };
         let tx = self.tx.clone();
+        let pacer = std::sync::Arc::new(crate::pace::Pacer::default());
+        let acked = pacer.clone();
         thread::spawn(move || {
             let mut r = BufReader::new(reader);
             loop {
                 match read_frame::<_, ClientMsg>(&mut r) {
+                    // what it has taken of the plane's bodies: the
+                    // pacer's to know, as soon as it is read
+                    Ok(Some(ClientMsg::IoAck { received })) => acked.acked(received),
                     Ok(Some(m)) => {
                         if tx.send(Event::Msg(id, m)).is_err() {
                             break;
@@ -886,13 +899,24 @@ impl Daemon {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
         });
-        self.conns.insert(id, Conn { session: None, attachment: None, kind: AttachmentKind::Tool, client: String::new(), out, sent: HashMap::new(), streams: HashMap::new(), adopted: Vec::new(), paced: Default::default(), paced_in: 0 });
+        self.conns.insert(id, Conn { session: None, attachment: None, kind: AttachmentKind::Tool, client: String::new(), out, sent: HashMap::new(), streams: HashMap::new(), adopted: Vec::new(), paced: Default::default(), paced_in: 0, pacer });
     }
 
+    /// (A body on the plane is counted against the connection's pace,
+    /// whoever sends it: one that did not wait for room -- a refusal, a
+    /// watched file's version, a relay's frame -- still fills it.)
     fn send(&self, id: u64, m: ServerMsg) {
         if let Some(c) = self.conns.get(&id) {
+            if let ServerMsg::Io { frame: IoFrame::Body(b), .. } = &m {
+                c.pacer.sent(b.len());
+            }
             let _ = c.out.send(m);
         }
+    }
+
+    /// The pace of connection `id`, for a thread that sends it bodies.
+    fn pacer(&self, id: u64) -> std::sync::Arc<crate::pace::Pacer> {
+        self.conns.get(&id).map(|c| c.pacer.clone()).unwrap_or_default()
     }
 
     fn gone(&mut self, id: u64) {
@@ -902,6 +926,8 @@ impl Daemon {
             self.drop_streams(id, &name);
         }
         let Some(c) = self.conns.remove(&id) else { return };
+        // threads waiting for room to send it something stop
+        c.pacer.close();
         let (Some(sid), Some(a)) = (c.session, c.attachment) else { return };
         let Some(name) = self.name_of(sid) else { return };
         let Some(s) = self.sessions.get_mut(&name) else { return };
@@ -1347,6 +1373,8 @@ impl Daemon {
                 self.io(id, name, stream, frame);
                 return;
             }
+            // (the connection's reader takes these itself)
+            ClientMsg::IoAck { .. } => return,
             ClientMsg::Candidates { view, ctx, at, prefix } => {
                 // to the asker alone: a list to choose from, not an edit
                 let dir = s.server.dir_of(&s.view, ctx);
@@ -1667,6 +1695,7 @@ impl Daemon {
             c.streams.insert(stream, IoStream::Tunnel { sock: None, pending: Vec::new(), headed: false });
         }
         let tx = self.tx.clone();
+        let pacer = self.pacer(id);
         thread::spawn(move || {
             use std::io::Read;
             use std::net::ToSocketAddrs;
@@ -1700,7 +1729,9 @@ impl Daemon {
                 match sock.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if tx.send(Event::Io(id, stream, IoUp::Data(buf[..n].to_vec()))).is_err() {
+                        // (no room: nothing more is read, and the far
+                        // end waits as it would on a slow reader)
+                        if !pacer.pieces(&buf[..n], &mut |p| tx.send(Event::Io(id, stream, IoUp::Paced(p))).is_ok()) {
                             return;
                         }
                     }
@@ -1716,6 +1747,7 @@ impl Daemon {
         let Some(IoStream::Fetch { method, url, headers, body, .. }) = self.conns.get(&id).and_then(|c| c.streams.get(&stream)) else { return };
         let (method, url, headers, body) = (method.clone(), url.clone(), headers.clone(), body.clone());
         let tx = self.tx.clone();
+        let pacer = self.pacer(id);
         thread::spawn(move || {
             let r = (|| -> Result<(), String> {
                 use std::io::Read;
@@ -1739,7 +1771,7 @@ impl Daemon {
                     match r.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if tx.send(Event::Io(id, stream, IoUp::Data(buf[..n].to_vec()))).is_err() {
+                            if !pacer.pieces(&buf[..n], &mut |p| tx.send(Event::Io(id, stream, IoUp::Paced(p))).is_ok()) {
                                 return Ok(());
                             }
                         }
@@ -1779,6 +1811,11 @@ impl Daemon {
                 self.send(id, ServerMsg::Io { stream, frame: IoFrame::Response { status, headers } });
             }
             IoUp::Data(bytes) => self.send(id, ServerMsg::Io { stream, frame: IoFrame::Body(bytes) }),
+            IoUp::Paced(bytes) => {
+                if let Some(c) = self.conns.get(&id) {
+                    let _ = c.out.send(ServerMsg::Io { stream, frame: IoFrame::Body(bytes) });
+                }
+            }
             IoUp::End => {
                 self.send(id, ServerMsg::Io { stream, frame: IoFrame::End });
                 if let Some(c) = self.conns.get_mut(&id) {
@@ -1888,8 +1925,15 @@ impl Daemon {
         let Some(IoStream::Blob { ask, body, .. }) = self.conns.get_mut(&id).and_then(|c| c.streams.get_mut(&stream)) else { return };
         let (ask, body) = (ask.clone(), std::mem::take(body));
         let (tx, Some(store)) = (self.tx.clone(), self.blobs.clone()) else { return };
+        let pacer = self.pacer(id);
         thread::spawn(move || {
-            crate::blobs::answer(&store, &ask, &body, &mut |status, headers| drop(tx.send(Event::Io(id, stream, IoUp::Head { status, headers }))), &mut |b| drop(tx.send(Event::Io(id, stream, IoUp::Data(b)))));
+            // each piece of the answer as the link has room for it: a
+            // patch is one record however big, and goes as many frames
+            // (`Records` puts it together). With the connection gone
+            // the rest is dropped
+            let mut there = true;
+            let mut data = |b: Vec<u8>| there = there && pacer.pieces(&b, &mut |p| tx.send(Event::Io(id, stream, IoUp::Paced(p))).is_ok());
+            crate::blobs::answer(&store, &ask, &body, &mut |status, headers| drop(tx.send(Event::Io(id, stream, IoUp::Head { status, headers }))), &mut data);
             let _ = tx.send(Event::Io(id, stream, IoUp::End));
         });
     }

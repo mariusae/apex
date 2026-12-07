@@ -4,7 +4,7 @@ How a file gets into a buffer, how a buffer gets back into the file, and
 what moves between the host and an app on the way: for text and for
 files that are not text (bytes), with the conflicts each step can meet.
 DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
-on disk", §12); this is the protocol, as built at protocol 96.
+on disk", §12); this is the protocol, as built at protocol 97.
 
 ## 1. Rules
 
@@ -35,7 +35,7 @@ on disk", §12); this is the protocol, as built at protocol 96.
 | channel | carries | between |
 |---|---|---|
 | the attach stream (`proto.rs`, postcard frames) | log entries, proposals, execs, snapshots | daemon ⇄ UI |
-| the I/O plane (`Io{stream, frame}`, WEB.md §1) | `apex-blob:` requests and their answers; a page's traffic | UI ⇄ daemon, beside the stream |
+| the I/O plane (`Io{stream, frame}`, WEB.md §1) | `apex-blob:` requests and their answers; a page's traffic | UI ⇄ daemon, on the stream's own connection: frames of the two take turns, and the plane's bodies are paced both ways so that the stream's are not left waiting (WEB.md §1, *Pacing*) |
 | the disk | files | daemon only |
 
 A session in the app's own process has no plane: its `Host` is the
@@ -411,6 +411,7 @@ version first; a client of another stops with advice. Recent bumps:
 | 94 | changes made on bytes are the buffer's: `Buffer::made`, `BufferOp::Made`, a `Rec`'s `made`/`unmade` |
 | 95 | one proposal for a file read: `SetContent` and `SetBytes` are `Reread{read}` |
 | 96 | `Proposal::Merged`: a text put over a change on disk, merged |
+| 97 | `ClientMsg::IoAck`: the daemon's bodies on the plane are paced too, and a patch goes in pieces |
 
 ## 12. Not done
 

@@ -79,6 +79,15 @@ budget steered by the queue the round trips show, as LEDBAT steers --
 grown while the queue is under 15 ms (or a fifth of the round trip),
 shrunk while over. A file on its way leaves a key behind it no more than
 that queue and a piece.
+The daemon's bodies are paced the same way, and all of them: each
+connection has a pacer of the daemon's (`Conn::pacer`), the client's
+reader says what it has taken of every `Body` (`ClientMsg::IoAck`), and
+a thread that answers -- a blob's chunks or patch, a fetch, a tunnel's
+far end -- waits for room and sends in pieces (`Pacer::pieces`), so a
+patch of megabytes is many frames and a key's echo goes between them.
+What is sent without waiting (a refusal, a watched file's version, a
+relay's frame) is counted all the same. A connection gone ends the
+waits; a tunnel with no room stops reading its socket.
 *Drops* (`drops.rs`): `PUT apex-drop:NAME` with `Key` and `Length` is a
 file dropped on another machine, for `~/.apex/drops/KEY/NAME` -- its
 own name, the key the client's of the file. Here already: a 200 with

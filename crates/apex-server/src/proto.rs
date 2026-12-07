@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 96;
+pub const PROTOCOL: u32 = 97;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -241,6 +241,10 @@ pub enum ClientMsg {
     /// `IoFrame::Request`, then its body frames and end. Streams belong
     /// to the connection and end with it.
     Io { stream: u32, frame: IoFrame },
+    /// The bytes of the daemon's bodies on the I/O plane (every
+    /// `ServerMsg::Io` `Body`) this connection has taken, in all: what
+    /// the daemon's pacer for it steers by (`pace.rs`).
+    IoAck { received: u64 },
     /// ^F in a text: the names in the file system that complete `prefix`
     /// (the path fragment before `at` in `view`, from `ctx`'s directory),
     /// for the asker to show and choose from. Answered with `Candidates`.
@@ -255,6 +259,10 @@ pub enum ClientMsg {
 /// A request with a `Paced` header has its body acknowledged as the
 /// daemon takes it (`ServerMsg::IoAck`), and is sent only as fast as the
 /// link takes it (`pace.rs`): a key is not left behind a file.
+/// The daemon's own bodies are paced the same way, every one of them:
+/// the client says what it has taken (`ClientMsg::IoAck`), and what an
+/// answer's thread sends waits for room -- in pieces, so a patch of
+/// megabytes is not one frame a key waits behind.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum IoFrame {
     Request { method: String, url: String, headers: Vec<(String, String)> },

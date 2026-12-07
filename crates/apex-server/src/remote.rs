@@ -416,7 +416,7 @@ impl Link {
             let host = crate::blobs::PlaneHost(crate::plane::IoPlane::new(out.clone(), ids.clone(), sinks.clone()));
             Some((c.attach(Arc::new(host), wake.clone()), c))
         };
-        spawn_reader(reader, tx, wake, sinks.clone());
+        spawn_reader(reader, tx, wake, sinks.clone(), out.clone());
         // a session named by its label alone is made if it is not there;
         // one named by its id is attached to as it is, and only when the
         // daemon has none (it was ended, or the daemon is new) is one of
@@ -1524,9 +1524,11 @@ impl Remote {
     }
 }
 
-fn spawn_reader(stream: Box<dyn Read + Send>, tx: Sender<ServerMsg>, wake: Option<Wake>, sinks: crate::plane::IoSinks) {
+fn spawn_reader(stream: Box<dyn Read + Send>, tx: Sender<ServerMsg>, wake: Option<Wake>, sinks: crate::plane::IoSinks, out: Outbound) {
     thread::spawn(move || {
         let mut r = BufReader::new(stream);
+        // the bytes of the plane's bodies taken, in all
+        let mut taken = 0u64;
         loop {
             match read_frame::<_, ServerMsg>(&mut r) {
                 Ok(Some(m)) => {
@@ -1535,6 +1537,13 @@ fn spawn_reader(stream: Box<dyn Read + Send>, tx: Sender<ServerMsg>, wake: Optio
                     if let ServerMsg::IoAck { received } = m {
                         sinks.1.acked(received);
                         continue;
+                    }
+                    // a body off the plane: the daemon told how much has
+                    // come, whoever it is for -- it sends what more it
+                    // has only as fast as that (`ClientMsg::IoAck`)
+                    if let ServerMsg::Io { frame: IoFrame::Body(b), .. } = &m {
+                        taken += b.len() as u64;
+                        let _ = out.send(&ClientMsg::IoAck { received: taken });
                     }
                     // a stream a thread waits on: straight to it
                     if let ServerMsg::Io { stream, frame } = &m {

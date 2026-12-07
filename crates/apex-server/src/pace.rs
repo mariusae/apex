@@ -162,6 +162,22 @@ impl Pacer {
         self.changed.notify_all();
     }
 
+    /// `bytes` in pieces, each handed to `send` once the budget has room
+    /// for it (and counted as sent). False when the link went, or `send`
+    /// says there is nobody to send to.
+    pub fn pieces(&self, bytes: &[u8], send: &mut dyn FnMut(Vec<u8>) -> bool) -> bool {
+        let mut at = 0;
+        while at < bytes.len() {
+            let Some(n) = self.room(bytes.len() - at, &|| false) else { return false };
+            self.sent(n);
+            if !send(bytes[at..at + n].to_vec()) {
+                return false;
+            }
+            at += n;
+        }
+        true
+    }
+
     /// The link went: every wait ends.
     pub fn close(&self) {
         self.state.lock().unwrap().1 = true;
@@ -268,5 +284,36 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         pacer.close();
         assert_eq!(waiter.join().unwrap(), None);
+    }
+
+    #[test]
+    fn bytes_go_in_pieces_as_they_are_acknowledged_and_are_the_same_bytes() {
+        let pacer = std::sync::Arc::new(Pacer::default());
+        let bytes: Vec<u8> = (0..1 << 20).map(|i| (i * 7 % 251) as u8).collect();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let (p2, b2) = (pacer.clone(), bytes.clone());
+        let sender = std::thread::spawn(move || p2.pieces(&b2, &mut |p| tx.send(p).is_ok()));
+        // the other end: takes each piece, and says so; never more on
+        // the way than the budget
+        let (mut got, mut most) = (Vec::new(), 0);
+        while let Ok(p) = rx.recv() {
+            assert!(p.len() <= MOST_PIECE);
+            most = most.max(p.len());
+            got.extend_from_slice(&p);
+            pacer.acked(got.len() as u64);
+        }
+        assert!(sender.join().unwrap());
+        assert_eq!(got, bytes);
+        assert!(most < bytes.len(), "a megabyte is not one piece");
+        // nobody acknowledging: what goes stops at the budget, and the
+        // link's going ends the wait
+        let pacer = std::sync::Arc::new(Pacer::default());
+        let went = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (p2, w2) = (pacer.clone(), went.clone());
+        let sender = std::thread::spawn(move || p2.pieces(&bytes, &mut |p| w2.fetch_add(p.len(), std::sync::atomic::Ordering::SeqCst) < usize::MAX));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(went.load(std::sync::atomic::Ordering::SeqCst) <= pacer.budget() + MOST_PIECE);
+        pacer.close();
+        assert!(!sender.join().unwrap());
     }
 }
