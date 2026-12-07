@@ -1533,7 +1533,16 @@ impl Head {
         let Some(bar) = self.bar.filter(|_| !words.is_empty()) else { return self };
         self.text.truncate(bar);
         for (i, w) in words.iter().enumerate() {
-            self.push(w, Some(Atom::Word(i)));
+            // (one apex has a drawing for -- a PDF's Highlight and Note --
+            // is drawn as a verb is, and run as one: the icon's name is
+            // the word)
+            match crate::icons::verb(w) {
+                Some(icon) => {
+                    let mut cell = [0u8; 4];
+                    self.push(ICON_CELL.encode_utf8(&mut cell), Some(Atom::Verb(icon)));
+                }
+                None => self.push(w, Some(Atom::Word(i))),
+            }
             self.push(" ", None);
         }
         self.words = words.to_vec();

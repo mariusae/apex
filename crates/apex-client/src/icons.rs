@@ -67,6 +67,10 @@ pub const OPEN_OUT: &str = "page:open";
 /// (`verb_command`).
 pub const DEL_TO_TERM: &str = "Del/to-term";
 pub const DEL_TO_PAGE: &str = "Del/to-page";
+/// A PDF's own words in its tag (`Acme::add_rules`), which are no words
+/// of apex's table: drawn as its verbs are.
+pub const HIGHLIGHT: &str = "Highlight";
+pub const NOTE: &str = "Note";
 /// A session put away: let go of here, and left running.
 pub const PUT_AWAY: &str = "put-away";
 /// A chevron pointing right: what comes next is in what came before, and
@@ -157,6 +161,13 @@ pub const ICONS: &[Icon] = &[
     // whole was the one black thing in its tag
     drawn!("lens:conversation", "apex/LensConversation"),
     drawn!("lens:conversation/fill", "apex/LensConversation", "fill"),
+    // a PDF's marks, apex's own drawings: a marker over the line it
+    // drew for Highlight, a sheet with its corner turned up for Note --
+    // and for the lens on what is written on it, `notes`, the same sheet
+    drawn!(HIGHLIGHT, "apex/Highlight"),
+    drawn!(NOTE, "apex/Note"),
+    drawn!("lens:notes", "apex/Note"),
+    drawn!("lens:notes/fill", "apex/Note", "fill"),
     // a session put away -- let go of here, left running on its host:
     // the mark a player has for a disc let out, which is not thrown away
     drawn!(PUT_AWAY, "apex/PutAway"),
@@ -235,6 +246,7 @@ pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bo
     }
     let own = match name {
         "preview" => "lens:preview",
+        "notes" => "lens:notes",
         "conversation" => "lens:conversation",
         _ => return None,
     };
@@ -301,7 +313,7 @@ pub fn index(name: &str) -> usize {
 /// Del's two on a lens, which are drawings and no words.
 pub fn verb(word: &str) -> Option<usize> {
     match word {
-        DEL_TO_TERM | DEL_TO_PAGE => Some(index(word)),
+        DEL_TO_TERM | DEL_TO_PAGE | HIGHLIGHT | NOTE => Some(index(word)),
         _ => apex_core::words::WORDS.iter().find(|w| w.name == word).and_then(|w| w.icon).map(index),
     }
 }

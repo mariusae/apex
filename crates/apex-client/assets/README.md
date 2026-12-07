@@ -61,6 +61,8 @@
   arrow with `IconArrowDownLeft`'s head, its tail turned back under
   it), `Ellipsis` (`IconCircleEllipsis`'s three dots without the
   bubble), `ChevronRight` (`IconChevron`, turned a quarter),
+  `Highlight` (a marker over its line) and `Note` (a sheet with its
+  corner turned up; filled for the `notes` lens on), a PDF's marks,
   `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it),
   `DelToPage` (`IconFileArrow`, its arrow turned to point left) and
   `Get` (one arc round to its own head, a reload: Pierre's two arrows
