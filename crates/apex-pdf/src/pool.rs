@@ -22,6 +22,8 @@ pub struct Key {
     /// Pixels to the point.
     pub scale: f32,
     pub part: Option<Part>,
+    /// Without the images not drawn before (`Raster::draw`).
+    pub quick: bool,
 }
 
 /// One thing wanted. (A name for the list's element, should it come to
@@ -84,10 +86,12 @@ struct Job {
 }
 
 impl Pool {
-    /// `threads` of them (0: as many as suits this machine -- its
-    /// cores less two left for the window, eight at most).
+    /// `threads` of them (0: as many as suits this machine -- four
+    /// where it has ten cores, each sharing its drawing over a few more:
+    /// `raster::threads`. Measured: four by three draws the slowest
+    /// pages soonest, and as many pages a second as eight alone).
     pub fn new(threads: usize) -> Pool {
-        let n = if threads > 0 { threads } else { std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).clamp(2, 8) };
+        let n = if threads > 0 { threads } else { (std::thread::available_parallelism().map_or(4, |n| n.get()) / 2).saturating_sub(1).clamp(2, 4) };
         let shared = Arc::new(Shared { state: Mutex::new(State::default()), wake: Condvar::new() });
         for i in 0..n {
             let shared = shared.clone();
@@ -187,7 +191,7 @@ fn work(shared: &Shared) {
         let mut next = Some(first);
         while let Some(j) = next.take() {
             let t = Instant::now();
-            let bitmap = raster.draw(j.key.page, j.key.scale, j.key.part);
+            let bitmap = raster.draw(j.key.page, j.key.scale, j.key.part, j.key.quick);
             let done = Done { key: j.key, bitmap, took: t.elapsed(), waited: j.asked.elapsed() };
             let mut s = shared.state.lock().unwrap();
             // (a client gone, or wanting other things now, is still
@@ -257,7 +261,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
         let client = pool.client(doc, move |d| tx.lock().unwrap().send(d).unwrap());
-        let keys: Vec<Key> = (0..5).map(|page| Key { page, scale: 2., part: None }).chain([Key { page: 1, scale: 4., part: Some([100, 200, 64, 32]) }]).collect();
+        let keys: Vec<Key> = (0..5).map(|page| Key { page, scale: 2., part: None, quick: false }).chain([Key { page: 1, scale: 4., part: Some([100, 200, 64, 32]), quick: true }]).collect();
         client.want(&keys);
         let mut got = Vec::new();
         for _ in 0..keys.len() {
@@ -287,7 +291,7 @@ mod tests {
             })
             .collect();
         for c in &clients {
-            c.want(&[0, 1, 2].map(|page| Key { page, scale: 1., part: None }));
+            c.want(&[0, 1, 2].map(|page| Key { page, scale: 1., part: None, quick: false }));
         }
         let mut got: Vec<(i32, usize)> = (0..6).map(|_| rx.recv_timeout(Duration::from_secs(20)).expect("drawn")).collect();
         got.sort();

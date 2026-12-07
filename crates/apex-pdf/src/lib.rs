@@ -26,7 +26,13 @@ pub struct Document {
     /// Each page's width and height in points, as it is seen (turned
     /// as its rotation says).
     sizes: Vec<(f32, f32)>,
+    /// Its images as they were last drawn, kept for every thread that
+    /// draws it (`Raster`).
+    pub(crate) images: hayro::ImageCache,
 }
+
+/// The most bytes of decoded images kept for one document.
+const IMAGES: usize = 256 << 20;
 
 /// Why bytes are no document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +69,7 @@ impl Document {
         if sizes.is_empty() {
             return Err(Error::Empty);
         }
-        Ok(Arc::new(Document { pdf, sizes }))
+        Ok(Arc::new(Document { pdf, sizes, images: hayro::ImageCache::new(IMAGES) }))
     }
 
     /// How many pages.

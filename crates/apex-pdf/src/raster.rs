@@ -35,8 +35,18 @@ pub struct Raster<'a> {
 }
 
 impl<'a> Raster<'a> {
+    /// A raster for `doc` that draws with as many threads of its own
+    /// as suits this machine beside the pool's (`threads`).
     pub fn new(doc: &'a Document) -> Self {
-        Raster { doc, cache: RenderCache::new(), ctx: RenderContext::new(1, 1), resources: Resources::default(), interp: InterpreterSettings::default(), rgba: false }
+        Self::with_threads(doc, threads())
+    }
+
+    /// A raster whose drawing is shared out over `threads` more
+    /// threads (0: all on the thread that asks). A page of many layers
+    /// is drawn in less than half the time over three.
+    pub fn with_threads(doc: &'a Document, threads: u16) -> Self {
+        let ctx = RenderContext::new_with(1, 1, hayro::vello_cpu::RenderSettings { num_threads: threads, ..Default::default() });
+        Raster { doc, cache: RenderCache::new().with_images(doc.images.clone()), ctx, resources: Resources::default(), interp: InterpreterSettings::default(), rgba: false }
     }
 
     /// How many pixels wide and high page `page` is at `scale` pixels
@@ -47,8 +57,10 @@ impl<'a> Raster<'a> {
     }
 
     /// Page `page` (from 0) at `scale` pixels to the point: all of it,
-    /// or `part`.
-    pub fn draw(&mut self, page: usize, scale: f32, part: Option<Part>) -> Bitmap {
+    /// or `part`. `quick`: without the images it has that have not been
+    /// drawn before -- its text and lines, in a millisecond or two
+    /// whatever photographs it has.
+    pub fn draw(&mut self, page: usize, scale: f32, part: Option<Part>, quick: bool) -> Bitmap {
         let p = &self.doc.pdf.pages()[page];
         let (pw, ph) = Self::pixels(self.doc, page, scale);
         let [x, y, w, h] = part.unwrap_or([0, 0, pw, ph]);
@@ -58,7 +70,7 @@ impl<'a> Raster<'a> {
         let (bw, bh) = self.doc.size(page);
         let to = Affine::translate((-(x as f64), -(y as f64))) * Affine::scale_non_uniform(pw as f64 / bw as f64, ph as f64 / bh as f64) * to_kurbo(p.initial_transform(true));
         self.ctx.reset_and_resize(w, h);
-        render_into(p, &self.cache, &self.interp, &RenderSettings::default(), &mut self.ctx, to);
+        render_into(p, &self.cache, &self.interp, &RenderSettings { skip_new_images: quick, ..Default::default() }, &mut self.ctx, to);
         self.ctx.flush();
         let mut pixmap = Pixmap::new(w, h);
         self.ctx.render_with(&mut pixmap, &mut self.resources, RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() });
@@ -71,6 +83,17 @@ impl<'a> Raster<'a> {
             }
         }
         Bitmap { width: w as u32, height: h as u32, data }
+    }
+}
+
+/// How many threads a raster shares its drawing over, by this
+/// machine's cores: three where there are eight or more, the pool
+/// having four of them (`Pool::new`).
+pub fn threads() -> u16 {
+    match std::thread::available_parallelism().map_or(4, |n| n.get()) {
+        n if n >= 8 => 3,
+        n if n >= 4 => 2,
+        _ => 0,
     }
 }
 

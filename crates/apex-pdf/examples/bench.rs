@@ -5,9 +5,11 @@
 //! For each PDF: opening it; its first page from nothing; then pages
 //! across it (40 at most) at 1800 pixels wide, as a window on a retina
 //! screen has them, one after another on one thread -- the median, the
-//! ninth in ten and the slowest -- the same at a quarter the width (the
-//! stand-in drawn first), a page again (what is kept from the first
-//! time), and the pages over eight threads.
+//! ninth in ten and the slowest -- each page's stand-in before it (a
+//! fifth the width, without its images), the slowest page again (its
+//! images kept from the first time), and the pages over four rasters at
+//! once (PAR=n for another number; PDF_THREADS=n for how many threads
+//! each raster shares its drawing over).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -41,22 +43,23 @@ fn main() {
         }
     }
     files.sort();
+    let threads: u16 = std::env::var("PDF_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(apex_pdf::raster::threads);
     // --page N: that page of the first file alone, over and over (to
     // look at with a profiler)
     if let Some(n) = args.iter().position(|a| a == "--page").map(|i| args[i + 1].parse::<usize>().unwrap()) {
         let doc = Document::open(Arc::new(std::fs::read(&files[0]).unwrap())).unwrap();
-        let mut r = Raster::new(&doc);
+        let mut r = Raster::with_threads(&doc, threads);
         let mut times = Vec::new();
         for _ in 0..40 {
             let t = Instant::now();
-            r.draw(n - 1, 1800. / doc.size(n - 1).0, None);
+            r.draw(n - 1, 1800. / doc.size(n - 1).0, None, false);
             times.push(ms(t));
         }
         println!("page {n}: median {:.1} min {:.1}", at(&mut times, 0.5), at(&mut times, 0.));
         return;
     }
     const WIDE: f32 = 1800.;
-    println!("{:<20} {:>5} {:>6} {:>6} | {:>6} {:>6} {:>6} | {:>6} {:>6} | {:>6} | {:>6}", "file", "pages", "open", "first", "median", "p90", "max", "lo-med", "lo-max", "again", "par-8");
+    println!("{:<20} {:>5} {:>6} {:>6} | {:>6} {:>6} {:>6} | {:>6} {:>6} | {:>6} | {:>6}", "file", "pages", "open", "first", "median", "p90", "max", "lo-med", "lo-max", "again", "par");
     let mut all: Vec<f64> = Vec::new();
     let mut firsts: Vec<f64> = Vec::new();
     for path in &files {
@@ -75,9 +78,9 @@ fn main() {
         let scale = |i: usize, wide: f32| wide / doc.size(i).0;
         let t = Instant::now();
         {
-            let mut r = Raster::new(&doc);
+            let mut r = Raster::with_threads(&doc, threads);
             r.rgba = true;
-            let b = r.draw(0, scale(0, WIDE), None);
+            let b = r.draw(0, scale(0, WIDE), None, false);
             if let Some(dir) = &out {
                 std::fs::create_dir_all(dir).unwrap();
                 png(&format!("{dir}/{name}-1.png"), &b);
@@ -87,33 +90,37 @@ fn main() {
         firsts.push(first);
         let step = (n as f64 / 40.).max(1.);
         let sample: Vec<usize> = (0..n.min(40)).map(|i| ((i as f64 * step) as usize).min(n - 1)).collect();
-        let mut r = Raster::new(&doc);
+        let mut r = Raster::with_threads(&doc, threads);
         let (mut hi, mut lo) = (Vec::new(), Vec::new());
         let mut slowest = (0., 0);
         for &i in &sample {
+            // (the stand-in first, as it is asked for: none of the
+            // page's images drawn yet)
             let t = Instant::now();
-            r.draw(i, scale(i, WIDE), None);
+            r.draw(i, scale(i, WIDE / 5.), None, true);
+            lo.push(ms(t));
+            let t = Instant::now();
+            r.draw(i, scale(i, WIDE), None, false);
             let d = ms(t);
             if d > slowest.0 {
                 slowest = (d, i);
             }
             hi.push(d);
-            let t = Instant::now();
-            r.draw(i, scale(i, WIDE / 4.), None);
-            lo.push(ms(t));
         }
         // the slowest again: what its first drawing left behind
         let t = Instant::now();
-        r.draw(slowest.1, scale(slowest.1, WIDE), None);
+        r.draw(slowest.1, scale(slowest.1, WIDE), None, false);
         let again = ms(t);
+        // (the document read anew: nothing kept of its images)
+        let doc = Document::open(Arc::new(std::fs::read(path).unwrap())).unwrap();
         let t = Instant::now();
         let next = AtomicUsize::new(0);
         std::thread::scope(|s| {
-            for _ in 0..8 {
+            for _ in 0..std::env::var("PAR").ok().and_then(|v| v.parse().ok()).unwrap_or(4) {
                 s.spawn(|| {
-                    let mut r = Raster::new(&doc);
+                    let mut r = Raster::with_threads(&doc, threads);
                     while let Some(&i) = sample.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        r.draw(i, scale(i, WIDE), None);
+                        r.draw(i, scale(i, WIDE), None, false);
                     }
                 });
             }

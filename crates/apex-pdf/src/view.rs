@@ -214,7 +214,7 @@ impl PdfView {
             self.stats.took = d.took;
             self.stats.waited = d.waited;
             let page = d.key.page;
-            let small = d.key.part.is_none() && d.key.scale == SMALL / self.doc.size(page).0;
+            let small = d.key.quick;
             if !small {
                 self.stats.worst = self.stats.worst.max(d.waited);
             }
@@ -300,14 +300,14 @@ impl PdfView {
                 let have = self.sharp.get(&i);
                 let good = have.is_some_and(|t| t.scale == device && covers(t));
                 if !good {
-                    sharp_wants.push(Key { page: i, scale: device, part });
+                    sharp_wants.push(Key { page: i, scale: device, part, quick: false });
                 }
                 // under a sharp one that is not all of what shows, the
                 // stand-in
                 if !have.is_some_and(covers) {
                     match self.small.get(&i) {
                         Some(t) => put(window, page, t, sf, device),
-                        None if have.is_none() => wants.push(Key { page: i, scale: SMALL / w, part: None }),
+                        None if have.is_none() => wants.push(Key { page: i, scale: SMALL / w, part: None, quick: true }),
                         None => {}
                     }
                 }
@@ -323,13 +323,13 @@ impl PdfView {
         for i in ahead {
             if !self.sharp.get(&i).is_some_and(|t| t.scale == device) {
                 let (w, h) = self.doc.size(i);
-                wants.push(Key { page: i, scale: device, part: self.part(i, device, [0., 0., w.min(vw), h.min(vh)]) });
+                wants.push(Key { page: i, scale: device, part: self.part(i, device, [0., 0., w.min(vw), h.min(vh)]), quick: false });
             }
         }
         let around = (visible.end..(visible.end + 12).min(self.tops.len())).chain((visible.start.saturating_sub(6)..visible.start).rev());
         for i in around {
             if !self.small.contains_key(&i) && !self.sharp.contains_key(&i) {
-                wants.push(Key { page: i, scale: SMALL / self.doc.size(i).0, part: None });
+                wants.push(Key { page: i, scale: SMALL / self.doc.size(i).0, part: None, quick: true });
             }
         }
         self.client.want(&wants);
