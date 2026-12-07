@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use hayro::hayro_syntax::Pdf;
 
+pub mod outline;
 pub mod pool;
 pub mod raster;
 pub mod text;
@@ -93,6 +94,11 @@ impl Document {
         }
         let t = Arc::new(text::PageText::read(self, page));
         self.texts.lock().unwrap().entry(page).or_insert(t).clone()
+    }
+
+    /// Its table of contents (`outline::read`); empty when it has none.
+    pub fn outline(&self) -> Vec<outline::Entry> {
+        outline::read(self)
     }
 
     /// Every page's text read, on a thread of its own, so that a Look

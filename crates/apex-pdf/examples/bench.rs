@@ -44,6 +44,18 @@ fn main() {
     }
     files.sort();
     let threads: u16 = std::env::var("PDF_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(apex_pdf::raster::threads);
+    // --outline: the first file's table of contents
+    if args.iter().any(|a| a == "--outline") {
+        let doc = Document::open(Arc::new(std::fs::read(&files[0]).unwrap())).unwrap();
+        let t = Instant::now();
+        let o = doc.outline();
+        let took = ms(t);
+        for e in &o {
+            println!("{}{}  p{}{}", "  ".repeat(e.level as usize), e.title, e.page + 1, e.y.map_or(String::new(), |y| format!(" +{y:.0}")));
+        }
+        eprintln!("-- {} entries read in {took:.1} ms", o.len());
+        return;
+    }
     // --text N: that page of the first file as it is read, and how
     // long reading each page of the file takes
     if let Some(n) = args.iter().position(|a| a == "--text").map(|i| args[i + 1].parse::<usize>().unwrap()) {
