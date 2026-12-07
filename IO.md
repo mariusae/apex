@@ -290,7 +290,7 @@ would is asked of, once.**
 3. The client draws it (`media.rs`): `Medias::shown(path, want=id)`
    fetches the version on a thread (a patch from the version shown,
    when there is one), keeps the last version read as the base for the
-   next, and decodes it: PDF (PDFKit), image, or "Open".
+   next, and decodes it: PDF (`apex-pdf`), image, or "Open".
 
 ### 7.2 Changing a PDF (`Buffer::made`)
 
@@ -302,7 +302,7 @@ Note), `Made::Set(marks)` (`%notes` put). It is an entry,
 ```
 make (Highlight/Note, or Put in %notes)
   → Made: the buffer's at once: dirty, undoable, every client's, dumped
-shown: each client draws the bytes held with `made` made on them (PDFKit, one pass), kept
+shown: each client draws the bytes held with `made` made on them (`apex-pdf`), kept
 Put  → bake: those bytes pushed (a patch from the version held)
        → Bytes{new id}, `made` empty, in the last change's undo group
        → the session's Put (§7.3)
@@ -311,7 +311,7 @@ Put  → bake: those bytes pushed (a patch from the version held)
 - No bytes are made and nothing is sent until Put. Nothing is in
   flight between a change and the log, so there is nothing to queue,
   retry or lose, and Undo is always of the last change.
-- **Only a client can bake** (PDFKit). A Put that reaches the daemon
+- **Only a client bakes** (`pdf::with_made`). A Put that reaches the daemon
   with `made` not empty (`Putall`, `apex`) is answered with
   `ClientDo{pdfput, window}`: the client bakes and puts. With no such
   client the Put fails, saying so.
