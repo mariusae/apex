@@ -3691,47 +3691,6 @@ pub(crate) mod hit {
         set(view, Vec::new());
     }
 
-    /// Native views whose B2 and B3 are apex's, not their own (a PDF's:
-    /// `pdf.rs`): a press of either over one goes to gpui's view under it.
-    static OWN: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
-
-    /// View `view`'s B2 and B3 apex's (`on`), or its own again.
-    pub fn own(view: *mut Object, on: bool) {
-        watch();
-        let mut m = OWN.lock().unwrap();
-        let m = m.get_or_insert_with(Default::default);
-        if on {
-            m.insert(view as usize);
-        } else {
-            m.remove(&(view as usize));
-        }
-    }
-
-    /// gpui's view under the view a B2 or B3 press `e` is over, when
-    /// that is one whose presses are apex's (`own`).
-    fn owned(e: *mut Object) -> Option<usize> {
-        let m = OWN.lock().unwrap();
-        let own = m.as_ref().filter(|m| !m.is_empty())?;
-        // SAFETY: plain AppKit queries on the event's own window, main thread
-        unsafe {
-            let win: *mut Object = msg_send![e, window];
-            if win.is_null() {
-                return None;
-            }
-            let content: *mut Object = msg_send![win, contentView];
-            let at: P = msg_send![e, locationInWindow];
-            let mut v: *mut Object = msg_send![content, hitTest: at];
-            while !v.is_null() && v != content {
-                if own.contains(&(v as usize)) {
-                    let sup: *mut Object = msg_send![v, superview];
-                    return (!sup.is_null()).then_some(sup as usize);
-                }
-                v = msg_send![v, superview];
-            }
-        }
-        None
-    }
-
     /// The app's mouse events looked at before they are sent on.
     pub fn watch() {
         WATCHING.call_once(|| {
@@ -3762,7 +3721,7 @@ pub(crate) mod hit {
             return e;
         }
         let to = match t {
-            3 | 25 => in_hole(e).or_else(|| owned(e)),
+            3 | 25 => in_hole(e),
             1 | 22 => in_hole(e),
             _ => *PRESSED.lock().unwrap(),
         };
@@ -3812,9 +3771,7 @@ pub(crate) mod hit {
                 let mut v: *mut Object = msg_send![content, hitTest: at];
                 while !v.is_null() && v != content {
                     let web: bool = msg_send![v, isKindOfClass: class!(WKWebView)];
-                    // (or a native view whose window the pointer is on
-                    // as it is on a page's: a PDF's, `own`)
-                    if web || OWN.lock().unwrap().as_ref().is_some_and(|m| m.contains(&(v as usize))) {
+                    if web {
                         page = v;
                         break;
                     }

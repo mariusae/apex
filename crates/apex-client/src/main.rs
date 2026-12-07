@@ -966,7 +966,6 @@ impl Render for Acme {
                         let holes: Vec<(Bounds<gpui::Pixels>, gpui::Pixels)> = holes.borrow().iter().chain(cuts.borrow().iter()).copied().collect();
                         me3.update(cx, |acme, _| {
                             acme.webs.set_holes(&holes);
-                            acme.pdfs.set_holes(&holes);
                             // the pages go quiet with the rest while the
                             // picker or the finder has the window; a page
                             // held while a drop goes, by itself

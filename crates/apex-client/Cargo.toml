@@ -16,6 +16,7 @@ apex-diff = { path = "../apex-diff" }
 apex-server = { path = "../apex-server" }
 apex-edit = { path = "../apex-edit" }
 apex-mermaid = { path = "../apex-mermaid", features = ["gpui"] }
+apex-pdf = { path = "../apex-pdf", features = ["gpui"] }
 apex-html = { path = "../apex-html" }
 # gpui straight from Zed's tree: the published crate lags far behind
 gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }

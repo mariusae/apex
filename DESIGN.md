@@ -3095,8 +3095,8 @@ the buffer holds by its id (`blobs::fetch_id`) -- not the file, which
 it no longer watches: a change comes in the log.
 
 **A PDF's marks are in its bytes**, once it is put. Highlight and
-Note are changes made on the PDF (below), and PDFKit makes the
-document with them on it (`pdf::with_made`), to show and, at Put, to
+Note are changes made on the PDF (below), and the document is made
+with them on it (`pdf::with_made`, by `apex_pdf::marks`), to show and, at Put, to
 send to the host as a patch from the version held. `%notes` is a lens
 both ways on the marks the PDF shown has (`pdf::marks`): written from
 it and again whenever it changes, while it is as it was written; Put
@@ -3106,8 +3106,8 @@ puts the PDF.
 *A change made on bytes is the buffer's, as an edit of a text is*
 (protocol 94; `Buffer::made`, `BufferOp::Made`). A text's log holds
 what was done to it, and the file's bytes are made of that once, at
-Put. A PDF's held results: every mark was made into a whole new PDF by
-PDFKit, sent to the host, and only then named in the log -- and a queue
+Put. A PDF's held results: every mark was made into a whole new PDF,
+sent to the host, and only then named in the log -- and a queue
 in one client, with its retries, its drawing ahead, its merge and its
 gap for Undo, stood in for the round trip that cost (protocol 92).
 Now the two are one. The buffer holds the version of the bytes and,
@@ -3191,7 +3191,7 @@ chunks whenever it sends it.
 ## Files shown as themselves
 
 *Built: the model, images, SVG as a picture of its text with its
-`%source` lens, the rest of a file shown as what it is and Open, PDF in a PDFKit view with its pages addressed, B2 and B3
+`%source` lens, the rest of a file shown as what it is and Open, PDF in a view of its own with its pages addressed, B2 and B3
 on its text, its outline from its own table of contents, the `%text`
 lens, highlights and notes in the PDF (`%notes`, Put).*
 
@@ -3237,15 +3237,19 @@ it, and let go when none does.
 Nothing typed goes into the window: it has no text to type in. ⌘Z
 and ⌘⇧Z are its Undo and Redo.
 
-**A PDF** is drawn by PDFKit (`pdf.rs`): a `PDFView` of its own for
-each body showing one, laid over gpui's view where the body is, as a
-page's WKWebView is, and cut where something is drawn over it (the
-outline, a menu: `set_holes`, the layer mask `web::mask`). Its pages
-run one after another, fitted to the window's width; ⌘+ ⌘− ⌘0 with the
-pointer over it are PDFKit's zoom. The lane down its left is a page's
-(`web_bars`): its bar where the view is scrolled to, B1 B2 B3 and the
-wheel there acme's, scrolling PDFKit's view (`Pdfs::scroll_by`,
-`scroll_to_fraction`), its outline's lists out beside it.
+**A PDF** is drawn by apex (`pdf.rs`, the crate `apex-pdf`): no
+PDFKit, no native view. `apex-pdf` reads it with hayro, draws its
+pages to bitmaps on threads of its own (a quick stand-in first, the
+sharp page after; decoded images kept) and paints them as gpui paints
+anything, so what is drawn over a PDF (the outline, a menu) is simply
+over it. Its pages run one after another, fitted to the window's
+width; ⌘+ ⌘− ⌘0 with the pointer over it zoom about the pointer. The
+lane down its left is a page's (`web_bars`): its bar where the view is
+scrolled to, B1 B2 B3 and the wheel there acme's
+(`Pdfs::scroll_by`, `scroll_to_fraction`), its outline's lists out
+beside it. A PDF that cannot be read (one locked with a password, one
+too broken) is said to be so where it would be shown: there is no
+other reader to fall back on.
 
 **An image** is shown at its own size or smaller, fitted to its
 window. ⌘+ ⌘− with the pointer over it make it a step (a quarter)
@@ -3253,26 +3257,23 @@ bigger or smaller, from the scale it is at, and it scrolls about in
 its window when it is larger; ⌘0 fits it again (`zoom_image`). An SVG
 is drawn at twice its size, so it is sharp up to that.
 
-- **B1 is PDFKit's**: a selection in the PDF's text. Keys stay apex's:
-  a press in the view would make it the window's first responder, and
-  it is given back to gpui's view (`release_keys`).
-- **B2 and B3 are apex's.** The event monitor that routes presses in a
-  page's holes takes a B2 or B3 press over a PDF's view to gpui's view
-  under it (`web::hit::own`), and the body answers for the word under
-  the pointer, or the selection when the pointer is in it
-  (`selectionForWordAtPoint:`): B2 runs it, B3 looks for it and plumbs
-  it, from this window, as in any text.
+- **B1 selects** in the PDF's text: a drag, a double click a word, a
+  triple a line. A click on a link goes where it goes: a place in the
+  document, or an address, plumbed.
+- **B2 and B3** answer for the word under the pointer, or the
+  selection when the pointer is in it: B2 runs it, B3 looks for it and
+  plumbs it, from this window, as in any text.
 - **`paper.pdf:12` is page 12**, as a line is of text (`node::page_of`:
   `:12`, `:12:5`'s line, an address that is a number). The window's
   state says the page (`Pane::scroll`, `Scroll::Line`) and the view
   goes to it: B3 on the reference, Goto, a window opened at it.
   **⌘⇧C (Addr)** gives the name and the page the view shows the top
   of; the name is the path, as a file's is (`Node::name_of`).
-- **Look** (⌘F, ⌘G) is PDFKit's search of its text, case aside, from
+- **Look** (⌘F, ⌘G) is a search of its text, case aside, from
   the last found, round from the end (`found_by_client`, as a page's
   and a terminal's are); with nothing given, the selection.
   **Snarf** (⌘C) copies what is selected.
-- **Its outline is its own table of contents**, read by PDFKit as the
+- **Its outline is its own table of contents**, read as the
   document is made and said to the session as a page's headings are
   (`PageOutline`), kept on the pane as a page's is: each entry at the
   page it goes to (`outline::At::Sheet`), as deep as it is, its id its
@@ -3282,7 +3283,7 @@ is drawn at twice its size, so it is sharp up to that.
   gives that. A PDF with no table of contents has no outline: its pages
   are addressed by number. The text written on the window is no place
   its outline is: an Edit program's `@` finds no sections there.
-- **`%text` is a lens on it**: its text as PDFKit reads it, page after
+- **`%text` is a lens on it**: its text as `apex-pdf` reads it, page after
   page with a form feed between, in a scratch buffer named as the PDF
   is (so what is relative in it is beside the PDF, and nothing in it is
   put over the PDF). Every PDF's window has the lens in its tag, as a
@@ -3290,8 +3291,10 @@ is drawn at twice its size, so it is sharp up to that.
   (`Text`, `RuleAction::Client` `pdftext`), and answers it from the
   bytes it shows. Here the text is text: Edit, finer addresses
   (`paper.pdf%text:/Theorem 3/`), ⌘⇧C and the rest are a text's.
-- **Its marks are its own**: highlights and notes, PDFKit annotations
-  in the file, drawn as PDFKit draws them. New ones are a pale yellow
+- **Its marks are its own**: highlights and notes, annotations in the
+  file, written after what it holds and changing none of it
+  (`apex_pdf::marks`), each with its appearance so that any viewer
+  draws it as apex does. An encrypted PDF is not written to. New ones are a pale yellow
   (seen by its lightness).
   - **`Highlight`** in its tag marks what is selected in it; **`Note`**
     does, and puts on `%notes` with the caret on a new indented line

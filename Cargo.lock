@@ -289,6 +289,7 @@ dependencies = [
  "apex-edit",
  "apex-html",
  "apex-mermaid",
+ "apex-pdf",
  "apex-server",
  "block2 0.6.2",
  "core-text",

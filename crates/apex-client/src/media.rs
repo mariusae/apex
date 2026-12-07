@@ -553,28 +553,50 @@ impl Acme {
         true
     }
 
-    /// A PDF's body: PDFKit's view where it lands (`pdf.rs`), the lane
-    /// down its left as a page's has. B2 and B3 over it are apex's: the
-    /// word under the pointer (or the selection, the pointer in it) run,
-    /// or looked for and plumbed, from this window.
+    /// A PDF's body: apex's own view of it (`pdf.rs`), the lane down
+    /// its left as a page's has. B1 selects in its text; B2 and B3 over
+    /// it are the word under the pointer (or the selection, the pointer
+    /// in it) run, or looked for and plumbed, from this window. A PDF
+    /// that cannot be read is said to be so.
     fn pdf_body(&self, at: FaceRef, bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
         let paper = t.column;
+        if let Err(why) = self.pdfs.document(&bytes) {
+            let name = self.node.path_of(at).rsplit('/').next().unwrap_or_default().to_string();
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .px(px(24.))
+                .font_family(crate::fonts::ui())
+                .text_size(px(13.))
+                .bg(rgb(t.body_bg))
+                .child(div().max_w_full().truncate().text_size(px(15.)).text_color(rgb(t.text)).child(name))
+                .child(div().text_color(rgb(t.text_dim)).child(format!("a PDF that does not draw: {why}")))
+                .into_any_element();
+        }
         self.pdf_drawn.borrow_mut().insert(at);
         let scroll = self.node.pane(at).map_or((0, None), |p| (p.scrolls, p.scroll));
+        let over = self.pdfs.over(at);
         let me = cx.entity();
         let me_bar = me.clone();
         let place = gpui::canvas(
-            move |bounds, window, cx| {
-                me.update(cx, |acme, _| {
-                    acme.pdfs.place(at, bounds, window, &bytes, scroll, paper);
-                    acme.pdfs.release_keys(window);
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                me.update(cx, |acme, cx| {
+                    // (a page drawn on another thread is here at the
+                    // next frame)
+                    let wake = |cx: &mut Context<Acme>| apex_pdf::view::waker(cx, |_, cx| cx.notify());
+                    acme.pdfs.place(at, bounds, &bytes, scroll, || wake(cx));
+                    acme.pdfs.paint(at, window, cx);
                     if acme.pdfs.news() {
-                        window.refresh();
+                        cx.notify();
                     }
                 });
             },
-            |_, _, _, _| {},
         )
         .size_full();
         // the lane: where the view is, and the PDF's table of contents
@@ -603,11 +625,11 @@ impl Acme {
         .w(px(crate::text_element::LANE))
         .h_full();
         fn press(this: &mut Acme, at: FaceRef, b: MouseButton, e: &gpui::MouseDownEvent, cx: &mut Context<Acme>) {
-            if let Some(word) = this.pdfs.word_at(at, e.position) {
-                match b {
-                    MouseButton::Right => this.look(at.ctx(), &word),
-                    _ => this.execute(at.ctx(), &word, cx),
-                }
+            match (b, this.pdfs.word_at(at, e.position)) {
+                (MouseButton::Left, _) => this.pdfs.press(at, e.position, e.click_count),
+                (MouseButton::Right, Some(word)) => this.look(at.ctx(), &word),
+                (_, Some(word)) => this.execute(at.ctx(), &word, cx),
+                _ => {}
             }
             cx.stop_propagation();
             cx.notify();
@@ -626,7 +648,28 @@ impl Acme {
                     .pb(px(crate::web::PAGE_INSET))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Right, e, cx)))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Middle, e, cx)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e, _, cx| press(this, at, MouseButton::Left, e, cx)))
+                    .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                        if this.pdfs.moved(at, e.position, e.pressed_button == Some(MouseButton::Left)) {
+                            cx.notify();
+                        }
+                    }))
+                    // a click on a link: there in the document, or the
+                    // address plumbed as one looked for is
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &gpui::MouseUpEvent, _, cx| {
+                            if let Some(url) = this.pdfs.released(at, e.position) {
+                                this.look(at.ctx(), &url);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .map(|d| match over {
+                        Some(crate::pdf::Over::Link) => d.cursor_pointer(),
+                        Some(crate::pdf::Over::Text) => d.cursor_text(),
+                        None => d,
+                    })
                     .child(place),
             )
             .into_any_element()

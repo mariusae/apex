@@ -532,7 +532,7 @@ impl Server {
         // directory has no file to be written to, unless one is named
         let bytes = buf.bytes.clone();
         // bytes with changes made on them that are not in them: only a
-        // client that can make them (a PDF's marks, by PDFKit) can say
+        // client that can make them (a PDF's marks) can say
         // what is to be written. It is asked to, and puts them then
         if bytes.is_some() && !buf.made.is_empty() {
             return Ok(vec![Proposal::ClientDo { verb: "pdfput".into(), args: w.window.0.to_string() }]);

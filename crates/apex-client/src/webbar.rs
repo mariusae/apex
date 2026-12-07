@@ -675,9 +675,9 @@ impl Acme {
                 return true;
             }
         }
-        // a PDF under the pointer: PDFKit's own steps
-        if let Some(at) = crate::web::native_mouse(window).and_then(|p| self.pdfs.at_point(p)) {
-            if self.pdfs.zoom(at, by) {
+        // a PDF under the pointer: a step about where the pointer is
+        if let Some((at, p)) = crate::web::native_mouse(window).and_then(|p| Some((self.pdfs.at_point(p)?, p))) {
+            if self.pdfs.zoom(at, by, p) {
                 cx.notify();
                 return true;
             }

@@ -1781,7 +1781,7 @@ impl Acme {
     /// The rules are its own, gone when it detaches.
     pub(crate) fn arm(link: &mut Link) {
         link.send(&ClientMsg::ClientConfig { term: crate::theme::term_colors() });
-        // a PDF's lens `text`: what PDFKit reads of it (`pdf_text`)
+        // a PDF's lens `text`: what is read of it (`pdf_text`)
         let text = PlumbRule { says: Vec::new(), start: None, lens: Some("text".into()),
             verb: "Text".into(),
             owner: None,
@@ -1881,7 +1881,7 @@ impl Acme {
         }
     }
 
-    /// `Text` on a PDF: the lens `text`, its text as PDFKit reads it,
+    /// `Text` on a PDF: the lens `text`, its text as it is read,
     /// page after page with a form feed between, in a scratch buffer
     /// (DESIGN.md "Files shown as themselves"). Read from the bytes shown
     /// here: a PDF not come yet has none to give.
@@ -2640,7 +2640,7 @@ impl Acme {
             if self.term_of(w).is_some() {
                 self.term_look(w, &text, reverse, None);
             } else if self.node.is_bytes(self.node.shown(w)) {
-                // a PDF's text, by PDFKit; an image has none
+                // a PDF's text; an image has none
                 let at = self.node.shown(w);
                 if !self.pdfs.find(at, &text, reverse) {
                     self.notice(&format!("Look: {} not found\n", if text.is_empty() { "nothing selected" } else { &text }));
@@ -7100,7 +7100,7 @@ impl Acme {
         let down = f64::from(f32::from(pos.y - b.top()));
         // at least a line, as acme scrolls at least one
         let step = down.max(16.);
-        // a PDF's lane: its view, by PDFKit's scrolling
+        // a PDF's lane: its view scrolled
         if self.pdfs.has(w) {
             match dir {
                 -1 => self.pdfs.scroll_by(w, -step),
@@ -7142,6 +7142,17 @@ impl Acme {
         if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
             return;
         }
+        // over a PDF's pages: its view scrolled, down and across
+        if let Some(at) = self.pdfs.at_point(e.position).filter(|_| !self.over_overlay(e.position)) {
+            self.attend(at.window);
+            let (dx, dy) = match e.delta {
+                ScrollDelta::Lines(p) => (-f64::from(f32::from(p.x)) * 40., -f64::from(f32::from(p.y)) * 40.),
+                ScrollDelta::Pixels(p) => (-f64::from(f32::from(p.x)), -f64::from(f32::from(p.y))),
+            };
+            self.pdfs.scroll_by2(at, dx, dy);
+            cx.notify();
+            return;
+        }
         let Some((target, region)) = self.locate(e.position) else { return };
         // the wheel in a window attends to it, as a click or a key does
         if let Some(w) = target.window() {
@@ -7154,6 +7165,7 @@ impl Acme {
             };
             if self.pdfs.has(w) {
                 self.pdfs.scroll_by(w, dy);
+                cx.notify();
             } else {
                 self.webs.scroll_by(w, dy);
             }
@@ -7346,7 +7358,7 @@ impl Acme {
         // the pointer on a PDF: the keys that move through a body move
         // through it, as acme's do a text -- ↑ ↓ a third of what shows,
         // Page Up, Page Down and the space bar two thirds, Home and End
-        // its ends. (PDFKit's view is not left the keyboard: `release_keys`.)
+        // its ends.
         if let Some(at) = s.window.map(|w| self.node.shown(w)).filter(|at| self.pdfs.has(*at) && s.view.is_none_or(|v| v.is_body())) {
             let (ks, m) = (&e.keystroke, e.keystroke.modifiers);
             let high = self.pdfs.high(at).unwrap_or(600.);
@@ -8326,7 +8338,7 @@ impl Acme {
     }
 
     /// What PDF `w` is shown as, and put as: the bytes its buffer holds
-    /// with the changes made on them (`Buffer::made`) made, by PDFKit,
+    /// with the changes made on them (`Buffer::made`) made (`pdf::with_made`),
     /// here -- kept, and made again only when either is another. And a
     /// name for that, of the version and the changes.
     fn pdf_shown(&mut self, w: WindowId) -> Result<(Arc<Vec<u8>>, String), String> {
@@ -8338,7 +8350,7 @@ impl Acme {
         }
         let made = buf.made.clone();
         let (_, _, bytes, _) = self.pdf_now(w)?;
-        let out = if made.is_empty() { bytes } else { Arc::new(crate::pdf::with_made(&bytes, &made).ok_or("PDFKit could not write it")?) };
+        let out = if made.is_empty() { bytes } else { Arc::new(crate::pdf::with_made(&bytes, &made).ok_or("this PDF cannot be written to (it is encrypted, or its table is broken)")?) };
         let s = PdfShown { id: held, made, bytes: out.clone() };
         let key = s.key();
         self.pdf_shows.insert(w, s);
@@ -8353,11 +8365,11 @@ impl Acme {
 
     /// `change` made on PDF `w`: an entry of its buffer's log, there at
     /// once as an edit of a text is -- shown, undone, every client's --
-    /// and no bytes until it is put (`pdf_put`). Not made if PDFKit
+    /// and no bytes until it is put (`pdf_put`). Not made if it
     /// cannot make it.
     fn pdf_make(&mut self, w: WindowId, change: apex_core::buffer::Made) -> Result<(), String> {
         let (on, _) = self.pdf_shown(w)?;
-        let out = crate::pdf::with_made(&on, std::slice::from_ref(&change)).ok_or("PDFKit could not write it")?;
+        let out = crate::pdf::with_made(&on, std::slice::from_ref(&change)).ok_or("this PDF cannot be written to (it is encrypted, or its table is broken)")?;
         let b = self.node.pane(FaceRef::from(w)).and_then(|p| p.body_buffer()).ok_or_else(|| format!("no window {w}"))?;
         self.node.make(&mut self.log, b, change).map_err(|e| e.to_string())?;
         let buf = self.node.state.buffer(b).map_err(|e| e.to_string())?;
@@ -8439,9 +8451,9 @@ impl Acme {
                 };
                 let (_, theirs, base) = self.pdf_puts.get_mut(&w).expect("here").read.take().expect("read");
                 let merged = (|| {
-                    let ours = crate::pdf::marks(&ours).ok_or("PDFKit could not read it")?;
+                    let ours = crate::pdf::marks(&ours).ok_or("the PDF could not be read")?;
                     let base = base.as_ref().and_then(|b| crate::pdf::marks(b)).unwrap_or_default();
-                    let now = crate::pdf::marks(&theirs).ok_or("PDFKit could not read the file on disk")?;
+                    let now = crate::pdf::marks(&theirs).ok_or("the PDF on disk could not be read")?;
                     let merged = crate::pdf::merge(&base, &ours, &now);
                     Ok::<_, String>((merged != now).then_some(merged))
                 })();
@@ -9096,7 +9108,7 @@ fn spawn_quiet(prog: &str, args: &[&str]) -> Result<std::process::Child, String>
 
 /// What a PDF with changes made on it (`Buffer::made`) is shown and
 /// put as: the bytes its buffer holds (`id`) with those changes made,
-/// by PDFKit, here. Kept while the buffer is as it was made from.
+/// here. Kept while the buffer is as it was made from.
 pub struct PdfShown {
     id: String,
     made: Vec<apex_core::buffer::Made>,

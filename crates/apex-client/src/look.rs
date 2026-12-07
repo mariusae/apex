@@ -58,7 +58,7 @@ pub struct Live {
 enum Elsewhere {
     Page,
     Term,
-    /// A PDF: its text is PDFKit's to look in (`pdf.rs`).
+    /// A PDF: its text is its view's to look in (`pdf.rs`).
     Pdf,
 }
 
@@ -92,7 +92,7 @@ impl Acme {
                 false
             }
             // from the page it was on when the typing began
-            Some(Elsewhere::Pdf) => !self.pdfs.find_typed(self.node.shown(w), &arg, anchor.0 as u32),
+            Some(Elsewhere::Pdf) => !self.pdfs.find_typed(self.node.shown(w), &arg),
             // what it finds comes back (`term_found`), and says then
             Some(Elsewhere::Term) => {
                 if !arg.is_empty() {
@@ -295,7 +295,7 @@ impl Acme {
                 cx.notify();
                 return;
             }
-            // a PDF: PDFKit's next find (or the one before), round from
+            // a PDF: its view's next find (or the one before), round from
             // the end; with no argument what is selected there, which
             // is the argument then
             Some(Elsewhere::Pdf) => {
