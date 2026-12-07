@@ -21,6 +21,14 @@ impl Global for Open {}
 
 /// ⌘,: the Settings window, made or brought forward.
 pub fn open(cx: &mut App) {
+    // once whatever is being done now is done: the key pressed in the
+    // Settings window itself comes while that window is being updated,
+    // when it cannot be reached to bring forward, and would be taken
+    // for gone and made again
+    cx.defer(open_now);
+}
+
+fn open_now(cx: &mut App) {
     if let Some(h) = cx.try_global::<Open>().and_then(|o| o.0) {
         if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
             return;
