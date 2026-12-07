@@ -4104,34 +4104,36 @@ impl Element for TextElement {
                     let (left, right) = (bounds.left() + side, bounds.right() - side);
                     let fr = r.min(lh / 2.);
                     let sub = sub.min(rows - 1);
-                    for i in sub..rows {
+                    // (a head that fills its row to the right leaves the
+                    // field none of it: the field begins with the next)
+                    let first = if from.max(left) >= right { sub + 1 } else { sub };
+                    // the step where the row under the head comes out to
+                    // the left of the first: its two corners, the one
+                    // that turns out and the one that turns in, as round
+                    // as the rest, or as the step has room for
+                    let step = if first == sub { (from - left).max(px(0.)) } else { px(0.) };
+                    let sr = fr.min(step / 2.);
+                    for i in first..rows {
                         let (y0, y1) = (top + lh * i as f32, if i + 1 == rows { foot } else { top + lh * (i + 1) as f32 });
                         let x0 = if i == sub { from.max(left) } else { left };
-                        if x0 >= right {
-                            continue;
-                        }
-                        // a row's corner is round where nothing of the
-                        // field is beside it: the first row's top, the
-                        // last's foot, and the top of the row under the
-                        // head, which comes out to the left of the first
-                        let juts = i == sub + 1 && from > left;
+                        // no corner of the field is square: its first
+                        // row's top, its last's foot, and the step
+                        let juts = i == first + 1 && step > px(0.);
                         let corners = gpui::Corners {
-                            top_left: if i == sub || juts { fr } else { px(0.) },
-                            top_right: if i == sub { fr } else { px(0.) },
+                            top_left: if i == first { fr } else if juts { sr } else { px(0.) },
+                            top_right: if i == first { fr } else { px(0.) },
                             bottom_left: if i + 1 == rows { fr } else { px(0.) },
                             bottom_right: if i + 1 == rows { fr } else { px(0.) },
                         };
                         window.paint_quad(fill(Bounds::from_corners(point(x0, y0), point(right, y1)), rgb(light)).corner_radii(corners));
-                        // where the row under the head comes out from
-                        // under the first, the corner between them turns
-                        // in as round as the others turn out: the field
-                        // in the square of the corner, and the bar over
-                        // it with its own corner round -- so the head's
-                        // foot runs into the field's side in one curve
-                        if juts && from - left >= fr * 2. {
-                            let nook = Bounds::from_corners(point(from - fr, y0 - fr), point(from, y0));
+                        // the corner that turns in: the field in its
+                        // square, and the bar over that with its own
+                        // corner round -- the head's foot runs into the
+                        // field's side in one curve
+                        if juts && sr > px(0.5) {
+                            let nook = Bounds::from_corners(point(from - sr, y0 - sr), point(from, y0));
                             window.paint_quad(fill(nook, rgb(light)));
-                            window.paint_quad(fill(nook, bg).corner_radii(gpui::Corners { bottom_right: fr, ..Default::default() }));
+                            window.paint_quad(fill(nook, bg).corner_radii(gpui::Corners { bottom_right: sr, ..Default::default() }));
                         }
                     }
                 }
