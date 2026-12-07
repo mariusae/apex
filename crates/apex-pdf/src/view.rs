@@ -128,6 +128,17 @@ impl PdfView {
         PdfView { doc, client, inbox, tops, wide: wide + GAP * 2., high: y, zoom: Zoom::Width, top: 0., left: 0., down: true, sharp: HashMap::new(), small: HashMap::new(), dropped: Vec::new(), seen: None, origin: gpui::Point::default(), sel: None, held: None, selection: 0x3A7BD5, stats: Stats::default(), paper: 0xFFFFFF, ground: 0xE9E9E9 }
     }
 
+    /// Where `was` was, this is: its place in the document, its zoom
+    /// and its size -- for a view of the same document changed (a mark
+    /// put on it), which is to stand where the old one did.
+    pub fn carry(&mut self, was: &PdfView) {
+        (self.zoom, self.top, self.left, self.down, self.seen, self.origin) = (was.zoom, was.top, was.left, was.down, was.seen, was.origin);
+        if self.high != was.high {
+            self.top = was.top / was.high.max(1.) * self.high;
+        }
+        self.clamp();
+    }
+
     pub fn document(&self) -> &Arc<Document> {
         &self.doc
     }
@@ -255,6 +266,23 @@ impl PdfView {
             let line = t.line(i);
             t.rects(line).iter().any(|b| x >= b[0] - 4. && x <= b[2] + 4. && y >= b[1] - 2. && y <= b[3] + 2.)
         })
+    }
+
+    /// Where the link under `p` (the window's) goes, if one is there.
+    pub fn link_at(&self, p: gpui::Point<Pixels>) -> Option<crate::links::To> {
+        let (page, x, y) = self.on_page(p)?;
+        self.doc.link_at(page, x, y)
+    }
+
+    /// Page `page` to the view's top, `y` points down it (its top, with
+    /// none): where a link or an entry of the contents goes.
+    pub fn go_to_place(&mut self, page: usize, y: Option<f32>) {
+        self.go_to(page);
+        if let Some(y) = y.filter(|y| *y > GAP) {
+            // (a little above it, so that it is not at the very edge)
+            self.top = self.tops[page.min(self.tops.len() - 1)] + y - GAP * 2.;
+            self.clamp();
+        }
     }
 
     /// A press at `p`, the `clicks`th there: a selection begun -- at

@@ -30,23 +30,26 @@ const MOST: usize = 50_000;
 
 type Str<'a> = hayro::hayro_syntax::object::String<'a>;
 
-struct Walk<'a> {
-    pdf: &'a Pdf,
+/// Where a document's destinations are: what an entry of its table of
+/// contents, or a link on a page, goes to.
+pub(crate) struct Dests<'a> {
     doc: &'a Document,
     pages: HashMap<ObjectIdentifier, usize>,
     names: Option<HashMap<Vec<u8>, Object<'a>>>,
     catalog: Dict<'a>,
+}
+
+struct Walk<'a> {
+    dests: Dests<'a>,
     seen: HashSet<ObjectIdentifier>,
     out: Vec<Entry>,
 }
 
 /// `doc`'s table of contents, in order; empty when it has none.
 pub fn read(doc: &Document) -> Vec<Entry> {
-    let pdf = &doc.pdf;
-    let Some(catalog) = pdf.xref().get::<Dict<'_>>(pdf.xref().root_id()) else { return Vec::new() };
-    let Some(first) = catalog.get::<Dict<'_>>("Outlines").and_then(|o| o.get::<Dict<'_>>("First")) else { return Vec::new() };
-    let pages = pdf.pages().iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect();
-    let mut w = Walk { pdf, doc, pages, names: None, catalog, seen: HashSet::new(), out: Vec::new() };
+    let Some(dests) = Dests::new(doc) else { return Vec::new() };
+    let Some(first) = dests.catalog.get::<Dict<'_>>("Outlines").and_then(|o| o.get::<Dict<'_>>("First")) else { return Vec::new() };
+    let mut w = Walk { dests, seen: HashSet::new(), out: Vec::new() };
     w.level(first, 0);
     w.out
 }
@@ -64,7 +67,7 @@ impl<'a> Walk<'a> {
             // only entries under it -- is kept where one under it goes
             // somewhere: it is given that one's place)
             let at = self.out.len();
-            let place = dest.and_then(|o| self.dest(o, 0));
+            let place = dest.and_then(|o| self.dests.dest(o, 0));
             let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
             if !title.is_empty() {
                 self.out.push(Entry { level, title, page: place.map_or(usize::MAX, |p| p.0), y: place.and_then(|p| p.1) });
@@ -84,10 +87,20 @@ impl<'a> Walk<'a> {
         }
     }
 
+}
+
+impl<'a> Dests<'a> {
+    pub(crate) fn new(doc: &'a Document) -> Option<Dests<'a>> {
+        let pdf: &'a Pdf = &doc.pdf;
+        let catalog = pdf.xref().get::<Dict<'_>>(pdf.xref().root_id())?;
+        let pages = pdf.pages().iter().enumerate().filter_map(|(i, p)| Some((p.raw().obj_id()?, i))).collect();
+        Some(Dests { doc, pages, names: None, catalog })
+    }
+
     /// Where destination `o` is: an array `[page /XYZ left top zoom]`
     /// (or another fit), a dictionary with one as its `/D`, or a name
     /// for one.
-    fn dest(&mut self, o: Object<'a>, depth: u8) -> Option<(usize, Option<f32>)> {
+    pub(crate) fn dest(&mut self, o: Object<'a>, depth: u8) -> Option<(usize, Option<f32>)> {
         if depth > 4 {
             return None;
         }
@@ -141,7 +154,6 @@ impl<'a> Walk<'a> {
             }
             self.names = Some(all);
         }
-        let _ = self.pdf;
         self.names.as_ref()?.get(name).cloned()
     }
 }
@@ -185,11 +197,11 @@ pub(crate) fn string(b: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn pdf(objs: &[String]) -> Vec<u8> {
+    pub(crate) fn pdf(objs: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut at = Vec::new();
         for (i, o) in objs.iter().enumerate() {

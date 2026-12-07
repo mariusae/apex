@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use hayro::hayro_syntax::Pdf;
 
+pub mod links;
 pub mod marks;
 pub mod outline;
 pub mod pool;
@@ -34,6 +35,7 @@ pub struct Document {
     pub(crate) images: hayro::ImageCache,
     /// Its pages' text, each read when first asked for.
     texts: std::sync::Mutex<std::collections::HashMap<usize, Arc<text::PageText>>>,
+    links: std::sync::Mutex<std::collections::HashMap<usize, Arc<Vec<links::Link>>>>,
 }
 
 /// The most bytes of decoded images kept for one document.
@@ -74,7 +76,7 @@ impl Document {
         if sizes.is_empty() {
             return Err(Error::Empty);
         }
-        Ok(Arc::new(Document { pdf, sizes, images: hayro::ImageCache::new(IMAGES), texts: Default::default() }))
+        Ok(Arc::new(Document { pdf, sizes, images: hayro::ImageCache::new(IMAGES), texts: Default::default(), links: Default::default() }))
     }
 
     /// How many pages.
@@ -95,6 +97,21 @@ impl Document {
         }
         let t = Arc::new(text::PageText::read(self, page));
         self.texts.lock().unwrap().entry(page).or_insert(t).clone()
+    }
+
+    /// Page `page`'s links, read once.
+    pub fn links(&self, page: usize) -> Arc<Vec<links::Link>> {
+        if let Some(l) = self.links.lock().unwrap().get(&page) {
+            return l.clone();
+        }
+        let l = Arc::new(links::read(self, page));
+        self.links.lock().unwrap().entry(page).or_insert(l).clone()
+    }
+
+    /// Where the link at (`x`, `y`) on page `page` goes (points from the
+    /// page's top left), if one is there.
+    pub fn link_at(&self, page: usize, x: f32, y: f32) -> Option<links::To> {
+        self.links(page).iter().find(|l| x >= l.at[0] && x <= l.at[2] && y >= l.at[1] && y <= l.at[3]).map(|l| l.to.clone())
     }
 
     /// Its table of contents (`outline::read`); empty when it has none.
