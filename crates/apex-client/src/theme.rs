@@ -204,7 +204,7 @@ pub const DARK: Theme = Theme {
 /// is 3 to 1 on every ground a dot is drawn on
 /// (`the_tones_are_three_to_a_deuteranope_on_every_ground`).
 const CLASSIC_L: (u32, u32, u32) = (0xA17C00, 0x134AC5, 0x76080F);
-const CLASSIC_D: (u32, u32, u32) = (0xFDDD00, 0x84B2FD, 0xD8625A);
+const CLASSIC_D: (u32, u32, u32) = (0xFDDD00, 0x84B2FD, 0xDB6F67);
 /// Acme's: its own stale gold (#c79a00) is not 3 to 1 on its papers and
 /// its blue is its modified handle's, so these are beside acme's
 /// palette, which stays as acme has it.
@@ -331,12 +331,12 @@ pub const CLASSIC_LIGHT: Theme = make(Keys {
 /// link blue (#50b7e0) softened toward the light's Go blue. The
 /// terminal's sixteen the colour-blind ones, their black and greys
 /// warmed to the paper. A modified window's dot the light's navy by
-/// night (#6277c7), quieter than the ink it was, lifted until it is 3 to
+/// night (#6277c7, then #7e8fd1 when the tags were lightened), lifted until it is 3 to
 /// 1 from the tag, 29 from the accent.
 pub const CLASSIC_DARK: Theme = make(Keys {
-    paper: 0x2A2722, sel: 0x554A1D, thumb: 0x504D46, header: 0x2A3436, header_sel: 0x2D4D55, line: 0x3E3B36,
-    ink: 0xE1DED4, dim: 0xA6A39A, faint: 0xA8A59C, accent: 0x63B1C9, chosen: 0x007D9C, column: 0x23201C, sidebar: 0x273032,
-    dirty: 0x6277C7, stale: 0xFDDD00, fenced: 0xE0547A, tones: CLASSIC_D, exec: 0xC85A00, look: 0x2A5DB0,
+    paper: 0x2A2722, sel: 0x554A1D, thumb: 0x504D46, header: 0x394244, header_sel: 0x38565E, line: 0x3E3B36,
+    ink: 0xE1DED4, dim: 0xB0ADA4, faint: 0xB2AFA6, accent: 0x63B1C9, chosen: 0x007D9C, column: 0x23201C, sidebar: 0x273032,
+    dirty: 0x7E8FD1, stale: 0xFDDD00, fenced: 0xE0547A, tones: CLASSIC_D, exec: 0xC85A00, look: 0x2A5DB0,
     popover: 0x34312B, hover: 0x3E3B35, danger_hover: 0x4A2230,
     ansi: [0x504C46, 0xF79E53, 0x4FBEA9, 0xC88E00, 0x4F96FC, 0xB688D9, 0x3FC5CD, 0xA8A49C, 0x6C6862, 0xFFAF5D, 0x80DCC0, 0xDEA700, 0x6CAFFF, 0xD7C1FF, 0x70CCCF, 0xEBE8DF],
     diff_add: 0x1E3540, diff_del: 0x3E2F1E,
@@ -388,8 +388,8 @@ pub const TERRA_LIGHT: Theme = make(Keys {
 /// too near the paper for a look's marks to show), its terminal's
 /// sixteen (54).
 pub const TERRA_DARK: Theme = make(Keys {
-    paper: 0x221E1B, sel: 0x4A4128, thumb: 0x524B44, header: 0x2D2924, header_sel: 0x3A3324, line: 0x433D37,
-    ink: 0xEBE4DA, dim: 0xABA297, faint: 0xA2998E, accent: 0x94A982, chosen: 0x55703A, column: 0x1C1916, sidebar: 0x282420,
+    paper: 0x221E1B, sel: 0x4A4128, thumb: 0x524B44, header: 0x3C3833, header_sel: 0x524B3E, line: 0x433D37,
+    ink: 0xEBE4DA, dim: 0xABA297, faint: 0xAAA196, accent: 0x94A982, chosen: 0x55703A, column: 0x1C1916, sidebar: 0x282420,
     dirty: 0xEBE4DA, stale: 0xD9B25A, fenced: 0xEE8EA2, tones: TERRA_D, exec: 0xB8602E, look: 0x5A8DC6,
     popover: 0x2D2924, hover: 0x37322D, danger_hover: 0x4A2A30,
     ansi: [0x4A423A, 0xE57B34, 0x7AAF9A, 0xD5B465, 0x8FA7E3, 0xBC8FB7, 0xA3D3D2, 0xB5ACA1, 0x877D72, 0xFF944F, 0x99C4B1, 0xE6C881, 0x9EBFFA, 0xCDAACF, 0xB9EBE9, 0xF2ECE3],
@@ -416,7 +416,7 @@ pub const SPECTRUM_LIGHT: Theme = make(Keys {
 /// wash (97 apart), the selection brighter than that wash (which it
 /// was, to the eye, the same as).
 pub const SPECTRUM_DARK: Theme = make(Keys {
-    paper: 0x1B1A1D, sel: 0x0D5382, thumb: 0x4A4A4E, header: 0x312F34, header_sel: 0x1F3E58, line: 0x3A383D,
+    paper: 0x1B1A1D, sel: 0x0D5382, thumb: 0x4A4A4E, header: 0x39373C, header_sel: 0x334F67, line: 0x3A383D,
     ink: 0xEFEFEF, dim: 0xA4A4A4, faint: 0xA2A2A2, accent: 0xD97757, chosen: 0xC6613F, column: 0x141316, sidebar: 0x1F1F1F,
     dirty: 0xEFEFEF, stale: 0xE6B422, fenced: 0xFF93A1, tones: SPECTRUM_D, exec: 0xC6613F, look: 0x0A6FC4,
     popover: 0x312F34, hover: 0x3A383D, danger_hover: 0x4A2230, ansi: ANSI_DARK, diff_add: 0x162B39, diff_del: 0x3F2C25,
@@ -640,8 +640,11 @@ impl Theme {
     /// The ink of words on a chip (a label's, a process's pill): the
     /// chip is a tint of the secondary ink, which takes some of that
     /// ink's contrast away, so the words are a step nearer the ink.
+    /// (On dark, where the tags are lighter and their chips with them,
+    /// nearer still.)
     pub fn chip_ink(&self) -> u32 {
-        mix(self.text_dim, self.text, 0.25)
+        let night = !self.acme && ratio(self.text, 0x000000) > ratio(self.body_bg, 0x000000);
+        mix(self.text_dim, self.text, if night { 0.42 } else { 0.25 })
     }
 
     /// How many a pill stands for, after its name.
@@ -649,16 +652,24 @@ impl Theme {
         if self.acme { mix(self.text_dim, under, 0.35) } else { self.chip_ink() }
     }
 
-    /// The second ground of a window's tag, lighter than its own
-    /// (`tag_bg`), on light paper and on dark, so the two differ in
+    /// The second ground of a window's tag, a step from its own
+    /// (`tag_bg`) toward the paper -- lighter on light paper, darker on
+    /// dark, short of the paper either way -- so the two differ in
     /// lightness and not in hue: what the user's own words are typed
     /// on, as paper is, the head -- its label, its path, its verbs --
-    /// on the tag's own. It is there only while what is typed would
+    /// on the tag's own. Toward the paper, so that what is selected
+    /// there stands off it the way it does in a body: on dark, lighter
+    /// than its ground (a lighter second ground had the selection
+    /// darker than it, or in Classic the same as it). The dark tags
+    /// are light enough for the step to be neither tag nor paper. It is there only while what is typed would
     /// go to those words (the keys' view is the tag), which is when
     /// where to write is asked: at rest the bar is one tone, its own.
     /// None in Acme's colours, whose tag is one colour always.
     pub fn tag_head(&self) -> Option<u32> {
-        self.written_on(self.tag_bg)
+        let lighter = self.written_on(self.tag_bg)?;
+        let (r, g, b) = ((self.tag_bg >> 16) & 0xFF, (self.tag_bg >> 8) & 0xFF, self.tag_bg & 0xFF);
+        let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
+        Some(if dark { mix(self.tag_bg, 0x000000, 0.22) } else { lighter })
     }
 
     /// The same for words written on ground `under` -- a column's tag,
@@ -938,15 +949,29 @@ mod default_tests {
     use super::*;
 
     #[test]
-    fn a_tags_head_is_on_lighter_ground_than_its_bar_and_acmes_is_not() {
+    fn a_tags_head_is_a_step_toward_the_paper_from_its_bar_and_acmes_is_not() {
         let light = |c: u32| ((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114;
         for p in PALETTES {
             for dark in [false, true] {
                 let t = of(p, dark);
-                match t.tag_head() {
+                let Some(head) = t.tag_head() else {
+                    assert!(t.acme, "{}", p.title());
+                    continue;
+                };
+                let said = format!("{} {dark}: {head:06X} on {:06X}, paper {:06X}, selected {:06X}", p.title(), t.tag_bg, t.body_bg, t.tag_sel);
+                assert!(!t.acme, "{said}");
+                if dark {
+                    // darker than the bar, and not the paper: as far
+                    // from each as can be told
+                    assert!(light(head) < light(t.tag_bg) && light(head) > light(t.body_bg), "{said}");
+                    assert!(ratio(head, t.tag_bg) >= 1.15 && ratio(head, t.body_bg) >= 1.15, "{said}");
+                    // what is selected there lighter than it, as in a
+                    // body, and seen
+                    assert!(light(t.tag_sel) > light(head) && ratio(t.tag_sel, head) >= 1.5, "{said}");
+                } else {
                     // lighter, and not by so much that the bar is lost
-                    Some(head) => assert!(!t.acme && light(head) > light(t.tag_bg) && head != 0xFF_FFFF, "{} {dark}: {head:06X} on {:06X}", p.title(), t.tag_bg),
-                    None => assert!(t.acme, "{}", p.title()),
+                    assert!(light(head) > light(t.tag_bg) && head != 0xFF_FFFF, "{said}");
+                    assert!(light(t.tag_sel) < light(head), "{said}");
                 }
             }
         }
