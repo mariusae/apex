@@ -23,6 +23,10 @@ license = "MIT"
 
 [patch.crates-io]
 pathfinder_simd = { path = "third_party/pathfinder_simd" }
+# hayro's renderer (the crate that draws; its reader and interpreter are
+# the published ones), kept here to keep decoded images between
+# drawings and to draw a page without them: third_party/hayro/APEX.md
+hayro = { path = "third_party/hayro" }
 
 [profile.dev]
 opt-level = 1
