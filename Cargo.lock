@@ -354,7 +354,9 @@ dependencies = [
 name = "apex-pdf"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui_platform",
  "hayro",
  "hayro-syntax",
  "image",

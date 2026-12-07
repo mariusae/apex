@@ -1,0 +1,18 @@
+# The PDFs the timings are taken on (examples/bench): a name and where
+# it is fetched from. They are not kept in the repository.
+#
+#   mkdir -p ~/.cache/apex-pdf-corpus && cd ~/.cache/apex-pdf-corpus
+#   grep -v '^#' corpus.txt | while read name url; do curl -sLo $name.pdf $url; done
+#
+# Wanted and not here yet: a scanned document, a map or drawing heavy
+# with vectors, CJK text, a deck of slides, a locked PDF.
+attention          https://arxiv.org/pdf/1706.03762
+gpt4-report        https://arxiv.org/pdf/2303.08774
+latent-diffusion   https://arxiv.org/pdf/2112.10752
+nerf               https://arxiv.org/pdf/2003.08934
+sam                https://arxiv.org/pdf/2304.02643
+tracemonkey        https://raw.githubusercontent.com/mozilla/pdf.js/master/test/pdfs/tracemonkey.pdf
+alphatrans         https://raw.githubusercontent.com/mozilla/pdf.js/master/test/pdfs/alphatrans.pdf
+pdf-spec           https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf
+irs-1040           https://www.irs.gov/pub/irs-pdf/f1040.pdf
+irs-pub17          https://www.irs.gov/pub/irs-pdf/p17.pdf

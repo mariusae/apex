@@ -7,7 +7,7 @@ description = "PDFs read and drawn natively, fast: pages made into bitmaps off t
 
 [features]
 # The view drawn with gpui (`view`): reading and drawing pages need none of it.
-gpui = ["dep:gpui", "dep:image"]
+gpui = ["dep:gpui", "dep:image", "dep:futures"]
 
 [dependencies]
 hayro = "0.9"
@@ -16,3 +16,11 @@ hayro = "0.9"
 hayro-syntax = { version = "0.9", features = ["unsafe"] }
 gpui = { git = "https://github.com/zed-industries/zed", branch = "main", optional = true }
 image = { version = "0.25", default-features = false, optional = true }
+futures = { version = "0.3", optional = true }
+
+[dev-dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["runtime_shaders", "font-kit"] }
+
+[[example]]
+name = "view"
+required-features = ["gpui"]

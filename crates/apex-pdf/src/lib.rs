@@ -14,6 +14,8 @@ use hayro::hayro_syntax::Pdf;
 
 pub mod pool;
 pub mod raster;
+#[cfg(feature = "gpui")]
+pub mod view;
 
 pub use pool::{Client, Done, Key, Pool, Want};
 pub use raster::{Bitmap, Raster};
