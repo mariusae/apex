@@ -3099,6 +3099,11 @@ impl Acme {
     fn subject_now(&self, window: &Window) -> Subject {
         let pos = self.pointer.unwrap_or_else(|| window.mouse_position());
         let page = if self.webs.is_empty() { None } else { crate::web::native_mouse(window).and_then(|p| self.webs.window_at(p)).or_else(|| self.pointer.and_then(|p| self.webs.window_at(p))).map(|at| at.window) };
+        // a PDF is a native view too, with no text of apex's laid out
+        // under it: the pointer over one is on its window, as over a page
+        // (and not on the ground, the keys some other window's)
+        let pdf = |p: Point<Pixels>| self.pdfs.at_point(p).filter(|_| !self.over_overlay(p));
+        let page = page.or_else(|| crate::web::native_mouse(window).and_then(pdf).or_else(|| self.pointer.and_then(pdf)).map(|at| at.window));
         // a window gone since the last frame drew it is no place, nor is
         // a face taken away since: its text is no longer there to type in
         let body = |v: ViewId| v.face().is_none_or(|at| self.node.pane(at).is_some());
@@ -7751,6 +7756,15 @@ impl Acme {
         // means, and Paste goes into its field
         if let Some(w) = s.window.filter(|_| s.page) {
             if self.webs.edit(self.node.shown(w), what) {
+                return;
+            }
+            // a PDF: what is selected in it is what Copy takes; there is
+            // nothing in it to cut, paste over or undo
+            if self.pdfs.has(self.node.shown(w)) {
+                match self.pdfs.selection(self.node.shown(w)).filter(|_| what == "copy") {
+                    Some(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+                    None => crate::attention::beep(),
+                }
                 return;
             }
         }

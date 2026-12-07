@@ -3812,7 +3812,9 @@ pub(crate) mod hit {
                 let mut v: *mut Object = msg_send![content, hitTest: at];
                 while !v.is_null() && v != content {
                     let web: bool = msg_send![v, isKindOfClass: class!(WKWebView)];
-                    if web {
+                    // (or a native view whose window the pointer is on
+                    // as it is on a page's: a PDF's, `own`)
+                    if web || OWN.lock().unwrap().as_ref().is_some_and(|m| m.contains(&(v as usize))) {
                         page = v;
                         break;
                     }
