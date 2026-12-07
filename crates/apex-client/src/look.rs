@@ -58,6 +58,8 @@ pub struct Live {
 enum Elsewhere {
     Page,
     Term,
+    /// A PDF: its text is PDFKit's to look in (`pdf.rs`).
+    Pdf,
 }
 
 impl Acme {
@@ -81,7 +83,7 @@ impl Acme {
         let (anchor, term_at) = match self.looking.as_ref().filter(|l| l.window == w) {
             Some(l) if l.arg == arg => return, // the caret moved, the word did not
             Some(l) => (l.anchor, l.term_at),
-            None => (self.node.selection(self.node.body_view(w)).unwrap_or((0, 0)), self.term_anchor(w)),
+            None => (self.look_anchor(w), self.term_anchor(w)),
         };
         self.looking = Some(Live { window: w, anchor, term_at, arg: arg.clone(), failed: false });
         let failed = match self.elsewhere(w) {
@@ -89,6 +91,8 @@ impl Acme {
                 self.webs.find_typed(self.node.shown(w), &arg);
                 false
             }
+            // from the page it was on when the typing began
+            Some(Elsewhere::Pdf) => !self.pdfs.find_typed(self.node.shown(w), &arg, anchor.0 as u32),
             // what it finds comes back (`term_found`), and says then
             Some(Elsewhere::Term) => {
                 if !arg.is_empty() {
@@ -106,12 +110,26 @@ impl Acme {
     /// A window that shows what is no buffer to look in, and what is
     /// looked in instead.
     fn elsewhere(&self, w: WindowId) -> Option<Elsewhere> {
+        if self.pdfs.has(self.node.shown(w)) {
+            return Some(Elsewhere::Pdf);
+        }
         let shows = self.node.state.window(w).ok()?.showing();
         match shows.body {
             Body::Term(_) => Some(Elsewhere::Term),
             _ if shows.is_page() => Some(Elsewhere::Page),
             _ => None,
         }
+    }
+
+    /// Where a look as it is typed in window `w` begins: its body's
+    /// selection; in a PDF, the page it shows (both of the pair).
+    fn look_anchor(&self, w: WindowId) -> (usize, usize) {
+        let at = self.node.shown(w);
+        if self.pdfs.has(at) {
+            let page = self.pdfs.page(at).unwrap_or(1) as usize;
+            return (page, page);
+        }
+        self.node.selection(self.node.body_view(w)).unwrap_or((0, 0))
     }
 
     /// Where a look in terminal window `w` begins: its selection's start,
@@ -231,7 +249,7 @@ impl Acme {
         let Some(LookArg { start, end, arg, .. }) = self.node.look_arg(w) else { return };
         let _ = self.node.select(&mut self.log, ViewId::Tag(w), start, end);
         self.node.warp = Some(apex_core::tiling::Warp::Sel(ViewId::Tag(w)));
-        let anchor = self.node.selection(self.node.body_view(w)).unwrap_or((0, 0));
+        let anchor = self.look_anchor(w);
         let term_at = self.term_anchor(w);
         self.looking = Some(Live { window: w, anchor, term_at, arg, failed: false });
         self.after();
@@ -273,6 +291,27 @@ impl Acme {
                 // beeps for this key if it is nowhere
                 self.look_key = Some(w);
                 self.term_look(w, &arg, reverse, None);
+                self.after();
+                cx.notify();
+                return;
+            }
+            // a PDF: PDFKit's next find (or the one before), round from
+            // the end; with no argument what is selected there, which
+            // is the argument then
+            Some(Elsewhere::Pdf) => {
+                let at = self.node.shown(w);
+                let mut arg = self.node.look_arg(w).map(|a| a.arg).unwrap_or_default();
+                if arg.is_empty() {
+                    arg = self.pdfs.selection(at).map(|s| crate::pdf::one_line(&s)).unwrap_or_default();
+                    let _ = self.node.set_look_arg(&mut self.log, w, &arg);
+                }
+                let found = !arg.is_empty() && self.pdfs.find(at, &arg, reverse);
+                if !found {
+                    crate::attention::beep();
+                }
+                if let Some(l) = self.looking.as_mut().filter(|l| l.window == w) {
+                    l.failed = !found;
+                }
                 self.after();
                 cx.notify();
                 return;

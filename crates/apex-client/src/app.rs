@@ -7338,6 +7338,37 @@ impl Acme {
             return;
         }
         let s = self.subject(window, cx);
+        // the pointer on a PDF: the keys that move through a body move
+        // through it, as acme's do a text -- ↑ ↓ a third of what shows,
+        // Page Up, Page Down and the space bar two thirds, Home and End
+        // its ends. (PDFKit's view is not left the keyboard: `release_keys`.)
+        if let Some(at) = s.window.map(|w| self.node.shown(w)).filter(|at| self.pdfs.has(*at) && s.view.is_none_or(|v| v.is_body())) {
+            let (ks, m) = (&e.keystroke, e.keystroke.modifiers);
+            let high = self.pdfs.high(at).unwrap_or(600.);
+            let plain = !(m.platform || m.control || m.alt);
+            let by = match ks.key.as_str() {
+                "up" if plain => Some(-high / 3.),
+                "down" if plain => Some(high / 3.),
+                "pageup" if plain => Some(-high * 2. / 3.),
+                "pagedown" if plain => Some(high * 2. / 3.),
+                "space" if plain => Some(if m.shift { -high } else { high } * 2. / 3.),
+                _ => None,
+            };
+            let end = match ks.key.as_str() {
+                "home" if plain => Some(0.),
+                "end" if plain => Some(1.),
+                _ => None,
+            };
+            if let Some(dy) = by {
+                self.pdfs.scroll_by(at, dy);
+            } else if let Some(frac) = end {
+                self.pdfs.scroll_to_fraction(at, frac);
+            }
+            if by.is_some() || end.is_some() {
+                cx.notify();
+                return;
+            }
+        }
         // the pointer on a page: the key was the page's, which let it go
         // (an arrow at its top or foot) and WebKit passed it up to us --
         // not the last selected text's, a window beside it

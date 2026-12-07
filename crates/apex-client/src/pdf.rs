@@ -301,6 +301,63 @@ impl Pdfs {
         }
     }
 
+    /// A Look as it is typed: `text` as it stands now looked for from
+    /// page `from` (1-based, where the view was when the typing began)
+    /// on, round from the end -- the first found there selected and
+    /// shown, so a word typed further stays on what it found while that
+    /// still is one. Nothing typed: nothing selected. Whether it was
+    /// there at all.
+    pub fn find_typed(&mut self, at: FaceRef, text: &str, from: u32) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Some(h) = self.hosts.get_mut(&at) else { return false };
+            // SAFETY: plain PDFKit calls, main thread
+            unsafe {
+                let doc: *mut Object = msg_send![h.view, document];
+                if doc.is_null() {
+                    return false;
+                }
+                if text.is_empty() {
+                    h.look = None;
+                    let _: () = msg_send![h.view, clearSelection];
+                    return true;
+                }
+                let found: *mut Object = msg_send![doc, findString: ns(text) withOptions: 1u64];
+                let n: usize = if found.is_null() { 0 } else { msg_send![found, count] };
+                if n == 0 {
+                    return false;
+                }
+                // (the finds come in the document's order)
+                let page_of = |i: usize| -> usize {
+                    let sel: *mut Object = msg_send![found, objectAtIndex: i];
+                    let pages: *mut Object = msg_send![sel, pages];
+                    let first: *mut Object = if pages.is_null() { std::ptr::null_mut() } else { msg_send![pages, firstObject] };
+                    if first.is_null() {
+                        return 0;
+                    }
+                    msg_send![doc, indexForPage: first]
+                };
+                let want = from.saturating_sub(1) as usize;
+                let i = (0..n).find(|&i| page_of(i) >= want).unwrap_or(0);
+                h.look = Some((text.to_string(), i));
+                let sel: *mut Object = msg_send![found, objectAtIndex: i];
+                let _: () = msg_send![h.view, setCurrentSelection: sel];
+                let _: () = msg_send![h.view, goToSelection: sel];
+                true
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (at, text, from);
+            false
+        }
+    }
+
+    /// How high body `at`'s view is, in the screen's points.
+    pub fn high(&self, at: FaceRef) -> Option<f64> {
+        self.hosts.get(&at).and_then(|h| h.bounds).map(|b| f64::from(f32::from(b.size.height)))
+    }
+
     /// Body `at`'s PDF a step bigger (`by` > 0), smaller, or fitted to
     /// its window again (0). False when it is no PDF here.
     pub fn zoom(&mut self, at: FaceRef, by: i8) -> bool {
