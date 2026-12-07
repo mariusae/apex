@@ -7774,7 +7774,12 @@ impl Acme {
             // nothing in it to cut, paste over or undo
             if self.pdfs.has(self.node.shown(w)) {
                 match self.pdfs.selection(self.node.shown(w)).filter(|_| what == "copy") {
-                    Some(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+                    Some(text) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        // said as any copy is: the band crosses it
+                        self.copied_at(crate::shimmer::Where::Pdf(self.node.shown(w)));
+                        cx.notify();
+                    }
                     None => crate::attention::beep(),
                 }
                 return;
@@ -8986,6 +8991,7 @@ impl Acme {
                         if let Some(text) = self.pdfs.selection(w) {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                             self.snarf_text(text);
+                            self.copied_at(crate::shimmer::Where::Pdf(w));
                         }
                         true
                     }

@@ -591,7 +591,8 @@ impl Acme {
                     // next frame)
                     let wake = |cx: &mut Context<Acme>| apex_pdf::view::waker(cx, |_, cx| cx.notify());
                     acme.pdfs.place(at, bounds, &bytes, scroll, || wake(cx));
-                    acme.pdfs.paint(at, window, cx);
+                    let lit = acme.copied.filter(|c| c.at == crate::shimmer::Where::Pdf(at)).and_then(|c| crate::shimmer::phase(c.since.elapsed()));
+                    acme.pdfs.paint(at, lit, window, cx);
                     if acme.pdfs.news() {
                         cx.notify();
                     }

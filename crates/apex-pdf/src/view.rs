@@ -99,7 +99,8 @@ pub struct PdfView {
     /// A press that took a word or a line: what it took, which a drag
     /// after it grows from.
     held: Option<(Place, Place)>,
-    /// The selection's colour (0xRRGGBB), washed over the page.
+    /// The selection's colour (0xRRGGBB): what white paper under it
+    /// is to look (`wash`).
     pub selection: u32,
     pub stats: Stats,
     /// The paper's colour, and the ground's between pages (0xRRGGBB).
@@ -339,6 +340,23 @@ impl PdfView {
         (a != b).then(|| (a.min(b), a.max(b)))
     }
 
+    /// Where what is selected is drawn, a box a line of it, in the
+    /// window (on a screen of `sf` pixels to the point): the lines in
+    /// view, as last painted.
+    pub fn selection_rows(&self, sf: f32) -> Vec<Bounds<Pixels>> {
+        let (Some((a, b)), Some((sz, s))) = (self.selected(), self.seen) else { return Vec::new() };
+        let visible = self.between(self.top, self.top + f32::from(sz.height) / s);
+        let mut out = Vec::new();
+        for i in visible.start.max(a.page)..visible.end.min(b.page + 1) {
+            let t = self.doc.text(i);
+            let (ox, oy) = self.page_at(i, self.origin, sz.width, s, sf);
+            let from = if i == a.page { a.at } else { 0 };
+            let to = if i == b.page { b.at } else { t.chars.len() };
+            out.extend(t.rects(from..to).iter().map(|r| Bounds::from_corners(point(px(ox + r[0] * s), px(oy + r[1] * s)), point(px(ox + r[2] * s), px(oy + r[3] * s)))));
+        }
+        out
+    }
+
     pub fn clear_selection(&mut self) {
         self.sel = None;
         self.held = None;
@@ -550,9 +568,10 @@ impl PdfView {
                     let t = self.doc.text(i);
                     let from = if i == a.page { a.at } else { 0 };
                     let to = if i == b.page { b.at } else { t.chars.len() };
+                    let ink = wash(self.selection);
                     for r in t.rects(from..to) {
                         let at = Bounds::from_corners(point(px(ox + r[0] * s), px(oy + r[1] * s)), point(px(ox + r[2] * s), px(oy + r[3] * s)));
-                        window.paint_quad(fill(at, gpui::rgb(self.selection).opacity(0.3)));
+                        window.paint_quad(fill(at, ink));
                     }
                 }
             }
@@ -586,6 +605,27 @@ impl PdfView {
     }
 }
 
+/// The ink that, laid over a page, makes its white paper `colour` and
+/// leaves its black ink as near black as that allows -- a selection's
+/// ground put under text that is already drawn, as nearly as laying
+/// something over it can: white comes out the colour exactly, and ink
+/// keeps its darkness but for the colour's own tint. A colour too dark
+/// to read black ink on (a dark theme's selection, on paper that is
+/// white whatever the theme) is taken lighter first.
+pub fn wash(colour: u32) -> gpui::Rgba {
+    let mut c = [(colour >> 16 & 0xff) as f32 / 255., (colour >> 8 & 0xff) as f32 / 255., (colour & 0xff) as f32 / 255.];
+    let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    if luma < 0.6 {
+        // towards white, to the lightness a light theme's has
+        let k = ((0.8 - luma) / (1. - luma)).clamp(0., 1.);
+        c = c.map(|v| v + (1. - v) * k);
+    }
+    let least = c[0].min(c[1]).min(c[2]).min(0.98);
+    let a = 1. - least;
+    let c = c.map(|v| ((v - least) / a).clamp(0., 1.));
+    gpui::Rgba { r: c[0], g: c[1], b: c[2], a }
+}
+
 /// Tile `t` where it belongs on its page, which is at `page` in the
 /// window: pixel for pixel when it was drawn at this scale, stretched
 /// when not.
@@ -612,5 +652,30 @@ pub fn waker<T: 'static>(cx: &mut gpui::Context<T>, on_wake: impl Fn(&mut T, &mu
     .detach();
     move || {
         let _ = tx.unbounded_send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wash;
+
+    /// `ink` laid over a ground of `under` (0 to 1, each channel).
+    fn over(ink: gpui::Rgba, under: f32) -> [u8; 3] {
+        [ink.r, ink.g, ink.b].map(|c| ((c * ink.a + under * (1. - ink.a)) * 255.).round() as u8)
+    }
+
+    #[test]
+    fn a_selection_makes_white_paper_its_colour_and_leaves_ink_dark() {
+        // a light theme's selection, and acme's: the paper is exactly it
+        for c in [0xC7DBF4u32, 0xEEEE9E] {
+            let got = over(wash(c), 1.);
+            assert_eq!(got, [(c >> 16) as u8, (c >> 8) as u8, c as u8], "{c:06X}");
+            let ink = over(wash(c), 0.);
+            assert!(ink.iter().all(|v| *v < 90), "{c:06X}: ink under it is {ink:?}");
+        }
+        // a dark theme's is taken light, so that black ink reads on it
+        let got = over(wash(0x2C3E56), 1.);
+        assert!(got.iter().all(|v| *v > 150), "{got:?}");
+        assert!(got[2] > got[0], "still its hue: {got:?}");
     }
 }

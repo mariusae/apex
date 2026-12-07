@@ -96,7 +96,7 @@ impl Pdfs {
             let pool = self.pool.get_or_insert_with(|| apex_pdf::Pool::new(0));
             let mut view = PdfView::new(doc.clone(), pool, wake());
             let t = crate::theme::theme();
-            (view.ground, view.selection) = (t.column, SELECTION);
+            (view.ground, view.selection) = (t.column, t.body_sel);
             let outline = Some(contents(&doc));
             match self.hosts.get_mut(&at) {
                 // (a change on disk, or a mark made, keeps where it was)
@@ -121,14 +121,22 @@ impl Pdfs {
         }
     }
 
-    /// Body `at`'s view painted where it was placed.
-    pub fn paint(&mut self, at: FaceRef, window: &mut Window, cx: &mut gpui::App) {
+    /// Body `at`'s view painted where it was placed; `lit` is how far
+    /// across what is selected the band of a copy is (`shimmer`).
+    pub fn paint(&mut self, at: FaceRef, lit: Option<f32>, window: &mut Window, cx: &mut gpui::App) {
         for mut v in self.gone.drain(..) {
             v.release(window, cx);
         }
         if let Some((h, bounds)) = self.hosts.get_mut(&at).and_then(|h| h.bounds.map(|b| (h, b))) {
-            h.view.ground = crate::theme::theme().column;
+            let t = crate::theme::theme();
+            // (its selection is a text's, as any lens's is)
+            (h.view.ground, h.view.selection) = (t.column, t.body_sel);
             h.view.paint(bounds, window, cx);
+            if let Some(phase) = lit {
+                let rows = h.view.selection_rows(window.scale_factor());
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| crate::shimmer::paint(window, &rows, phase));
+                window.request_animation_frame();
+            }
         }
     }
 
@@ -318,10 +326,6 @@ impl Pdfs {
         self.hosts.iter().find(|(_, h)| h.shown && h.bounds.is_some_and(|b| b.contains(&point))).map(|(at, _)| *at)
     }
 }
-
-/// The selection's colour, washed over the page: a blue, told from the
-/// yellow of a mark by its lightness as by its hue.
-const SELECTION: u32 = 0x3A7BD5;
 
 /// A mark on a PDF, as the window's text writes it (DESIGN.md "Files
 /// shown as themselves"): a line of its page and the words it is on,

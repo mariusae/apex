@@ -47,6 +47,8 @@ pub enum Where {
     Head(WindowId),
     /// A window, by a reference to it: its whole tag.
     Bar(WindowId),
+    /// What is selected in a body's PDF.
+    Pdf(FaceRef),
     /// A row of an outline's lists: the entry, of which body's.
     Row(FaceRef, usize),
 }
