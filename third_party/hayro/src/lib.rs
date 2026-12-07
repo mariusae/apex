@@ -83,6 +83,9 @@ pub(crate) struct GlobalState {
     aliasing_threshold: Option<u8>,
     hinting: bool,
     glyph_caching: bool,
+    // apex: decoded images kept, and whether one not kept is left out
+    images: Option<ImageCache>,
+    skip_new_images: bool,
 }
 
 impl GlobalState {
@@ -97,6 +100,120 @@ impl GlobalState {
             aliasing_threshold: settings.aliasing_threshold,
             hinting: settings.hinting,
             glyph_caching: settings.glyph_caching,
+            images: cache.images.clone(),
+            skip_new_images: settings.skip_new_images,
+        }
+    }
+}
+
+/// apex: images as they were last drawn -- decoded, scaled to the size
+/// they were wanted at, premultiplied -- kept between drawings and
+/// shared by every thread drawing the same document. An image is known
+/// by its object in the PDF, so a cache is one document's.
+///
+/// Drawing a page of photographs is nearly all decoding them; with
+/// this, a page drawn again (scrolled back to, or another part of it
+/// when zoomed in) decodes nothing.
+#[derive(Clone)]
+pub struct ImageCache(std::sync::Arc<std::sync::Mutex<ImageCacheInner>>);
+
+struct KeptImage {
+    /// The size it was wanted at; (0, 0) when that was no smaller than
+    /// its own, and it is kept as it is.
+    dims: (u32, u32),
+    pixmap: std::sync::Arc<Pixmap>,
+    quality: peniko::ImageQuality,
+    /// From the image's own transform to the pixmap's.
+    rel: Affine,
+    used: u64,
+}
+
+struct ImageCacheInner {
+    kept: FxHashMap<u128, Vec<KeptImage>>,
+    bytes: usize,
+    most: usize,
+    clock: u64,
+}
+
+impl ImageCache {
+    /// A cache of at most `most` bytes of pixels: past it, what was
+    /// used longest ago goes.
+    pub fn new(most: usize) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(ImageCacheInner {
+            kept: FxHashMap::default(),
+            bytes: 0,
+            most,
+            clock: 0,
+        })))
+    }
+
+    /// How many bytes of pixels are kept.
+    pub fn bytes(&self) -> usize {
+        self.0.lock().unwrap().bytes
+    }
+
+    /// Image `id` as kept for size `dims`; or, when `any`, at whatever
+    /// size it is kept.
+    pub(crate) fn get(
+        &self,
+        id: u128,
+        dims: (u32, u32),
+        any: bool,
+    ) -> Option<(std::sync::Arc<Pixmap>, peniko::ImageQuality, Affine)> {
+        let mut inner = self.0.lock().unwrap();
+        inner.clock += 1;
+        let clock = inner.clock;
+        let all = inner.kept.get_mut(&id)?;
+        let i = all
+            .iter()
+            .position(|k| k.dims == dims)
+            .or_else(|| any.then_some(0).filter(|_| !all.is_empty()))?;
+        all[i].used = clock;
+        Some((all[i].pixmap.clone(), all[i].quality, all[i].rel))
+    }
+
+    pub(crate) fn put(
+        &self,
+        id: u128,
+        dims: (u32, u32),
+        pixmap: std::sync::Arc<Pixmap>,
+        quality: peniko::ImageQuality,
+        rel: Affine,
+    ) {
+        let size = pixmap.width() as usize * pixmap.height() as usize * 4;
+        let mut inner = self.0.lock().unwrap();
+        if size > inner.most / 2 {
+            return;
+        }
+        inner.clock += 1;
+        let used = inner.clock;
+        let all = inner.kept.entry(id).or_default();
+        if all.iter().any(|k| k.dims == dims) {
+            return;
+        }
+        all.push(KeptImage {
+            dims,
+            pixmap,
+            quality,
+            rel,
+            used,
+        });
+        inner.bytes += size;
+        while inner.bytes > inner.most {
+            let Some((id, i, _)) = inner
+                .kept
+                .iter()
+                .flat_map(|(id, all)| all.iter().enumerate().map(move |(i, k)| (*id, i, k.used)))
+                .min_by_key(|x| x.2)
+            else {
+                break;
+            };
+            let all = inner.kept.get_mut(&id).unwrap();
+            let gone = all.remove(i);
+            if all.is_empty() {
+                inner.kept.remove(&id);
+            }
+            inner.bytes -= gone.pixmap.width() as usize * gone.pixmap.height() as usize * 4;
         }
     }
 }
@@ -107,6 +224,8 @@ pub(crate) struct Renderer<'a> {
     pub(crate) inside_pattern: bool,
     pub(crate) soft_mask_cache: FxHashMap<u128, Mask>,
     pub(crate) in_type3_glyph: bool,
+    // apex: while an image is drawn to be kept, the pixmaps it was drawn as
+    pub(crate) captured: Option<Vec<(std::sync::Arc<Pixmap>, peniko::ImageQuality, Affine)>>,
 }
 
 impl<'r> Renderer<'r> {
@@ -117,6 +236,7 @@ impl<'r> Renderer<'r> {
             inside_pattern: false,
             soft_mask_cache: FxHashMap::default(),
             in_type3_glyph: false,
+            captured: None,
         }
     }
 
@@ -206,9 +326,17 @@ pub struct RenderCache<'a> {
     pub(crate) outline_cache: Rc<RefCell<OutlineCache>>,
     pub(crate) glyph_cache: Rc<RefCell<GlyphCache>>,
     pub(crate) hinting_cache: HintingCache,
+    // apex
+    pub(crate) images: Option<ImageCache>,
 }
 
 impl<'a> RenderCache<'a> {
+    /// apex: this cache, its decoded images kept in `images`.
+    pub fn with_images(mut self, images: ImageCache) -> Self {
+        self.images = Some(images);
+        self
+    }
+
     /// Create a new render cache.
     pub fn new() -> Self {
         Self {
@@ -216,6 +344,7 @@ impl<'a> RenderCache<'a> {
             outline_cache: Rc::new(RefCell::new(FxHashMap::default())),
             glyph_cache: Rc::new(RefCell::new(GlyphCache::default())),
             hinting_cache: HintingCache::new(),
+            images: None,
         }
     }
 }
@@ -234,6 +363,9 @@ pub struct RenderSettings {
     pub hinting: bool,
     /// Whether rasterized glyphs should be cached and reused.
     pub glyph_caching: bool,
+    /// apex: an image not in the `ImageCache` is left out, not decoded:
+    /// the page's text and lines at once, whatever pictures it has.
+    pub skip_new_images: bool,
 }
 
 impl Default for RenderSettings {
@@ -243,6 +375,7 @@ impl Default for RenderSettings {
             aliasing_threshold: None,
             hinting: true,
             glyph_caching: true,
+            skip_new_images: false,
         }
     }
 }

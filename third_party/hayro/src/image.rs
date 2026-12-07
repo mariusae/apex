@@ -412,6 +412,9 @@ impl Renderer<'_> {
 
     fn draw_pixmap(&mut self, pixmap: Arc<Pixmap>, quality: ImageQuality, transform: Affine) {
         let (width, height) = (pixmap.width(), pixmap.height());
+        if let Some(captured) = self.captured.as_mut() {
+            captured.push((pixmap.clone(), quality, transform));
+        }
         let image = Image {
             image: ImageSource::Pixmap(pixmap),
             sampler: ImageSampler {
@@ -551,6 +554,37 @@ impl Renderer<'_> {
                 );
             }
             hayro_interpret::Image::Raster(r) => {
+                // apex: the image as it was last drawn at this size, if
+                // it is kept; and kept, once drawn, if it is not
+                let base = transform;
+                let (iw, ih) = (r.width(), r.height());
+                let dims = if target_width >= iw && target_height >= ih {
+                    (0, 0)
+                } else {
+                    (target_width, target_height)
+                };
+                let images = self
+                    .global
+                    .images
+                    .clone()
+                    .filter(|_| !self.in_type3_glyph && base.determinant().abs() > 1e-12);
+                let id = hayro_interpret::CacheKey::cache_key(&r);
+                let skip = self.global.skip_new_images;
+                if let Some((pixmap, quality, rel)) =
+                    images.as_ref().and_then(|c| c.get(id, dims, skip))
+                {
+                    self.draw_pixmap(pixmap, quality, base * rel);
+                    self.ctx
+                        .set_aliasing_threshold(self.global.aliasing_threshold);
+                    return;
+                }
+                if skip {
+                    self.ctx
+                        .set_aliasing_threshold(self.global.aliasing_threshold);
+                    return;
+                }
+                let outer = self.captured.take();
+                self.captured = images.as_ref().map(|_| Vec::new());
                 r.with_rgba(
                     |image, alpha| {
                         let (sx, sy) = image.scale_factors();
@@ -560,6 +594,15 @@ impl Renderer<'_> {
                     },
                     Some((target_width, target_height)),
                 );
+                // (one drawn as a single pixmap: one with a mask of
+                // another size is two, in layers, and is not kept)
+                let drawn = std::mem::replace(&mut self.captured, outer);
+                if let (Some(images), Some(mut drawn)) = (images, drawn)
+                    && drawn.len() == 1
+                {
+                    let (pixmap, quality, full) = drawn.pop().unwrap();
+                    images.put(id, dims, pixmap, quality, base.inverse() * full);
+                }
             }
         }
 
