@@ -9,6 +9,7 @@ members = ["crates/apex-edit", "crates/apex-blob", "crates/apex-core", "crates/a
     "crates/apex-tool-agent",
     "crates/apex-diff",
     "crates/apex-mermaid",
+    "crates/apex-pdf",
     "crates/apex-html",
     "crates/apex-tool",
     "crates/apex-tool-bridge",

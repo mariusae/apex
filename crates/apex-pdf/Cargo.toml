@@ -1,0 +1,18 @@
+[package]
+name = "apex-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PDFs read and drawn natively, fast: pages made into bitmaps off the main thread (hayro), their text, and a gpui view of them"
+
+[features]
+# The view drawn with gpui (`view`): reading and drawing pages need none of it.
+gpui = ["dep:gpui", "dep:image"]
+
+[dependencies]
+hayro = "0.9"
+# (the same crate hayro reads with, named for its features: its
+# decoders' SIMD and the faster inflate are behind `unsafe`)
+hayro-syntax = { version = "0.9", features = ["unsafe"] }
+gpui = { git = "https://github.com/zed-industries/zed", branch = "main", optional = true }
+image = { version = "0.25", default-features = false, optional = true }
