@@ -4062,23 +4062,23 @@ impl Element for TextElement {
                 let radii = gpui::Corners { top_left: if pp.round.0 { r } else { px(0.) }, top_right: if pp.round.0 { r } else { px(0.) }, bottom_left: if pp.round.1 { r } else { px(0.) }, bottom_right: if pp.round.1 { r } else { px(0.) } };
                 let bg = if matches!(pp.kind, Kind::ColTag | Kind::Top) { rgb(ground(&crate::theme::theme())) } else { header_bg };
                 // a window's tag has two grounds: the head on the tag's own,
-                // and where the user's words are typed a lighter one, as
-                // paper is -- lighter is what is written on
+                // and where the user's words are typed another, a step
+                // toward the paper (`Theme::tag_head`) -- what is written on
                 // (only while what is typed would go to the tag's words --
                 // the keys' view is this tag; at rest the bar is one tone,
                 // its own)
                 let head_tone = crate::theme::theme().tag_head().filter(|_| pp.kind == Kind::WinTag && pp.key_caret.is_some());
-                if head_tone.is_none() || pp.lines.is_empty() {
-                    window.paint_quad(fill(bounds, bg).corner_radii(radii));
-                }
-                // the lighter ground: from where the head ends to the row's
-                // right, and every row after that one whole. It begins as it
-                // ends, with the card's own corner at its top -- so it is a
-                // shape of its own in the tag, a leaf of the paper under it
-                // come up into the bar, square at its foot where it meets
-                // the body. (A head that takes its rows whole leaves none.)
+                window.paint_quad(fill(bounds, bg).corner_radii(radii));
+                // the second ground: a field in the bar, the bar's own
+                // colour all round it -- the room over the first row and
+                // under the last is the bar's, and as much at the right --
+                // from where the head ends to there, and every row after
+                // that one from the left. Rounded at each corner it has, so
+                // it is a shape of its own and not the paper come up: the
+                // bar is still a bar over the body, and the words in the
+                // field stand off the paper under them. (A head that takes
+                // its rows whole leaves none.)
                 if let (Some(light), Some(line)) = (head_tone, pp.lines.first()) {
-                    window.paint_quad(fill(bounds, bg).corner_radii(radii));
                     let (from, sub) = match line.bar {
                         Some(d) => {
                             let lay = &line.layout.unwrapped_layout;
@@ -4088,21 +4088,31 @@ impl Element for TextElement {
                         }
                         None => (bounds.left(), 0),
                     };
-                    for i in sub.min(rows - 1)..rows {
-                        let top = if i == 0 { bounds.top() } else { first_y + lh * i as f32 };
-                        let bottom = if i + 1 == rows { bounds.bottom() } else { first_y + lh * (i + 1) as f32 };
-                        let x0 = if i == sub { from } else { bounds.left() };
-                        if x0 >= bounds.right() {
+                    let (top, foot) = (first_y.max(bounds.top()), (first_y + lh * rows as f32).min(bounds.bottom()));
+                    // (the room at the sides: what there is under it, a
+                    // little at least and never much)
+                    let side = (bounds.bottom() - foot).clamp(px(2.), px(3.));
+                    let (left, right) = (bounds.left() + side, bounds.right() - side);
+                    let fr = r.min(lh / 2.);
+                    let sub = sub.min(rows - 1);
+                    for i in sub..rows {
+                        let (y0, y1) = (top + lh * i as f32, if i + 1 == rows { foot } else { top + lh * (i + 1) as f32 });
+                        let x0 = if i == sub { from.max(left) } else { left };
+                        if x0 >= right {
                             continue;
                         }
-                        let first = x0 <= bounds.left();
+                        // a row's corner is round where nothing of the
+                        // field is beside it: the first row's top, the
+                        // last's foot, and the top of the row under the
+                        // head, which comes out to the left of the first
+                        let juts = i == sub + 1 && from > left;
                         let corners = gpui::Corners {
-                            top_left: if i == sub && !first { r } else if i == 0 { radii.top_left } else { px(0.) },
-                            top_right: if i == 0 { radii.top_right } else { px(0.) },
-                            bottom_left: if i + 1 == rows && first { radii.bottom_left } else { px(0.) },
-                            bottom_right: if i + 1 == rows { radii.bottom_right } else { px(0.) },
+                            top_left: if i == sub || juts { fr } else { px(0.) },
+                            top_right: if i == sub { fr } else { px(0.) },
+                            bottom_left: if i + 1 == rows { fr } else { px(0.) },
+                            bottom_right: if i + 1 == rows { fr } else { px(0.) },
                         };
-                        window.paint_quad(fill(Bounds::from_corners(point(x0, top), point(bounds.right(), bottom)), rgb(light)).corner_radii(corners));
+                        window.paint_quad(fill(Bounds::from_corners(point(x0, y0), point(right, y1)), rgb(light)).corner_radii(corners));
                     }
                 }
                 // the session's row, and a column's tag: the same ground under
