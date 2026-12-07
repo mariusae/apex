@@ -96,6 +96,9 @@ pub struct DumpBuffer {
     /// held (`Buffer::bytes`), unput when it is not `disk_hash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<crate::buffer::Bytes>,
+    /// The changes made on those bytes and not in them (`Buffer::made`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<crate::buffer::Made>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -281,7 +284,7 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
         // read nor put has no file to be read from)
         let on_disk = (matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty()) || b.bytes.is_some();
         let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
-        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.clean_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone() });
+        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.clean_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone(), made: b.made.clone() });
     }
     let l = &state.layout;
     d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
@@ -340,18 +343,24 @@ impl Node {
             // as itself, whose text was its marks): as it is now, and
             // what was held over it, unput, while the store has it
             let disk = (b.bytes.is_some() || b.kind == WinKind::Media).then(|| host.bytes(&b.name)).flatten();
-            let held = b.bytes.clone().filter(|h| b.disk_hash.as_deref() != Some(h.id.as_str()) && host.has_bytes(&h.id));
+            let unput = b.disk_hash.as_deref() != b.bytes.as_ref().map(|h| h.id.as_str()) || !b.made.is_empty();
+            let held = b.bytes.clone().filter(|h| unput && host.has_bytes(&h.id));
             let id = match (disk, held) {
                 (Some(now), held) => {
                     let id = self.create_bytes_buffer(log, &b.name, now.clone())?;
-                    if let Some(h) = held.filter(|h| *h != now) {
+                    if let Some(h) = held {
                         // made from the version it was (`was`), which the
                         // disk has moved on from: stale, to be merged
                         let was = b.disk_hash.clone().filter(|was| *was != now.id);
                         if was.is_some() {
                             self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
                         }
-                        self.set_bytes(log, id, h)?;
+                        if h != now {
+                            self.set_bytes(log, id, h)?;
+                        }
+                        for m in &b.made {
+                            self.make(log, id, m.clone())?;
+                        }
                         if was.is_some() {
                             self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash: Some(now.id.clone()) }))?;
                         }
@@ -360,6 +369,9 @@ impl Node {
                 }
                 (None, Some(h)) => {
                     let id = self.create_bytes_buffer(log, &b.name, h)?;
+                    for m in &b.made {
+                        self.make(log, id, m.clone())?;
+                    }
                     self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
                     id
                 }

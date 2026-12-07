@@ -132,6 +132,10 @@ pub enum BufferOp {
     /// version the host's store holds whole: Highlight in a PDF, Get,
     /// the file changed on disk. Undone as an edit is.
     Bytes { version: Version, bytes: crate::buffer::Bytes, group: GroupId },
+    /// A change made on the bytes held, not in them yet
+    /// (`Buffer::made`): shown at once by whoever draws them, and made
+    /// into a version when they are put.
+    Made { version: Version, change: crate::buffer::Made, group: GroupId },
     /// Undo the most recent group (its inverse is derived from history).
     Undo { version: Version },
     /// Redo the most recently undone group.

@@ -180,6 +180,24 @@ fn a_files_bytes_are_read_again_and_a_change_unput_is_held_over_them() {
     // undone, the file as it is now
     node2.undo(&mut log2, ViewId::Body(w)).unwrap();
     assert_eq!(body(&node2, w).bytes, Some(v("two")));
+    // changes made on the bytes and not in them (a PDF's marks, not yet
+    // put): written down, and made again on the bytes held -- over a
+    // file that moved since, stale, to be merged with it
+    let mark = apex_core::buffer::Made::Add(apex_core::buffer::Annot { page: 2, quote: "some words".into(), note: "n".into() });
+    let (mut log4, mut node4, col4) = session();
+    let b = node4.create_bytes_buffer(&mut log4, "/w/paper.pdf", v("one")).unwrap();
+    let w4 = node4.open_window(&mut log4, col4, b).unwrap();
+    node4.make(&mut log4, b, mark.clone()).unwrap();
+    assert!(body(&node4, w4).dirty());
+    let d4 = again(&dump::dump(&node4.state, &mut |_| None));
+    for (now, stale) in [("one", false), ("two", true)] {
+        let (mut log5, mut node5) = bare();
+        let mut host = Bytes { files: BTreeMap::from([("/w/paper.pdf".into(), v(now))]), held: vec!["one".into()] };
+        node5.load_dump(&mut log5, &d4, &mut host).unwrap();
+        let w = named(&node5, "/w/paper.pdf")[0];
+        assert_eq!((body(&node5, w).bytes.clone(), body(&node5, w).made.clone()), (Some(v("one")), vec![mark.clone()]), "over {now}");
+        assert!(body(&node5, w).dirty() && body(&node5, w).stale() == stale, "over {now}");
+    }
     // a dump an older apex wrote, of a file drawn as itself (its text
     // its marks): the file's bytes now
     let mut old = d.clone();

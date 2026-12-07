@@ -527,13 +527,10 @@ impl Pdfs {
 /// A mark on a PDF, as the window's text writes it (DESIGN.md "Files
 /// shown as themselves"): a line of its page and the words it is on,
 /// `12 the words highlighted`, and under it, each line indented by a
-/// tab, what is noted of them. No words is a note on the page.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Mark {
-    pub page: u32,
-    pub quote: String,
-    pub note: String,
-}
+/// tab, what is noted of them. No words is a note on the page. The
+/// buffer's own (`apex_core::buffer::Annot`): one made here is a change
+/// in the log, not bytes.
+pub use apex_core::buffer::Annot as Mark;
 
 /// The marks the window's text says: each line that starts with a page
 /// number, and the lines indented under it its note. Any other line is
@@ -649,6 +646,48 @@ pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
 /// Highlight, Note.
 pub fn with_mark(bytes: &[u8], mark: &Mark) -> Option<Vec<u8>> {
     remade(bytes, std::slice::from_ref(mark), false)
+}
+
+/// The PDF `bytes` are with the changes `made` on it, each in its
+/// turn (`Buffer::made`): what is shown of a PDF changed here, and
+/// what is put. One reading and one writing of it, however many.
+pub fn with_made(bytes: &[u8], made: &[apex_core::buffer::Made]) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: a document of its own, made and released here; PDFKit on
+    // the main thread
+    unsafe {
+        use apex_core::buffer::Made;
+        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
+        let d: *mut Object = msg_send![class!(PDFDocument), alloc];
+        let d: *mut Object = msg_send![d, initWithData: data];
+        if d.is_null() {
+            return None;
+        }
+        for m in made {
+            match m {
+                Made::Add(mark) => {
+                    draw(d, std::slice::from_ref(mark));
+                }
+                Made::Set(marks) => {
+                    strip(d, true);
+                    draw(d, marks);
+                }
+            }
+        }
+        let out: *mut Object = msg_send![d, dataRepresentation];
+        let r = (!out.is_null()).then(|| {
+            let n: usize = msg_send![out, length];
+            let p: *const u8 = msg_send![out, bytes];
+            std::slice::from_raw_parts(p, n).to_vec()
+        });
+        let _: () = msg_send![d, release];
+        r
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bytes, made);
+        None
+    }
 }
 
 /// The PDF `bytes` are made again by PDFKit, `marks` drawn on it --
@@ -1114,5 +1153,30 @@ mod tests {
         let got = marks(&merged).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(got.iter().any(|m| m.quote.contains("quick") && m.note == "mine") && got.iter().any(|m| m.quote.contains("lazy") && m.note == "theirs"), "{got:?}");
+    }
+
+    /// The changes made on a PDF and kept in its buffer, made on its
+    /// bytes in their turn, as it is shown and put: a mark more, then
+    /// another, then these and no others.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn changes_made_on_a_pdf_are_made_on_its_bytes_in_their_turn() {
+        use apex_core::buffer::Made;
+        let base = one_page("the quick brown fox jumps over the lazy dog");
+        if marks(&base).is_none() {
+            return eprintln!("PDFKit did not read it here");
+        }
+        let mark = |quote: &str, note: &str| Mark { page: 1, quote: quote.into(), note: note.into() };
+        let two = [Made::Add(mark("quick brown", "one")), Made::Add(mark("lazy dog", "two"))];
+        let got = marks(&with_made(&base, &two).expect("made")).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().any(|m| m.note == "one") && got.iter().any(|m| m.note == "two"), "{got:?}");
+        // none made: as it is
+        assert!(marks(&with_made(&base, &[]).expect("made")).unwrap().is_empty());
+        // a set after: those and no others; one more after that, besides
+        let set = [two[0].clone(), two[1].clone(), Made::Set(vec![mark("fox jumps", "only")]), Made::Add(mark("lazy dog", "more"))];
+        let got = marks(&with_made(&base, &set).expect("made")).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().any(|m| m.note == "only") && got.iter().any(|m| m.note == "more") && !got.iter().any(|m| m.note == "one"), "{got:?}");
     }
 }

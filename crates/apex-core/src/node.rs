@@ -483,6 +483,28 @@ impl Node {
         self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Bytes { version, bytes, group })).map(|_| ())
     }
 
+    /// `change` made on `buffer`'s bytes (`Buffer::made`): a step of
+    /// its own, there at once.
+    pub fn make(&mut self, log: &mut Log, buffer: BufferId, change: crate::buffer::Made) -> Result<()> {
+        let version = self.state.buffer(buffer)?.version;
+        let group = self.new_group();
+        self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Made { version, change, group })).map(|_| ())
+    }
+
+    /// `buffer`'s bytes with the changes made on them, as a client
+    /// made them and the host now holds them: version `bytes`, with
+    /// nothing more made on it. No step of its own, where it follows a
+    /// change: Undo takes it and that change back together.
+    pub fn bake(&mut self, log: &mut Log, buffer: BufferId, bytes: crate::buffer::Bytes) -> Result<()> {
+        let b = self.state.buffer(buffer)?;
+        let version = b.version;
+        let group = match b.bake_group() {
+            Some(g) => g,
+            None => self.new_group(),
+        };
+        self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Bytes { version, bytes, group })).map(|_| ())
+    }
+
     /// Whether body `at` shows a file's bytes (`Buffer::bytes`): drawn
     /// as what they are -- a PDF, an image -- by the client.
     pub fn is_bytes(&self, at: impl Into<FaceRef>) -> bool {

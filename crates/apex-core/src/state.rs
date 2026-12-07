@@ -797,6 +797,16 @@ impl State {
                 }
                 b.set_bytes(bytes.clone(), *group);
             }
+            BufferOp::Made { version, change, group } => {
+                let b = self.buffer_mut(id)?;
+                if b.version != *version {
+                    return Err(ApplyError::Version { shard: Shard::Buffer(id), expected: b.version, got: *version });
+                }
+                if b.bytes.is_none() {
+                    return Err(ApplyError::Missing(format!("buffer {id}: not a file's bytes")));
+                }
+                b.make(change.clone(), *group);
+            }
             BufferOp::Undo { version } => {
                 let b = self.buffer_mut(id)?;
                 if b.version != *version {

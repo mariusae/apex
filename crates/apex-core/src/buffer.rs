@@ -25,8 +25,32 @@ pub struct Bytes {
     pub len: u64,
 }
 
+/// A mark on a page of a file's bytes (a PDF's highlight or note): the
+/// page, the words it is on (none: the page's own) and what is noted of
+/// them.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Annot {
+    pub page: u32,
+    pub quote: String,
+    pub note: String,
+}
+
+/// A change made on a file's bytes that is not yet in them
+/// (`Buffer::made`): what it does, not the bytes it makes. The log
+/// holds it as it holds an edit of a text -- there at once, undone,
+/// seen by every client -- and the bytes are made of it once, to be
+/// put (`Node::bake`), by a client that can.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Made {
+    /// A mark more.
+    Add(Annot),
+    /// These marks and no others.
+    Set(Vec<Annot>),
+}
+
 /// One edit as recorded for undo: what was there and what replaced it
-/// -- runes, or a buffer's bytes, one version for another.
+/// -- runes, or a buffer's bytes, one version for another, or a change
+/// made on them.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Rec {
     pub q0: usize,
@@ -35,6 +59,14 @@ pub struct Rec {
     /// The bytes before and after, where this was a change of them.
     #[serde(default)]
     pub bytes: Option<(Bytes, Bytes)>,
+    /// The change made on the bytes, where this was one (`Buffer::made`
+    /// one longer; undone, one shorter).
+    #[serde(default)]
+    pub made: Option<Made>,
+    /// The changes made on the bytes before, which `bytes` after no
+    /// longer has made on it: in it (baked) or let go (Get).
+    #[serde(default)]
+    pub unmade: Vec<Made>,
 }
 
 impl Rec {
@@ -203,6 +235,11 @@ pub struct Buffer {
     /// nothing. Dirty, Undo, Put and Get are of these as of a text.
     #[serde(default)]
     pub bytes: Option<Bytes>,
+    /// Changes made on `bytes` and not in them yet, the oldest first
+    /// (`BufferOp::Made`): what is shown and put is the bytes with
+    /// these made on them.
+    #[serde(default)]
+    pub made: Vec<Made>,
     /// Number of modifying entries applied.
     pub version: Version,
     /// Version at the last load or Put.
@@ -279,6 +316,7 @@ impl Buffer {
             scratch: false,
             text: text.into(),
             bytes: None,
+            made: Vec::new(),
             version: 0,
             clean_version: 0,
             clean_hash: disk_hash.clone(),
@@ -299,7 +337,9 @@ impl Buffer {
     /// them out (`listing::names`), else the text itself.
     pub fn disk_form_hash(&self) -> String {
         if let Some(b) = &self.bytes {
-            return b.id.clone();
+            // (with changes made on them they are no version yet, and
+            // so not the disk's)
+            return if self.made.is_empty() { b.id.clone() } else { format!("{}+{}", b.id, self.made.len()) };
         }
         if self.kind == crate::entry::WinKind::Dir {
             Text::new(&crate::listing::names(&self.text.to_string())).content_hash()
@@ -380,11 +420,29 @@ impl Buffer {
         self.version += 1;
     }
 
-    /// The bytes now `bytes`, a step of its own under `group` (undone as
-    /// an edit is).
+    /// `change` made on the bytes, a step under `group` (undone as an
+    /// edit is).
+    pub fn make(&mut self, change: Made, group: GroupId) {
+        self.made.push(change.clone());
+        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: None, made: Some(change), unmade: Vec::new() }, group);
+    }
+
+    /// The group a version of the bytes with the changes made on them
+    /// in it (`Node::bake`) is a step of: the last change's, so Undo
+    /// after a Put takes back that change, not only the making of it.
+    pub fn bake_group(&self) -> Option<GroupId> {
+        self.undo.last().filter(|g| g.recs.last().is_some_and(|r| r.made.is_some())).map(|g| g.id)
+    }
+
+    /// The bytes now `bytes`, with no changes made on them, a step
+    /// under `group` (undone as an edit is).
     pub fn set_bytes(&mut self, bytes: Bytes, group: GroupId) {
         let was = self.bytes.replace(bytes.clone()).unwrap_or(Bytes { id: String::new(), len: 0 });
-        let rec = Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: Some((was, bytes)) };
+        let unmade = std::mem::take(&mut self.made);
+        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: Some((was, bytes)), made: None, unmade }, group);
+    }
+
+    fn record(&mut self, rec: Rec, group: GroupId) {
         match self.undo.last_mut() {
             Some(g) if g.id == group => g.recs.push(rec),
             _ => {
@@ -406,7 +464,7 @@ impl Buffer {
         self.text.replace(q0, nd, text);
         let ni = text.chars().count();
         self.adjust_views(q0, nd, ni);
-        Rec { q0, deleted, inserted: text.to_string(), bytes: None }
+        Rec { q0, deleted, inserted: text.to_string(), bytes: None, made: None, unmade: Vec::new() }
     }
 
     /// Mark `name` set to `q0..q1` by `by` at `at`, in place of the one
@@ -527,6 +585,11 @@ impl Buffer {
         for rec in g.recs.iter().rev() {
             if let Some((was, _)) = &rec.bytes {
                 self.bytes = Some(was.clone());
+                self.made = rec.unmade.clone();
+                continue;
+            }
+            if rec.made.is_some() {
+                self.made.pop();
                 continue;
             }
             self.text.replace(rec.q0, rec.inserted_len(), &rec.deleted);
@@ -544,6 +607,11 @@ impl Buffer {
         for rec in &g.recs {
             if let Some((_, now)) = &rec.bytes {
                 self.bytes = Some(now.clone());
+                self.made.clear();
+                continue;
+            }
+            if let Some(m) = &rec.made {
+                self.made.push(m.clone());
                 continue;
             }
             self.text.replace(rec.q0, rec.deleted_len(), &rec.inserted);
@@ -579,6 +647,9 @@ impl Buffer {
         if let Some(b) = &self.bytes {
             h.update(b.id.as_bytes());
             h.update(&b.len.to_le_bytes());
+        }
+        for m in &self.made {
+            h.update(format!("{m:?}").as_bytes());
         }
         h.update(&self.version.to_le_bytes());
         h.update(&self.clean_version.to_le_bytes());
@@ -793,6 +864,47 @@ mod tests {
             b.set_mark(&format!("n{i}"), 0, 1, AttachmentId(1), 0);
         }
         assert_eq!(b.marks.len(), MAX_MARKS + 1);
+    }
+
+    /// A change made on a file's bytes is in the buffer, not the bytes:
+    /// dirty at once, undone and done again as an edit is. Made into a
+    /// version (a bake) it is no step of its own -- Undo after takes
+    /// the change back with it -- and another version (Get) lets the
+    /// changes go, which Undo brings back.
+    #[test]
+    fn a_change_made_on_bytes_is_the_buffers_until_it_is_baked() {
+        let v = |id: &str| Bytes { id: id.into(), len: 3 };
+        let add = |q: &str| Made::Add(Annot { page: 1, quote: q.into(), note: String::new() });
+        let mut b = Buffer::new(BufferId(1), "/a.pdf", "", Some("one".into()));
+        b.bytes = Some(v("one"));
+        b.make(add("a"), GroupId(1));
+        b.make(add("b"), GroupId(2));
+        assert!(b.dirty() && b.bytes == Some(v("one")) && b.made == [add("a"), add("b")]);
+        b.undo();
+        assert_eq!(b.made, [add("a")]);
+        b.undo();
+        assert!(b.made.is_empty() && !b.dirty(), "back to what is on disk");
+        b.redo();
+        b.redo();
+        assert_eq!(b.made, [add("a"), add("b")]);
+        // baked: a step of the last change's, and put
+        assert_eq!(b.bake_group(), Some(GroupId(2)));
+        b.set_bytes(v("baked"), GroupId(2));
+        assert!(b.made.is_empty() && b.bytes == Some(v("baked")) && b.undo.len() == 2);
+        b.clean_version = b.version;
+        b.disk_hash = Some("baked".into());
+        b.clean_hash = b.disk_hash.clone();
+        assert!(!b.dirty() && b.bake_group().is_none());
+        b.undo();
+        assert!(b.bytes == Some(v("one")) && b.made == [add("a")] && b.dirty(), "the last change and its baking, both");
+        b.redo();
+        assert!(b.bytes == Some(v("baked")) && b.made.is_empty() && !b.dirty());
+        // another version over changes made (Get): they go, and come back
+        b.make(add("c"), GroupId(3));
+        b.set_bytes(v("disk"), GroupId(4));
+        assert!(b.made.is_empty());
+        b.undo();
+        assert!(b.bytes == Some(v("baked")) && b.made == [add("c")]);
     }
 
     #[test]

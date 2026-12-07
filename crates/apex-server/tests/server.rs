@@ -2443,6 +2443,31 @@ fn a_file_that_is_not_text_opens_as_itself() {
     type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
     assert_eq!(std::fs::read(dir.join("paper.pdf")).unwrap(), marked);
     assert!(!dirty(&node, pdf), "{:?}", errors_text(&node));
+    // a change made on the bytes, not in them (a mark): the buffer's at
+    // once, dirty. The host cannot make the bytes of it, so Put asks a
+    // client to (`pdfput`), and writes nothing; made into a version by
+    // one (`Node::bake`), it is put
+    let mark = apex_core::buffer::Made::Add(apex_core::buffer::Annot { page: 1, quote: "words".into(), note: String::new() });
+    node.make(&mut log, b, mark).unwrap();
+    assert!(dirty(&node, pdf) && node.bytes_of(pdf) == Some(&now));
+    node.exec(&mut log, ExecCtx::Window(pdf), "Put").unwrap();
+    let asked = server.poll_execs(&mut log, &node);
+    assert!(asked.iter().any(|p| matches!(p, Proposal::ClientDo { verb, args } if verb == "pdfput" && *args == pdf.0.to_string())), "{asked:?}");
+    perform(&mut node, &mut log, asked.into_iter().filter(|p| !matches!(p, Proposal::ClientDo { .. })).collect());
+    assert_eq!(std::fs::read(dir.join("paper.pdf")).unwrap(), marked);
+    let baked = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n2 0 obj << /Subtype /Highlight >>\n3 0 obj\n".to_vec();
+    let (id, _) = server.blobs.add(&baked).unwrap();
+    node.bake(&mut log, b, apex_core::buffer::Bytes { id: id.hex(), len: baked.len() as u64 }).unwrap();
+    assert!(node.state.buffer(b).unwrap().made.is_empty() && dirty(&node, pdf));
+    type_and(&mut server, &mut log, &mut node, pdf, "", "Put");
+    assert_eq!(std::fs::read(dir.join("paper.pdf")).unwrap(), baked);
+    assert!(!dirty(&node, pdf), "{:?}", errors_text(&node));
+    // (Undo takes the mark back and its baking with it: the file's as it was)
+    node.undo(&mut log, ViewId::Body(pdf)).unwrap();
+    assert!(dirty(&node, pdf) && node.bytes_of(pdf) == Some(&now) && node.state.buffer(b).unwrap().made.is_empty());
+    node.redo(&mut log, ViewId::Body(pdf)).unwrap();
+    assert!(!dirty(&node, pdf));
+    let now = node.bytes_of(pdf).unwrap().clone();
     // our own write is no change; another's, the buffer follows when it
     // is clean, and is flagged stale when it is not
     let file = dir.join("paper.pdf");

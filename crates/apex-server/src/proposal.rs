@@ -436,7 +436,8 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                 return Ok(None);
             }
             let id = bytes.id.clone();
-            if b.bytes.as_ref() != Some(&bytes) {
+            // (the version it holds, with changes made on it: without them)
+            if b.bytes.as_ref() != Some(&bytes) || !b.made.is_empty() {
                 node.set_bytes(log, buffer, bytes)?;
             }
             if clean {

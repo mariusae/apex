@@ -438,7 +438,7 @@ impl Acme {
                 }
                 Content::Pdf => {
                     // (with the changes made here on their way, drawn now)
-                    let bytes = self.pdf_preview_of(at.window, r.id).unwrap_or_else(|| r.bytes.clone());
+                    let bytes = self.pdf_preview_of(at.window).unwrap_or_else(|| r.bytes.clone());
                     drop(medias);
                     self.pdf_body(at, bytes, cx)
                 }

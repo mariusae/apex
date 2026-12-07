@@ -4,7 +4,7 @@ How a file gets into a buffer, how a buffer gets back into the file, and
 what moves between the host and an app on the way: for text and for
 files that are not text (bytes), with the conflicts each step can meet.
 DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
-on disk", §12); this is the protocol, as built at protocol 93.
+on disk", §12); this is the protocol, as built at protocol 94.
 
 ## 1. Rules
 
@@ -109,6 +109,7 @@ way to a host file's bytes.
 | `name`, `kind`, `scratch` | the file's path; File, Dir, Errors…; no file behind it |
 | `text` | a `Text` (§6.2), for a text file |
 | `bytes` | `Bytes{id, len}`: the version held, for a file that is not text; `text` is then empty |
+| `made` | changes made on `bytes` and not in them yet (§7.2); ours is the bytes with these made |
 | `version` | rises with every modifying entry |
 | `clean_version` | `version` at the last load or Put |
 | `disk_hash` | **theirs**: the file as it is now, as far as the host has told: text hash, or version id for bytes; none, no file there |
@@ -126,7 +127,8 @@ With the content's own hash (**ours**) these are the three of a merge.
 
 Entries (buffer shard) that matter here: `Create{name, text, disk_hash,
 kind, scratch, bytes}`, `Edit{version, q0, nd, text, group}`,
-`Bytes{version, bytes, group}`, `Undo`/`Redo{version}`,
+`Bytes{version, bytes, group}`, `Made{version, change, group}`,
+`Undo`/`Redo{version}`,
 `Clean{version, disk_hash}` (base and theirs, both), `Disk{hash}`
 (theirs alone; none, the file gone), `Rename`.
 
@@ -261,68 +263,68 @@ the daemon, seeing it live, applies its replica up to the exec and:
    when there is one), keeps the last version read as the base for the
    next, and decodes it: PDF (PDFKit), image, or "Open".
 
-### 7.2 Changing a PDF (`app.rs`: `PdfQueue`, `pdf_change`)
+### 7.2 Changing a PDF (`Buffer::made`)
 
-A change made in the client is kept as **what it does**, not as bytes:
-`Mark(m)` (Highlight, Note), `Marks(ms)` (`%notes` put),
-`Merge{ours}` (Put over a change on disk, §7.4). Each window has a
-queue of them, oldest first, **one on its way at a time**:
+A change is kept as **what it does**, in the buffer, beside the
+version of the bytes it is made on: `Made::Add(mark)` (Highlight,
+Note), `Made::Set(marks)` (`%notes` put). It is an entry,
+`Made{version, change, group}`, as an edit of a text is:
 
 ```
 make (Highlight/Note, or Put in %notes)
-  → queued; the PDF redrawn at once as the bytes held with every queued change made on them
-pump: the first change made on the bytes the buffer holds now (PDFKit)
-  → push(bytes, base = the version held) on a thread
-landed:
-  push failed            → dropped, said in errors
-  buffer moved meanwhile → made again on what it holds now (up to 3 times, then dropped and said)
-  else                   → Bytes{version, new id}: the buffer's next version (dirty);
-                           then: Note → %notes written, a line under the mark;
-                                 Put  → put once the queue is empty
+  → Made: the buffer's at once: dirty, undoable, every client's, dumped
+shown: each client draws the bytes held with `made` made on them (PDFKit, one pass), kept
+Put  → bake: those bytes pushed (a patch from the version held)
+       → Bytes{new id}, `made` empty, in the last change's undo group
+       → the session's Put (§7.3)
 ```
 
-- Highlight, Note and Notes run in the client where they're clicked.
-  The plumb rules naming them remain, for `apex` and elsewhere; they
-  ask the client the same thing (`ClientDo`).
-- `%notes` follows the PDF: rewritten whenever the version held
-  changes, unless typed in since it was written.
-- A queued PDF's version is read even while it isn't drawn, so its
-  queue can't stall behind a hidden window.
+- No bytes are made and nothing is sent until Put. Nothing is in
+  flight between a change and the log, so there is nothing to queue,
+  retry or lose, and Undo is always of the last change.
+- **Only a client can bake** (PDFKit). A Put that reaches the daemon
+  with `made` not empty (`Putall`, `apex`) is answered with
+  `ClientDo{pdfput, window}`: the client bakes and puts. With no such
+  client the Put fails, saying so.
+- A bake that lands on a buffer changed meanwhile is made again of
+  what it holds (3 times, then said).
+- Any other `Bytes` (Get, a reload) lets `made` go, as part of its
+  undo step.
+- `%notes` follows what is shown: rewritten whenever the version or
+  `made` changes, unless typed in since it was written.
 
 ### 7.3 Put, Get and changes on disk
 
 The text paths with versions for hashes:
 
-- **Put**: waits for the queue. The daemon reads the version from its
-  store ("not all of its bytes are here" if it can't), `may_write` with
-  `files::bytes_at` (the disk's version id now), writes atomically,
-  records `written`, proposes `Clean{version, id}`.
+- **Put**: after the bake. The daemon reads the version from its
+  store, `may_write` with `files::bytes_at` (the disk's version id
+  now), writes atomically, records `written`, proposes `Clean{version, id}`.
 - **Get**: `SetBytes{version: None, bytes: disk's, clean: true}`, an
   undo step of its own.
 - **A change on disk** (`bytes_changed`): as §6.5, with
   `SetBytes{version: Some(v), clean}` for a clean buffer.
-- **Undo/Redo** move between versions; the client fetches the version
-  by id (normally already in its store).
+- **Undo/Redo** move between versions and changes made; the client
+  fetches a version by id (normally already in its store).
 
 ### 7.4 Put over a change on disk: merge
 
-When the buffer is stale, Put in the PDF or in `%notes` queues
-`Merge` instead of refusing:
+When the buffer is stale (and the file is there), Put in the PDF or
+in `%notes` merges instead of refusing (`pdf_pump`):
 
-1. Read on a thread: **theirs** = `disk_hash` (the disk's version as
-   it is now, which the daemon stored when it saw the change), **base** = `clean_hash`
-   (what our changes were made from), if the host still has it.
-2. `pdf::merge(base, ours, theirs)` on the marks: theirs, less the marks
-   ours took away from base, plus the marks ours put on (a mark is
-   page + words + note, counted; a note changed on both sides is there
-   as each has it; with no base, ours that theirs lacks).
-3. Written onto theirs (`with_marks`), pushed as a patch from theirs.
-4. Landed: `SetBytes{theirs, clean}` (as Get), then `Bytes{merged}`,
-   then Put. Undo once gives the disk's version alone.
+1. Read on a thread: **theirs** = `disk_hash`, **base** = `clean_hash`
+   (both pinned in the host's store, §3).
+2. `pdf::merge(base, ours, theirs)` on the marks, ours being those of
+   what is shown: theirs, less the marks ours took away from base,
+   plus the marks ours put on (a mark is page + words + note, counted;
+   a note changed on both sides is there as each has it; with no base,
+   ours that theirs lacks).
+3. `SetBytes{theirs, clean}` (as Get), then one change over it,
+   `Made::Set(merged)`, then the bake and the Put as in §7.2. Undo
+   once gives the disk's version alone.
 
-No refusal first, since nothing is overwritten. If the buffer is no
-longer stale by the merge's turn, a `%notes` merge becomes a plain
-`Marks` change and a body merge is dropped; the Put goes ahead either way.
+No refusal first, since nothing is overwritten. A disk that changes
+again before the Put is merged with again.
 
 ## 8. Conflicts at a glance
 
@@ -336,8 +338,9 @@ longer stale by the merge's turn, a `%notes` merge becomes a plain
 | reload arrives after typing | lowered to `Disk` by the leader | same |
 | disk changes between Put's check and its write | lost (the window is the read-then-rename; no lock) | same |
 | file deleted | stale (`Disk{none}`); Put asks once | same |
-| change lands on a moved buffer | — (edits are local and immediate) | made again on what's held, up to 3 times |
-| two changes made quickly | — | queued; both land, in order |
+| two changes made quickly | both entries, in order | same (`Made`) |
+| a change made during Put | stays dirty | the bake is made again of what is held |
+| Put with no client that can bake | — | fails, saying so (`pdfput`) |
 | a chunk or version the host has let go | reads as blanks (said on stderr); the daemon holds every text whole and keeps again what it sends | not let go while a buffer names it (pinned) |
 | not UTF-8 | shown with U+FFFD, Put to its own file refused | — (it is bytes) |
 
@@ -346,7 +349,7 @@ longer stale by the merge's turn, a `%notes` merge becomes a plain
 Logs live in memory only. The daemon dumps each session
 (`~/.apex/sessions/`, atomically, at most every 5 s, and on stop): each
 window's file and what isn't anywhere else: unsaved text, scratch
-windows, the bytes version held. Loading reads each file again and lays
+windows, the bytes version held and the changes made on it. Loading reads each file again and lays
 unsaved changes over it: dirty, one Undo from the file, stale if the
 file moved since. Undo history isn't kept.
 
@@ -375,6 +378,7 @@ version first; a client of another stops with advice. Recent bumps:
 | 91 | a large text as its chunks (`Text` on the wire as `Wire::Leaves`) |
 | 92 | `Buffer::clean_hash` |
 | 93 | stale worked out, not kept: `Buffer::stale` gone, `BufferOp::Stale` is `Disk{hash?}` |
+| 94 | changes made on bytes are the buffer's: `Buffer::made`, `BufferOp::Made`, a `Rec`'s `made`/`unmade` |
 
 ## 12. Not done
 
@@ -384,7 +388,7 @@ version first; a client of another stops with advice. Recent bumps:
   or reloaded.
 - Text encodings other than UTF-8 are refused, not converted.
 - Put's check and write aren't atomic against another writer.
-- Undo while a PDF change is still on its way undoes the step before
-  it; the change then lands on top.
+- A session in the app's own process (`HereHost`) has no one to ask
+  for `pdfput`: Put in the PDF's window bakes; `Putall` does not.
 - The attach snapshot carries undo history (≈770 KB for 115 KB of text
   after 100k keystrokes).
