@@ -331,6 +331,23 @@ impl Buffer {
         self.disk_hash != self.clean_hash && self.differs()
     }
 
+    /// The versions of a file's bytes this names (`Bytes::id`): the one
+    /// held, those Undo and Redo go to, the one it was made from and
+    /// the disk's. The host's store is to keep them while it does (a
+    /// change not put is nowhere else, and a merge wants its base).
+    pub fn versions(&self) -> Vec<&str> {
+        let Some(b) = &self.bytes else { return Vec::new() };
+        let mut out = vec![b.id.as_str()];
+        out.extend(self.clean_hash.as_deref());
+        out.extend(self.disk_hash.as_deref());
+        for r in self.undo.iter().chain(&self.redo).flat_map(|g| &g.recs) {
+            if let Some((a, b)) = &r.bytes {
+                out.extend([a.id.as_str(), b.id.as_str()]);
+            }
+        }
+        out
+    }
+
     /// The content is not the disk's (`disk_hash`; none: no file there).
     fn differs(&self) -> bool {
         let Some(disk) = &self.disk_hash else { return true };
@@ -791,6 +808,17 @@ mod tests {
         assert!(!b.dirty(), "back to what is on disk");
         b.redo();
         assert_eq!(b.bytes, Some(v("two")));
+        // every version it names, for the store to hold: the one held,
+        // the one it was made from, the disk's, and Undo's
+        b.set_bytes(v("three"), GroupId(2));
+        b.undo();
+        b.disk_hash = Some("theirs".into());
+        assert!(b.stale());
+        let mut named = b.versions();
+        named.sort();
+        named.dedup();
+        assert_eq!(named, ["one", "theirs", "three", "two"]);
+        assert!(Buffer::new(BufferId(2), "/a.txt", "text", Some("h".into())).versions().is_empty(), "a text names none");
         b.clean_version = b.version;
         b.disk_hash = Some("two".into());
         assert!(!b.dirty());

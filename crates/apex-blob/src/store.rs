@@ -5,6 +5,11 @@
 //! read is checked against its name: a damaged chunk is let go and is
 //! not there.
 //!
+//! Not all of it can be had again: a version made here and not yet
+//! put is nowhere else. Whoever names such versions pins them (`pin`,
+//! a file `ROOT/WHO.pins` of their ids), and a pinned version is not
+//! let go by anyone trimming the directory, whatever the size.
+//!
 //! Many threads may use one store; many stores one directory (a file is
 //! written whole under another name and moved into place).
 
@@ -15,6 +20,9 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use crate::{Hash, Manifest};
+
+/// How long a pin holds without being said again (`Store::pin`).
+pub const PIN_FOR: std::time::Duration = std::time::Duration::from_secs(90 * 86400);
 
 pub struct Store {
     root: PathBuf,
@@ -174,16 +182,65 @@ impl Store {
         files(&self.root)
     }
 
+    /// `who` (a name of its own, the same each time it runs) holds
+    /// versions `ids` and no others: none of their chunks is let go
+    /// while it does. None: it holds nothing. To be said again at
+    /// least every `PIN_FOR`: one not said for that long is taken to be
+    /// of a holder that is no more, and is dropped.
+    pub fn pin(&self, who: &str, ids: &[Hash]) -> io::Result<()> {
+        let p = self.root.join(format!("{who}.pins"));
+        if ids.is_empty() {
+            return match fs::remove_file(&p) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let text: String = ids.iter().map(|h| h.hex() + "\n").collect();
+        // (written anew though it says the same: it is said now)
+        let tmp = self.root.join(format!("{who}.pins.{}", std::process::id()));
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, &p)
+    }
+
+    /// The names of everything pinned, by anyone: the versions'
+    /// manifests and their chunks.
+    fn pinned(&self) -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        for f in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            if f.path().extension().is_none_or(|e| e != "pins") {
+                continue;
+            }
+            if f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > PIN_FOR)) {
+                let _ = fs::remove_file(f.path());
+                continue;
+            }
+            for id in fs::read_to_string(f.path()).unwrap_or_default().lines().filter_map(Hash::parse) {
+                if !out.insert(id.hex()) {
+                    continue;
+                }
+                // (read where it lies, and not as used: a pin does not
+                // make a version newer than it is)
+                let m = fs::read(self.path(&id)).ok().and_then(|b| Manifest::decode(&b));
+                out.extend(m.iter().flat_map(|m| m.chunks.iter().map(|(h, _)| h.hex())));
+            }
+        }
+        out
+    }
+
     /// Under its cap again, by three quarters of it: those used longest
-    /// ago let go first.
+    /// ago let go first, and nothing pinned (`pin`).
     pub fn trim(&self) {
         let mut files = self.files();
         let mut held: u64 = files.iter().map(|(_, n, _)| n).sum();
         let goal = self.cap / 4 * 3;
         files.sort_by_key(|(_, _, t)| *t);
+        let pinned = self.pinned();
         for (p, n, _) in files {
             if held <= goal {
                 break;
+            }
+            if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| pinned.contains(n)) {
+                continue;
             }
             if fs::remove_file(&p).is_ok() {
                 held -= n;
@@ -276,6 +333,36 @@ mod tests {
         let new = s.put(&noise(40_000, 10)).unwrap();
         assert!(!s.has(&old), "the oldest goes");
         assert!(s.has(&used) && s.has(&new));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pinned_version_is_not_let_go_however_long_ago_it_was_used() {
+        let root = scratch("pin");
+        let s = Store::open(&root, 110_000).unwrap();
+        let (kept, m) = s.add(&noise(40_000, 11)).unwrap();
+        let (loose, _) = s.add(&noise(40_000, 12)).unwrap();
+        let long_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+        for (p, _, _) in s.files() {
+            fs::File::options().append(true).open(&p).unwrap().set_modified(long_ago).unwrap();
+        }
+        s.pin("me", &[kept]).unwrap();
+        // another store on the directory trims it: the pin is the directory's
+        let other = Store::open(&root, 110_000).unwrap();
+        other.put(&noise(40_000, 13)).unwrap();
+        other.trim();
+        assert!(s.read(&kept).is_some(), "all of the pinned version is here");
+        assert!(m.chunks.iter().all(|(h, _)| s.has(h)));
+        assert!(s.read(&loose).is_none(), "and the one nobody holds went first");
+        // let go of: as any other
+        s.pin("me", &[]).unwrap();
+        for (p, _, _) in s.files() {
+            fs::File::options().append(true).open(&p).unwrap().set_modified(long_ago).unwrap();
+        }
+        other.put(&noise(60_000, 14)).unwrap();
+        other.put(&noise(60_000, 15)).unwrap();
+        other.trim();
+        assert!(s.read(&kept).is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }

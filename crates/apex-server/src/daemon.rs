@@ -351,6 +351,9 @@ pub struct Daemon {
     /// this machine; a test's daemon one of its own. None: it could not
     /// be made, and `apex-blob:` says so.
     blobs: Option<std::sync::Arc<apex_blob::Store>>,
+    /// The versions held in it for the sessions' buffers (`pin`), and
+    /// when that was last said.
+    pinned: Option<(Vec<apex_blob::Hash>, std::time::Instant)>,
 }
 
 /// How often the daemon looks for sessions to write down: the most
@@ -408,7 +411,7 @@ impl Daemon {
                 }
             });
         }
-        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx, blobs: None };
+        let mut d = Daemon { socket: path.to_path_buf(), host_profile, sessions: BTreeMap::new(), next_session: 1, conns: HashMap::new(), pending: HashMap::new(), next_pending: 1, tool_plumbs: HashMap::new(), next_tool_plumb: 1, asks: HashMap::new(), next_relay: RELAYED, clip_asks: HashMap::new(), next_clip_ask: 1, held: HashMap::new(), finds: HashMap::new(), dumps, saved: HashMap::new(), notices: Vec::new(), unsaved: BTreeSet::new(), rx, tx, blobs: None, pinned: None };
         let root = if d.dumps.is_some() { apex_blob::store::default_root() } else { std::env::temp_dir().join(format!("apex-blobs-{}-{}", std::process::id(), d.socket.display().to_string().len())) };
         // the store is where this process's texts' chunks are, too: it
         // holds every text whole, and keeps the chunks of a large one,
@@ -694,6 +697,7 @@ impl Daemon {
     /// change: it goes with the next.
     fn save(&mut self, all: bool) {
         let Some(dir) = self.dumps.clone() else { return };
+        self.pin();
         let mut failed = Vec::new();
         for (key, s) in &self.sessions {
             let applied: BTreeMap<Shard, Seq> = s.view.state.applied.iter().filter(|(sh, _)| !matches!(sh, Shard::Term(_))).map(|(a, b)| (*a, *b)).collect();
@@ -723,6 +727,29 @@ impl Daemon {
         for (key, e) in failed {
             let text = format!("the session could not be saved to disk: {e}; until it can, what is not Put would be lost with the daemon ({})\n", dir.display());
             self.after(&key, vec![Proposal::Errors { dir: None, text }]);
+        }
+    }
+
+    /// Hold in the store every version of a file's bytes a buffer of
+    /// any session names (`Buffer::versions`): the store lets go of
+    /// what was used longest ago, and a change not yet put, the steps
+    /// Undo goes back over, and what a merge is made from are nowhere
+    /// else. Under this daemon's name, so the next one in its place
+    /// holds what it finds its sessions naming, and no more.
+    fn pin(&mut self) {
+        let Some(store) = &self.blobs else { return };
+        let mut ids: Vec<apex_blob::Hash> = self.sessions.values().flat_map(|s| s.view.state.buffers.values()).flat_map(|b| b.versions()).filter_map(apex_blob::Hash::parse).collect();
+        ids.sort();
+        ids.dedup();
+        // (said again each day: a pin nobody has said for long is one
+        // whose daemon is no more, `Store::pin`)
+        if self.pinned.as_ref().is_some_and(|(was, at)| *was == ids && at.elapsed() < std::time::Duration::from_secs(86400)) {
+            return;
+        }
+        let who = format!("apexd-{}", &apex_blob::Hash::of(self.socket.to_string_lossy().as_bytes()).hex()[..12]);
+        match store.pin(&who, &ids) {
+            Ok(()) => self.pinned = Some((ids, std::time::Instant::now())),
+            Err(e) => eprintln!("apexd: the store of files' bytes: versions not held: {e}"),
         }
     }
 

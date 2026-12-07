@@ -20,7 +20,8 @@ on disk", §12); this is the protocol, as built at protocol 93.
    (manifests). The bytes travel on the I/O plane (`apex-blob:`, §4),
    fetched by whoever needs them.
 4. **The log never names what the host lacks.** A version enters a
-   buffer's log only once the host's store holds it whole, so Undo,
+   buffer's log only once the host's store holds it whole, and the
+   store holds it for as long as a buffer names it (pins, §3), so Undo,
    Put and every other attached UI can always resolve it.
 5. **Dirty and stale are worked out from versions, not set as flags.**
    A buffer knows three things: what it was made from (base), what it
@@ -54,6 +55,12 @@ local store answering as the daemon would (`HereHost`).
   their ids are, without either being whole.
 - **Stores** (`apex_blob::Store`): chunks and manifests by name, capped
   (8 GiB), oldest let go first, every read checked against its name.
+  A store is a cache, except for what is nowhere else: the daemon
+  **pins** every version its sessions' bytes buffers name (the one
+  held, Undo's and Redo's, the base and the disk's: `Buffer::versions`),
+  in `ROOT/apexd-….pins`, rewritten as that changes and at least daily.
+  Nothing pinned is let go, by any process trimming the directory; a
+  pin not restated for 90 days is dropped.
   - the host's (the daemon's): what it has read and been sent;
   - the app's, `~/Library/Caches/apex/blobs`: what it has been sent or
     made, shared by every session and kept between them.
@@ -331,7 +338,7 @@ longer stale by the merge's turn, a `%notes` merge becomes a plain
 | file deleted | stale (`Disk{none}`); Put asks once | same |
 | change lands on a moved buffer | — (edits are local and immediate) | made again on what's held, up to 3 times |
 | two changes made quickly | — | queued; both land, in order |
-| a chunk or version the host has let go | reads as blanks (said on stderr) | Put fails "not all of its bytes are here" |
+| a chunk or version the host has let go | reads as blanks (said on stderr); the daemon holds every text whole and keeps again what it sends | not let go while a buffer names it (pinned) |
 | not UTF-8 | shown with U+FFFD, Put to its own file refused | — (it is bytes) |
 
 ## 9. Sessions on disk

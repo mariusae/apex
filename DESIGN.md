@@ -3055,6 +3055,14 @@ a text has, bytes have, by the same means:
   and, a change unput the store still has, that over it, dirty (and
   stale if the file moved since). A dump of an older apex's file shown
   as itself (`WinKind::Media`, its text its marks) is the file's bytes.
+- **The store holds what a buffer names.** It is a cache, letting go of
+  what was used longest ago, and yet the only place a change not put
+  is, and the steps Undo goes back over, and what a merge is made
+  from. So the daemon pins them (`Daemon::pin`, `Store::pin`): every
+  version its sessions' buffers name (`Buffer::versions`), in a file
+  in the store's directory, which any process trimming it reads. A
+  pin is restated daily and dropped after ninety days unsaid, so one
+  left by a daemon that is no more does not hold for ever.
 
 `Media` is no kind: such a window is a `File`'s, drawn as what its
 bytes are by the client (`Node::is_bytes`), which fetches the version
