@@ -2233,7 +2233,7 @@ fn a_file_changed_twice_under_edits_is_known_as_it_is_now() {
     let b = node.state.window(w).unwrap().body_buffer().unwrap();
     let base = node.state.buffer(b).unwrap().disk_hash.clone();
     node.insert_text(&mut log, b, 0, "mine ").unwrap();
-    let mut change = |server: &mut Server, log: &mut Log, node: &mut Node, text: &str| {
+    let change = |server: &mut Server, log: &mut Log, node: &mut Node, text: &str| {
         std::fs::write(&path, text).unwrap();
         let props = server.pump(log, node, ServerEvent::File(path.clone()));
         perform(node, log, props);

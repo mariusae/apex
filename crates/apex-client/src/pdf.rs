@@ -635,19 +635,6 @@ pub fn merge(base: &[Mark], ours: &[Mark], theirs: &[Mark]) -> Vec<Mark> {
     out
 }
 
-/// The PDF `bytes` are with `marks` on it and no others of the kinds
-/// marks are (highlights, notes): `%notes` put. None for bytes that are
-/// no PDF PDFKit can read and write.
-pub fn with_marks(bytes: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
-    remade(bytes, marks, true)
-}
-
-/// The PDF `bytes` are with `mark` on it besides those it has:
-/// Highlight, Note.
-pub fn with_mark(bytes: &[u8], mark: &Mark) -> Option<Vec<u8>> {
-    remade(bytes, std::slice::from_ref(mark), false)
-}
-
 /// The PDF `bytes` are with the changes `made` on it, each in its
 /// turn (`Buffer::made`): what is shown of a PDF changed here, and
 /// what is put. One reading and one writing of it, however many.
@@ -686,39 +673,6 @@ pub fn with_made(bytes: &[u8], made: &[apex_core::buffer::Made]) -> Option<Vec<u
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (bytes, made);
-        None
-    }
-}
-
-/// The PDF `bytes` are made again by PDFKit, `marks` drawn on it --
-/// over none of the kinds they are, when `only`.
-fn remade(bytes: &[u8], marks: &[Mark], only: bool) -> Option<Vec<u8>> {
-    #[cfg(target_os = "macos")]
-    // SAFETY: a document of its own, made and released here; PDFKit on
-    // the main thread
-    unsafe {
-        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
-        let d: *mut Object = msg_send![class!(PDFDocument), alloc];
-        let d: *mut Object = msg_send![d, initWithData: data];
-        if d.is_null() {
-            return None;
-        }
-        if only {
-            strip(d, true);
-        }
-        draw(d, marks);
-        let out: *mut Object = msg_send![d, dataRepresentation];
-        let r = (!out.is_null()).then(|| {
-            let n: usize = msg_send![out, length];
-            let p: *const u8 = msg_send![out, bytes];
-            std::slice::from_raw_parts(p, n).to_vec()
-        });
-        let _: () = msg_send![d, release];
-        r
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (bytes, marks, only);
         None
     }
 }
@@ -1141,15 +1095,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_pdf_marked_here_and_on_disk_is_merged_with_both_marks() {
+        use apex_core::buffer::Made;
         let base = one_page("the quick brown fox jumps over the lazy dog");
         let Some(m0) = marks(&base) else { return eprintln!("PDFKit did not read it here") };
         assert!(m0.is_empty());
         let mark = |quote: &str, note: &str| Mark { page: 1, quote: quote.into(), note: note.into() };
-        let ours = with_mark(&base, &mark("quick brown", "mine")).expect("marked here");
-        let theirs = with_mark(&base, &mark("lazy dog", "theirs")).expect("marked there");
+        let ours = with_made(&base, &[Made::Add(mark("quick brown", "mine"))]).expect("marked here");
+        let theirs = with_made(&base, &[Made::Add(mark("lazy dog", "theirs"))]).expect("marked there");
         let (o, t) = (marks(&ours).unwrap(), marks(&theirs).unwrap());
         assert_eq!(o.len(), 1, "{o:?}");
-        let merged = with_marks(&theirs, &merge(&m0, &o, &t)).expect("merged");
+        let merged = with_made(&theirs, &[Made::Set(merge(&m0, &o, &t))]).expect("merged");
         let got = marks(&merged).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(got.iter().any(|m| m.quote.contains("quick") && m.note == "mine") && got.iter().any(|m| m.quote.contains("lazy") && m.note == "theirs"), "{got:?}");

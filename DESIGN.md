@@ -3074,14 +3074,14 @@ bytes are by the client (`Node::is_bytes`), which fetches the version
 the buffer holds by its id (`blobs::fetch_id`) -- not the file, which
 it no longer watches: a change comes in the log.
 
-**A PDF's marks are in its bytes.** Highlight and Note change the PDF:
-PDFKit makes the document again from the bytes shown with the mark on
-it (`pdf::with_mark`), they go to the host as a patch from the version
-shown, and are the buffer's next version. `%notes` is a lens both ways
-on the marks the PDF has (`pdf::marks`): written from the PDF and
-again whenever the PDF changes, while it is as it was written; Put in
-it writes what it says into the PDF (`with_marks`), a change as a mark
-is, and puts the PDF.
+**A PDF's marks are in its bytes**, once it is put. Highlight and
+Note are changes made on the PDF (below), and PDFKit makes the
+document with them on it (`pdf::with_made`), to show and, at Put, to
+send to the host as a patch from the version held. `%notes` is a lens
+both ways on the marks the PDF shown has (`pdf::marks`): written from
+it and again whenever it changes, while it is as it was written; Put
+in it makes what it says the PDF's marks, a change as a mark is, and
+puts the PDF.
 
 *A change made on bytes is the buffer's, as an edit of a text is*
 (protocol 94; `Buffer::made`, `BufferOp::Made`). A text's log holds
