@@ -4122,6 +4122,17 @@ impl Element for TextElement {
                             bottom_right: if i + 1 == rows { fr } else { px(0.) },
                         };
                         window.paint_quad(fill(Bounds::from_corners(point(x0, y0), point(right, y1)), rgb(light)).corner_radii(corners));
+                        // where the row under the head comes out from
+                        // under the first, the corner between them turns
+                        // in as round as the others turn out: the field
+                        // in the square of the corner, and the bar over
+                        // it with its own corner round -- so the head's
+                        // foot runs into the field's side in one curve
+                        if juts && from - left >= fr * 2. {
+                            let nook = Bounds::from_corners(point(from - fr, y0 - fr), point(from, y0));
+                            window.paint_quad(fill(nook, rgb(light)));
+                            window.paint_quad(fill(nook, bg).corner_radii(gpui::Corners { bottom_right: fr, ..Default::default() }));
+                        }
                     }
                 }
                 // the session's row, and a column's tag: the same ground under
