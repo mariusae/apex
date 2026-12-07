@@ -78,7 +78,11 @@ pub struct Loader<'a> {
 
 impl Host for Loader<'_> {
     fn read(&mut self, name: &str) -> Option<(String, String)> {
-        self.server.read_path(Path::new(name)).ok()
+        let read = self.server.read_path(Path::new(name)).ok()?;
+        if Path::new(name).is_file() {
+            self.server.keep_base(&read.1);
+        }
+        Some(read)
     }
 
     fn term(&mut self, log: &mut Log, dir: &str, history: &str, resume: Option<&apex_core::dump::DumpResume>) -> Option<TermId> {

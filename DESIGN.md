@@ -1269,8 +1269,28 @@ and what is on disk (`disk_hash`). It is stale while the disk's is
 neither of the other two, so a file back as it was read is not stale,
 and a second change under the same edits is the one known (a flag set
 once named the first, and a merge was made with a file no longer
-there). `Put` on a stale buffer
-refuses once with "modified since last read" and writes on the second.
+there).
+
+*Put over a change on disk* (protocol 96) has one rule, for a text
+and for a PDF: **a Put that loses nothing is made; one that would is
+asked of, once.** The three hashes name three texts, and the daemon
+has all of them: what the buffer was made from it kept in its store
+when it read or wrote it (`Server::keep_base`; a text's hash is the id
+of the version its bytes are, and the buffer's naming it pins it),
+ours is the buffer, theirs the file as it is this moment. They are
+merged by line (`merge::merge3`, diff3 over Myers' edit scripts): a
+run of lines one side left alone is the other's, one both made the
+same is that. Where that is all there is, the merge is written and
+the buffer takes it (`Proposal::Merged`) as a PDF's does: first the
+disk's, clean, as Get gives it, then the merge over it -- so Undo is
+the file as it was there, and Undo again the text as it was here --
+and a line in the errors window says it was done, since a merge of
+lines that reads well can still be wrong. Where both changed the same
+lines, or lines next to each other, nothing is written: `Put` refuses
+once with "changed on disk since it was read" and writes on the
+second, as acme does. A buffer typed in while the merge was written
+is not given it: it is told the file is the merge now, is stale
+against it, and merges again at its next Put.
 Directory windows are watched too (the directory itself, for its
 entries): a change under it lists the directory anew when the window
 is clean, and flags it stale when edited, the same flow. A stale

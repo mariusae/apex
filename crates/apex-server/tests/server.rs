@@ -2255,6 +2255,65 @@ fn a_file_changed_twice_under_edits_is_known_as_it_is_now() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Put over a file that changed on disk since it was read: where what
+/// was changed there and here are apart, both are kept -- the file and
+/// the buffer are the merge, nothing asked, Undo the file as it was
+/// there. Changed in the same lines, it is asked of once, as ever, and
+/// the second Put writes over it.
+#[test]
+fn a_put_over_a_file_changed_elsewhere_keeps_both_changes() {
+    let (mut log, mut node, col, mut server, _rx) = session();
+    let dir = tempdir("merge");
+    let path = dir.join("f.txt");
+    let base = "one\ntwo\nthree\nfour\nfive\n";
+    std::fs::write(&path, base).unwrap();
+    let w = open(&server, &mut log, &mut node, col, &dir, "f.txt");
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    // (a text's hash is the id of the version its bytes are: what it
+    // was made from is kept in the store under it)
+    assert_eq!(node.state.buffer(b).unwrap().clean_hash.as_deref(), Some(apex_blob::Manifest::of(base.as_bytes()).0.id().hex().as_str()));
+    // here: the first line; there: the last, told or not
+    node.insert_text(&mut log, b, 0, "mine ").unwrap();
+    std::fs::write(&path, "one\ntwo\nthree\nfour\nfive theirs\n").unwrap();
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    let merged = "mine one\ntwo\nthree\nfour\nfive theirs\n";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), merged, "{:?}", errors_text(&node));
+    assert_eq!(body_text(&node, w), merged);
+    assert!(!dirty(&node, w) && !node.state.buffer(b).unwrap().stale());
+    assert!(errors_text(&node).contains("f.txt: changed on disk since it was read: put with what was changed there"), "{:?}", errors_text(&node));
+    // our own write, no change
+    assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
+    // Undo: the file as it was there; again: the text as it was here
+    node.undo(&mut log, ViewId::Body(w)).unwrap();
+    assert_eq!(body_text(&node, w), "one\ntwo\nthree\nfour\nfive theirs\n");
+    node.undo(&mut log, ViewId::Body(w)).unwrap();
+    assert_eq!(body_text(&node, w), "mine one\ntwo\nthree\nfour\nfive\n");
+    node.redo(&mut log, ViewId::Body(w)).unwrap();
+    node.redo(&mut log, ViewId::Body(w)).unwrap();
+    assert!(!dirty(&node, w));
+
+    // the same line changed there and here: asked of, then written over
+    node.insert_text(&mut log, b, 0, "again ").unwrap();
+    std::fs::write(&path, "THEIRS one\ntwo\nthree\nfour\nfive theirs\n").unwrap();
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert!(errors_text(&node).contains("f.txt: changed on disk since it was read; Put again to overwrite, or Get to reload"), "{:?}", errors_text(&node));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "THEIRS one\ntwo\nthree\nfour\nfive theirs\n");
+    assert!(dirty(&node, w));
+    type_and(&mut server, &mut log, &mut node, w, "", "Put");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("again {merged}"));
+    assert!(!dirty(&node, w));
+
+    // a merge that lands on a buffer changed meanwhile: the buffer is
+    // told of the file, stale, and keeps what it holds to merge again
+    let v = node.state.buffer(b).unwrap().version;
+    node.insert_text(&mut log, b, 0, "typed ").unwrap();
+    let was = body_text(&node, w);
+    perform(&mut node, &mut log, vec![Proposal::Merged { buffer: b, version: v, theirs: apex_server::Read::text("x\n"), merged: "y\n".into(), hash: "merged".into() }]);
+    assert_eq!(body_text(&node, w), was);
+    assert!(node.state.buffer(b).unwrap().stale() && node.state.buffer(b).unwrap().disk_hash.as_deref() == Some("merged"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A file removed (or renamed away) under its window: the text stays, a
 /// clean buffer's too; the window is flagged as one whose file changed,
 /// and Put asks once before writing it back. A name that never had a

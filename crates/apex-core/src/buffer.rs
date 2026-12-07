@@ -371,12 +371,14 @@ impl Buffer {
         self.disk_hash != self.clean_hash && self.differs()
     }
 
-    /// The versions of a file's bytes this names (`Bytes::id`): the one
-    /// held, those Undo and Redo go to, the one it was made from and
-    /// the disk's. The host's store is to keep them while it does (a
+    /// The versions this names: of a file's bytes (`Bytes::id`), the
+    /// one held, those Undo and Redo go to, the one it was made from
+    /// and the disk's; of a text, the one it was made from. The host's store is to keep them while it does (a
     /// change not put is nowhere else, and a merge wants its base).
     pub fn versions(&self) -> Vec<&str> {
-        let Some(b) = &self.bytes else { return Vec::new() };
+        // (a text's: what it was made from, for a Put over a file that
+        // changed to merge with -- the host keeps a text it read, §9)
+        let Some(b) = &self.bytes else { return self.clean_hash.as_deref().into_iter().collect() };
         let mut out = vec![b.id.as_str()];
         out.extend(self.clean_hash.as_deref());
         out.extend(self.disk_hash.as_deref());
@@ -930,7 +932,7 @@ mod tests {
         named.sort();
         named.dedup();
         assert_eq!(named, ["one", "theirs", "three", "two"]);
-        assert!(Buffer::new(BufferId(2), "/a.txt", "text", Some("h".into())).versions().is_empty(), "a text names none");
+        assert_eq!(Buffer::new(BufferId(2), "/a.txt", "text", Some("h".into())).versions(), ["h"], "a text, what it was made from");
         b.clean_version = b.version;
         b.disk_hash = Some("two".into());
         assert!(!b.dirty());

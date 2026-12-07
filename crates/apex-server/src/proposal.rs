@@ -120,6 +120,14 @@ pub enum Proposal {
     Reload { window: FaceRef },
     /// A buffer page scrolled (a preview following its file's caret).
     PageScroll { window: FaceRef, scroll: Option<apex_core::Scroll> },
+    /// `Put` over a file that changed on disk, where what was changed
+    /// there and what was changed here are apart (`merge::merge3`): the
+    /// file is now `merged`, hashing to `hash`. The buffer, if it is
+    /// still at `version`, takes the disk's (`theirs`), clean, as Get
+    /// gives it, and over it the merge, clean: an Undo is the file as
+    /// it was there, another the text as it was here. One changed
+    /// since is only told of the file (`Disk`), and merges again.
+    Merged { buffer: BufferId, version: Version, theirs: Read, merged: apex_core::text::Text, hash: String },
     /// A buffer's file as it is now (`Read`), for the buffer to take,
     /// clean: unconditionally (`Get`), or only if the buffer is still at
     /// `version` (a watched file changed) -- one edited meanwhile is
@@ -576,10 +584,30 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             Ok(None)
         }
         Proposal::Nav { back, from } => node.nav(log, back, from),
+        Proposal::Merged { buffer, version, theirs, merged, hash } => {
+            let b = node.state.buffer(buffer)?;
+            if b.version != version || b.bytes.is_some() {
+                // changed while the file was written: it is the merge
+                // now, which this was not made from
+                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Disk { hash: Some(hash) }))?;
+                return Ok(None);
+            }
+            if let Read::Text { text, hash } = theirs {
+                node.set_content(log, buffer, text)?;
+                let version = node.state.buffer(buffer)?.version;
+                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash) }))?;
+            }
+            node.set_content(log, buffer, merged)?;
+            let version = node.state.buffer(buffer)?.version;
+            node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash) }))?;
+            Ok(None)
+        }
         Proposal::PutTrimmed { buffer, version, runs, hash } => {
             if node.state.buffer(buffer)?.version != version {
                 // typed into while the file was written: what is on disk
-                // is no longer what the buffer holds, so it stays dirty
+                // is the buffer as it was then (but for the blanks), so
+                // it is dirty, and made from that
+                node.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Clean { version, disk_hash: Some(hash) }))?;
                 return Ok(None);
             }
             node.delete_runs(log, buffer, &runs)?;

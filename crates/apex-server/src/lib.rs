@@ -330,6 +330,10 @@ pub fn here_store() -> std::sync::Arc<apex_blob::Store> {
         .clone()
 }
 
+/// The longest text a Put merges with a file that changed (and whose
+/// base is kept for it, `Server::keep_base`).
+const MERGED_MOST: usize = 16 << 20;
+
 /// The version of a file's bytes, as a buffer holds it: its id in
 /// hex, and its length.
 pub fn bytes_of(store: &apex_blob::Store, path: &Path) -> Result<apex_core::buffer::Bytes, String> {
@@ -510,6 +514,9 @@ impl Server {
             return Ok(Proposal::OpenWindow { col, from, name: path.to_string_lossy().to_string(), kind: WinKind::File, text: Text::default(), hash, select_line, bytes: Some(bytes) });
         }
         let (display, text) = self.read_path(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if path.is_file() {
+            self.keep_base(&text);
+        }
         // (a large one of its chunks, kept to be fetched: `Text::new`)
         let text = Text::new(&text);
         let hash = text.content_hash();
@@ -582,6 +589,30 @@ impl Server {
         let warned = self.put_warned.get(&b).filter(|(n, _)| *n == name).map(|(_, was)| was.clone());
         let basis = files::Basis { hash: disk_hash, stale, seen, lossy, renamed, warned };
         let at = files::at(&target, bytes.is_some());
+        // a text over a file that changed since it was read: what was
+        // changed there and here, apart, are both kept -- the file and
+        // the buffer are the merge -- and nothing is asked, since
+        // nothing is lost. Changed in the same place, it is asked of
+        // as ever (`may_write`): once, then the Put writes over it
+        if let (None, false, false, files::At::Holds { hash: theirs, utf8: true }) = (&bytes, renamed, basis.lossy, &at) {
+            if basis.hash.as_ref().is_some_and(|base| base != theirs) && *theirs != hash {
+                if let Some((there, merged)) = self.merged(basis.hash.as_deref().expect("some"), std::str::from_utf8(&data).unwrap_or_default(), &target, theirs) {
+                    files::write(&target, merged.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+                    let read = Read::text(merged.as_str());
+                    let hash = read.id().to_string();
+                    self.put_warned.remove(&b);
+                    self.known().wrote(&target);
+                    self.keep_base(&merged);
+                    self.watches.written.insert(target, hash.clone());
+                    let Read::Text { text: merged, .. } = read else { unreachable!() };
+                    let dir = Path::new(&name).parent().map(|d| d.to_string_lossy().to_string());
+                    return Ok(vec![
+                        Proposal::Merged { buffer: b, version, theirs: Read::text(there.as_str()), merged, hash },
+                        Proposal::Errors { dir, text: format!("{name}: changed on disk since it was read: put with what was changed there (Undo: the file as it was there)\n") },
+                    ]);
+                }
+            }
+        }
         if let Err(r) = files::may_write(&name, &at, &basis, &hash) {
             if let Some(was) = r.warned {
                 self.put_warned.insert(b, (name, was));
@@ -589,6 +620,9 @@ impl Server {
             return Err(r.text);
         }
         files::write(&target, &data).map_err(|e| format!("{name}: {e}"))?;
+        if bytes.is_none() {
+            self.keep_base(std::str::from_utf8(&data).unwrap_or_default());
+        }
         self.put_warned.remove(&b);
         self.known().wrote(&target);
         self.watches.written.insert(target, hash.clone());
@@ -608,6 +642,32 @@ impl Server {
         Ok(Proposal::Reread { buffer: b, version: None, read })
     }
 
+    /// The text a file was read as or written with, kept in the store
+    /// under its hash (a text's hash is the id of the version its bytes
+    /// are): what a buffer was made from (`Buffer::clean_hash`), there
+    /// for a Put over a changed file to merge with, and held while a
+    /// buffer names it (`Daemon::pin`). Not one too large to merge.
+    fn keep_base(&self, text: &str) {
+        if text.len() <= MERGED_MOST {
+            let _ = self.blobs.add(text.as_bytes());
+        }
+    }
+
+    /// `ours`, made from the text hashing to `base`, merged with the
+    /// file at `path` as it is now (hashing to `theirs`): the file's
+    /// text and the merge. None when what it was made from is no
+    /// longer kept, the file is another again, or both changed the same
+    /// lines (`merge::merge3`).
+    fn merged(&self, base: &str, ours: &str, path: &Path, theirs: &str) -> Option<(String, String)> {
+        let base = String::from_utf8(self.blobs.read(&apex_blob::Hash::parse(base)?)?).ok()?;
+        let (there, utf8) = files::decode(std::fs::read(path).ok()?);
+        if !utf8 || there.len() > MERGED_MOST || ours.len() > MERGED_MOST || Text::new(&there).content_hash() != theirs {
+            return None;
+        }
+        let merged = apex_core::merge::merge3(&base, ours, &there)?;
+        Some((there, merged))
+    }
+
     /// The file at `path` read as `buf` holds one: the version of its
     /// bytes, now in the store, or its text (a directory's, its names).
     fn read_as(&self, buf: &apex_core::buffer::Buffer, path: &Path) -> std::io::Result<Read> {
@@ -622,6 +682,9 @@ impl Server {
             return Err(std::io::Error::other("a directory now"));
         }
         let (_, text) = self.read_path(path)?;
+        if buf.kind == WinKind::File {
+            self.keep_base(&text);
+        }
         Ok(Read::text(text.as_str()))
     }
 

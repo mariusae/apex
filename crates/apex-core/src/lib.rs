@@ -17,6 +17,7 @@ pub mod expand;
 pub mod fuzzy;
 pub mod ids;
 pub mod listing;
+pub mod merge;
 pub mod log;
 pub mod marks;
 pub mod meta;

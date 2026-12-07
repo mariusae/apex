@@ -4,7 +4,7 @@ How a file gets into a buffer, how a buffer gets back into the file, and
 what moves between the host and an app on the way: for text and for
 files that are not text (bytes), with the conflicts each step can meet.
 DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
-on disk", §12); this is the protocol, as built at protocol 95.
+on disk", §12); this is the protocol, as built at protocol 96.
 
 ## 1. Rules
 
@@ -56,8 +56,9 @@ local store answering as the daemon would (`HereHost`).
 - **Stores** (`apex_blob::Store`): chunks and manifests by name, capped
   (8 GiB), oldest let go first, every read checked against its name.
   A store is a cache, except for what is nowhere else: the daemon
-  **pins** every version its sessions' bytes buffers name (the one
-  held, Undo's and Redo's, the base and the disk's: `Buffer::versions`),
+  **pins** every version its sessions' buffers name (of bytes: the
+  one held, Undo's and Redo's, the base and the disk's; of a text: its
+  base, kept to merge with -- `Buffer::versions`),
   in `ROOT/apexd-….pins`, rewritten as that changes and at least daily.
   Nothing pinned is let go, by any process trimming the directory; a
   pin not restated for 90 days is dropped.
@@ -135,7 +136,8 @@ kind, scratch, bytes}`, `Edit{version, q0, nd, text, group}`,
 Proposals the daemon sends for I/O: `OpenWindow`, `Reread{buffer, version?,
 read}` (`read`: `Text{text, hash}` or `Bytes{id, len}`),
 `Clean{buffer, version, hash}`, `PutTrimmed{buffer, version, runs,
-hash}`, `Disk{buffer, hash}`, `SetPath`, `Errors`.
+hash}`, `Merged{buffer, version, theirs, merged, hash}`,
+`Disk{buffer, hash}`, `SetPath`, `Errors`.
 
 A proposal carrying `version: Some(v)` was judged against the daemon's
 replica at `v`. The replica lags the leader by a round trip, so the
@@ -210,8 +212,9 @@ the daemon, seeing it live, applies its replica up to the exec and:
    too, as an undo step of its own (`PutTrimmed`).
 3. **Check** (`files::at`, `may_write`): the file read and hashed *now*,
    not trusted to the watcher. A file that is still the buffer's base
-   is the buffer's to write. Otherwise refused once for each thing
-   found, and a second Put overwrites exactly what the first warned of:
+   is the buffer's to write. One that changed is **merged** with where
+   it can be (§6.6). Otherwise refused once for each thing found, and
+   a second Put overwrites exactly what the first warned of:
    - "changed on disk since it was read; Put again to overwrite, or Get to reload"
    - "no longer on disk; Put again to write it back"
    - "already exists; Put again to overwrite it" (a new name)
@@ -252,6 +255,30 @@ the daemon, seeing it live, applies its replica up to the exec and:
   and suffix (found by chunk names for a large text, so the unchanged
   chunks aren't read), as one undo group; views adjust through the
   normal edit path. Then `Clean{version, hash}`.
+
+### 6.6 Put over a change on disk: merge
+
+One rule for every file: **a Put that loses nothing is made; one that
+would is asked of, once.**
+
+- **Base.** The daemon keeps each text it reads or writes (16 MiB at
+  most) in its store, under its hash (`keep_base`; a text's hash is
+  the id of the version its bytes are), and pins what a buffer was
+  made from (`clean_hash`, §3).
+- **Merge** (`Server::merged`, `merge::merge3`): base, ours (the
+  buffer, as it would be written) and theirs (the file, now) by line,
+  diff3. A run of lines one side left alone is the other's; one both
+  made the same is that; one each made its own way, or next to the
+  other's, is a conflict.
+- **No conflict**: the merge is written, and the daemon proposes
+  `Merged{buffer, version, theirs, merged, hash}` with a line in the
+  errors window. The leader, still at `version`, takes theirs, clean
+  (as Get), then the merge over it, clean: Undo once is the file as it
+  was there, twice the text as it was here. Changed since, the buffer
+  is only told (`Disk{hash}`): stale against the merge, to merge again.
+- **Conflict**, no base kept, a text not UTF-8 or too large, or texts
+  that differ by more than 2000 lines: the refusal of step 3, then the
+  overwrite.
 
 ## 7. Files that are not text (bytes)
 
@@ -333,8 +360,9 @@ again before the Put is merged with again.
 | race | text | bytes (PDF) |
 |---|---|---|
 | typing or another change during Put | stays dirty (`Clean` names the version written) | same |
+| typing during a merged Put | told of the merge (`Disk`): stale, merges again | the bake is made again |
 | disk changes, buffer clean | reloaded, middle replaced | new version shown, patched |
-| disk changes, buffer dirty | stale (`Disk`); Put refuses once, then overwrites; Get reloads | stale; Put **merges** marks; Get loads the disk's (undoable) |
+| disk changes, buffer dirty | stale (`Disk`); Put **merges** lines changed apart, else refuses once, then overwrites; Get reloads | stale; Put **merges** marks; Get loads the disk's (undoable) |
 | disk changes again, buffer stale | `Disk` again: theirs is what is there | same |
 | disk back as it was read | not stale; Put writes unasked | same |
 | reload arrives after typing | lowered to `Disk` by the leader | same |
@@ -382,13 +410,14 @@ version first; a client of another stops with advice. Recent bumps:
 | 93 | stale worked out, not kept: `Buffer::stale` gone, `BufferOp::Stale` is `Disk{hash?}` |
 | 94 | changes made on bytes are the buffer's: `Buffer::made`, `BufferOp::Made`, a `Rec`'s `made`/`unmade` |
 | 95 | one proposal for a file read: `SetContent` and `SetBytes` are `Reread{read}` |
+| 96 | `Proposal::Merged`: a text put over a change on disk, merged |
 
 ## 12. Not done
 
 - Reload is prefix/suffix, not a diff: two separate changes in one
   file reset the views between them.
-- No `Merge` for text: a stale dirty text is overwritten (second Put)
-  or reloaded.
+- A merge is by whole lines, and a conflict is all or nothing: no
+  conflict is shown to be settled by hand; the second Put overwrites.
 - Text encodings other than UTF-8 are refused, not converted.
 - Put's check and write aren't atomic against another writer.
 - A session in the app's own process (`HereHost`) has no one to ask
