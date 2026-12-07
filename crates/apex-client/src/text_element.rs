@@ -4023,14 +4023,14 @@ impl Element for TextElement {
                 window.request_animation_frame();
             }
             let mut pal = palette(pp.kind);
-            // a tag the keys are not going to: its selection at rest, half
+            // a tag the keys are not going to: its selection at rest, a third
             // back to the ground it is on -- as its written ground is the
             // bar's own then, the tag with the keys the one that stands out
             if pp.kind != Kind::Body && pp.key_caret.is_none() {
                 let th = crate::theme::theme();
                 if !th.acme {
                     let under = if pp.kind == Kind::WinTag { th.tag_bg } else { ground(&th) };
-                    pal.sel = rgb(mix(th.tag_sel, under, 0.5));
+                    pal.sel = rgb(mix(th.tag_sel, under, 0.35));
                 }
             }
             // the tag's words are in a field now (below): what is drawn on
