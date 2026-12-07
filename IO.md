@@ -1,0 +1,371 @@
+# apex — buffer I/O
+
+How a file gets into a buffer, how a buffer gets back into the file, and
+what moves between the host and an app on the way: for text and for
+files that are not text (bytes), with the conflicts each step can meet.
+DESIGN.md says the why ("Files", §9; "Proposals", §5; "Bytes"; "Sessions
+on disk", §12); this is the protocol, as built at protocol 92.
+
+## 1. Rules
+
+1. **The host does file I/O.** Only `apexd`, running where the files
+   are, reads, writes, watches and hashes them. An app never touches
+   the host's disk except through it.
+2. **Only a shard's leader writes its log.** The UI usually leads a
+   buffer. The daemon changes a buffer only by *proposing*
+   (`Proposal`, `apex-server/src/proposal.rs`); the leader lowers the
+   proposal into entries against its live state.
+3. **The log carries names, not bytes.** A buffer's content beyond a
+   small text is said as hashes: of chunks, and of versions
+   (manifests). The bytes travel on the I/O plane (`apex-blob:`, §4),
+   fetched by whoever needs them.
+4. **The log never names what the host lacks.** A version enters a
+   buffer's log only once the host's store holds it whole, so Undo,
+   Put and every other attached UI can always resolve it.
+5. **Dirty and stale are worked out from versions, not set as flags.**
+   A Put or a reload records *which* version was clean, so an edit made
+   during a slow Put or reload is never mistaken for clean.
+
+## 2. Channels
+
+| channel | carries | between |
+|---|---|---|
+| the attach stream (`proto.rs`, postcard frames) | log entries, proposals, execs, snapshots | daemon ⇄ UI |
+| the I/O plane (`Io{stream, frame}`, WEB.md §1) | `apex-blob:` requests and their answers; a page's traffic | UI ⇄ daemon, beside the stream |
+| the disk | files | daemon only |
+
+A session in the app's own process has no plane: its `Host` is the
+local store answering as the daemon would (`HereHost`).
+
+## 3. Names and stores
+
+- **Chunk**: a run of a file's bytes, named by its blake3 hash. Every
+  file is cut one way (`apex_blob::chunk::line_cut`): FastCDC (16–256 KB,
+  64 KB on average, fixed gear table), then moved to the end of the line
+  the cut falls in. A chunk is whole lines, never splits a UTF-8
+  character or a `\r\n`; a line longer than a chunk is cut where a
+  character starts. A cut can be decided a piece at a time, so a text
+  held in pieces is cut as it would be whole.
+- **Manifest**: a version's chunks in order with their lengths.
+  **Version id** = the manifest's hash. Two copies are the same iff
+  their ids are, without either being whole.
+- **Stores** (`apex_blob::Store`): chunks and manifests by name, capped
+  (8 GiB), oldest let go first, every read checked against its name.
+  - the host's (the daemon's): what it has read and been sent;
+  - the app's, `~/Library/Caches/apex/blobs`: what it has been sent or
+    made, shared by every session and kept between them.
+- **Patch**: zstd `--patch-from`, long-distance matching: version B
+  as made from version A that the other side has whole.
+
+## 4. `apex-blob:` on the I/O plane
+
+Answers are **records**: a 4-byte big-endian length, then the payload
+(`apex_blob::wire`). A record is at most 64 MiB.
+
+| request | body | answer |
+|---|---|---|
+| `GET apex-blob:file:PATH` | — | one `Said` record: `Version{id, manifest}` or `Gone(why)` |
+| … with `Watch: 1` | — | a `Said` now and one more at each change, until the stream is closed |
+| … with `Have: ID` | — | as above, but nothing first if the file is still `ID` |
+| `POST apex-blob:get` | hashes (32 bytes each) | a record per chunk or manifest: hash ‖ bytes |
+| `POST apex-blob:missing` | hashes | the hashes of those the host lacks |
+| `POST apex-blob:put` | chunk records | kept; each checked against its hash |
+| `GET apex-blob:patch?from=A&to=B` | — | B as a patch from A |
+| `PUT apex-blob:patch?from=A&to=B` | B's patch (B's manifest put first) | B made from A and kept |
+| `PUT apex-blob:file:PATH`, `Blob: ID` | — | the file written as version ID (the host must hold it) |
+
+The app side (`blobs::Host`, `hostfiles.rs`) builds three operations
+on these:
+
+- **`fetch(id, base)`**: the manifest (from the app's store, else
+  `get`), then what is missing. When a quarter or more is missing and
+  the app has a `base` version, it asks for a patch from it, else for
+  the missing chunks. The result is checked: the bytes must hash to `id`.
+- **`push(bytes, base)`**: added to the app's store; sent as a patch
+  from `base` when both have it, else `missing` then `put` of the
+  chunks the host lacks (8 MB at a time). Returns the id, which the
+  host now holds whole.
+- **`read(path)`**: `GET file:` then `fetch`.
+
+The daemon answers `file://` with 501 (protocol 89): there is no other
+way to a host file's bytes.
+
+## 5. A buffer, as far as I/O goes
+
+`apex_core::buffer::Buffer`:
+
+| field | meaning |
+|---|---|
+| `name`, `kind`, `scratch` | the file's path; File, Dir, Errors…; no file behind it |
+| `text` | a `Text` (§6.2), for a text file |
+| `bytes` | `Bytes{id, len}`: the version held, for a file that is not text; `text` is then empty |
+| `version` | rises with every modifying entry |
+| `clean_version` | `version` at the last load or Put |
+| `disk_hash` | the file's hash as last known: text hash, or version id for bytes |
+| `clean_hash` | `disk_hash` as of the last load or Put: a change on disk doesn't move it (protocol 92) |
+| `stale` | the file changed on disk while the buffer was dirty |
+| `marked` | dirty by acme's 1-2 chord, whatever the text |
+
+- **dirty** = `marked`, or `version ≠ clean_version` and the content's
+  hash ≠ `disk_hash` (undone back to the file's content is clean).
+- **stale**: set by `Stale{disk_hash}`, cleared by `Clean`. Shown as
+  the gold handle and `Get` in the tag.
+
+Entries (buffer shard) that matter here: `Create{name, text, disk_hash,
+kind, scratch, bytes}`, `Edit{version, q0, nd, text, group}`,
+`Bytes{version, bytes, group}`, `Undo`/`Redo{version}`,
+`Clean{version, disk_hash}`, `Stale{disk_hash}`, `Rename`.
+
+Proposals the daemon sends for I/O: `OpenWindow`, `SetContent{buffer,
+version?, text, hash}`, `SetBytes{buffer, version?, bytes, clean}`,
+`Clean{buffer, version, hash}`, `PutTrimmed{buffer, version, runs,
+hash}`, `Stale{buffer, hash}`, `SetPath`, `Errors`.
+
+A proposal carrying `version: Some(v)` was judged against the daemon's
+replica at `v`. The replica lags the leader by a round trip, so the
+leader re-checks it on arrival: if the buffer has moved on and is dirty,
+the reload becomes `Stale` instead of overwriting typing.
+
+## 6. Text files
+
+### 6.1 Opening (`Server::open_file`)
+
+1. `files::head` reads the first bytes. A PDF, PNG, JPEG, GIF, WebP,
+   HEIC/AVIF or anything with a NUL is **bytes** (§7); everything else,
+   SVG included, is text.
+2. `files::decode`: UTF-8. Bytes that are not UTF-8 are shown as U+FFFD;
+   the file is recorded as *lossy* (`Known::lossy`) and a note goes to
+   the directory's errors window.
+3. A directory is read as one name a line; the leader lays the names
+   out in columns to fit the window (`columnate_dir`), still clean
+   because the hash is of the names.
+4. `Text::new(&text)`: a text of 1 MiB or more (`BIG`) is made of its
+   chunks, kept in the daemon's store (§6.2).
+5. The daemon proposes `OpenWindow{text, hash, kind}`; the leader makes
+   the buffer and window, clean, `disk_hash = clean_hash = hash`.
+
+### 6.2 A text on the wire, and in a client
+
+`Text` is a run of leaves, each a rope; a leaf may stand for a chunk
+(`Chunk{hash, bytes, runes, breaks, cut}`). On the attach stream
+(binary serde) a text is:
+
+- `Wire::Whole(String)`: no chunked leaves (every text under 1 MiB);
+- `Wire::Leaves([Runes(String) | Chunk(Chunk)])`: chunk leaves sent as
+  their metadata, no content.
+
+Written for people (a dump), a text is always its plain string.
+
+- **The daemon holds every text whole** (`set_holder(true)`): a chunk
+  named to it is read from its store as it arrives; every chunk it sends
+  is kept again if the store had let it go.
+- **A client has a chunk when something reads it** (`text::Source`,
+  `blobs::Chunks`): from the app's store, else `POST apex-blob:get`
+  from the host, then kept. Length, line count and which leaf a line
+  is in are known with nothing fetched.
+- **Drawing never waits** (`unwaited`): a missing chunk draws as blanks
+  of its runes and lines, is fetched on a thread, and the window redraws
+  when it comes. Anything else that reads (Look, Edit, a document or
+  diff view, Put on the daemon) waits for it.
+- **An edit** reads the chunks it touches and joins them into one leaf
+  held here; the rest stay names.
+- **The version** (`Text::version`, `content_hash`) is a manifest id,
+  computed from the chunks' names where the whole would be cut there,
+  so a text as read is clean with none of it here.
+
+### 6.3 Editing
+
+Typing is the leader's: `Edit` entries, applied at once, shipped to the
+daemon's replica. The daemon never edits a buffer directly; tools do so
+by proposal (`ReplaceRange{version, q0, q1, text}`, checked against the
+version; or intents the leader evaluates: an Edit program, `SetContent`).
+
+### 6.4 Put (`Server::put`, `files.rs`)
+
+`Put` is an exec with `handler: server`. The leader logs `Exec{Put}`;
+the daemon, seeing it live, applies its replica up to the exec and:
+
+1. **Target**: the buffer's name, or the argument (resolved against
+   the window's directory; a rename). An unnamed buffer goes under its
+   label. A scratch or directory buffer needs a name.
+2. **Data**: the text, whole. In an autoindent window trailing blanks
+   are trimmed first (acme's `trimspaces`), and the buffer loses them
+   too, as an undo step of its own (`PutTrimmed`).
+3. **Check** (`files::at`, `may_write`): the file read and hashed *now*,
+   not trusted to the watcher. Refused once for each thing found, and a
+   second Put overwrites exactly what the first warned of:
+   - "changed on disk since it was read; Put again to overwrite, or Get to reload"
+   - "no longer on disk; Put again to write it back"
+   - "already exists; Put again to overwrite it" (a new name)
+   - "not UTF-8: Put would damage it, and is refused" (always, for a
+     lossy text to its own file; another name is allowed)
+4. **Write** (`files::write`): a temp file beside the target, synced,
+   renamed over it, so a crash leaves the old file whole. The mode is
+   kept; a symlink is written through. Where a rename cannot stand in
+   for the old file (hard links, another's file, a device, an
+   unwritable directory), it is written in place.
+5. **Record**: `watches.written[path] = hash`, so the watcher ignores
+   the echo; propose `Clean{version, hash}` (plus `SetPath` on a rename).
+   `Clean` names the version written, so text typed meanwhile stays dirty.
+
+### 6.5 Get and changes on disk
+
+- **The watcher** (`watch.rs`) watches parent directories (editors and
+  git replace files by rename), forwarding writes, creations, removals
+  and renames, never opens. A periodic rescan covers what changed
+  before a watch began.
+- **On an event** the file is read and hashed (`content_changed`):
+
+| buffer | file | proposal |
+|---|---|---|
+| any | hash = `written[path]` (our own Put) | nothing |
+| any | hash = `disk_hash` | nothing (a file gone and back: `Clean`, flag cleared) |
+| clean | changed | `SetContent{version: Some(v), text, hash}` |
+| dirty, not stale | changed | `Stale{hash}` |
+| dirty, stale | changed again | nothing |
+| any | gone | `Stale` (gone), Put will ask |
+
+- **Get** proposes `SetContent{version: None}`: the file, whatever is held.
+- **Lowering `SetContent`** (leader): if `version` is given, has moved,
+  and the buffer is dirty, it becomes `Stale`. Otherwise
+  `Node::set_content` replaces only the middle between the common prefix
+  and suffix (found by chunk names for a large text, so the unchanged
+  chunks aren't read), as one undo group; views adjust through the
+  normal edit path. Then `Clean{version, hash}`.
+
+## 7. Files that are not text (bytes)
+
+### 7.1 Opening and showing
+
+1. `bytes_of`: the daemon reads the file into its store; its version id
+   is the buffer's.
+2. `OpenWindow{bytes: Bytes{id, len}}`: the buffer holds the version, clean.
+3. The client draws it (`media.rs`): `Medias::shown(path, want=id)`
+   fetches the version on a thread (a patch from the version shown,
+   when there is one), keeps the last version read as the base for the
+   next, and decodes it: PDF (PDFKit), image, or "Open".
+
+### 7.2 Changing a PDF (`app.rs`: `PdfQueue`, `pdf_change`)
+
+A change made in the client is kept as **what it does**, not as bytes:
+`Mark(m)` (Highlight, Note), `Marks(ms)` (`%notes` put),
+`Merge{ours}` (Put over a change on disk, §7.4). Each window has a
+queue of them, oldest first, **one on its way at a time**:
+
+```
+make (Highlight/Note, or Put in %notes)
+  → queued; the PDF redrawn at once as the bytes held with every queued change made on them
+pump: the first change made on the bytes the buffer holds now (PDFKit)
+  → push(bytes, base = the version held) on a thread
+landed:
+  push failed            → dropped, said in errors
+  buffer moved meanwhile → made again on what it holds now (up to 3 times, then dropped and said)
+  else                   → Bytes{version, new id}: the buffer's next version (dirty);
+                           then: Note → %notes written, a line under the mark;
+                                 Put  → put once the queue is empty
+```
+
+- Highlight, Note and Notes run in the client where they're clicked.
+  The plumb rules naming them remain, for `apex` and elsewhere; they
+  ask the client the same thing (`ClientDo`).
+- `%notes` follows the PDF: rewritten whenever the version held
+  changes, unless typed in since it was written.
+- A queued PDF's version is read even while it isn't drawn, so its
+  queue can't stall behind a hidden window.
+
+### 7.3 Put, Get and changes on disk
+
+The text paths with versions for hashes:
+
+- **Put**: waits for the queue. The daemon reads the version from its
+  store ("not all of its bytes are here" if it can't), `may_write` with
+  `files::bytes_at` (the disk's version id now), writes atomically,
+  records `written`, proposes `Clean{version, id}`.
+- **Get**: `SetBytes{version: None, bytes: disk's, clean: true}`, an
+  undo step of its own.
+- **A change on disk** (`bytes_changed`): as §6.5, with
+  `SetBytes{version: Some(v), clean}` for a clean buffer.
+- **Undo/Redo** move between versions; the client fetches the version
+  by id (normally already in its store).
+
+### 7.4 Put over a change on disk: merge
+
+When the buffer is stale, Put in the PDF or in `%notes` queues
+`Merge` instead of refusing:
+
+1. Read on a thread: **theirs** = `disk_hash` (the disk's version, which
+   the daemon stored when it saw the change), **base** = `clean_hash`
+   (what our changes were made from), if the host still has it.
+2. `pdf::merge(base, ours, theirs)` on the marks: theirs, less the marks
+   ours took away from base, plus the marks ours put on (a mark is
+   page + words + note, counted; a note changed on both sides is there
+   as each has it; with no base, ours that theirs lacks).
+3. Written onto theirs (`with_marks`), pushed as a patch from theirs.
+4. Landed: `SetBytes{theirs, clean}` (as Get), then `Bytes{merged}`,
+   then Put. Undo once gives the disk's version alone.
+
+No refusal first, since nothing is overwritten. If the buffer is no
+longer stale by the merge's turn, a `%notes` merge becomes a plain
+`Marks` change and a body merge is dropped; the Put goes ahead either way.
+
+## 8. Conflicts at a glance
+
+| race | text | bytes (PDF) |
+|---|---|---|
+| typing or another change during Put | stays dirty (`Clean` names the version written) | same |
+| disk changes, buffer clean | reloaded, middle replaced | new version shown, patched |
+| disk changes, buffer dirty | `Stale`; Put refuses once, then overwrites; Get reloads | `Stale`; Put **merges** marks; Get loads the disk's (undoable) |
+| reload arrives after typing | lowered to `Stale` by the leader | same |
+| disk changes between Put's check and its write | lost (the window is the read-then-rename; no lock) | same |
+| file deleted | `Stale` (gone); Put asks once | same |
+| change lands on a moved buffer | — (edits are local and immediate) | made again on what's held, up to 3 times |
+| two changes made quickly | — | queued; both land, in order |
+| a chunk or version the host has let go | reads as blanks (said on stderr) | Put fails "not all of its bytes are here" |
+| not UTF-8 | shown with U+FFFD, Put to its own file refused | — (it is bytes) |
+
+## 9. Sessions on disk
+
+Logs live in memory only. The daemon dumps each session
+(`~/.apex/sessions/`, atomically, at most every 5 s, and on stop): each
+window's file and what isn't anywhere else: unsaved text, scratch
+windows, the bytes version held. Loading reads each file again and lays
+unsaved changes over it: dirty, one Undo from the file, stale if the
+file moved since. Undo history isn't kept.
+
+## 10. Other readers and writers
+
+- **Tools**: `ReplaceRange{version}` (refused on a version mismatch)
+  and intents (`SetContent`, Edit programs, run on daemon threads and
+  sharing `Known` with Put).
+- **The CLI and tools' files**: `Remote::read_file` / `write_file`, on
+  `apex-blob:` (`apex cat`, `apex put`).
+- **Pages, documents, diffs, Quick Look**: `hostfiles::read`, on
+  `apex-blob:`; a page's `apexfile://` resources likewise, reloaded on
+  change.
+
+## 11. Versioning
+
+Everything on the attach stream (messages, proposals, entries, ops and
+the state they carry) is postcard, which isn't self-describing:
+**any change bumps `PROTOCOL`** (`proto.rs`). The daemon says its
+version first; a client of another stops with advice. Recent bumps:
+
+| protocol | change |
+|---|---|
+| 89 | `file://` gone; all file bytes on `apex-blob:` |
+| 90 | a buffer can hold bytes (`Buffer::bytes`, `BufferOp::Bytes`, `SetBytes`) |
+| 91 | a large text as its chunks (`Text` on the wire as `Wire::Leaves`) |
+| 92 | `Buffer::clean_hash` |
+
+## 12. Not done
+
+- Reload is prefix/suffix, not a diff: two separate changes in one
+  file reset the views between them.
+- No `Merge` for text: a stale dirty text is overwritten (second Put)
+  or reloaded.
+- Text encodings other than UTF-8 are refused, not converted.
+- Put's check and write aren't atomic against another writer.
+- Undo while a PDF change is still on its way undoes the step before
+  it; the change then lands on top.
+- The attach snapshot carries undo history (≈770 KB for 115 KB of text
+  after 100k keystrokes).
