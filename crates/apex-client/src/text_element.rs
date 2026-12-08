@@ -16,7 +16,7 @@ use apex_core::{Text, ViewId};
 
 use crate::app::{Acme, HlKind, Kind};
 
-mod diffs;
+pub(crate) mod diffs;
 pub use diffs::{target as diff_target, DiffSrc, Expand as DiffExpand, Message as DiffMessage};
 
 pub const SCROLLWID: f32 = 12.;

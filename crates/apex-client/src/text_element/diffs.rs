@@ -789,6 +789,23 @@ fn hatch(window: &mut Window, b: Bounds<Pixels>, ink_: Hsla) {
     });
 }
 
+/// The file's name that rune `at` of a diff's text is in, in the line
+/// its header is drawn for (`DiffSet::head`): the name as the header
+/// shows it, and where in the text that is. The line itself says more
+/// about it than is drawn -- git's `b/src/a.rs`, whose `b/` is no part
+/// of the name -- so a click there is not to be widened to the word
+/// about it, as a click in text is: the name is the whole of it.
+pub fn head_name(view: &View, line: impl Fn(usize, usize) -> String, at: usize) -> Option<(String, (usize, usize))> {
+    let l = view.lines.iter().find(|l| l.start <= at && at <= l.end)?;
+    let What::Head(f) = l.what else { return None };
+    let name = view.files.get(f)?.name();
+    let text = line(l.start, l.end);
+    let b = text.rfind(name).filter(|_| !name.is_empty() && name != "?")?;
+    let r0 = l.start + text[..b].chars().count();
+    let r1 = r0 + name.chars().count();
+    (r0 <= at && at <= r1).then(|| (name.to_string(), (r0, r1)))
+}
+
 /// The file header whose chevron `pos` is on: where its line starts.
 pub(super) fn chevron_under(lines: &[LineInfo], origin: Point<Pixels>, pos: Point<Pixels>) -> Option<usize> {
     let x = pos.x - origin.x;
@@ -913,6 +930,22 @@ new file mode 100644
             assert!(!set.gone(n("@@ -40,2 +41,2 @@ fn far()")), "one further on has its pill");
             assert!(set.gone(n("@@ -0,0 +1,2 @@")));
         });
+    }
+
+    #[test]
+    fn a_click_on_a_headers_name_is_the_name_and_not_the_word_the_line_has_there() {
+        let src = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-one\n+two\n";
+        let view = apex_diff::view::view(src);
+        let chars: Vec<char> = src.chars().collect();
+        let line = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
+        // the name is the line's last saying of it, less git's b/
+        let r0 = "diff --git a/src/a.rs b/".chars().count();
+        for at in [r0, r0 + 3, r0 + 8] {
+            assert_eq!(head_name(&view, line, at), Some(("src/a.rs".to_string(), (r0, r0 + 8))));
+        }
+        // elsewhere in that line, and in a line of the hunk, nothing
+        assert_eq!(head_name(&view, line, 2), None);
+        assert_eq!(head_name(&view, line, src.find("-one").unwrap() + 1), None);
     }
 
     #[test]

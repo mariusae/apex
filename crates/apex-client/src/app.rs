@@ -5526,7 +5526,7 @@ impl Acme {
                     // what was swept or selected under the pointer, else a
                     // click: the server expands from the pointer as acme's
                     // look3 does, where the files are (`sel` says which)
-                    let explicit = self.explicit_range_at(d);
+                    let explicit = self.explicit_range_at(d).or_else(|| self.diff_name_at(d));
                     // a document's link, clicked: where it goes, not the
                     // words it shows (⌘-B3 is still Def at the pointer)
                     let link = if self.mouse.b3_cmd { None } else { self.link_dest(d.view, d.anchor) };
@@ -5817,6 +5817,16 @@ impl Acme {
         let _ = self.node.append(&mut self.log, Shard::Layout, Op::Layout(LayoutOp::Snarf { text: text.clone() }));
         self.term_paste(t, text);
         self.after();
+    }
+
+    /// A click on a file's name in a diff's header: the name, as if it
+    /// had been swept (`diffs::head_name`). The word about the pointer
+    /// is the line's, `b/src/a.rs`, which names no file.
+    fn diff_name_at(&mut self, d: Drag) -> Option<(String, (usize, usize))> {
+        let at = d.view.face().filter(|_| d.view.is_body())?;
+        let view = self.diff_of(at)?;
+        let t = self.text_of(d.view)?;
+        crate::text_element::diffs::head_name(&view, |a, b| t.slice(a, b), d.anchor)
     }
 
     /// What a button took on purpose: the sweep, or the selection the
