@@ -369,70 +369,68 @@ fn deep(n: f32) -> f32 {
 /// at the very end and one of a hundred reaches `GAP / (1 - FOLD)` in
 /// and no further. A rank is a count -- the stop nearest the view is
 /// at 1 once it is wholly in, the furthest at `count` -- and it is not
-/// whole while a stop is joining (`aims`): under 1, the stop is
-/// between where it met the stack (`met`) and the stack's front, by as
-/// much.
-pub fn slot(rank: f32, count: f32, met: f32) -> (f32, f32) {
-    let front = END + (deep(count) - deep(1.)).max(0.);
-    if rank < 1. {
-        let r = rank.max(0.);
-        return (met + (front.min(met) - met) * r, 1. - 0.5 * r);
-    }
-    (END + deep(count) - deep(rank), 0.5 * FOLD.powf(rank - 1.))
+/// whole while a stop is joining (`aims`): under 1, the stop is ahead
+/// of the stack's front, by as much.
+pub fn slot(rank: f32, count: f32) -> (f32, f32) {
+    let rank = rank.max(0.);
+    let k = if rank < 1. { 1. - 0.5 * rank } else { 0.5 * FOLD.powf(rank - 1.) };
+    (END + deep(count) - deep(rank), k)
 }
 
 /// An outline's stops in a lane `height` high, each beside the line it
 /// is on, the view at stop `current`.
 ///
 /// A stop is where its line is -- a circle as big as its level has it,
-/// moving exactly as the line does -- for as long as its line is clear
-/// of the lane's ends and of what is stacked at them. The stops whose
-/// lines are out of view above are a stack at the lane's top, and
-/// those below one at its foot (`slot`): the nearest the view first,
-/// however far off its line is. A stack is only as deep as its stops
-/// make it, and a stop keeps to its line until the line reaches the
-/// stack: a window with nothing out of view has its marks beside
-/// their lines right to its ends. A stop is flattened to a dash as it
-/// is stacked, and paler the deeper it is.
+/// moving exactly as the line does -- for as long as its line is in
+/// view: to the lane's very end. The stops whose lines are out of view
+/// above are a stack at the lane's top, and those below one at its
+/// foot (`slot`): the nearest the view first, however far off its
+/// line is. A stop is flattened to a dash as it is stacked, and paler
+/// the deeper it is.
 ///
-/// Scrolling is the whole of the motion. A stop joins a stack over
-/// the last `GAP` its line travels into it, counting for part of a
-/// stop meanwhile, and every stop behind it is moved up by as much.
+/// A stack gives way to a line in view: it is as deep as its stops
+/// make it only while no stop in view is within that of the end, and
+/// is drawn in towards the end as one comes up to it, so that the
+/// stop beside a line is never among the dashes of lines that are
+/// gone. Scrolling is the whole of the motion: a stop joins a stack
+/// as its line goes out at the end, counting for part of a stop
+/// meanwhile, and the stack is let out again by as much.
 #[cfg(test)]
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
     drawn(stops, &aims(stops, height), current, scale)
 }
 
 /// Where each of `stops` is to be in a lane `height` high, and how
-/// squeezed there (`beside`): where it is going, which is where it is
-/// drawn once it has got there (`settle`).
+/// squeezed there: where it is going, which is where it is drawn once
+/// it has got there (`settle`).
 pub fn aims(stops: &[Beside], height: f32) -> Vec<(f32, f32)> {
     // each stop: where it is drawn, and how squeezed
     let mut at: Vec<(f32, f32)> = stops.iter().map(|s| (s.y, 1.)).collect();
     // (an end's stack: `from_end` is how far a line is from that end,
     // less than nothing out of view; `place` where so far from it is)
     let mut stack = |from_end: &dyn Fn(f32) -> f32, place: &dyn Fn(f32) -> f32| {
-        // from the furthest off: each is in the stack if its line has
-        // reached what is stacked so far, wholly or in part
+        // in the stack: the stops whose lines have reached the lane's
+        // end, the last of them in part while its line goes out
         let mut order: Vec<(usize, f32)> = stops.iter().enumerate().map(|(i, s)| (i, from_end(s.y))).filter(|(_, d)| *d < height / 2.).collect();
         order.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let mut inside: Vec<(usize, f32, f32)> = Vec::new();
-        let mut count = 0.;
-        for (i, d) in order {
-            let met = END + deep(count);
-            if d >= met {
-                break;
-            }
-            let part = ((met - d) / GAP).min(1.);
-            inside.push((i, part, met));
-            count += part;
-        }
+        let part = |d: f32| ((END - d) / GAP).clamp(0., 1.);
+        let count: f32 = order.iter().map(|(_, d)| part(*d)).sum();
+        // how much of its depth the stack has: all of it, but that a
+        // stop on a line still in view is not to be stacked over -- the
+        // stack is drawn in towards the end as a line comes up to it,
+        // and let out again as that line's stop joins it
+        let depth = deep(count).max(1e-3);
+        let room = order.iter().map(|&(_, d)| (part(d), d)).filter(|(p, _)| *p < 1.).map(|(p, d)| p + (1. - p) * ((d - END - GAP) / depth).clamp(0., 1.)).fold(1f32, f32::min);
         // its place: how many are between it and the view, itself too
         let mut rank = 0.;
-        for &(i, part, met) in inside.iter().rev() {
-            rank += part;
-            let (d, k) = slot(rank, count, met);
-            at[i] = (place(d), k);
+        for &(i, d) in order.iter().rev() {
+            let p = part(d);
+            if p <= 0. {
+                continue;
+            }
+            rank += p;
+            let (at_rest, k) = slot(rank, count);
+            at[i] = (place(END + (at_rest - END) * room), k);
         }
     };
     stack(&|y| y, &|d| d);
@@ -813,16 +811,17 @@ mod tests {
             let m = beside(&ys.map(stop), None, h, 2.);
             let now: Vec<f32> = m.places.iter().map(|p| p.0).collect();
             for i in 0..3 {
-                // on its line while the line is clear of the end and the stack
-                if ys[i] >= END + GAP / (1. - FOLD) {
+                // on its line for as long as the line is in view
+                if ys[i] >= END {
                     assert_eq!(now[i], ys[i], "step {step}, stop {i}");
                 }
                 assert!(now[i] >= END - 1e-3, "step {step}: in the lane");
             }
-            // none ever moves more than its line did, nor passes another
+            // none ever jumps (a stack let out as a stop joins it moves a
+            // little faster than the line for a moment), nor passes another
             if let Some(was) = &last {
                 for i in 0..3 {
-                    assert!((now[i] - was[i]).abs() <= 1.0001, "step {step}, stop {i}: {} to {}", was[i], now[i]);
+                    assert!((now[i] - was[i]).abs() <= 2., "step {step}, stop {i}: {} to {}", was[i], now[i]);
                 }
             }
             assert!(now[0] <= now[1] && now[1] <= now[2], "step {step}: {now:?}");

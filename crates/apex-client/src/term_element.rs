@@ -405,7 +405,6 @@ impl Element for TermElement {
             }
             // the scrollbar
             let (s0, s1) = (top.min(total) as f32 / total as f32, (top + shown).min(total) as f32 / total as f32);
-            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, ticks: &[], here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
             let layout = TermLayout {
                 bounds,
                 text_origin: origin,
@@ -417,9 +416,15 @@ impl Element for TermElement {
                 scrollbar: sb,
             };
             let w = self.window;
-            self.acme.update(cx, |acme, _| {
+            // (the outline's marks beside their rows are placed by the rows
+            // as they are laid out, which are known only now: the layouts
+            // are forgotten at each frame's start)
+            let (high, scale) = (f32::from(bounds.size.height), window.scale_factor());
+            let stops = self.acme.update(cx, |acme, _| {
                 acme.term_layouts.insert(w, layout);
+                if crate::theme::outline_beside() { acme.lane_marks(apex_core::FaceRef::body(w), high, scale) } else { pp.stops.clone() }
             });
+            crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, ticks: &[], here: pp.here, marks: stops.as_deref(), chosen: pp.chosen });
         });
     }
 }
