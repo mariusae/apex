@@ -335,75 +335,100 @@ pub struct Beside {
     pub failed: bool,
 }
 
-/// How much of each end of the lane the stops out of view are squeezed
-/// into (`squeeze`). To be tuned by eye.
-pub const BAND: f32 = 34.;
-/// How slowly a stop goes into an end as its line goes further off:
-/// the further stops of a long text still stand apart from each other
-/// there. More is slower.
-pub const SLOW: f32 = 1.6;
-/// The least of a stop that is drawn, however squeezed: a hair.
-const HAIR: f32 = 1.;
+/// How much of each end of the lane the stops out of view are stacked
+/// in (`slot`). To be tuned by eye.
+pub const BAND: f32 = 52.;
+/// How much nearer the lane's end each stop of a stack is than the one
+/// before it, of what was left: the stack's first gaps are wide and
+/// its last ones close, as an accordion's folds are. Nearer 1 is more
+/// stops told apart and each gap smaller.
+pub const FOLD: f32 = 0.8;
+/// The flattest a stacked stop is drawn, and how much wider than its
+/// circle it gets as it is flattened: a dash, seen as one.
+const DASH: f32 = 1.5;
+const WIDER: f32 = 3.;
 /// How far the bar is moved left of the lane's axis, and the marks
 /// right of it, where the marks are beside their lines.
 const BAR_LEFT: f32 = 4.;
 const MARKS_RIGHT: f32 = 3.;
 
-/// Where a line `y` down a lane `height` high is drawn in it, and how
-/// squeezed it is there (1: not at all; towards 0, flat).
-///
-/// Between the two bands a line is where it is: the mark is beside it
-/// and moves as it does. In a band, and past the lane's end, it is
-/// brought in towards the end: by nothing at the band's edge, where it
-/// moves as its line does still, and by more the further off its line
-/// is -- by the logarithm of how far, so that it never arrives, and a
-/// stop a hundred screens off is still a little further in than one a
-/// thousand off. Scrolling is the whole of its motion: a stop goes
-/// into an end, and comes out of it, as its line leaves and comes.
-pub fn squeeze(y: f32, height: f32) -> (f32, f32) {
-    let band = BAND.min(height / 3.).max(1.);
-    // how far past the band's inner edge, in bands
-    let part = |d: f32| {
-        let l = 1. + SLOW * (1. + d / SLOW).ln();
-        (band / l, 1. / (l * l * (1. + d / SLOW)))
-    };
-    if y < band {
-        part((band - y) / band)
-    } else if y > height - band {
-        let (at, k) = part((y - (height - band)) / band);
-        (height - at, k)
-    } else {
-        (y, 1.)
-    }
+/// How far from the lane's end the stop at place `rank` of a stack is,
+/// in a band `band` high, and how squeezed it is there (1: not at all).
+/// A rank is a count: the stop nearest the view is at 1 once it is
+/// wholly in, the next at 2. It is not whole while a stop is on its way
+/// in (`beside`), which is what moves the stack.
+pub fn slot(rank: f32, band: f32) -> (f32, f32) {
+    let k = FOLD.powf(rank.max(0.));
+    (band * k, k)
+}
+
+/// How far a line travels past a band's edge while its stop goes from
+/// the edge to the stack's first place: so much that the stop starts
+/// out as fast as its line (`slot`'s slope at rank 0 is the line's).
+fn entry(band: f32) -> f32 {
+    band * -FOLD.ln()
 }
 
 /// An outline's stops in a lane `height` high, each beside the line it
-/// is on (`squeeze`), the view at stop `current`. Every stop is drawn
-/// -- there are no runs: one in view is its circle, as big as its
-/// level has it; one squeezed is flattened as it is squeezed, to a
-/// dash and then a hair, and paler the deeper it is, so that an end's
-/// stack is its outline's top level before it is anything else.
+/// is on, the view at stop `current`.
+///
+/// Between the lane's two bands a stop is where its line is: a circle
+/// as big as its level has it, moving as the line does. The stops
+/// whose lines are above the top band's edge are a stack in that band,
+/// and those below the bottom one's a stack in that: the nearest the
+/// view first, each a place nearer the lane's end than the one before
+/// (`slot`), however far off its line is -- so a window with many
+/// entries has a stack that is seen, and one with few a short one. A
+/// stop is flattened to a dash as it is stacked, and paler the deeper
+/// it is.
+///
+/// Scrolling is the whole of the motion. A stop's rank is how many
+/// stops are between it and the view, itself among them, and one
+/// whose line has only just passed the band's edge counts for less
+/// than one, by how far it has got (`entry`): it slides from the edge
+/// into the first place as its line goes, and every stop behind it
+/// moves up by as much.
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
     let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
+    let band = BAND.min(height / 3.).max(1.);
+    let into = entry(band).max(1e-3);
+    // each stop: where it is drawn, and how squeezed
+    let mut at: Vec<(f32, f32)> = stops.iter().map(|s| (s.y, 1.)).collect();
+    // (an end's stack: the stops past its edge, by how far, nearest first)
+    let mut stack = |past: &dyn Fn(f32) -> f32, place: &dyn Fn(f32) -> f32| {
+        let mut out: Vec<(usize, f32)> = stops.iter().enumerate().map(|(i, s)| (i, past(s.y))).filter(|(_, d)| *d > 0.).collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut rank = 0.;
+        for (i, d) in out {
+            rank += (d / into).min(1.);
+            let (from_end, k) = slot(rank, band);
+            at[i] = (place(from_end), k);
+        }
+    };
+    stack(&|y| band - y, &|from_end| from_end);
+    stack(&|y| y - (height - band), &|from_end| height - from_end);
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len());
     for (i, s) in stops.iter().enumerate() {
-        let (y, k) = squeeze(s.y, height);
+        let (y, k) = at[i];
         places.push((y, s.failed));
         let deep = (s.level - top) as usize;
-        let wide = CIRCLE[deep.min(CIRCLE.len() - 1)];
+        let round = CIRCLE[deep.min(CIRCLE.len() - 1)];
         let here = current == Some(i);
-        let (shape, ink, wide) = match (s.failed, here) {
+        let (shape, ink, round) = match (s.failed, here) {
             (true, _) => (Shape::Diamond, if here { Ink::Here } else { Ink::Failed }, DIAMOND),
-            (false, true) => (Shape::Circle, Ink::Here, wide),
-            (false, false) => (Shape::Circle, Ink::Stop, wide),
+            (false, true) => (Shape::Circle, Ink::Here, round),
+            (false, false) => (Shape::Circle, Ink::Stop, round),
         };
         // (the stop the view is in, and what failed, keep their ink)
-        let fade = if here || s.failed { 1. } else { (1. - (1. - k) * [0.35, 0.7, 0.85, 0.85][deep.min(3)]).clamp(0.1, 1.) };
-        let high = whole((wide * k).max(HAIR), scale).max(1. / scale);
+        let fade = if here || s.failed { 1. } else { 1. - (1. - k).min(1.) * [0.25, 0.5, 0.65, 0.65][deep.min(3)] };
+        // flattened, and widened as it is: a circle becomes a dash
+        let squeezed = (1. - k).clamp(0., 1.);
+        let high = whole((round * k).max(DASH), scale).min(round);
+        let wide = if s.failed { round } else { round + WIDER * squeezed.min(0.5) * 2. };
         marks.push(Mark { stop: i, y, wide, shape, ink, high, fade });
     }
-    // the stop the view is in last, over those squeezed about it
+    // the stop the view is in last, over those stacked about it
     if let Some(i) = current.filter(|i| *i < marks.len()) {
         let m = marks.remove(i);
         marks.push(m);
@@ -576,49 +601,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stop_in_view_is_beside_its_line_and_one_out_of_view_squeezed_into_an_end() {
+    fn a_stop_in_view_is_beside_its_line_and_those_out_of_view_are_a_stack_at_each_end() {
+        let stop = |y: f32, level: u8| Beside { y, level, failed: false };
         let h = 600.;
-        // between the bands: where it is, not squeezed
-        for y in [BAND, 200., 333.5, h - BAND] {
-            assert_eq!(squeeze(y, h), (y, 1.));
+        // a hundred stops above the view, a line apart, far off; two in
+        // view; three below
+        let mut stops: Vec<Beside> = (0..100).map(|i| stop(-40_000. + i as f32 * 20., 1)).collect();
+        stops.extend([stop(120., 1), stop(300., 2), stop(900., 1), stop(2000., 2), stop(9000., 1)]);
+        let m = beside(&stops, Some(100), h, 2.);
+        assert!(m.beside && m.runs.is_empty() && m.marks.len() == 105 && m.places.len() == 105);
+        let of = |i: usize| *m.marks.iter().find(|m| m.stop == i).unwrap();
+        // in view: where its line is, a circle of its level's size
+        assert_eq!((of(101).y, of(101).high, of(101).wide, of(101).fade), (300., 3., 3., 1.));
+        // the one the view is in is drawn last, in the accent
+        assert_eq!((m.marks.last().unwrap().stop, of(100).y, of(100).ink), (100, 120., Ink::Here));
+        // above: a stack in the band, in the lines' order, the nearest
+        // nearest the view -- and seen: its first stops stand points
+        // apart however far off their lines are
+        for i in 1..100 {
+            assert!(of(i - 1).y < of(i).y && of(i).y < BAND, "{i}: {} {}", of(i - 1).y, of(i).y);
         }
-        // it goes into an end without a jump, and at first as fast as
-        // its line goes
-        let (a, ka) = squeeze(BAND - 0.01, h);
-        assert!((a - (BAND - 0.01)).abs() < 0.001 && ka > 0.99, "{a} {ka}");
-        let (b, _) = squeeze(h - BAND + 0.01, h);
-        assert!((b - (h - BAND + 0.01)).abs() < 0.001);
-        // further off is further in and flatter, in the order of the
-        // lines, and never out of the lane: a thousand screens away too
-        let mut last = (BAND, 1.);
-        for off in [10., 100., 1_000., 10_000., 600_000.] {
-            let (y, k) = squeeze(BAND - off, h);
-            assert!(y < last.0 && y > 0. && k < last.1 && k > 0., "{off}: {y} {k}");
-            let (below, kb) = squeeze(h - BAND + off, h);
-            assert!((below - (h - y)).abs() < 1e-3 && (kb - k).abs() < 1e-6, "the foot is the head's mirror");
-            last = (y, k);
-        }
-        // stops a screen and ten screens off still stand a pixel apart
-        assert!(squeeze(BAND - 600., h).0 - squeeze(BAND - 6_000., h).0 >= 1.);
+        assert!((of(99).y - BAND * FOLD).abs() < 1e-3, "the nearest is at the first place: {}", of(99).y);
+        assert!(of(99).y - of(98).y > 6. && of(98).y - of(97).y > 5. && of(94).y - of(93).y > 2., "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
+        // flattened to a dash, wider than its circle, never less than a dash
+        assert!(of(99).high < 4. && of(90).high == DASH && of(90).wide > 4.);
+        // below: the same, from the foot
+        assert!((of(102).y - (h - BAND * FOLD)).abs() < 1e-3 && of(103).y > of(102).y && of(104).y > of(103).y && of(104).y < h);
+        assert!(of(103).fade < of(102).fade, "the deeper is the paler");
+        // the pointer finds them where they are drawn
+        assert_eq!(nearest(&m.places, of(99).y), Some(99));
+        assert_eq!(nearest(&m.places, h - 1.), Some(104));
     }
 
     #[test]
-    fn every_stop_beside_its_line_is_drawn_and_the_squeezed_are_flat_and_pale() {
-        let stop = |y: f32, level: u8| Beside { y, level, failed: false };
-        let m = beside(&[stop(-4000., 1), stop(-300., 2), stop(120., 1), stop(300., 2), stop(5000., 1)], Some(2), 600., 2.);
-        assert!(m.beside && m.runs.is_empty() && m.marks.len() == 5 && m.places.len() == 5);
-        // the one the view is in is drawn last, in the accent, whole
-        let here = m.marks.last().unwrap();
-        assert_eq!((here.stop, here.y, here.ink, here.high, here.fade), (2, 120., Ink::Here, 4., 1.));
-        let of = |i: usize| *m.marks.iter().find(|m| m.stop == i).unwrap();
-        // in view: a circle of its level's size
-        assert_eq!((of(3).y, of(3).high, of(3).wide, of(3).fade), (300., 3., 3., 1.));
-        // out of view: in the ends, in order, flat, the deeper paler
-        assert!(of(0).y < of(1).y && of(1).y < BAND && of(4).y > 600. - BAND);
-        assert!(of(0).high < 4. && of(0).high >= 0.5 && of(1).fade < of(0).fade);
-        // and the places the pointer finds them at are where they are drawn
-        assert_eq!(nearest(&m.places, 2.), Some(0));
-        assert_eq!(nearest(&m.places, 599.), Some(4));
+    fn a_stop_goes_into_a_stack_as_its_line_leaves_without_a_jump() {
+        let stop = |y: f32| Beside { y, level: 1, failed: false };
+        let h = 600.;
+        // two stops 300 apart, scrolled up a point at a time: neither
+        // ever moves more than its line did, nor backwards
+        let mut last: Option<(f32, f32)> = None;
+        for step in 0..900 {
+            let m = beside(&[stop(200. - step as f32), stop(500. - step as f32)], None, h, 2.);
+            let now = (m.places[0].0, m.places[1].0);
+            if let Some(was) = last {
+                for (a, b) in [(was.0, now.0), (was.1, now.1)] {
+                    assert!(b <= a + 1e-4 && a - b <= 1.0001, "step {step}: {a} to {b}");
+                }
+            }
+            assert!(now.0 < now.1 && now.0 > 0.);
+            last = Some(now);
+        }
+        // at the band's edge it is where its line is, and moving as fast
+        let m = beside(&[stop(BAND - 0.5)], None, h, 2.);
+        assert!((m.places[0].0 - (BAND - 0.5)).abs() < 0.01, "{}", m.places[0].0);
     }
 
     /// Is `v` on a whole pixel at `scale`?
