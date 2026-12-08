@@ -231,6 +231,11 @@ pub struct Mark {
     pub wide: f32,
     pub shape: Shape,
     pub ink: Ink,
+    /// How high it is drawn: as high as it is wide, but for a stop
+    /// squeezed into a lane's end (`beside`), which is flattened.
+    pub high: f32,
+    /// How much of its ink it has, 0 to 1: less, squeezed and deep.
+    pub fade: f32,
 }
 
 /// An outline in a lane: every stop's place down it (and whether it
@@ -241,6 +246,10 @@ pub struct Marks {
     pub places: Vec<(f32, bool)>,
     pub marks: Vec<Mark>,
     pub runs: Vec<(f32, f32)>,
+    /// The stops are where their lines are, not where they are in the
+    /// whole (`beside`): the bar keeps to the lane's left and the
+    /// marks to its right, since the two are measured differently.
+    pub beside: bool,
 }
 
 /// An outline's `stops` in a lane `height` high, the view at stop
@@ -310,10 +319,96 @@ pub fn marks(stops: &[Stop], current: Option<usize>, height: f32, scale: f32) ->
                 (false, false) if s.level != top && !crowded[i] => (Shape::Circle, Ink::Stop, wide),
                 _ => return None,
             };
-            Some(Mark { stop: i, y: places[i].0, wide, shape, ink })
+            Some(Mark { stop: i, y: places[i].0, wide, shape, ink, high: wide, fade: 1. })
         })
         .collect();
-    Marks { places, marks, runs }
+    Marks { places, marks, runs, beside: false }
+}
+
+/// A stop as `beside` has it: where its line is down the lane, from the
+/// lane's top, in the screen's points -- less than nothing for a line
+/// above what shows, more than the lane is high for one below.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Beside {
+    pub y: f32,
+    pub level: u8,
+    pub failed: bool,
+}
+
+/// How much of each end of the lane the stops out of view are squeezed
+/// into (`squeeze`). To be tuned by eye.
+pub const BAND: f32 = 34.;
+/// How slowly a stop goes into an end as its line goes further off:
+/// the further stops of a long text still stand apart from each other
+/// there. More is slower.
+pub const SLOW: f32 = 1.6;
+/// The least of a stop that is drawn, however squeezed: a hair.
+const HAIR: f32 = 1.;
+/// How far the bar is moved left of the lane's axis, and the marks
+/// right of it, where the marks are beside their lines.
+const BAR_LEFT: f32 = 4.;
+const MARKS_RIGHT: f32 = 3.;
+
+/// Where a line `y` down a lane `height` high is drawn in it, and how
+/// squeezed it is there (1: not at all; towards 0, flat).
+///
+/// Between the two bands a line is where it is: the mark is beside it
+/// and moves as it does. In a band, and past the lane's end, it is
+/// brought in towards the end: by nothing at the band's edge, where it
+/// moves as its line does still, and by more the further off its line
+/// is -- by the logarithm of how far, so that it never arrives, and a
+/// stop a hundred screens off is still a little further in than one a
+/// thousand off. Scrolling is the whole of its motion: a stop goes
+/// into an end, and comes out of it, as its line leaves and comes.
+pub fn squeeze(y: f32, height: f32) -> (f32, f32) {
+    let band = BAND.min(height / 3.).max(1.);
+    // how far past the band's inner edge, in bands
+    let part = |d: f32| {
+        let l = 1. + SLOW * (1. + d / SLOW).ln();
+        (band / l, 1. / (l * l * (1. + d / SLOW)))
+    };
+    if y < band {
+        part((band - y) / band)
+    } else if y > height - band {
+        let (at, k) = part((y - (height - band)) / band);
+        (height - at, k)
+    } else {
+        (y, 1.)
+    }
+}
+
+/// An outline's stops in a lane `height` high, each beside the line it
+/// is on (`squeeze`), the view at stop `current`. Every stop is drawn
+/// -- there are no runs: one in view is its circle, as big as its
+/// level has it; one squeezed is flattened as it is squeezed, to a
+/// dash and then a hair, and paler the deeper it is, so that an end's
+/// stack is its outline's top level before it is anything else.
+pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
+    let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
+    let mut places = Vec::with_capacity(stops.len());
+    let mut marks = Vec::with_capacity(stops.len());
+    for (i, s) in stops.iter().enumerate() {
+        let (y, k) = squeeze(s.y, height);
+        places.push((y, s.failed));
+        let deep = (s.level - top) as usize;
+        let wide = CIRCLE[deep.min(CIRCLE.len() - 1)];
+        let here = current == Some(i);
+        let (shape, ink, wide) = match (s.failed, here) {
+            (true, _) => (Shape::Diamond, if here { Ink::Here } else { Ink::Failed }, DIAMOND),
+            (false, true) => (Shape::Circle, Ink::Here, wide),
+            (false, false) => (Shape::Circle, Ink::Stop, wide),
+        };
+        // (the stop the view is in, and what failed, keep their ink)
+        let fade = if here || s.failed { 1. } else { (1. - (1. - k) * [0.35, 0.7, 0.85, 0.85][deep.min(3)]).clamp(0.1, 1.) };
+        let high = whole((wide * k).max(HAIR), scale).max(1. / scale);
+        marks.push(Mark { stop: i, y, wide, shape, ink, high, fade });
+    }
+    // the stop the view is in last, over those squeezed about it
+    if let Some(i) = current.filter(|i| *i < marks.len()) {
+        let m = marks.remove(i);
+        marks.push(m);
+    }
+    Marks { places, marks, runs: Vec::new(), beside: true }
 }
 
 /// The stop nearest `y` down the lane (from its top), of stops at
@@ -338,7 +433,12 @@ impl Marks {
     pub fn chosen(&self, stop: usize) -> Option<Mark> {
         let &(y, failed) = self.places.get(stop)?;
         let (shape, wide) = if failed { (Shape::Diamond, DIAMOND) } else { (Shape::Circle, CHOSEN) };
-        Some(Mark { stop, y, wide, shape, ink: Ink::Here })
+        // (beside its line it is its own mark, in the accent: no bigger,
+        // or it would cover its neighbours in an end)
+        if let Some(m) = self.marks.iter().find(|m| m.stop == stop).filter(|_| self.beside) {
+            return Some(Mark { ink: Ink::Here, fade: 1., high: m.high.max(2.), ..*m });
+        }
+        Some(Mark { stop, y, wide, shape, ink: Ink::Here, high: wide, fade: 1. })
     }
 }
 
@@ -411,6 +511,10 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     // ink -- darker, not wider, so it stays a hairline on its pixels --
     // which says the whole lane takes a press, not the bar alone
     let track_ink = if l.aimed { rest } else { track_ink };
+    // (marks beside their lines: the bar, its track and the ticks keep
+    // to the lane's left, the marks to its right)
+    let beside = l.marks.is_some_and(|m| m.beside);
+    let left = if beside { left - BAR_LEFT } else { left };
     let quad = |window: &mut Window, wide: f32, y: f32, high: f32, ink: u32| {
         let (x, w) = across(left, wide, scale);
         window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(high))), rgb(ink)));
@@ -434,18 +538,18 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         quad(window, TICK, y, high, tick);
     }
     if let Some((y, high)) = l.here.and_then(|at| ticks([at], height, scale).pop()) {
-        quad(window, HERE, y, high, tick);
+        quad(window, if beside { TICK } else { HERE }, y, high, tick);
     }
     let Some(m) = l.marks else { return };
-    let axis = f32::from(bounds.left()) + SPINE;
-    let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, ink: u32| {
-        let (y, r) = (f32::from(bounds.top()) + y, wide / 2.);
+    let axis = f32::from(bounds.left()) + SPINE + if beside { MARKS_RIGHT } else { 0. };
+    let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, high: f32, ink: gpui::Hsla| {
+        let (y, r, h) = (f32::from(bounds.top()) + y, wide / 2., high / 2.);
         match shape {
             Shape::Circle => {
-                let dot = Bounds::new(point(px(axis - r), px(y - r)), size(px(wide), px(wide)));
-                window.paint_quad(fill(dot, rgb(ink)).corner_radii(px(r)));
+                let dot = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
+                window.paint_quad(fill(dot, ink).corner_radii(px(h.min(r))));
             }
-            Shape::Diamond => crate::miniature::quad(window, [(axis, y - r), (axis + r, y), (axis, y + r), (axis - r, y)], rgb(ink)),
+            Shape::Diamond => crate::miniature::quad(window, [(axis, y - h), (axis + r, y), (axis, y + h), (axis - r, y)], ink),
         }
     };
     let ink = |ink: Ink| match ink {
@@ -453,18 +557,69 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         Ink::Here => th.accent,
         Ink::Failed => th.tone_failed,
     };
+    let inked = |m: &Mark| {
+        let c: gpui::Hsla = rgb(ink(m.ink)).into();
+        c.opacity(m.fade)
+    };
     for mark in &m.marks {
-        shape(window, mark.shape, mark.y, mark.wide, ink(mark.ink));
+        shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(mark));
     }
     if let Some(mark) = l.chosen.and_then(|i| m.chosen(i)) {
-        shape(window, mark.shape, mark.y, mark.wide + 2. * RING, l.ground);
-        shape(window, mark.shape, mark.y, mark.wide, ink(mark.ink));
+        let ground: gpui::Hsla = rgb(l.ground).into();
+        shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground);
+        shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(&mark));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_in_view_is_beside_its_line_and_one_out_of_view_squeezed_into_an_end() {
+        let h = 600.;
+        // between the bands: where it is, not squeezed
+        for y in [BAND, 200., 333.5, h - BAND] {
+            assert_eq!(squeeze(y, h), (y, 1.));
+        }
+        // it goes into an end without a jump, and at first as fast as
+        // its line goes
+        let (a, ka) = squeeze(BAND - 0.01, h);
+        assert!((a - (BAND - 0.01)).abs() < 0.001 && ka > 0.99, "{a} {ka}");
+        let (b, _) = squeeze(h - BAND + 0.01, h);
+        assert!((b - (h - BAND + 0.01)).abs() < 0.001);
+        // further off is further in and flatter, in the order of the
+        // lines, and never out of the lane: a thousand screens away too
+        let mut last = (BAND, 1.);
+        for off in [10., 100., 1_000., 10_000., 600_000.] {
+            let (y, k) = squeeze(BAND - off, h);
+            assert!(y < last.0 && y > 0. && k < last.1 && k > 0., "{off}: {y} {k}");
+            let (below, kb) = squeeze(h - BAND + off, h);
+            assert!((below - (h - y)).abs() < 1e-3 && (kb - k).abs() < 1e-6, "the foot is the head's mirror");
+            last = (y, k);
+        }
+        // stops a screen and ten screens off still stand a pixel apart
+        assert!(squeeze(BAND - 600., h).0 - squeeze(BAND - 6_000., h).0 >= 1.);
+    }
+
+    #[test]
+    fn every_stop_beside_its_line_is_drawn_and_the_squeezed_are_flat_and_pale() {
+        let stop = |y: f32, level: u8| Beside { y, level, failed: false };
+        let m = beside(&[stop(-4000., 1), stop(-300., 2), stop(120., 1), stop(300., 2), stop(5000., 1)], Some(2), 600., 2.);
+        assert!(m.beside && m.runs.is_empty() && m.marks.len() == 5 && m.places.len() == 5);
+        // the one the view is in is drawn last, in the accent, whole
+        let here = m.marks.last().unwrap();
+        assert_eq!((here.stop, here.y, here.ink, here.high, here.fade), (2, 120., Ink::Here, 4., 1.));
+        let of = |i: usize| *m.marks.iter().find(|m| m.stop == i).unwrap();
+        // in view: a circle of its level's size
+        assert_eq!((of(3).y, of(3).high, of(3).wide, of(3).fade), (300., 3., 3., 1.));
+        // out of view: in the ends, in order, flat, the deeper paler
+        assert!(of(0).y < of(1).y && of(1).y < BAND && of(4).y > 600. - BAND);
+        assert!(of(0).high < 4. && of(0).high >= 0.5 && of(1).fade < of(0).fade);
+        // and the places the pointer finds them at are where they are drawn
+        assert_eq!(nearest(&m.places, 2.), Some(0));
+        assert_eq!(nearest(&m.places, 599.), Some(4));
+    }
 
     /// Is `v` on a whole pixel at `scale`?
     fn crisp(v: f32, scale: f32) -> bool {

@@ -774,10 +774,64 @@ impl Acme {
         let current = toc.current(scroll);
         // how long the text is now is in the key: the stops are placed by it
         let long = scroll.map_or(toc.height, |s| s.1);
+        // (the experiment: each stop beside its line, those out of view
+        // squeezed into the lane's ends -- made again as the view moves,
+        // which is what moves them)
+        if crate::theme::outline_beside() {
+            let stops = self.lane_beside(w, &toc, scroll, height);
+            let kept = self.outline_kept.get_mut(&w)?;
+            kept.last = Rc::new(crate::lane::beside(&stops, current, height, scale));
+            return Some(kept.last.clone());
+        }
         let kept = self.outline_kept.get_mut(&w)?;
         let key = crate::lane::MarkKey::new(what ^ long.to_bits().rotate_left(17), current, height, scale);
         kept.last = kept.marks.of(key, || crate::lane::marks(&lane_stops(&toc, scroll), current, height, scale));
         Some(kept.last.clone())
+    }
+
+    /// The stops of `toc` as a lane `height` high has them beside their
+    /// lines (`lane::beside`): how far down the lane each one's line
+    /// is, as the view stands. A text's by its lines as they are laid
+    /// out -- the middle of the line itself where it shows, and by so
+    /// many lines' height above the first or below the last where it
+    /// does not; anything else's by its share of what shows (a
+    /// terminal's rows, a page's pixels, a PDF's pages).
+    fn lane_beside(&self, w: FaceRef, toc: &Toc, scroll: Option<(f64, f64, f64)>, height: f32) -> Vec<crate::lane::Beside> {
+        // a text's lines as they are laid out: each one's number in the
+        // text and how far down the lane its middle is (a document's
+        // rows are not all one line each, nor all as high)
+        let text: Option<(Vec<(usize, f32)>, f32)> = match self.node.pane(w).map(|p| p.body) {
+            Some(apex_core::Body::Text(b)) if !self.node.is_bytes(w) => self.layouts.get(&w.view()).filter(|l| !l.lines.is_empty()).zip(self.node.state.buffer(b).ok()).map(|(l, buf)| {
+                let lh = f32::from(l.line_height);
+                let first = f32::from(l.text_origin.y - l.bounds.top());
+                (l.lines.iter().map(|line| (buf.text.line_of(line.start.min(buf.text.len())), first + f32::from(line.y) + lh / 2.)).collect(), lh)
+            }),
+            _ => None,
+        };
+        let (top, _, shown) = scroll.unwrap_or((0., toc.height, toc.height));
+        toc.heads
+            .iter()
+            .map(|h| {
+                let y = match &text {
+                    Some((lines, lh)) => {
+                        let n = h.top as usize;
+                        let (first, last) = (lines[0], lines[lines.len() - 1]);
+                        if n < first.0 {
+                            first.1 - (first.0 - n) as f32 * lh
+                        } else if n > last.0 {
+                            last.1 + (n - last.0) as f32 * lh
+                        } else {
+                            // (the first row of its line; a line not laid
+                            // out for itself -- folded away -- the one before)
+                            let i = lines.partition_point(|l| l.0 < n);
+                            lines.get(i).filter(|l| l.0 == n).or_else(|| lines.get(i.saturating_sub(1))).map_or(first.1, |l| l.1)
+                        }
+                    }
+                    None => ((h.top - top) / shown.max(1e-6)) as f32 * height,
+                };
+                crate::lane::Beside { y, level: h.level, failed: h.failed }
+            })
+            .collect()
     }
 
     /// The stop chosen from body `w`'s outline, while its lists are

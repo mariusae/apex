@@ -121,6 +121,13 @@ pub fn toggle_layout_animations(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ an outline's marks beside what they mark, toggled: kept,
+/// and every window drawn again.
+pub fn toggle_outline_beside(cx: &mut App) {
+    crate::theme::set_outline_beside(!crate::theme::outline_beside());
+    cx.refresh_windows();
+}
+
 /// View ▸ Smooth Cursor toggled: kept, the menus remade with the mark.
 pub fn toggle_smooth_caret(cx: &mut App) {
     crate::theme::set_smooth_caret(!crate::theme::smooth_caret());

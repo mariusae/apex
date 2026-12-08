@@ -4728,10 +4728,6 @@ impl Element for TextElement {
                     }
                 }
 
-                // a body's scrollbar
-                if let Some((s0, s1, used)) = overlay {
-                    crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, ticks: &pp.ticks, here: pp.here, marks: pp.stops.as_deref(), chosen: pp.chosen });
-                }
                 let layout = TextLayout {
                     bounds,
                     text_origin: origin,
@@ -4752,10 +4748,24 @@ impl Element for TextElement {
                     span: pp.span,
                 };
                 let view = self.view;
-                let dropped = self.acme.update(cx, |acme, _| {
+                // (the outline's marks beside their lines are placed by the
+                // lines as they are laid out now, not as they were a
+                // frame ago: made again once the layout is kept)
+                let beside = view.face().filter(|_| view.is_body() && crate::theme::outline_beside());
+                let high = f32::from(bounds.size.height);
+                let scale = window.scale_factor();
+                let (dropped, stops) = self.acme.update(cx, |acme, _| {
                     acme.layouts.insert(view, layout);
-                    acme.pictures.take_dropped()
+                    let stops = match beside {
+                        Some(at) => acme.lane_marks(at, high, scale),
+                        None => pp.stops,
+                    };
+                    (acme.pictures.take_dropped(), stops)
                 });
+                // a body's scrollbar
+                if let Some((s0, s1, used)) = overlay {
+                    crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: crate::theme::theme().body_bg, s0, s1, used, aimed: pp.lane, ticks: &pp.ticks, here: pp.here, marks: stops.as_deref(), chosen: pp.chosen });
+                }
                 // images no longer kept: their textures go too
                 for image in dropped {
                     cx.drop_image(image, Some(window));

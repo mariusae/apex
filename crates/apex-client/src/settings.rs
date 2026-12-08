@@ -88,6 +88,7 @@ impl Render for Settings {
                     .child(self.check("contrast", "Apply contrast correction to terminals", theme::contrast(), cx, |cx| crate::shell::toggle_contrast(cx)))
                     .child(self.check("blink", "Blink the cursor", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
                     .child(self.check("smooth", "Move the cursor smoothly", theme::smooth_caret(), cx, |cx| crate::shell::toggle_smooth_caret(cx)))
+                    .child(self.check("beside", "Draw an outline's marks beside their lines (experiment)", theme::outline_beside(), cx, |cx| crate::shell::toggle_outline_beside(cx)))
                     .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx)))
                     .child(self.check("fullfront", "Leave full screen when another app comes in front", theme::full_in_front(), cx, |cx| crate::shell::toggle_full_in_front(cx)))
                     .child(self.check("tagicons", "Show a window's icon in place of its handle (experimental)", theme::tag_icons(), cx, |cx| crate::shell::toggle_tag_icons(cx))),

@@ -842,6 +842,26 @@ pub fn set_tag_icons(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Behaviour, an outline's marks beside what they mark: a
+/// stop in view is drawn in the lane at the line it is on, and the
+/// stops above and below what shows are squeezed into the lane's two
+/// ends, nearest the view first (`lane::beside`). An experiment: off
+/// until chosen; kept in the `outlinebeside` state file.
+static OUTLINE_BESIDE: AtomicBool = AtomicBool::new(false);
+
+pub fn outline_beside() -> bool {
+    OUTLINE_BESIDE.load(Ordering::Relaxed)
+}
+
+pub fn set_outline_beside(on: bool) {
+    OUTLINE_BESIDE.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("outlinebeside");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 pub fn set_smooth_caret(on: bool) {
     SMOOTH_CARET.store(on, Ordering::Relaxed);
     let p = crate::shell::state_file().with_file_name("smoothcaret");
@@ -916,6 +936,8 @@ pub fn load() {
     NOTIFICATIONS.store(notifications, Ordering::Relaxed);
     let smooth = std::fs::read_to_string(crate::shell::state_file().with_file_name("smoothcaret")).map(|s| s.trim() == "on").unwrap_or(false);
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
+    let beside = std::fs::read_to_string(crate::shell::state_file().with_file_name("outlinebeside")).map(|s| s.trim() == "on").unwrap_or(false);
+    OUTLINE_BESIDE.store(beside, Ordering::Relaxed);
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
     TAG_ICONS.store(icons, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
