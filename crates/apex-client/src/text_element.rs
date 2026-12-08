@@ -4409,25 +4409,28 @@ impl Element for TextElement {
                             }
                         }
 
-                        // (as a terminal's is: a row the copy goes on past is
-                        // lit to the window's edge, text there or not, and a
-                        // blank line within it all the way across)
-                        if let Some((a, b, _)) = pp.copied {
+                        // where the selection is drawn, row for row (above):
+                        // a row that wraps is lit to its last rune, and a
+                        // line the copy goes on past to the edge only where
+                        // the selection does -- a text's; a document's and a
+                        // diff's, a stub past its end. (It was lit to the
+                        // window's edge wherever the copy went on, across
+                        // a page whose selection was a few words wide.)
+                        if let Some((a, b, _)) = pp.copied.filter(|c| c.1 > line.start && c.0 <= line.end) {
                             let (lo, hi) = (a.max(line.start), b.min(line.end));
-                            let past = line.has_newline && b > line.end;
-                            if lo < hi || (lo == hi && past && a <= line.end) {
-                                let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
-                                let last = line.subs.len() - 1;
-                                for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                                    let (s, e) = (dlo.max(ds), dhi.min(de));
-                                    // on to the edge: the copy has more rows
-                                    // of this line, or lines after it
-                                    let on = if i < last { dhi > de } else { past };
-                                    if s < e || (on && s <= e) {
-                                        let sy = ly + lh * i as f32;
-                                        let x1 = if on { right } else { origin.x + x(e) - x(ds) };
-                                        copied_rows.push(Bounds::from_corners(point(origin.x + x(s) - x(ds), sy), point(x1.max(origin.x + x(s) - x(ds)), sy + lh)));
-                                    }
+                            let incl_nl = line.has_newline && b > line.end;
+                            let (dlo, dhi) = (line.to_disp(lo), line.to_disp(hi));
+                            let last = line.subs.len() - 1;
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                let (s, e) = (dlo.max(ds), dhi.min(de));
+                                let mut span = (s < e).then(|| (x(s) - x(ds), x(e) - x(ds)));
+                                if i == last && incl_nl && dlo <= de {
+                                    let x0 = span.map_or(x(dlo.max(ds)) - x(ds), |p| p.0);
+                                    span = Some((x0, if pp.doc { x(dhi.clamp(ds, de)) - x(ds) + lh * 0.3 } else { right - origin.x }));
+                                }
+                                if let Some((x0, x1)) = span {
+                                    let sy = ly + lh * i as f32;
+                                    copied_rows.push(Bounds::from_corners(point(origin.x + x0, sy), point(origin.x + x1.max(x0), sy + lh)));
                                 }
                             }
                         }
