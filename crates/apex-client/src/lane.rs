@@ -988,10 +988,17 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         let (x, w) = across(left, wide, scale);
         window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(high))), rgb(ink)));
     };
+    // a text that all fits has no bar: the track alone
+    let span = bar(height, l.s0, l.s1, scale);
+    // a stack's slivers give way to the bar: one the bar has come over
+    // is not drawn, the bar being what is there, and the stack is the
+    // fewer for it
+    let stack = crate::theme::lane_end() == End::Stack;
+    let under = |m: &Mark| stack && m.stop == usize::MAX && m.shape == Shape::Lip && span.is_some_and(|(y, len)| m.y + m.high / 2. > y && m.y - m.high / 2. < y + len);
     let (mut y, mut len) = track(height, scale);
     // an end that has swallowed stops: the track ends at its circle
     // (or its lip), and is not drawn through it or past it
-    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip | Shape::Alcove)) {
+    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip | Shape::Alcove) && !under(m)) {
         if m.y < height / 2. {
             let to = (y + (m.y + m.high / 2. - y) * m.fade).clamp(y, y + len);
             (y, len) = (to, y + len - to);
@@ -1009,8 +1016,6 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
             window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(len))), rgb(ink)).corner_radii(px(w / 2.)));
         }
     }
-    // a text that all fits has no bar: the track alone
-    let span = bar(height, l.s0, l.s1, scale);
     if let Some((y, len)) = span {
         if beside {
             // (round-ended, as all of it is where the stops are its swellings)
@@ -1101,7 +1106,7 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         c.opacity(m.fade)
     };
     let ground: gpui::Hsla = rgb(l.ground).into();
-    for mark in &m.marks {
+    for mark in m.marks.iter().filter(|m| !under(m)) {
         // (an end's circle is hollow whatever is under it: the bar,
         // where the bar has come to the end, is cut away within it and
         // a hair about it)
