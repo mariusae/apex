@@ -313,7 +313,9 @@ impl Element for TermElement {
             }
             // a command that failed: a mark in the gutter by its prompt,
             // in the terminal's own red
-            for &row in &pp.failed {
+            // (not where the outline's marks are beside their lines: its
+            // diamond is at that row then, and says it)
+            for &row in pp.failed.iter().filter(|_| !crate::theme::outline_beside()) {
                 let y = origin.y + lh * row as f32;
                 let bar = Bounds::new(point(origin.x - px(3.5), y + px(2.)), size(px(2.5), lh - px(4.)));
                 window.paint_quad(fill(bar, rgb(th.ansi[1])).corner_radii(px(1.)));
