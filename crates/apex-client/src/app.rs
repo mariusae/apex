@@ -8246,7 +8246,7 @@ impl Acme {
     /// A chord's cut. Where nothing can be cut (a text that is only
     /// read: a lens, a document, a diff) it is a copy, and says so; a
     /// cut that took its text is the first half of 1-2-3 (`chord_paste`).
-    fn chord_cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
+    pub(crate) fn chord_cut(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let sel = self.node.selection(v).ok().filter(|(q0, q1)| q0 < q1);
         self.cut(v, cx);
         self.mouse.cut_chord = sel.is_some() && self.node.selection(v).ok() != sel;
@@ -8258,7 +8258,17 @@ impl Acme {
     /// A chord's paste. After its cut it is acme's copy, 1-2-3: what was
     /// cut is back, selected. Nothing more is said of it: the text was
     /// seen to go and come back, which says it was taken.
-    fn chord_paste(&mut self, v: ViewId, cx: &mut Context<Self>) {
+    /// Is shift held, as the pointer's last event or the keys' had it.
+    pub(crate) fn shift_held(&self) -> bool {
+        self.mouse.mods.shift
+    }
+
+    /// Did the chord's B2 cut (and not copy): its B3 puts that back.
+    pub(crate) fn cut_by_chord(&self) -> bool {
+        self.mouse.cut_chord
+    }
+
+    pub(crate) fn chord_paste(&mut self, v: ViewId, cx: &mut Context<Self>) {
         self.paste(v, cx);
         self.mouse.cut_chord = false;
     }

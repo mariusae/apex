@@ -265,12 +265,24 @@ impl Acme {
     /// it was on one.
     pub fn run_dot_down(&mut self, pos: gpui::Point<gpui::Pixels>, button: gpui::MouseButton, cx: &mut Context<Self>) -> bool {
         use gpui::MouseButton;
-        // B2 with B1 held from a dot: the command and its output copied
+        // B2 with B1 held from a dot: the command and its output
+        // taken, as any entry of an outline is (`outline_take`); and B3
+        // then puts back what that cut
         if let Some((w, i)) = self.dot_held {
-            if button == MouseButton::Middle {
-                self.dot_chorded = true;
-                self.run_act(w, i, RunAct::Copy, cx);
-                return true;
+            match button {
+                MouseButton::Middle => {
+                    self.dot_chorded = true;
+                    self.outline_take(w, i, false, cx);
+                    cx.notify();
+                    return true;
+                }
+                MouseButton::Right if self.dot_chorded => {
+                    self.dot_chorded = false;
+                    self.outline_put_back(w, cx);
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
             }
         }
         let Some(d) = self.run_dot_at(pos) else { return false };
@@ -279,7 +291,7 @@ impl Acme {
 
     /// A button on command `i`'s dot in body `w`, wherever the dot is
     /// drawn (its prompt's row, a list's row): B1 selects the command and
-    /// its output, B2 with B1 held from it copies them, B2 runs it again,
+    /// its output, B2 with B1 held from it takes them (`outline_take`), B2 runs it again,
     /// B3 opens it. A dot in a list (`listed`: the outline's, the finder's) is
     /// away from its command: B1 there goes to it too, and the finder goes, as
     /// choosing in it does. True when the button means something there.
@@ -303,7 +315,15 @@ impl Acme {
         if button == MouseButton::Middle && self.dot_held.is_some() {
             let (hw, hi) = self.dot_held.unwrap_or((w, i));
             self.dot_chorded = true;
-            self.run_act(hw, hi, RunAct::Copy, cx);
+            self.outline_take(hw, hi, false, cx);
+            cx.notify();
+            return true;
+        }
+        if button == MouseButton::Right && self.dot_held.is_some() && self.dot_chorded {
+            let (hw, _) = self.dot_held.unwrap_or((w, i));
+            self.dot_chorded = false;
+            self.outline_put_back(hw, cx);
+            cx.notify();
             return true;
         }
         match button {

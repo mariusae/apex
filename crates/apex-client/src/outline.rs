@@ -223,37 +223,66 @@ pub enum Press {
     Go { away: bool },
     /// B2 on something to send: down, and sent when let go on this row.
     Arm,
-    /// B2 with B1 held on this row, a command's: it and its output copied.
-    Copy,
+    /// B2 with B1 held on this row: the entry taken, as a sweep's B2
+    /// takes what is swept (`outline_take`).
+    Take,
     /// B3 with B2 down: B2 taken back, as acme's B2 B3 does.
     TakeBack,
-    /// B3 after B2 with B1 held on this row, acme's 1-2-3, its copy: a
-    /// reference to the row's section copied, nothing sent or gone to.
-    Refer,
+    /// B3 after B2 with B1 held on a row, acme's 1-2-3, its copy: what
+    /// B2 cut is put back, nothing sent or gone to.
+    PutBack,
     Nothing,
 }
 
 /// Is button `b` down the end of 1-2-3 on a row: B3, with B1 held on
-/// the row (`b1`) and B2 pressed there since (`b12`).
-pub fn refers(b: MouseButton, b1: bool, b12: bool) -> bool {
+/// a row (`b1`) and B2 pressed there since (`b12`). (On any row: what
+/// B2 cut is gone from the list, and another row is under the pointer.)
+pub fn puts_back(b: MouseButton, b1: bool, b12: bool) -> bool {
     b == MouseButton::Right && b1 && b12
 }
 
 /// What button `b` down on a row does: `whole`, the list is the whole
 /// outline, not the scrub list; `b1` and `b2`, that button is down on
 /// this row and a list's row already; `sendable`, the row has something
-/// B2 sends; `command`, it is a command (which B1 B2 copies); `busy`, a
-/// row was just sent and blinks still. B2 is Send and B3 is go, as on
-/// the row of any list; B1 is the list's own -- opening it, choosing in it.
-pub fn press(b: MouseButton, whole: bool, b1: bool, b2: bool, sendable: bool, command: bool, busy: bool) -> Press {
+/// B2 sends; `busy`, a row was just sent and blinks still. B2 is Send
+/// and B3 is go, as on the row of any list; B1 is the list's own --
+/// opening it, choosing in it -- and held, B2 takes the entry, whatever
+/// it is an entry of.
+pub fn press(b: MouseButton, whole: bool, b1: bool, b2: bool, sendable: bool, busy: bool) -> Press {
     match b {
         MouseButton::Left if whole => Press::Choose,
         MouseButton::Left => Press::Expand,
         MouseButton::Right if b2 => Press::TakeBack,
         MouseButton::Right => Press::Go { away: whole },
-        MouseButton::Middle if b1 && command => Press::Copy,
+        MouseButton::Middle if b1 => Press::Take,
         MouseButton::Middle if sendable && !busy => Press::Arm,
         _ => Press::Nothing,
+    }
+}
+
+/// What B2 takes of an outline's entry, B1 held on it: what a sweep's
+/// B2 takes of what is swept.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Take {
+    /// With shift: a reference to it, as ⇧⌘C takes one. It pulses.
+    Reference,
+    /// Its text, cut where the text can be and copied where it cannot
+    /// (a terminal, a document, a lens), as ⌘X and ⌘C; and B3 then puts
+    /// back what was cut, which is acme's copy, 1-2-3.
+    Text,
+    /// It has no text here (a page's heading, a PDF's): nothing.
+    Nothing,
+}
+
+/// What B2 takes of an entry: `shift` held, and `text`, the entry is of
+/// text that is here. The same whatever the entry is of and wherever
+/// it is pressed -- its row in a list, its mark in a lane, a command's
+/// dot by its prompt.
+pub fn take(shift: bool, text: bool) -> Take {
+    match (shift, text) {
+        (true, _) => Take::Reference,
+        (false, true) => Take::Text,
+        (false, false) => Take::Nothing,
     }
 }
 
@@ -332,13 +361,13 @@ pub struct Outline {
     /// B2 down on this row: let go on it, it is sent (`outline_send`);
     /// off it, or B3 with it, not.
     pub b2: Option<usize>,
-    /// B1 down on this row: B2 with it copies the command and its output,
-    /// as on its dot.
+    /// B1 down on this row: B2 with it takes the entry (`outline_take`).
     pub b1: Option<usize>,
-    /// B2 has gone down on that row since B1 did: B3 then is 1-2-3.
+    /// B2 has gone down on that row since B1 did: B3 then is the end
+    /// of 1-2-3, and puts back what B2 cut.
     pub b12: bool,
-    /// That B1 opened the whole outline from the scrub list: a copy
-    /// made by 1-2-3 puts it away again, the press having been for it.
+    /// That B1 opened the whole outline from the scrub list: 1-2-3
+    /// made there puts it away again, the press having been for it.
     pub b1_opened: bool,
     /// The row just sent, and when: it blinks as B2's run text does, then
     /// the outline goes (`outline_settle`).
@@ -1166,13 +1195,13 @@ impl Acme {
     /// B1 is the list's own: on the scrub list it opens the whole
     /// outline, pinned, this row under the pointer and chosen; there it
     /// chooses a row and does nothing more (and, held, B2 with it
-    /// copies a command and its output, as on its dot).
+    /// takes the entry and B3 after puts back what that cut, as on its
+    /// mark in the lane: `outline_take`).
     fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
         let held = o.b1 == Some(i);
-        let what = if refers(b, held, o.b12) { Press::Refer } else { press(b, o.whole, held, o.b2.is_some(), self.outline_sendable(w, i), command, o.sent.is_some()) };
+        let what = if puts_back(b, o.b1.is_some(), o.b12) { Press::PutBack } else { press(b, o.whole, held, o.b2.is_some(), self.outline_sendable(w, i), o.sent.is_some()) };
         if b == MouseButton::Middle && held {
             self.outline.b12 = true;
         }
@@ -1182,15 +1211,9 @@ impl Acme {
                 (self.outline.b1, self.outline.b12, self.outline.b1_opened) = (Some(i), false, true);
             }
             Press::Choose => (self.outline.near, self.outline.b1, self.outline.b12, self.outline.b1_opened) = (Some(i), Some(i), false, false),
-            Press::Refer => {
+            Press::PutBack => {
                 (self.outline.b2, self.outline.b12) = (None, false);
-                match row_reference(&self.node, w, i) {
-                    Some(r) => {
-                        self.snarf_text(r);
-                        self.copied_at(crate::shimmer::Where::Row(w, i));
-                    }
-                    None => crate::attention::beep(),
-                }
+                self.outline_put_back(w, cx);
                 // the whole outline that B1 opened from the scrub list
                 // for this chord is put away again, once the row has
                 // said it was copied
@@ -1217,12 +1240,7 @@ impl Acme {
                 }
             }
             Press::TakeBack => self.outline.b2 = None,
-            Press::Copy => {
-                self.run_act(w, i, crate::runs::RunAct::Copy, cx);
-                self.copied_at(crate::shimmer::Where::Row(w, i));
-                // (the command and what it printed: text, not a place)
-                crate::shimmer::set_pulsed(false);
-            }
+            Press::Take => self.outline_take(w, i, true, cx),
             Press::Arm => self.outline.b2 = Some(i),
             Press::Nothing => {}
         }
@@ -1785,12 +1803,84 @@ impl Acme {
         true
     }
 
+    /// B2 with B1 held on entry `i` of body `w`'s outline (`take`), the
+    /// same wherever the entry is pressed and whatever it is of: with
+    /// shift a reference to it, which pulses; else its text, selected
+    /// and cut as a sweep's B2 cuts -- or copied, where the text is only
+    /// read (a terminal, a document, a lens), the band of light over
+    /// it. `row`: it was pressed in a list, and its row there says so.
+    pub fn outline_take(&mut self, w: FaceRef, i: usize, row: bool, cx: &mut Context<Self>) {
+        // a face's line stands for a command in the body under it: its
+        // text is there, and is copied from there
+        let away = self.run_home(w, i).is_some();
+        let text = away || !(self.node.is_bytes(w) || self.node.pane(w).is_none_or(|x| x.is_page()));
+        match take(self.shift_held(), text) {
+            Take::Reference => match row_reference(&self.node, w, i) {
+                Some(r) => {
+                    self.snarf_text(r);
+                    if !row {
+                        self.outline_select(w, i);
+                    }
+                    self.outline_took(w, i, row, true);
+                }
+                None => crate::attention::beep(),
+            },
+            Take::Text if away || matches!(self.node.pane(w).map(|x| x.body), Some(apex_core::Body::Term(_))) => {
+                if !away {
+                    self.outline_select(w, i);
+                }
+                self.run_act(w, i, crate::runs::RunAct::Copy, cx);
+                self.outline_took(w, i, row, false);
+            }
+            Take::Text => {
+                if !self.outline_select(w, i) {
+                    return crate::attention::beep();
+                }
+                let _ = self.node.mark(&mut self.log, w.view());
+                self.chord_cut(w.view(), cx);
+                self.after();
+                // (in a list the text may be out of sight: the row says it)
+                if row {
+                    self.outline_took(w, i, true, false);
+                }
+            }
+            Take::Nothing => crate::attention::beep(),
+        }
+    }
+
+    /// B3 after `outline_take`, B1 held still: what was cut from body
+    /// `w` is put back, selected, which makes of the three acme's copy.
+    /// Nothing, where nothing was cut.
+    pub fn outline_put_back(&mut self, w: FaceRef, cx: &mut Context<Self>) {
+        if self.cut_by_chord() {
+            let _ = self.node.mark(&mut self.log, w.view());
+            self.chord_paste(w.view(), cx);
+            self.after();
+        }
+    }
+
+    /// Entry `i` of body `w` says it was taken: its row in the list, or
+    /// what is selected of it in the body; pulsed for a reference
+    /// (`refer`), crossed by the band for its text.
+    fn outline_took(&mut self, w: FaceRef, i: usize, row: bool, refer: bool) {
+        if row {
+            self.copied_at(crate::shimmer::Where::Row(w, i));
+        } else {
+            self.outline_dot_lit(w);
+        }
+        crate::shimmer::set_pulsed(refer);
+    }
+
     /// What is selected in body `w` says it was copied (`shimmer`).
     fn outline_dot_lit(&mut self, w: FaceRef) {
         if let Some((win, a, b)) = self.term_sel.filter(|s| s.0 == w.window) {
             self.copied_at(crate::shimmer::Where::Term(win, a, b));
-        } else if let Ok((q0, q1)) = self.node.selection(w.view()) {
+        } else if let Some((q0, q1)) = self.node.selection(w.view()).ok().filter(|(q0, q1)| q0 < q1).filter(|_| !self.node.pane(w).is_none_or(|x| x.is_page())) {
             self.copied_at(crate::shimmer::Where::Text(w.view(), q0, q1));
+        } else {
+            // (nothing of it selected here -- a page's, a PDF's: the
+            // window's tag says it)
+            self.copied_at(crate::shimmer::Where::Bar(w.window));
         }
     }
 
@@ -1798,12 +1888,15 @@ impl Acme {
     /// buttons scroll, as acme's do, but for B1 on a stop beside its
     /// the buttons on a stop beside its line, which are what they are on
     /// its row: B1 selects what the stop is of (`outline_select`), and
-    /// held, has the chords -- B2 copies a command and what it printed,
-    /// B3 after B2 a reference to the section (1-2-3); B2 sends it (a
-    /// command run again, a prompt asked again) when let go there, and
-    /// B3 takes that back; B3 on a command opens it. A stop with
-    /// nothing to send, and B3 on one that is no command, scroll. True
-    /// when the press was a stop's.
+    /// held, has the chords a sweep has -- B2 takes it, cut where its
+    /// text can be and copied where not, and B3 after B2 puts back what
+    /// was cut (1-2-3, a copy); with shift B2 takes a reference to it
+    /// (`outline_take`). That is so whatever the window is: a stop with
+    /// no text here (a page's, a PDF's) selects nothing, and has only
+    /// the reference. B2 alone sends it (a command run again, a prompt
+    /// asked again) when let go there, and B3 takes that back; B3 on a
+    /// command opens it. A stop with nothing to send, and B3 on one
+    /// that is no command, scroll. True when the press was a stop's.
     pub fn outline_dot_down(&mut self, pos: Point<Pixels>, button: MouseButton, cx: &mut Context<Self>) -> bool {
         if !crate::theme::outline_beside() {
             return false;
@@ -1812,25 +1905,13 @@ impl Acme {
             match button {
                 MouseButton::Middle => {
                     self.outline.dot12 = true;
-                    if apex_server::outline::run_of(&self.node, w, i).is_some() {
-                        self.run_act(w, i, crate::runs::RunAct::Copy, cx);
-                        self.outline_dot_lit(w);
-                        crate::shimmer::set_pulsed(false);
-                    }
+                    self.outline_take(w, i, false, cx);
                     cx.notify();
                     return true;
                 }
                 MouseButton::Right if self.outline.dot12 => {
                     self.outline.dot12 = false;
-                    match row_reference(&self.node, w, i) {
-                        Some(r) => {
-                            self.snarf_text(r);
-                            self.outline_dot_lit(w);
-                            // (a place, not its text: pulsed)
-                            crate::shimmer::set_pulsed(true);
-                        }
-                        None => crate::attention::beep(),
-                    }
+                    self.outline_put_back(w, cx);
                     cx.notify();
                     return true;
                 }
@@ -1862,9 +1943,9 @@ impl Acme {
             }
             _ => return false,
         }
-        if !self.outline_select(w, i) {
-            return false;
-        }
+        // (a page's stop, a PDF's: nothing here to select, and the
+        // chords are its still)
+        self.outline_select(w, i);
         (self.outline.dot, self.outline.dot12) = (Some((w, i)), false);
         cx.notify();
         true
@@ -2414,32 +2495,44 @@ mod tests {
     #[test]
     fn b3_on_a_row_goes_and_b2_sends_and_b1_is_the_lists_own() {
         use MouseButton::{Left, Middle, Right};
-        // (the list whole, B1 here, B2 down, sendable, a command, busy)
+        // (the list whole, B1 here, B2 down, sendable, busy)
         // B3 goes, on either list; the whole outline is put away by it,
         // the scrub list stays under the pointer
-        assert_eq!(press(Right, false, false, false, true, true, false), Press::Go { away: false });
-        assert_eq!(press(Right, true, false, false, false, false, false), Press::Go { away: true });
+        assert_eq!(press(Right, false, false, false, true, false), Press::Go { away: false });
+        assert_eq!(press(Right, true, false, false, false, false), Press::Go { away: true });
         // with B2 down it takes B2 back, and goes nowhere
-        assert_eq!(press(Right, false, false, true, true, true, false), Press::TakeBack);
+        assert_eq!(press(Right, false, false, true, true, false), Press::TakeBack);
         // B2 is Send where there is something to send, on either list
-        assert_eq!(press(Middle, false, false, false, true, true, false), Press::Arm);
-        assert_eq!(press(Middle, true, false, false, true, false, false), Press::Arm);
+        assert_eq!(press(Middle, false, false, false, true, false), Press::Arm);
+        assert_eq!(press(Middle, true, false, false, true, false), Press::Arm);
         // a heading, a symbol: nothing to send, nothing done
-        assert_eq!(press(Middle, false, false, false, false, false, false), Press::Nothing);
+        assert_eq!(press(Middle, false, false, false, false, false), Press::Nothing);
         // nor while the row just sent still blinks
-        assert_eq!(press(Middle, true, false, false, true, true, true), Press::Nothing);
-        // B1 held on a command's row and B2: copied, as on its dot
-        assert_eq!(press(Middle, true, true, false, true, true, false), Press::Copy);
-        assert_eq!(press(Middle, true, true, false, true, false, false), Press::Arm, "a prompt is not a command to copy");
+        assert_eq!(press(Middle, true, false, false, true, true), Press::Nothing);
+        // B1 held on a row and B2: the entry taken, whatever it is of
+        // and whether or not it has something to send
+        assert_eq!(press(Middle, true, true, false, true, false), Press::Take);
+        assert_eq!(press(Middle, true, true, false, false, false), Press::Take);
+        assert_eq!(press(Middle, true, true, false, true, true), Press::Take);
         // B1 on the scrub list opens the whole outline; there it chooses
         // a row, and neither goes anywhere
-        assert_eq!(press(Left, false, false, false, true, true, false), Press::Expand);
-        assert_eq!(press(Left, true, false, false, true, true, false), Press::Choose);
-        assert_eq!(press(Left, true, true, false, false, false, true), Press::Choose);
-        // 1-2-3 on a row copies a reference to it: B3 only after B2,
-        // and only with B1 held there
-        assert!(refers(Right, true, true));
-        assert!(!refers(Right, true, false) && !refers(Right, false, true) && !refers(Middle, true, true));
+        assert_eq!(press(Left, false, false, false, true, false), Press::Expand);
+        assert_eq!(press(Left, true, false, false, true, false), Press::Choose);
+        assert_eq!(press(Left, true, true, false, false, true), Press::Choose);
+        // 1-2-3 on a row puts back what B2 cut: B3 only after B2, and
+        // only with B1 held
+        assert!(puts_back(Right, true, true));
+        assert!(!puts_back(Right, true, false) && !puts_back(Right, false, true) && !puts_back(Middle, true, true));
+    }
+
+    #[test]
+    fn b2_takes_an_entrys_text_and_with_shift_a_reference_to_it_whatever_it_is_of() {
+        // its text, as a sweep's B2 takes what is swept
+        assert_eq!(take(false, true), Take::Text);
+        // with shift a reference, text here or not (a page's heading)
+        assert_eq!((take(true, true), take(true, false)), (Take::Reference, Take::Reference));
+        // no text here, no shift: nothing to take
+        assert_eq!(take(false, false), Take::Nothing);
     }
 
     #[test]
