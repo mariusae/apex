@@ -481,19 +481,40 @@ const FOOT: f32 = crate::shell::POPOVER_PAD + 2. * crate::shell::HAIRLINE;
 ///
 /// `head` is what else is over its rows: the line of what their titles
 /// share (`LEAD`), where it has one.
-fn tall(n: usize, head: f32, window_h: Pixels) -> Pixels {
-    px(FIELD + head + ROW * n as f32 + FOOT).min(window_h - px(2. * EDGE)).max(px(FIELD + head + ROW + FOOT))
+///
+/// Nor is it taller than the body whose outline it is (`pane`, its top
+/// and its foot), which it is put over (`placed`) and not over the
+/// body's neighbours -- but that a small body's outline has `ROOMY`
+/// rows of room all the same.
+fn tall(n: usize, head: f32, window_h: Pixels, pane: (Pixels, Pixels)) -> Pixels {
+    let most = (pane.1 - pane.0).max(px(FIELD + head + ROW * ROOMY + FOOT)).min(window_h - px(2. * EDGE));
+    px(FIELD + head + ROW * n as f32 + FOOT).min(most).max(px(FIELD + head + ROW + FOOT))
 }
+
+/// How many rows the whole outline has room for however small the body
+/// it is of.
+const ROOMY: f32 = 12.;
 
 /// Where the whole outline of `n` stops goes, opened with row `i` at
 /// `y` (the pointer's height) in a window `window_h` high: its top, and
-/// how far its list is scrolled -- the panel moved for the row, within
-/// the window, and where it can go no further, the list scrolled for it.
-fn placed(n: usize, i: usize, y: Pixels, head: f32, window_h: Pixels) -> (Pixels, Pixels) {
-    let tall = tall(n, head, window_h);
+/// how far its list is scrolled.
+///
+/// The row is under the pointer, which leaves the panel as much play
+/// as its list has to scroll, and that play is spent on having the
+/// panel over the body whose outline it is (`pane`, its top and its
+/// foot), not over its neighbours: within the body where it fits in
+/// it, about its middle where it does not. A list with nothing to
+/// scroll has no play, and is where the row puts it. All within the
+/// window; where the panel can go no further the row is as near the
+/// pointer as the list scrolls.
+fn placed(n: usize, i: usize, y: Pixels, head: f32, window_h: Pixels, pane: (Pixels, Pixels)) -> (Pixels, Pixels) {
+    let tall = tall(n, head, window_h, pane);
     let row = px(crate::shell::HAIRLINE + FIELD + head + ROW * (i as f32 + 0.5));
-    let top = (y - row).min(window_h - px(EDGE) - tall).max(px(EDGE));
-    let off = (top + row - y).max(px(0.)).min(px(FIELD + head + ROW * n as f32 + FOOT) - tall);
+    let play = px(FIELD + head + ROW * n as f32 + FOOT) - tall;
+    let want = if tall <= pane.1 - pane.0 { (y - row).max(pane.0).min(pane.1 - tall) } else { (pane.0 + pane.1 - tall) / 2. };
+    let top = want.max(y - row).min(y - row + play);
+    let top = top.min(window_h - px(EDGE) - tall).max(px(EDGE));
+    let off = (top + row - y).max(px(0.)).min(play);
     (top, off)
 }
 
@@ -1207,7 +1228,8 @@ impl Acme {
         let Some(toc) = self.outline_toc() else { return };
         let n = toc.heads.len();
         self.outline.wide = outline_width(&toc, window);
-        let (top, off) = placed(n, i, y, head_of(&toc), self.outline.window_h);
+        let pane = self.outline_pane();
+        let (top, off) = placed(n, i, y, head_of(&toc), self.outline.window_h, pane);
         self.outline.top = top;
         self.outline.scroll.set_offset(point(px(0.), -off));
         (self.outline.whole, self.outline.near, self.outline.hold, self.outline.hover) = (true, Some(i), Hold::Gone, None);
@@ -1224,6 +1246,12 @@ impl Acme {
             self.outline_show_chosen();
         }
         self.outline_blink(cx);
+    }
+
+    /// The body the outline that is out is of, its top and its foot:
+    /// what the whole outline is no taller than, and is put over.
+    fn outline_pane(&self) -> (Pixels, Pixels) {
+        self.outline.bar.map_or((px(0.), self.outline.window_h), |b| (b.top(), b.bottom()))
     }
 
     /// The lane of body `w`, if it has an outline in it (one its lane
@@ -1412,7 +1440,7 @@ impl Acme {
                 }
             }
             Key::Move(m) => {
-                let page = (f32::from(tall(self.outline.rows.len(), 0., self.outline.window_h)) / ROW) as usize;
+                let page = (f32::from(tall(self.outline.rows.len(), 0., self.outline.window_h, self.outline_pane())) / ROW) as usize;
                 self.outline.near = step(&self.outline.rows, self.outline.near, m, page.saturating_sub(2)).or(self.outline.near);
                 self.outline_show_chosen();
             }
@@ -1964,7 +1992,7 @@ impl Acme {
             .flex()
             .flex_col()
             .w(px(self.outline.wide).min(self.outline.room))
-            .h(tall(n.max(1), head_of(&toc), self.outline.window_h))
+            .h(tall(n.max(1), head_of(&toc), self.outline.window_h, self.outline_pane()))
             .overflow_hidden()
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
@@ -2230,8 +2258,8 @@ mod tests {
         toc.show.lead = Some(String::new());
         assert_eq!((toc.lead(), toc.listed(&toc.heads[0])), (None, "src/a/x.rs"));
         // the line over the rows is in the panel's height and in where a row is
-        assert_eq!(tall(10, LEAD, px(900.)), tall(10, 0., px(900.)) + px(LEAD));
-        let ((top, _), (lower, _)) = (placed(10, 4, px(300.), 0., px(900.)), placed(10, 4, px(300.), LEAD, px(900.)));
+        assert_eq!(tall(10, LEAD, px(900.), (px(0.), px(900.))), tall(10, 0., px(900.), (px(0.), px(900.))) + px(LEAD));
+        let ((top, _), (lower, _)) = (placed(10, 4, px(300.), 0., px(900.), (px(0.), px(900.))), placed(10, 4, px(300.), LEAD, px(900.), (px(0.), px(900.))));
         assert_eq!(lower, top - px(LEAD), "the row is still under the pointer");
     }
 
@@ -2408,25 +2436,42 @@ mod tests {
         // where row `i` is down the panel: under its hairline and its field
         let row = |i: f32| px(crate::shell::HAIRLINE + FIELD + ROW * (i + 0.5));
         // few rows: as tall as its field and they are, the row put at the pointer
-        let (top, off) = placed(10, 4, px(300.), 0., px(900.));
+        let (top, off) = placed(10, 4, px(300.), 0., px(900.), (px(0.), px(900.)));
         assert_eq!(top + row(4.), px(300.));
         assert_eq!(off, px(0.));
-        assert_eq!(tall(10, 0., px(900.)), px(FIELD + ROW * 10. + FOOT));
+        assert_eq!(tall(10, 0., px(900.), (px(0.), px(900.))), px(FIELD + ROW * 10. + FOOT));
         // more than the window holds: all of the window but its edges,
         // and the list scrolled to bring the row to the pointer
         let n = 200;
-        assert_eq!(tall(n, 0., px(900.)), px(900. - 2. * EDGE));
-        let (top, off) = placed(n, 120, px(300.), 0., px(900.));
+        assert_eq!(tall(n, 0., px(900.), (px(0.), px(900.))), px(900. - 2. * EDGE));
+        let (top, off) = placed(n, 120, px(300.), 0., px(900.), (px(0.), px(900.)));
         assert_eq!(top, px(EDGE));
         assert_eq!(top + row(120.) - off, px(300.));
         // the last row, the pointer near the top: scrolled as far as it goes
-        let (top, off) = placed(n, n - 1, px(20.), 0., px(900.));
-        assert_eq!((top, off), (px(EDGE), px(FIELD + ROW * n as f32 + FOOT) - tall(n, 0., px(900.))));
+        let (top, off) = placed(n, n - 1, px(20.), 0., px(900.), (px(0.), px(900.)));
+        assert_eq!((top, off), (px(EDGE), px(FIELD + ROW * n as f32 + FOOT) - tall(n, 0., px(900.), (px(0.), px(900.)))));
         // near the window's foot the panel is kept in it
-        let (top, _) = placed(10, 0, px(890.), 0., px(900.));
-        assert_eq!(top + tall(10, 0., px(900.)), px(900. - EDGE));
+        let (top, _) = placed(10, 0, px(890.), 0., px(900.), (px(0.), px(900.)));
+        assert_eq!(top + tall(10, 0., px(900.), (px(0.), px(900.))), px(900. - EDGE));
+        // no taller than the body it is of, and over it, the list
+        // scrolled to have the row under the pointer: at a body's top
+        // (the last stop out of view, late in the outline) the panel is
+        // down the body, not up over what is above it
+        let body = (px(400.), px(880.));
+        let high = tall(200, 0., px(900.), body);
+        assert_eq!(high, px(480.));
+        let (top, off) = placed(200, 150, px(405.), 0., px(900.), body);
+        assert_eq!((top, top + row(150.) - off), (px(400.), px(405.)));
+        // a small body's has a dozen rows of room, about the body's middle
+        let small = (px(400.), px(460.));
+        let high = tall(200, 0., px(900.), small);
+        assert_eq!(high, px(FIELD + ROW * ROOMY + FOOT));
+        let (top, off) = placed(200, 150, px(405.), 0., px(900.), small);
+        assert_eq!((top + high / 2., top + row(150.) - off), (px(430.), px(405.)));
+        // one with nothing to scroll is where its row puts it
+        assert_eq!(placed(10, 8, px(505.), 0., px(900.), body).0 + row(8.), px(505.));
         // narrowed to nothing it still has its field and a row to say so
-        assert_eq!(tall(0, 0., px(900.)), px(FIELD + ROW + FOOT));
+        assert_eq!(tall(0, 0., px(900.), (px(0.), px(900.))), px(FIELD + ROW + FOOT));
     }
 
     /// A conversation: prompts, and under each the tools it called.
