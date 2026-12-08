@@ -436,7 +436,13 @@ const HALO_INK: f32 = 0.6;
 /// An alcove (`End::Alcove`): how much further in from the edge its
 /// circle is than a circle alone, so that the pocket round it (`HALO`
 /// across, as the halo is) has sides to it before its round foot.
-const DOCK: f32 = 3.;
+const DOCK: f32 = 2.;
+/// The shortest lane that has its outline's stops beside their lines.
+/// Each end's mark is a dozen points of it, so in a lane of two or
+/// three lines the two would be most of what is there, with a line's
+/// own stop between them or on them: a lane shorter than this has the
+/// scrollbar alone.
+pub const SHORT: f32 = 48.;
 /// How many stops an end shows as all it can (`many`).
 const MANY: f32 = 100.;
 

@@ -839,7 +839,8 @@ impl Acme {
         // squeezed into the lane's ends -- made again as the view moves,
         // which is what moves them)
         if crate::theme::outline_beside() {
-            let stops = self.lane_beside(w, &toc, scroll, height);
+            // (none in a lane too short for them: `lane::SHORT`)
+            let stops = if height < crate::lane::SHORT { Vec::new() } else { self.lane_beside(w, &toc, scroll, height) };
             let kept = self.outline_kept.get_mut(&w)?;
             // (a stop whose place has jumped -- the text scrolled a
             // screen in a frame -- glides to it: `lane::settle`)
