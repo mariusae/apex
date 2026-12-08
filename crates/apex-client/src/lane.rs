@@ -219,6 +219,9 @@ pub enum Shape {
     /// A short bar across the lane's end, which the scrollbar's line
     /// ends at and stops go in under (`End::Lip`).
     Lip,
+    /// A pocket open to the lane's end: two sides down from the edge
+    /// and a round foot, in a thin line (`End::Alcove`).
+    Alcove,
     /// What has pooled under a lip: the bar's ink, fading away from
     /// the end it is at.
     Glow,
@@ -238,6 +241,9 @@ pub enum End {
     /// A sliver across the end for each stop it holds, a pill in
     /// outline, to `SLIVERS` of them and no more: one, two, and then many.
     Stack,
+    /// The circle, and from the second stop it holds a pocket round it
+    /// that is docked to the lane's edge.
+    Alcove,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -424,6 +430,13 @@ const SLIVER_IN: f32 = 1.;
 const PITCH: f32 = 4.;
 const SLIVERS: usize = 3;
 const BOUNCE: f32 = 0.2;
+/// How much ink the halo has that a circle holding two stops or more
+/// has round it, `HALO` across: one is a circle, more a circle ringed.
+const HALO_INK: f32 = 0.6;
+/// An alcove (`End::Alcove`): how much further in from the edge its
+/// circle is than a circle alone, so that the pocket round it (`HALO`
+/// across, as the halo is) has sides to it before its round foot.
+const DOCK: f32 = 3.;
 /// How many stops an end shows as all it can (`many`).
 const MANY: f32 = 100.;
 
@@ -556,6 +569,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             // it is becoming is, or the last of them)
             let into = match end {
                 End::Stack => sliver((ends[(y >= height / 2.) as usize].floor() as usize).min(SLIVERS - 1)),
+                End::Alcove => END + DOCK * (ends[(y >= height / 2.) as usize] - 1.).clamp(0., 1.),
                 _ => END,
             };
             let y = if gone > 0. { if y < height / 2. { into } else { height - into } } else { y };
@@ -577,7 +591,25 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         let hollow = |line: f32| Mark { stop: usize::MAX, y: at(END), wide: ANCHOR, shape: Shape::Hollow, ink: Ink::Bar, high: ANCHOR, fade, line };
         match end {
             // (under the stops going in)
-            End::Circle => marks.insert(0, hollow(ANCHOR_LINE)),
+            End::Circle => {
+                marks.insert(0, hollow(ANCHOR_LINE));
+                // (a second stop taken: ringed, from then on)
+                let more = (n - 1.).clamp(0., 1.);
+                if more > 0.01 {
+                    marks.insert(0, Mark { stop: usize::MAX, y: at(END), wide: HALO, shape: Shape::Ring, ink: Ink::Bar, high: HALO, fade: HALO_INK * more, line: 1. });
+                }
+            }
+            End::Alcove => {
+                // the circle goes in as the pocket comes about it, which
+                // reaches from the lane's edge to half a halo past it
+                let more = (n - 1.).clamp(0., 1.);
+                let deep = END + DOCK * more;
+                marks.insert(0, Mark { y: at(deep), ..hollow(ANCHOR_LINE) });
+                if more > 0.01 {
+                    let high = deep + HALO / 2.;
+                    marks.insert(0, Mark { stop: usize::MAX, y: at(high / 2.), wide: HALO, shape: Shape::Alcove, ink: Ink::Bar, high, fade: more, line: 1. });
+                }
+            }
             End::Aperture => marks.insert(0, hollow(APERTURE.0 + (APERTURE.1 - APERTURE.0) * many(n))),
             End::Stack => {
                 // (from the end in, which is how the track is cut to them)
@@ -628,7 +660,9 @@ pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32, end: End) {
     }
     let out = 1. - (1. - phase).powi(3);
     let wide = ANCHOR + (HALO - ANCHOR) * out;
-    marks.marks.push(Mark { stop: usize::MAX, y: if top { END } else { height - END }, wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: 0.6 * (1. - out), line: 1. });
+    // (from the circle, wherever that is)
+    let deep = if end == End::Alcove { END + DOCK * (marks.ends[!top as usize] - 1.).clamp(0., 1.) } else { END };
+    marks.marks.push(Mark { stop: usize::MAX, y: if top { deep } else { height - deep }, wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: 0.6 * (1. - out), line: 1. });
 }
 
 /// Has a lane's end taken a stop whole since it had `was` of them: is
@@ -851,7 +885,7 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     let (mut y, mut len) = track(height, scale);
     // an end that has swallowed stops: the track ends at its circle
     // (or its lip), and is not drawn through it or past it
-    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip)) {
+    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip | Shape::Alcove)) {
         if m.y < height / 2. {
             let to = (y + (m.y + m.high / 2. - y) * m.fade).clamp(y, y + len);
             (y, len) = (to, y + len - to);
@@ -909,6 +943,17 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
             Shape::Lip => {
                 let lip = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
                 window.paint_quad(fill(lip, ink).corner_radii(px(h.min(1.))));
+            }
+            Shape::Alcove => {
+                // (no line at the lane's edge, and square there)
+                let pocket = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
+                let (round, none, on) = (px(r), px(0.), px(line));
+                let (corners, edges) = if upper {
+                    (gpui::Corners { top_left: none, top_right: none, bottom_right: round, bottom_left: round }, gpui::Edges { top: none, right: on, bottom: on, left: on })
+                } else {
+                    (gpui::Corners { top_left: round, top_right: round, bottom_right: none, bottom_left: none }, gpui::Edges { top: on, right: on, bottom: none, left: on })
+                };
+                window.paint_quad(gpui::quad(pocket, corners, gpui::transparent_black(), edges, ink, gpui::BorderStyle::Solid));
             }
             Shape::Glow => {
                 // (its ink at the end it is at, and none at the other)
@@ -991,7 +1036,7 @@ mod tests {
         let ends: Vec<Mark> = m.marks.iter().filter(|m| m.stop == usize::MAX).copied().collect();
         // a hundred above and three below: a hollow circle at each end,
         // the one no bigger than the other
-        assert_eq!(ends.iter().map(|e| (e.shape, e.y, e.wide, e.fade)).collect::<Vec<_>>(), [(Shape::Hollow, h - END, ANCHOR, 1.), (Shape::Hollow, END, ANCHOR, 1.)]);
+        assert_eq!(ends.iter().map(|e| (e.shape, e.y, e.wide, e.fade)).collect::<Vec<_>>(), [(Shape::Ring, h - END, HALO, HALO_INK), (Shape::Hollow, h - END, ANCHOR, 1.), (Shape::Ring, END, HALO, HALO_INK), (Shape::Hollow, END, ANCHOR, 1.)]);
         assert_eq!(m.ends, [100., 3.]);
         // where they are is still known, for the pointer: gathered at
         // the end in the lines' order
@@ -1019,7 +1064,12 @@ mod tests {
         let all: Vec<Beside> = (0..100).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1), stop(h + 30., 1)]).collect();
         let of = |end: End| drawn(&all, &aims(&all, h), None, h, end);
         let ends = |m: &Marks| m.marks.iter().filter(|m| m.stop == usize::MAX).map(|m| (m.shape, m.y, m.wide, m.high, m.line)).collect::<Vec<_>>();
-        assert_eq!(ends(&of(End::Circle)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, ANCHOR_LINE), (Shape::Hollow, END, ANCHOR, ANCHOR, ANCHOR_LINE)]);
+        // (a circle is ringed from its second stop, and not for one)
+        assert_eq!(ends(&of(End::Circle)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, ANCHOR_LINE), (Shape::Ring, END, HALO, HALO, 1.), (Shape::Hollow, END, ANCHOR, ANCHOR, ANCHOR_LINE)]);
+        // an alcove: the circle for one stop, and for more the circle
+        // further in with a pocket round it from the lane's edge
+        let deep = END + DOCK;
+        assert_eq!(ends(&of(End::Alcove)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, ANCHOR_LINE), (Shape::Alcove, (deep + HALO / 2.) / 2., HALO, deep + HALO / 2., 1.), (Shape::Hollow, deep, ANCHOR, ANCHOR, ANCHOR_LINE)]);
         assert_eq!(ends(&of(End::Aperture)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, APERTURE.0), (Shape::Hollow, END, ANCHOR, ANCHOR, APERTURE.1)]);
         assert_eq!(ends(&of(End::Lip)), [(Shape::Glow, END + GLOW.1 / 2., GLOW.0, GLOW.1, 0.), (Shape::Lip, END - LIP.1 / 2., LIP.0, LIP.1, 0.), (Shape::Lip, h - END + LIP.1 / 2., LIP.0, LIP.1, 0.)]);
         assert!(many(1.) == 0. && many(0.3) == 0. && many(10.) > 0.45 && many(10.) < 0.55 && many(5000.) == 1.);
