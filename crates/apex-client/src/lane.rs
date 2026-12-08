@@ -445,7 +445,7 @@ const SLIVER_IN: f32 = 1.;
 /// How much ink a stack's sliver has by how many are between it and
 /// the view: the innermost all of it, the one against the lane's edge
 /// the least.
-const DEPTH: [f32; 3] = [1., 0.75, 0.5];
+const DEPTH: [f32; 3] = [1., 0.6, 0.3];
 /// The ground between a stack's slivers, from the lane's edge in: less
 /// between the two against the edge than between the two nearest the
 /// view, as things are that are pressed up against something.
@@ -1251,7 +1251,7 @@ mod tests {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
             drawn(&some, &aims(&some, h), None, h, End::Stack).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>()
         };
-        assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.75, 1.], vec![0.5, 0.75, 1.], vec![0.5, 0.75, 1.]));
+        assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.6, 1.], vec![0.3, 0.6, 1.], vec![0.3, 0.6, 1.]));
         let mut st = of(End::Stack);
         ripple(&mut st, true, h, 0.5, End::Stack);
         assert_eq!(ends(&st)[3].1, sl(2).1 * (1. + BOUNCE));
