@@ -1826,6 +1826,8 @@ impl Acme {
                         Some(r) => {
                             self.snarf_text(r);
                             self.outline_dot_lit(w);
+                            // (a place, not its text: pulsed)
+                            crate::shimmer::set_pulsed(true);
                         }
                         None => crate::attention::beep(),
                     }
