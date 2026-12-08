@@ -358,11 +358,16 @@ pub const FOLD: f32 = 0.65;
 /// The flattest a stacked stop is drawn, and how much wider than its
 /// circle it gets as it is flattened: a dash, seen as one.
 const DASH: f32 = 1.5;
-const WIDER: f32 = 3.;
+const WIDER: f32 = 1.5;
+/// How much of its width and of its ink the deepest of a stack keeps:
+/// a stack tapers to the lane's end, its front stop a whole dash and
+/// each one further in narrower and paler, so that it is a pile seen
+/// from its side, pointing where its lines went, and not a ladder.
+const TAPER: f32 = 0.35;
 /// How far the bar is moved left of the lane's axis, and the marks
 /// right of it, where the marks are beside their lines.
-const BAR_LEFT: f32 = 4.;
-const MARKS_RIGHT: f32 = 3.;
+const BAR_LEFT: f32 = 3.;
+const MARKS_RIGHT: f32 = 2.;
 
 /// How deep a stack of `n` stops is, from its first to its last.
 fn deep(n: f32) -> f32 {
@@ -464,11 +469,14 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, scale:
             (false, false) => (Shape::Circle, Ink::Stop, round),
         };
         // (the stop the view is in, and what failed, keep their ink)
-        let fade = if here || s.failed { 1. } else { 1. - (1. - k).min(1.) * [0.25, 0.5, 0.65, 0.65][deep.min(3)] };
+        // how far into a stack it is: 1 at its front (and beside a
+        // line), less each place further in (`slot`)
+        let taper = TAPER + (1. - TAPER) * (k / 0.5).clamp(0., 1.);
+        let fade = if here || s.failed { 1. } else { (1. - (1. - k).min(1.) * [0.25, 0.5, 0.65, 0.65][deep.min(3)]) * taper };
         // flattened, and widened as it is: a circle becomes a dash
         let squeezed = (1. - k).clamp(0., 1.);
         let high = whole((round * k).max(DASH), scale).min(round);
-        let wide = if s.failed { round } else { round + WIDER * squeezed.min(0.5) * 2. };
+        let wide = (if s.failed { round } else { round + WIDER * squeezed.min(0.5) * 2. }) * taper;
         marks.push(Mark { stop: i, y, wide, shape, ink, high, fade });
     }
     // the stop the view is in last, over those stacked about it
@@ -800,7 +808,11 @@ mod tests {
         assert!((of(0).y - END).abs() < 1e-3 && of(99).y < END + GAP / (1. - FOLD), "{} to {}", of(0).y, of(99).y);
         assert!(of(99).y - of(98).y > 4. && of(98).y - of(97).y > 2.5 && of(97).y - of(96).y > 1.5 && of(93).y - of(92).y < 0.5, "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
         // flattened to a dash, wider than its circle, never less than a dash
-        assert!(of(99).high < 4. && of(90).high == DASH && of(90).wide > 4.);
+        assert!(of(99).high < 4. && of(90).high == DASH && of(99).wide > 4.);
+        // and tapered: each further in narrower and paler than the one
+        // before it, the deepest a third of a dash
+        assert!(of(98).wide < of(99).wide && of(97).wide < of(98).wide && of(98).fade < of(99).fade, "{:?}", (95..100).map(|i| (of(i).wide, of(i).fade)).collect::<Vec<_>>());
+        assert!(of(0).wide < 2.1 && of(0).wide > 1.5 && of(0).fade > 0.2);
         // below: three, gathered at the foot
         assert!((of(105).y - (h - END)).abs() < 1e-3 && of(104).y < of(105).y && of(103).y < of(104).y);
         assert!(of(103).y > h - END - 2. * GAP, "{}", of(103).y);
