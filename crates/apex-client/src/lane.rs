@@ -446,7 +446,19 @@ const SLIVER_IN: f32 = 1.;
 /// the view: the innermost all of it, the one against the lane's edge
 /// the least.
 const DEPTH: [f32; 3] = [1., 0.75, 0.5];
-const PITCH: f32 = 4.;
+/// The ground between a stack's slivers, from the lane's edge in: less
+/// between the two against the edge than between the two nearest the
+/// view, as things are that are pressed up against something.
+const SLIVER_GAPS: [f32; SLIVERS - 1] = [1.5, 2.];
+/// How far short of a stack's innermost sliver the scrollbar's line
+/// ends: the stack is in clear ground, not on the line.
+const SLIVER_CLEAR: f32 = 2.;
+
+/// Where a stack's sliver `i` has its middle, from its end of the
+/// lane: the first against the edge, each next one further in.
+fn sliver(i: usize) -> f32 {
+    SLIVER_IN + SLIVER.1 / 2. + SLIVER_GAPS.iter().take(i).map(|g| SLIVER.1 + g).sum::<f32>()
+}
 const SLIVERS: usize = 3;
 const BOUNCE: f32 = 0.2;
 /// How much ink the halo has that a circle holding two stops or more
@@ -613,9 +625,6 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     for &(y, k) in at.iter().take(stops.len()) {
         ends[(y >= height / 2.) as usize] += gone(k);
     }
-    // (where a stack's sliver `i` is, from its end: the first at the
-    // very end of the track, each next one further in)
-    let sliver = |i: usize| SLIVER_IN + SLIVER.1 / 2. + PITCH * i as f32;
     let pill = |i: usize| SLIVER_IN + PILL.1 / 2. + PILL_PITCH * i as f32;
     for (i, s) in stops.iter().enumerate() {
         let (y, k) = at[i];
@@ -1007,11 +1016,17 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     // an end that has swallowed stops: the track ends at its circle
     // (or its lip), and is not drawn through it or past it
     for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip | Shape::Alcove) && !under(m)) {
+        // (a stack's sliver: the line ends clear of it, and does so as
+        // soon as the sliver is there to be seen -- its ink says how
+        // far back it is, not how much of it there is, and a line
+        // through a faint sliver is a line through a sliver)
+        let sliver = stack && m.stop == usize::MAX && m.shape == Shape::Lip;
+        let (clear, much) = if sliver { (SLIVER_CLEAR, (m.fade * 4.).min(1.)) } else { (0., m.fade) };
         if m.y < height / 2. {
-            let to = (y + (m.y + m.high / 2. - y) * m.fade).clamp(y, y + len);
+            let to = (y + (m.y + m.high / 2. + clear - y) * much).clamp(y, y + len);
             (y, len) = (to, y + len - to);
         } else {
-            let to = (y + len + (m.y - m.high / 2. - y - len) * m.fade).clamp(y, y + len);
+            let to = (y + len + (m.y - m.high / 2. - clear - y - len) * much).clamp(y, y + len);
             len = to - y;
         }
     }
@@ -1228,8 +1243,10 @@ mod tests {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
             ends(&drawn(&some, &aims(&some, h), None, h, End::Stack)).iter().map(|e| (e.0, e.1, e.2, e.3)).collect::<Vec<_>>()
         };
-        let sl = |i: f32| (Shape::Lip, SLIVER_IN + SLIVER.1 / 2. + PITCH * i, SLIVER.0, SLIVER.1);
-        assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0.)], vec![sl(0.), sl(1.)], vec![sl(0.), sl(1.), sl(2.)], vec![sl(0.), sl(1.), sl(2.)]));
+        let sl = |i: usize| (Shape::Lip, sliver(i), SLIVER.0, SLIVER.1);
+        assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0)], vec![sl(0), sl(1)], vec![sl(0), sl(1), sl(2)], vec![sl(0), sl(1), sl(2)]));
+        // (closer together against the edge than nearer the view)
+        assert_eq!([sliver(0), sliver(1), sliver(2)], [2., 5.5, 9.5]);
         let inks = |n: usize| {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
             drawn(&some, &aims(&some, h), None, h, End::Stack).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>()
@@ -1237,7 +1254,7 @@ mod tests {
         assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.75, 1.], vec![0.5, 0.75, 1.], vec![0.5, 0.75, 1.]));
         let mut st = of(End::Stack);
         ripple(&mut st, true, h, 0.5, End::Stack);
-        assert_eq!(ends(&st)[3].1, sl(2.).1 * (1. + BOUNCE));
+        assert_eq!(ends(&st)[3].1, sl(2).1 * (1. + BOUNCE));
         // a stop going in under a lip lifts it, and it comes back
         let mut lip = of(End::Lip);
         ripple(&mut lip, true, h, 0.5, End::Lip);
