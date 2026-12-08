@@ -368,6 +368,9 @@ const BULGE: [(f32, f32); 4] = [(6., 11.), (5., 9.), (4., 7.), (4., 7.)];
 /// and counts none.
 const END_BULGE: (f32, f32) = (7., 16.);
 const SWELL: f32 = 0.45;
+/// How much bigger the stop the pointer is on is, in the accent: lit,
+/// as what a button there acts on.
+const LIT: f32 = 2.5;
 /// A lane lower than this has its ends' swellings smaller, by as much
 /// (to a little under half).
 const SHORT: f32 = 140.;
@@ -633,7 +636,7 @@ impl Marks {
         // or it would cover its neighbours in an end)
         // (and one an end has swallowed has no mark to be chosen)
         if self.beside {
-            return self.marks.iter().find(|m| m.stop == stop).map(|m| Mark { ink: Ink::Here, fade: 1., ..*m });
+            return self.marks.iter().find(|m| m.stop == stop).map(|m| Mark { ink: Ink::Here, fade: 1., wide: m.wide + LIT, high: m.high + LIT, ..*m });
         }
         Some(Mark { stop, y, wide, shape, ink: Ink::Here, high: wide, fade: 1. })
     }

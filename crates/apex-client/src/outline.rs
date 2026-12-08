@@ -349,6 +349,8 @@ pub struct Outline {
     /// the chords a row has (`outline_dot_down`).
     pub dot: Option<(FaceRef, usize)>,
     pub dot12: bool,
+    /// B2 is down on this stop in a lane: let go on it, it is sent.
+    pub dot2: Option<(FaceRef, usize)>,
 }
 
 impl Outline {
@@ -1682,6 +1684,17 @@ impl Acme {
         self.outline.whole && !self.outline.hovered
     }
 
+    /// A button up at `pos` with B2 down on a stop: on that stop
+    /// still, it is sent (`outline_send`). Whether B2 was.
+    pub fn outline_dot_up(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some((w, i)) = self.outline.dot2.take() else { return false };
+        if self.outline_dot_at(pos) == Some((w, i)) {
+            self.outline_send(w, i, cx);
+        }
+        cx.notify();
+        true
+    }
+
     /// The stop beside its line that `pos` is on, in a lane.
     fn outline_dot_at(&self, pos: Point<Pixels>) -> Option<(FaceRef, usize)> {
         let (w, bar) = self.outline_bar_at(pos)?;
@@ -1720,9 +1733,13 @@ impl Acme {
 
     /// A button down at `pos`, the marks beside their lines. A lane's
     /// buttons scroll, as acme's do, but for B1 on a stop beside its
-    /// line: that selects what the stop is of (`outline_select`), and
-    /// held, has a row's chords -- B2 copies a command and what it
-    /// printed, B3 after B2 a reference to the section (1-2-3). True
+    /// the buttons on a stop beside its line, which are what they are on
+    /// its row: B1 selects what the stop is of (`outline_select`), and
+    /// held, has the chords -- B2 copies a command and what it printed,
+    /// B3 after B2 a reference to the section (1-2-3); B2 sends it (a
+    /// command run again, a prompt asked again) when let go there, and
+    /// B3 takes that back; B3 on a command opens it. A stop with
+    /// nothing to send, and B3 on one that is no command, scroll. True
     /// when the press was a stop's.
     pub fn outline_dot_down(&mut self, pos: Point<Pixels>, button: MouseButton, cx: &mut Context<Self>) -> bool {
         if !crate::theme::outline_beside() {
@@ -1755,10 +1772,31 @@ impl Acme {
                 _ => {}
             }
         }
-        if button != MouseButton::Left || self.outline.whole {
+        // B3 with B2 down on a stop: B2 taken back
+        if button == MouseButton::Right && self.outline.dot2.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.outline.whole {
             return false;
         }
         let Some((w, i)) = self.outline_dot_at(pos) else { return false };
+        match button {
+            MouseButton::Left => {}
+            // B2 is Send, as on its row: down here, sent when let go here
+            MouseButton::Middle if self.outline_sendable(w, i) && self.outline.sent.is_none() => {
+                self.outline.dot2 = Some((w, i));
+                cx.notify();
+                return true;
+            }
+            // B3 on a command opens it, as on its own dot
+            MouseButton::Right if self.run_state(w, i).is_some() => {
+                self.run_act(w, i, crate::runs::RunAct::Open, cx);
+                cx.notify();
+                return true;
+            }
+            _ => return false,
+        }
         if !self.outline_select(w, i) {
             return false;
         }

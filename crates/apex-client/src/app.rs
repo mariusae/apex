@@ -5392,6 +5392,9 @@ impl Acme {
             }
             _ => {}
         }
+        if self.outline_dot_up(e.position, cx) {
+            return;
+        }
         if self.outline.dot.is_some() {
             if button == MouseButton::Left {
                 (self.outline.dot, self.outline.dot12) = (None, false);
