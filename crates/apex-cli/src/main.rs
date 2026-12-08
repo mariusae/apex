@@ -637,7 +637,7 @@ buffer changes, unsaved edits included. The converter runs on the
 host as apex tool preview FILE, a command named preview (apex ps,
 Kill preview); it ends with either window. Relative links in the page
 resolve in the file's directory (apexfile://)." },
-    Cmd { name: "diff", usage: "apex diff [-C DIR] [FILE]", short: "show a diff: its files, the old beside the new, each line's number a way into its file", flags: &[flag("C", "the directory the diff's paths are under (default the current one)")], run: diff_cmd, long: "\
+    Cmd { name: "diff", usage: "apex diff [-C DIR | -R] [FILE]", short: "show a diff: its files, the old beside the new, each line's number a way into its file", flags: &[flag("C", "the directory the diff's paths are under (default the current one)"), switch("R", "the diff's paths are under the repository's root: -C that, found from the current directory")], run: diff_cmd, long: "\
 Diff shows a unified diff -- what diff -u or git diff writes, read from
 FILE or from stdin (git diff | apex diff); git's however it is set to
 write it, in colour, with other prefixes or none -- in the window DIR/
@@ -660,6 +660,10 @@ B3 on a line's number opens the file at that line of it (a removed
 line, at the line of the new file where it was); a file's name in its
 header is opened as any name is. The paths in the diff are taken under
 DIR, -C's, or the current directory; a git diff's a/ and b/ come off.
+A diff made in a directory under a repository's root has its paths
+from the root (git diff, jj diff, hg diff): -R is -C the root, which
+is the nearest directory up from the current one with a .git, .jj,
+.hg or .sl in it.
 What is selected, looked for and copied is the diff's own text. The
 window is made the first time and written over after that, and it is
 scratch: nothing for Del to ask about. Tools have the same through the
@@ -1432,9 +1436,24 @@ fn diff_cmd(ctx: &Ctx, p: &Parsed) -> R {
         [f] => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?,
         _ => return Err("usage".into()),
     };
+    let root = match (p.get("R"), p.get("C")) {
+        (Some(_), Some(_)) => return Err("-R and -C are two ways of saying one thing: give one".into()),
+        (Some(_), None) => {
+            let here = std::env::current_dir().map_err(|e| e.to_string())?;
+            vcs_root(&here).ok_or_else(|| format!("{}: not in a repository (no .git, .jj, .hg or .sl above it)", here.display()))?.display().to_string()
+        }
+        (None, dir) => dir.unwrap_or("").to_string(),
+    };
     let mut t = apex_tool::Tool::attach_to(&ctx.socket, &ctx.session, "diff").map_err(|e| e.to_string())?;
-    t.diff(&text, p.get("C").unwrap_or("")).map_err(|e| e.to_string())?;
+    t.diff(&text, &root).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// The root of the repository `dir` is in: the nearest directory, `dir`
+/// or one above it, that has a version control system's own directory
+/// in it (a worktree's `.git` is a file, and counts).
+fn vcs_root(dir: &std::path::Path) -> Option<&std::path::Path> {
+    dir.ancestors().find(|d| [".git", ".jj", ".hg", ".sl"].iter().any(|m| d.join(m).exists()))
 }
 
 /// `apex md`: Markdown on stdin to an HTML page on stdout.
