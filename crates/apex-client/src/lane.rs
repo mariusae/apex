@@ -533,6 +533,48 @@ pub fn settle(was: &Glide, aims: &[(f32, f32)], dt: Duration) -> (Glide, bool) {
     (now, moving)
 }
 
+/// What of a lane whose marks are beside their lines the pointer is on:
+/// a stop beside its line, a stack at an end, or neither.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Over {
+    Dot(usize),
+    Stack { top: bool },
+    Nothing,
+}
+
+/// How near a mark the pointer is on it.
+pub const REACH: f32 = 7.;
+
+/// Is a stop squeezed `k` one of a stack, not one beside its line.
+pub fn stacked(k: f32) -> bool {
+    k < 0.75
+}
+
+/// What the pointer `y` down a lane `height` high is on, its stops at
+/// `at` (`aims`): the nearest stop beside its line within `REACH`;
+/// else a stack, anywhere from the lane's end to its front.
+pub fn over(at: &[(f32, f32)], y: f32, height: f32) -> Over {
+    let dot = at.iter().enumerate().filter(|(_, a)| !stacked(a.1) && a.0 >= 0. && a.0 <= height).map(|(i, a)| (i, (a.0 - y).abs())).filter(|(_, d)| *d <= REACH).min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((i, _)) = dot {
+        return Over::Dot(i);
+    }
+    let ends = |top: bool| at.iter().filter(move |a| stacked(a.1) && (a.0 < height / 2.) == top).map(|a| a.0);
+    if ends(true).fold(None, |m: Option<f32>, v| Some(m.map_or(v, |m| m.max(v)))).is_some_and(|front| y <= front + REACH) {
+        return Over::Stack { top: true };
+    }
+    if ends(false).fold(None, |m: Option<f32>, v| Some(m.map_or(v, |m| m.min(v)))).is_some_and(|front| y >= front - REACH) {
+        return Over::Stack { top: false };
+    }
+    Over::Nothing
+}
+
+/// The stop at the front of a stack, the one nearest the view: the
+/// last of those above, the first of those below.
+pub fn front(at: &[(f32, f32)], top: bool, height: f32) -> Option<usize> {
+    let mut of = at.iter().enumerate().filter(|(_, a)| stacked(a.1) && (a.0 < height / 2.) == top).map(|(i, _)| i);
+    if top { of.last() } else { of.next() }
+}
+
 /// The stop nearest `y` down the lane (from its top), of stops at
 /// `places`: the chosen one while the pointer is in the lane, wherever
 /// in it -- there is no dot to hit. Two as near: the one above. None of
@@ -700,6 +742,25 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_is_on_a_stop_beside_its_line_or_on_a_stack_or_on_neither() {
+        // two above, stacked; two beside their lines; one below, stacked
+        let at = [(4., 0.4), (10., 0.5), (60., 1.), (120., 1.), (196., 0.5)];
+        assert_eq!(over(&at, 62., 200.), Over::Dot(2));
+        assert_eq!(over(&at, 115., 200.), Over::Dot(3));
+        assert_eq!(over(&at, 90., 200.), Over::Nothing);
+        assert_eq!(over(&at, 0., 200.), Over::Stack { top: true });
+        assert_eq!(over(&at, 15., 200.), Over::Stack { top: true });
+        assert_eq!(over(&at, 30., 200.), Over::Nothing);
+        assert_eq!(over(&at, 199., 200.), Over::Stack { top: false });
+        // a stack's front is its stop nearest the view
+        assert_eq!(front(&at, true, 200.), Some(1));
+        assert_eq!(front(&at, false, 200.), Some(4));
+        // no stack, nothing to be on at the lane's end
+        assert_eq!(over(&at[2..4], 2., 200.), Over::Nothing);
+        assert_eq!(front(&at[2..4], true, 200.), None);
+    }
 
     #[test]
     fn a_stop_in_view_is_beside_its_line_and_those_out_of_view_are_a_stack_at_each_end() {

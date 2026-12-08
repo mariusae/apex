@@ -33,6 +33,17 @@
 //! (`Remembered`): the list comes back narrowed by it, the text
 //! selected to be typed over, however it is brought; emptying the
 //! field (its ×, its keys) forgets it, and escape does not.
+//!
+//! With the marks beside their lines (`theme::outline_beside`, an
+//! experiment) there is no scrubbing: a stop beside its line is named
+//! by the line, so the pointer on it brings only what more it says, in
+//! a tag (`outline_tag`), and B1 there selects what it is of, with a
+//! row's chords (`outline_dot_down`); the other buttons scroll, as
+//! anywhere in the lane. The stacks at the lane's ends are of lines
+//! out of view: the pointer staying on one brings the whole outline,
+//! opened at the first stop out of view that way, the stops in view
+//! ruled down their left. It is there while the pointer is on it and
+//! is pinned by a press in it (`outline_hover_beside`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -69,6 +80,15 @@ pub const FALL: [(f32, f32, f32); NEIGHBOURS + 1] = [(crate::shell::POPOVER_TEXT
 /// What the whole outline's field says while nothing is typed in it,
 /// worded as the pickers' fields are.
 const HINT: &str = "Filter the outline…";
+
+/// How long the pointer is on a stack before its outline comes out
+/// (marks beside their lines): the stacks are small, at the ends of a
+/// scrollbar, and the pointer passes over them on its way elsewhere.
+pub const DWELL: Duration = Duration::from_millis(120);
+
+/// The tag beside a stop the pointer is on: how high, and its text.
+const TAG_H: f32 = 22.;
+const TAG_TEXT: f32 = 12.;
 
 /// How wide the scrub list is.
 const SCRUB_W: f32 = 260.;
@@ -315,6 +335,20 @@ pub struct Outline {
     /// The row just sent, and when: it blinks as B2's run text does, then
     /// the outline goes (`outline_settle`).
     pub sent: Option<(usize, Instant)>,
+    /// Marks beside their lines (`theme::outline_beside`), the pointer
+    /// on a stop there (`near`): no list is out, only what more the
+    /// stop says, in a tag by it (`outline_tag`).
+    pub beside: bool,
+    /// The whole outline is out because the pointer stayed on a stack:
+    /// not pinned -- it goes when the pointer leaves it, and the keys
+    /// are not its -- until a button goes down in it (`outline_pin`).
+    pub hovered: bool,
+    /// The stack the pointer is on (the top one?), and since when.
+    pub dwell: Option<(FaceRef, bool, Instant)>,
+    /// B1 is down on this stop in a lane, and B2 has gone down since:
+    /// the chords a row has (`outline_dot_down`).
+    pub dot: Option<(FaceRef, usize)>,
+    pub dot12: bool,
 }
 
 impl Outline {
@@ -323,6 +357,8 @@ impl Outline {
         match (self.whole, self.hold) {
             (true, _) => self.hover,
             (false, Hold::List) => self.near,
+            // (on a stop beside its line: the stop)
+            (false, Hold::Lane) if self.beside => self.near,
             _ => None,
         }
     }
@@ -1080,6 +1116,7 @@ impl Acme {
     /// copies a command and its output, as on its dot).
     fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.outline_pin();
         let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
         let held = o.b1 == Some(i);
@@ -1293,7 +1330,7 @@ impl Acme {
     pub fn outline_close(&mut self) {
         let o = &mut self.outline;
         (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
-        (o.b12, o.b1_opened) = (false, false);
+        (o.b12, o.b1_opened, o.beside, o.hovered) = (false, false, false, false);
         o.scrub = Scrub::default();
         o.panel_at.set(None);
         o.filter.clear();
@@ -1456,7 +1493,11 @@ impl Acme {
     /// chosen one. Off both, the list has its grace (`hold`), one timer
     /// and no frames. The whole outline, pinned, is not the pointer's
     /// to move or to put away.
-    pub fn outline_hover(&mut self, pos: Point<Pixels>, window: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+    pub fn outline_hover(&mut self, pos: Point<Pixels>, win: &mut gpui::Window, cx: &mut Context<Self>) {
+        if crate::theme::outline_beside() {
+            return self.outline_hover_beside(pos, win, cx);
+        }
+        let window = win.viewport_size();
         self.outline.window_h = window.height;
         if self.outline.whole {
             return;
@@ -1508,17 +1549,7 @@ impl Acme {
             Hold::Gone if self.outline.open.is_some() && self.outline.sent.is_none() => self.outline_close(),
             // the grace's one timer: when it is over the list goes, if
             // the pointer has not come back
-            Hold::Leaving(until) if was.2 != Hold::Leaving(until) => {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(until.saturating_duration_since(Instant::now())).await;
-                    let _ = this.update(cx, |acme, cx| {
-                        if acme.outline_lapse(Instant::now()) {
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-            }
+            Hold::Leaving(until) if was.2 != Hold::Leaving(until) => self.outline_grace(until, cx),
             _ => {}
         }
         if was != (self.outline.open, self.outline.near, self.outline.hold) {
@@ -1526,11 +1557,221 @@ impl Acme {
         }
     }
 
+    /// The grace's one timer, to `until`.
+    fn outline_grace(&mut self, until: Instant, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(until.saturating_duration_since(Instant::now())).await;
+            let _ = this.update(cx, |acme, cx| {
+                if acme.outline_lapse(Instant::now()) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The pointer moved to `pos`, the outlines' marks beside their
+    /// lines (`theme::outline_beside`). A stop beside its line needs no
+    /// list -- its line is there to be read: the pointer on one
+    /// (`lane::over`) has it chosen, in the accent, and what more it
+    /// says in a tag by it (`outline_tag`). A stack is of lines that
+    /// are not there: the pointer staying on one (`DWELL`) brings the
+    /// whole outline (`outline_dwelt`), which stays while the pointer
+    /// is on the stack, on the list or between them, and a moment
+    /// after (`hold`). Pinned, it is not the pointer's.
+    fn outline_hover_beside(&mut self, pos: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        use crate::lane::Over;
+        let size = window.viewport_size();
+        self.outline.window_h = size.height;
+        if self.outline.whole && !self.outline.hovered {
+            return;
+        }
+        let was = (self.outline.open, self.outline.near, self.outline.hold, self.outline.whole);
+        let in_bar = self.outline_bar_at(pos).filter(|_| self.outline.open.is_some() || !self.held_any());
+        // scrolled by the lane: its stacks are quiet while the pointer
+        // stays in it (a stop's tag is in nobody's way)
+        if self.outline.scrolling {
+            self.outline.scrolling = quiet_still(true, in_bar.is_some());
+        }
+        let over = in_bar.and_then(|(w, bar)| {
+            let k = self.outline_kept.get(&w)?;
+            Some((w, bar, crate::lane::over(&k.glide.at, f32::from(pos.y - bar.top()), f32::from(bar.size.height))))
+        });
+        if self.outline.whole {
+            let on_stack = matches!(over, Some((w, _, Over::Stack { .. })) if Some(w) == self.outline.open);
+            let at = match self.outline.bar {
+                _ if on_stack => Where::Lane,
+                Some(bar) => whereabouts(pos, bar, self.outline.panel_at.get()),
+                None => Where::Away,
+            };
+            self.outline.hold = hold(self.outline.hold, at, Instant::now());
+            match self.outline.hold {
+                Hold::Gone if self.outline.sent.is_none() => self.outline_close(),
+                Hold::Leaving(until) if was.2 != Hold::Leaving(until) => self.outline_grace(until, cx),
+                _ => {}
+            }
+        } else {
+            match over {
+                Some((w, bar, Over::Dot(i))) => {
+                    self.outline.dwell = None;
+                    (self.outline.left, self.outline.room) = side(bar, size.width, SCRUB_W);
+                    (self.outline.open, self.outline.bar, self.outline.near, self.outline.hold, self.outline.beside) = (Some(w), Some(bar), Some(i), Hold::Lane, true);
+                }
+                Some((w, _, Over::Stack { top })) if !self.outline.scrolling && !self.has_field() => {
+                    if self.outline.open.is_some() {
+                        self.outline_close();
+                    }
+                    if self.outline.dwell.map(|d| (d.0, d.1)) != Some((w, top)) {
+                        let since = Instant::now();
+                        self.outline.dwell = Some((w, top, since));
+                        cx.spawn_in(window, async move |this, cx| {
+                            cx.background_executor().timer(DWELL).await;
+                            let _ = this.update_in(cx, |acme, window, cx| acme.outline_dwelt((w, top, since), window, cx));
+                        })
+                        .detach();
+                    }
+                }
+                _ => {
+                    self.outline.dwell = None;
+                    if self.outline.open.is_some() {
+                        self.outline_close();
+                    }
+                }
+            }
+        }
+        if was != (self.outline.open, self.outline.near, self.outline.hold, self.outline.whole) {
+            cx.notify();
+        }
+    }
+
+    /// The pointer has been on a stack for `DWELL` (`dwell`, as it was
+    /// when the wait began: a pointer that left, or went to the other
+    /// stack, began another): the whole outline, beside the lane, the
+    /// stack's front -- the first stop out of view that way -- chosen
+    /// and level with the pointer. It is not pinned (`hovered`).
+    fn outline_dwelt(&mut self, dwell: (FaceRef, bool, Instant), window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.outline.dwell != Some(dwell) || self.outline.whole || self.has_field() || self.held_any() {
+            return;
+        }
+        self.outline.dwell = None;
+        let (w, top, _) = dwell;
+        let (Some(bar), Some(kept)) = (self.outline_bar_of(w), self.outline_kept.get(&w)) else { return };
+        let Some(toc) = kept.toc.clone() else { return };
+        let Some(i) = crate::lane::front(&kept.glide.at, top, f32::from(bar.size.height)) else { return };
+        let size = window.viewport_size();
+        let y = self.pointer(window).y;
+        self.outline_close();
+        (self.outline.left, self.outline.room) = side(bar, size.width, outline_width(&toc, window));
+        (self.outline.open, self.outline.bar, self.outline.window_h) = (Some(w), Some(bar), size.height);
+        self.outline_expand(i, y, window, cx);
+        (self.outline.hovered, self.outline.hold) = (true, Hold::Lane);
+        cx.notify();
+    }
+
+    /// The whole outline, out by the pointer (`hovered`), pinned: a
+    /// button went down in it, and it is the user's until put away.
+    pub fn outline_pin(&mut self) {
+        if self.outline.hovered {
+            (self.outline.hovered, self.outline.hold) = (false, Hold::Gone);
+            self.outline.caret_since = Some(Instant::now());
+        }
+    }
+
+    /// Do the keys go to the whole outline: it is out, and pinned.
+    pub fn outline_keys(&self) -> bool {
+        self.outline.whole && !self.outline.hovered
+    }
+
+    /// The stop beside its line that `pos` is on, in a lane.
+    fn outline_dot_at(&self, pos: Point<Pixels>) -> Option<(FaceRef, usize)> {
+        let (w, bar) = self.outline_bar_at(pos)?;
+        match crate::lane::over(&self.outline_kept.get(&w)?.glide.at, f32::from(pos.y - bar.top()), f32::from(bar.size.height)) {
+            crate::lane::Over::Dot(i) => Some((w, i)),
+            _ => None,
+        }
+    }
+
+    /// Entry `i` of body `w` selected, all of it: a command with what
+    /// it printed, a heading with what is under it, a function. Whether
+    /// it could be (a page's text is not here, nor a PDF's).
+    fn outline_select(&mut self, w: FaceRef, i: usize) -> bool {
+        if self.node.is_bytes(w) || self.node.pane(w).is_none_or(|x| x.is_page()) {
+            return false;
+        }
+        if self.run_state(w, i).is_some() {
+            self.run_select(w, i);
+            return true;
+        }
+        let Some((q0, q1)) = self.node.sections(w).sections.get(i).map(|s| (s.start, s.end)) else { return false };
+        let _ = self.node.select(&mut self.log, w.view(), q0, q1);
+        self.node.seltext = Some(w.view());
+        self.sync();
+        true
+    }
+
+    /// What is selected in body `w` says it was copied (`shimmer`).
+    fn outline_dot_lit(&mut self, w: FaceRef) {
+        if let Some((win, a, b)) = self.term_sel.filter(|s| s.0 == w.window) {
+            self.copied_at(crate::shimmer::Where::Term(win, a, b));
+        } else if let Ok((q0, q1)) = self.node.selection(w.view()) {
+            self.copied_at(crate::shimmer::Where::Text(w.view(), q0, q1));
+        }
+    }
+
+    /// A button down at `pos`, the marks beside their lines. A lane's
+    /// buttons scroll, as acme's do, but for B1 on a stop beside its
+    /// line: that selects what the stop is of (`outline_select`), and
+    /// held, has a row's chords -- B2 copies a command and what it
+    /// printed, B3 after B2 a reference to the section (1-2-3). True
+    /// when the press was a stop's.
+    pub fn outline_dot_down(&mut self, pos: Point<Pixels>, button: MouseButton, cx: &mut Context<Self>) -> bool {
+        if !crate::theme::outline_beside() {
+            return false;
+        }
+        if let Some((w, i)) = self.outline.dot {
+            match button {
+                MouseButton::Middle => {
+                    self.outline.dot12 = true;
+                    if apex_server::outline::run_of(&self.node, w, i).is_some() {
+                        self.run_act(w, i, crate::runs::RunAct::Copy, cx);
+                        self.outline_dot_lit(w);
+                        crate::shimmer::set_pulsed(false);
+                    }
+                    cx.notify();
+                    return true;
+                }
+                MouseButton::Right if self.outline.dot12 => {
+                    self.outline.dot12 = false;
+                    match row_reference(&self.node, w, i) {
+                        Some(r) => {
+                            self.snarf_text(r);
+                            self.outline_dot_lit(w);
+                        }
+                        None => crate::attention::beep(),
+                    }
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if button != MouseButton::Left || self.outline.whole {
+            return false;
+        }
+        let Some((w, i)) = self.outline_dot_at(pos) else { return false };
+        if !self.outline_select(w, i) {
+            return false;
+        }
+        (self.outline.dot, self.outline.dot12) = (Some((w, i)), false);
+        cx.notify();
+        true
+    }
+
     /// The grace over at `now`, the pointer not back in the lane or on
     /// the list: the scrub list goes. Whether it did.
     fn outline_lapse(&mut self, now: Instant) -> bool {
         let leaving = matches!(self.outline.hold, Hold::Leaving(_));
-        if self.outline.whole || self.outline.sent.is_some() || !leaving || hold(self.outline.hold, Where::Away, now) != Hold::Gone {
+        if self.outline_keys() || self.outline.sent.is_some() || !leaving || hold(self.outline.hold, Where::Away, now) != Hold::Gone {
             return false;
         }
         self.outline_close();
@@ -1547,8 +1788,15 @@ impl Acme {
         let bar = self.outline.bar?;
         let toc = self.outline_toc()?;
         if !self.outline.whole {
+            if self.outline.beside {
+                return self.outline_tag(w, bar, &toc);
+            }
             return self.outline_scrub(w, bar, &toc, cx);
         }
+        // marks beside their lines: which stops are beside a line in
+        // view, to be told from those that are not
+        let seen: Vec<bool> = if crate::theme::outline_beside() { self.outline_kept.get(&w).map(|k| k.glide.at.iter().map(|a| !crate::lane::stacked(a.1)).collect()).unwrap_or_default() } else { Vec::new() };
+        let pinned = self.outline_keys();
         let current = toc.current(self.outline_scroll(w));
         let t = crate::theme::theme();
         let at = self.outline.panel_at.clone();
@@ -1597,10 +1845,13 @@ impl Acme {
             let row = self.outline_row(row, w, i, ROW, cx);
             // the stop the view is at: the accent's circle, as in the lane,
             // beside where a chosen row's bar is
-            Some(row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent)))))
+            let row = row.when(here, |d| d.child(div().absolute().left(px(6.5)).top(px(ROW / 2. - 2.)).size(px(4.)).rounded_full().bg(rgb(t.accent))));
+            // a stop whose line is in view: a rule down its row's left,
+            // which with its neighbours' brackets what the window shows
+            Some(row.when(seen.get(i) == Some(&true), |d| d.child(div().absolute().left(px(1.)).top(px(0.)).bottom(px(0.)).w(px(2.)).bg(rgb(crate::text_element::mix(t.panel_bg, t.panel_dim, 0.7))))))
         }).collect();
         // the field: a picker's, the keys its while the list is out
-        let field = crate::shell::palette_field(crate::field::field_view(&self.outline.filter, self.outline.caret_since.is_none_or(crate::tagedit::caret_on), HINT, true))
+        let field = crate::shell::palette_field(crate::field::field_view(&self.outline.filter, pinned && self.outline.caret_since.is_none_or(crate::tagedit::caret_on), HINT, pinned))
             // its ×, while it holds something: quiet until the pointer
             // comes, as a tag's verbs are; B1 empties the field
             .when(clearable(&self.outline.filter), |d| {
@@ -1651,6 +1902,11 @@ impl Acme {
             .w(px(self.outline.wide).min(self.outline.room))
             .h(tall(n.max(1), head_of(&toc), self.outline.window_h))
             .overflow_hidden()
+            // a button down in it, out by the pointer: it is pinned
+            .on_mouse_down(MouseButton::Left, cx.listener(|acme, _, _, cx| {
+                acme.outline_pin();
+                cx.notify();
+            }))
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
             .child(field)
@@ -1659,6 +1915,22 @@ impl Acme {
             .children(toc.lead().map(|lead| div().flex_none().h(px(LEAD)).flex().items_start().pl(px(crate::shell::POPOVER_PAD + 12.)).pr(px(crate::shell::POPOVER_PAD + 8.)).text_size(px(11.5)).text_color(rgb(t.panel_dim)).whitespace_nowrap().child(cropped(lead, Crop::Start))))
             .child(list);
         Some(deferred(self.beside(bar, self.outline.top).child(crate::shell::fade_in("toc-panel", panel))).with_priority(2).into_any_element())
+    }
+
+    /// What more the stop the pointer is on says (a command's when and
+    /// how long), in a tag: by the lane, over the stop's line and not
+    /// on it -- under it at the lane's top. A stop that says no more
+    /// has none: its line says what it is.
+    fn outline_tag(&self, w: FaceRef, bar: Bounds<Pixels>, toc: &Toc) -> Option<AnyElement> {
+        let i = self.outline.near?;
+        let h = toc.heads.get(i)?;
+        let detail = h.detail.clone()?;
+        let y = self.outline_kept.get(&w)?.glide.at.get(i)?.0;
+        let t = crate::theme::theme();
+        let over = y - crate::lane::REACH - 2. - TAG_H;
+        let top = if over < 0. { y + crate::lane::REACH + 2. } else { over };
+        let tag = crate::shell::popover().h(px(TAG_H)).px(px(8.)).flex().items_center().whitespace_nowrap().text_size(px(TAG_TEXT)).text_color(rgb(if h.failed { t.text } else { t.panel_dim })).child(detail);
+        Some(deferred(self.beside(bar, bar.top() + px(top)).child(tag)).with_priority(2).into_any_element())
     }
 
     /// The scrub list (`scrub`): the chosen stop's title its middle
@@ -2353,6 +2625,9 @@ mod tests {
         // the whole outline: the row under the pointer, not the one chosen
         (o.whole, o.hold) = (true, Hold::Gone);
         assert_eq!(o.pointed(), Some(5));
+        // on a stop beside its line: the stop
+        (o.whole, o.hold, o.beside) = (false, Hold::Lane, true);
+        assert_eq!(o.pointed(), Some(3));
     }
 }
 

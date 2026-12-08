@@ -3477,7 +3477,7 @@ impl Acme {
 
     /// Where the pointer is for acme's purposes: where a warp put it, until
     /// the mouse really moves.
-    fn pointer(&self, window: &Window) -> Point<Pixels> {
+    pub(crate) fn pointer(&self, window: &Window) -> Point<Pixels> {
         // over a page the pointer's moves never reach gpui: ask the system
         if !self.webs.is_empty() {
             if let Some(p) = crate::web::native_mouse(window) {
@@ -4848,6 +4848,11 @@ impl Acme {
         if self.run_dot_down(e.position, self.logical_button_peek(e), cx) {
             return;
         }
+        // a stop beside its line, in a lane: B1 selects what it is of,
+        // and has a row's chords
+        if self.outline_dot_down(e.position, self.logical_button_peek(e), cx) {
+            return;
+        }
         // the left button going down cannot already be down: a sweep still
         // held from it is one whose release never came, and it would keep
         // this press off a layout box and make B2 or B3 a chord
@@ -5215,7 +5220,7 @@ impl Acme {
         }
         // a window's outline: the scrub list out while the pointer is in
         // its lane or on the list, and a moment after
-        self.outline_hover(pos, window.viewport_size(), cx);
+        self.outline_hover(pos, window, cx);
         // the tag under the pointer: its commands come up
         let over = match self.locate(pos) {
             Some((Target::View(v @ (ViewId::Tag(_) | ViewId::ColTag(_) | ViewId::Top)), _)) => Some(v),
@@ -5386,6 +5391,13 @@ impl Acme {
                 }
             }
             _ => {}
+        }
+        if self.outline.dot.is_some() {
+            if button == MouseButton::Left {
+                (self.outline.dot, self.outline.dot12) = (None, false);
+            }
+            cx.notify();
+            return;
         }
         // B1 up after a dot's press: done with it (its chord's B2 too)
         if self.dot_held.is_some() {
@@ -7349,7 +7361,7 @@ impl Acme {
         }
         // the whole outline out, pinned: the keys are its, as a
         // picker's -- its field's, and its list's
-        if self.outline.whole {
+        if self.outline_keys() {
             let ks = &e.keystroke;
             self.outline_key(&ks.key, ks.key_char.as_deref(), &ks.modifiers, cx);
             return;
