@@ -348,13 +348,13 @@ const END: f32 = 4.;
 ///
 /// A stack of two or three is those stops, a dash each. More than that
 /// and it is a sign that there are many, not a count of them: by the
-/// sixth the gaps are under a point and the dashes one, so a full
-/// stack is four or five stripes, a dozen points deep, whether it is of six stops
+/// fourth the gaps are under a point and the dashes one, so a full
+/// stack is three stripes, six points deep, whether it is of six stops
 /// or six hundred. (It was 30 deep, a dozen dashes telling nothing a
 /// few do not.) The one rule makes both, so a stack goes from the one
 /// to the other as it fills, with no step.
-pub const GAP: f32 = 6.5;
-pub const FOLD: f32 = 0.65;
+pub const GAP: f32 = 6.;
+pub const FOLD: f32 = 0.5;
 /// The flattest a stacked stop is drawn, and how much wider than its
 /// circle it gets as it is flattened: a dash, seen as one.
 const DASH: f32 = 1.5;
@@ -363,7 +363,7 @@ const WIDER: f32 = 1.5;
 /// a stack tapers to the lane's end, its front stop a whole dash and
 /// each one further in narrower and paler, so that it is a pile seen
 /// from its side, pointing where its lines went, and not a ladder.
-const TAPER: f32 = 0.35;
+const TAPER: f32 = 0.3;
 /// How far the bar is moved left of the lane's axis, and the marks
 /// right of it, where the marks are beside their lines.
 const BAR_LEFT: f32 = 3.;
@@ -798,15 +798,15 @@ mod tests {
         // above: a stack at the lane's top, in the lines' order, the
         // furthest at the very end and the nearest furthest in, no
         // deeper than it may be (the furthest of a hundred are one dash
-        // at the end; the nearest four are each their own)
+        // at the end; the nearest three are each their own)
         for i in 1..100 {
             assert!(of(i - 1).y <= of(i).y, "{i}: {} {}", of(i - 1).y, of(i).y);
         }
-        for i in 97..100 {
+        for i in 98..100 {
             assert!(of(i - 1).y < of(i).y - 0.3, "{i}: {} {}", of(i - 1).y, of(i).y);
         }
         assert!((of(0).y - END).abs() < 1e-3 && of(99).y < END + GAP / (1. - FOLD), "{} to {}", of(0).y, of(99).y);
-        assert!(of(99).y - of(98).y > 4. && of(98).y - of(97).y > 2.5 && of(97).y - of(96).y > 1.5 && of(93).y - of(92).y < 0.5, "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
+        assert!(of(99).y - of(98).y > 2.9 && of(98).y - of(97).y > 1.4 && of(96).y - of(95).y < 0.5, "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
         // flattened to a dash, wider than its circle, never less than a dash
         assert!(of(99).high < 4. && of(90).high == DASH && of(99).wide > 4.);
         // and tapered: each further in narrower and paler than the one
@@ -910,7 +910,7 @@ mod tests {
         }
         // all three off the top: a stack of three at the end
         let l = last.unwrap();
-        assert!((l[0] - END).abs() < 1e-3 && l[2] < END + 2. * GAP && l[1] > l[0] + 1.5);
+        assert!((l[0] - END).abs() < 1e-3 && l[2] < END + 2. * GAP && l[1] > l[0] + 1.4);
     }
 
     /// Is `v` on a whole pixel at `scale`?
