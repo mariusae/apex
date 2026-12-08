@@ -94,6 +94,11 @@ use text_element::TextElement;
 /// between cards where acme drew its borders.
 const CARD_X: i32 = 3;
 const CARD_Y: i32 = 1;
+/// How thick the ring is round the card of the window the keys go to.
+/// It is outside the card, in the ground the insets leave: under what
+/// is between two cards across, and all but half a point of what is
+/// between two down a column.
+const KEY_RING: f32 = 1.5;
 /// How many lines an input strip is tall (`Window::input`): as many as
 /// its text takes, one to six (its box says it is a place to write).
 const STRIP_MIN: usize = 1;
@@ -620,8 +625,13 @@ impl Render for Acme {
                         // is where it is looked for: at 0.55 it was under 3:1 on
                         // every paper but Acme's, whose own ink is left as it is)
                         let strong = if theme::palette() == theme::Palette::Acme { 0.55 } else { 0.9 };
-                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS)).when(whole, |d| d.rounded_t(px(0.))).border(px(1.5)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
-                        rings.push(at(tx, ty, tw, s.r.y1 - CARD_Y - ty, ring.into_any_element()));
+                        // (round the card and not on it: all of it in the
+                        // ground between this card and the next, so it is
+                        // across nothing of the card's -- its lane's marks
+                        // come to the card's very edge)
+                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).when(whole, |d| d.rounded_t(px(0.))).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
+                        let high = (s.r.y1 - CARD_Y - ty).max(0) as f32;
+                        rings.push(div().absolute().left(px(tx as f32 - KEY_RING)).top(px(ty as f32 - KEY_RING)).w(px(tw.max(0) as f32 + 2. * KEY_RING)).h(px(high + 2. * KEY_RING)).child(ring));
                     }
                     if s.body.dy() > 0 && strip {
                         area = area.child(at(bx, s.body.y0, bw, bh, div().size_full().bg(gpui::rgb(t.body_bg)).into_any_element()));
