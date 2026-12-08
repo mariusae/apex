@@ -605,14 +605,13 @@ impl Acme {
         // (a page's lane, as the session's clicks and wheel find it:
         // `web_bars`, `web_scrollbar_click`)
         let bar = gpui::canvas(
-            move |bounds, window, cx| {
-                let scale = window.scale_factor();
+            move |bounds, _, cx| {
                 me_bar.update(cx, |acme, _| {
                     acme.web_bars.insert(at, bounds);
                     let (t0, t1) = acme.pdfs.thumb(at);
                     let (used, again) = acme.scroller(at.view(), (t0 * 1e6) as u64);
                     let open = acme.lane_open(at.view()) || acme.outline.open == Some(at);
-                    (t0, t1, used || open, open, again, acme.lane_marks(at, f32::from(bounds.size.height), scale), acme.lane_chosen(at))
+                    (t0, t1, used || open, open, again, acme.lane_marks(at, f32::from(bounds.size.height)), acme.lane_chosen(at))
                 })
             },
             move |bounds, (t0, t1, used, aimed, again, marks, chosen), window, _| {

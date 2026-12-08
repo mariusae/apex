@@ -84,9 +84,6 @@ pub struct Prepaint {
     /// A program at work (OSC 9;4), as far along as it says: the bar
     /// across the top. Full width while it does not say.
     progress: Option<Option<u8>>,
-    /// The rows on screen where a command the shell marked (OSC 133)
-    /// has its prompt, having failed.
-    failed: Vec<usize>,
     /// Whether the scrollbar is in use, and when it is to be drawn
     /// again, if it is (`Acme::scroller`).
     scroller: (bool, Option<std::time::Instant>),
@@ -94,7 +91,6 @@ pub struct Prepaint {
     lane: bool,
     /// The commands down the scrollbar (`Acme::lane_marks`), and the one
     /// chosen while their lists are out.
-    stops: Option<std::rc::Rc<crate::lane::Marks>>,
     chosen: Option<usize>,
     /// What a Look last found here, while it is still the selection: how
     /// far down the whole screen its row is, for its tick. (Where the
@@ -173,7 +169,6 @@ impl Element for TermElement {
             // (a terminal is its window's own body)
             let body = apex_core::FaceRef::body(win);
             let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(body);
-            let stops = acme.lane_marks(body, f32::from(bounds.size.height), window.scale_factor());
             let chosen = acme.lane_chosen(body);
             let t = acme.node.state.terms.get(&term)?;
             let here = acme.term_hit.filter(|h| h.0 == win && acme.term_sel == Some(*h)).map(|h| h.1 .1 as f32 / t.total.max(1) as f32);
@@ -271,11 +266,8 @@ impl Element for TermElement {
                 row_text.push(line.clone());
                 rows.push(RowDraw { text: line.into(), runs, bgs, cols, inks, uls });
             }
-            // the rows of the view a failed command's prompt is on: its
-            // commands as its outline has them (the one conversion)
-            let failed = apex_core::outline::of_marks(&t.marks).iter().filter(|it| it.exit.is_some_and(|e| e != 0)).map(|it| it.at as u64).filter(|at| *at >= top && *at < top + t.rows as u64).map(|at| (at - top) as usize).collect();
             let wrapped = t.grid.iter().map(|row| row.last().is_some_and(|c| c.flags & FLAG_WRAP != 0)).collect();
-            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), failed, scroller, lane, stops, chosen, here, ran: ran.is_some(), copied })
+            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), scroller, lane, chosen, here, ran: ran.is_some(), copied })
         })
     }
 
@@ -310,15 +302,6 @@ impl Element for TermElement {
             }
             if pp.ran || pp.copied.is_some() {
                 window.request_animation_frame();
-            }
-            // a command that failed: a mark in the gutter by its prompt,
-            // in the terminal's own red
-            // (not where the outline's marks are beside their lines: its
-            // diamond is at that row then, and says it)
-            for &row in pp.failed.iter().filter(|_| !crate::theme::outline_beside()) {
-                let y = origin.y + lh * row as f32;
-                let bar = Bounds::new(point(origin.x - px(3.5), y + px(2.)), size(px(2.5), lh - px(4.)));
-                window.paint_quad(fill(bar, rgb(th.ansi[1])).corner_radii(px(1.)));
             }
             // the rows in one layer (`paint_layer`): their papers, glyphs
             // and underlines all of one order, each kind drawn in a batch,
@@ -419,10 +402,10 @@ impl Element for TermElement {
             // (the outline's marks beside their rows are placed by the rows
             // as they are laid out, which are known only now: the layouts
             // are forgotten at each frame's start)
-            let (high, scale) = (f32::from(bounds.size.height), window.scale_factor());
+            let high = f32::from(bounds.size.height);
             let stops = self.acme.update(cx, |acme, _| {
                 acme.term_layouts.insert(w, layout);
-                if crate::theme::outline_beside() { acme.lane_marks(apex_core::FaceRef::body(w), high, scale) } else { pp.stops.clone() }
+                acme.lane_marks(apex_core::FaceRef::body(w), high)
             });
             crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, ticks: &[], here: pp.here, marks: stops.as_deref(), chosen: pp.chosen });
         });

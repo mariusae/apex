@@ -4,21 +4,28 @@
 //! alike, a text's lines standing for a page's height.
 //!
 //! The scrollbar down a window's left is acme's, and carries the
-//! window's outline down it (`lane::marks`): at rest its structure, not
-//! its items -- the top level's stops circles, a crowd a run, what
-//! failed a diamond, the stop the view is at in the accent. The lane is
-//! for scrolling first and its buttons are acme's as ever, on a stop as
-//! off one.
+//! window's outline down it (`lane::drawn`): each stop beside the line
+//! it is on, and those whose lines are out of view held by the lane's
+//! ends, a stack of slivers at each. The lane is for scrolling first
+//! and its buttons are acme's as ever, but on a stop.
 //!
-//! The pointer in the lane scrubs: the stop nearest its height is the
-//! chosen one, wherever in the lane the pointer is -- there is no dot
-//! to hit -- and beside the pointer a small list names it, its title
-//! the middle row, up to three neighbours above and below, each step
-//! from it smaller and fainter (`scrub`), the middle row level with the
-//! stop. The list follows the pointer down the lane. It does not drop:
-//! it stands while the pointer is in the lane, on the list, or between
-//! the two, and for a moment after it has left both (`hold`). On the
-//! list the rows stop moving, and the row under the pointer is the
+//! A stop beside its line is a handle, and the pointer's: it is there
+//! while the pointer is in the lane, and not at rest (a command that
+//! failed is, in the failed tone). It is named by its line, so the
+//! pointer on it brings only what more it says, in a tag
+//! (`outline_tag`), and B1 there selects what it is of, with the
+//! chords a sweep has (`outline_dot_down`, `outline_take`); the other
+//! buttons scroll, as anywhere in the lane.
+//!
+//! The lane's ends hold the stops of lines out of view, and are there
+//! always. The pointer staying on one brings the scrub list
+//! (`outline_dwelt`): a small list beside the lane, its middle row the
+//! first stop out of view that way -- the last thing, most often what
+//! is wanted, under the pointer as it comes -- with up to three
+//! neighbours above and below, each step from it smaller and fainter
+//! (`scrub`). It does not drop: it stands while the pointer is on the
+//! end, on the list, or between the two, and for a moment after it has
+//! left them (`hold`). On the list the row under the pointer is the
 //! chosen one: B3 goes there, B2 sends it (a command run again, a
 //! prompt asked again), and B1 opens the list into the whole outline,
 //! every stop a full row, which then stays without the pointer: B1
@@ -33,19 +40,6 @@
 //! (`Remembered`): the list comes back narrowed by it, the text
 //! selected to be typed over, however it is brought; emptying the
 //! field (its ×, its keys) forgets it, and escape does not.
-//!
-//! With the marks beside their lines (`theme::outline_beside`, an
-//! experiment) there is no scrubbing: a stop beside its line is named
-//! by the line, so the pointer on it brings only what more it says, in
-//! a tag (`outline_tag`), and B1 there selects what it is of, with a
-//! row's chords (`outline_dot_down`); the other buttons scroll, as
-//! anywhere in the lane. The lane's ends hold the stops of lines out
-//! of view: the pointer staying on one brings the scrub list, its
-//! middle row the first stop out of view that way -- the last thing,
-//! most often what is wanted, under the pointer as it comes -- and
-//! from there it is the scrub list it ever was, B1 on it opening the
-//! whole outline, the stops in view ruled down their left
-//! (`outline_hover_beside`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -292,7 +286,6 @@ pub fn take(shift: bool, text: bool) -> Take {
 pub struct Kept {
     what: u64,
     toc: Option<Rc<Toc>>,
-    marks: crate::lane::KeptMarks,
     /// The marks as last made: the lane as the pointer finds it.
     last: Rc<crate::lane::Marks>,
     /// Its stops on their way to their places beside their lines, and
@@ -372,13 +365,10 @@ pub struct Outline {
     /// The row just sent, and when: it blinks as B2's run text does, then
     /// the outline goes (`outline_settle`).
     pub sent: Option<(usize, Instant)>,
-    /// Marks beside their lines (`theme::outline_beside`), the pointer
-    /// on a stop there (`near`): no list is out, only what more the
-    /// stop says, in a tag by it (`outline_tag`).
+    /// The pointer is on a stop beside its line (`near`): no list is
+    /// out, only what more the stop says, in a tag by it (`outline_tag`).
     pub beside: bool,
-    /// The scrub list is out for a lane's end, marks beside their
-    /// lines (the top one?): it keeps still there, the end being no
-    /// place to scrub by.
+    /// The scrub list is out for a lane's end (the top one?).
     pub end: Option<bool>,
     /// The stack the pointer is on (the top one?), and since when.
     pub dwell: Option<(FaceRef, bool, Instant)>,
@@ -727,13 +717,6 @@ fn lane_debug() -> bool {
 /// line's foot.)
 const MIDDLE: f32 = 0.5;
 
-/// The stops of `toc` as a lane has them, each where it is in the text
-/// as long as `scroll` says it is now (`Toc::at`: a page may have grown
-/// since it said its outline, a terminal's history since its last command).
-fn lane_stops(toc: &Toc, scroll: Option<(f64, f64, f64)>) -> Vec<crate::lane::Stop> {
-    toc.heads.iter().enumerate().map(|(i, h)| crate::lane::Stop { at: toc.at(i, scroll), level: h.level, failed: h.failed }).collect()
-}
-
 /// How wide the whole outline of `toc` opens (`width`): its rows
 /// measured as they are drawn -- a title without the lead, in from the
 /// left by its depth, bold where a first level is; what a command says
@@ -870,10 +853,8 @@ impl Acme {
     }
 
     /// Body `w`'s outline as its lane, `height` high, draws it
-    /// (`lane::marks`): made when the outline changes, the view comes to
-    /// another stop or the lane is another, and kept between -- at rest
-    /// a frame asks what it is made from and no more.
-    pub fn lane_marks(&mut self, w: FaceRef, height: f32, scale: f32) -> Option<Rc<crate::lane::Marks>> {
+    /// (`lane::drawn`): its stops beside their lines as the view stands.
+    pub fn lane_marks(&mut self, w: FaceRef, height: f32) -> Option<Rc<crate::lane::Marks>> {
         let Some(what) = self.outline_what(w) else {
             self.outline_kept.remove(&w);
             return None;
@@ -885,61 +866,53 @@ impl Acme {
         let toc = self.outline_kept.get(&w)?.toc.clone()?;
         let scroll = self.outline_scroll(w);
         let current = toc.current(scroll);
-        // how long the text is now is in the key: the stops are placed by it
-        let long = scroll.map_or(toc.height, |s| s.1);
-        // (the experiment: each stop beside its line, those out of view
-        // squeezed into the lane's ends -- made again as the view moves,
-        // which is what moves them)
-        if crate::theme::outline_beside() {
-            // (none in a lane too short for them: `lane::SHORT`)
-            let stops = if height < crate::lane::SHORT { Vec::new() } else { self.lane_beside(w, &toc, scroll, height) };
-            // (the marks the pointer's: all of them while it is in the
-            // lane or its list is out, and coming and going between)
-            let show = if !crate::theme::lane_hover() || self.lane_open(w.view()) || self.outline.open == Some(w) { 1. } else { 0. };
-            let kept = self.outline_kept.get_mut(&w)?;
-            // (a stop whose place has jumped -- the text scrolled a
-            // screen in a frame -- glides to it: `lane::settle`)
-            // (it is one lane's: asked for a lane of another height --
-            // the body measured before it is drawn -- the stops are
-            // where they belong in that, at once, and nothing is pulled
-            // back and forth between the two)
-            let now = std::time::Instant::now();
-            let fresh = kept.glide_high != height || kept.glide.at.len() != stops.len();
-            if kept.glide_high != height {
-                (kept.glide, kept.glide_high) = (Default::default(), height);
-            }
-            let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
-            let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
-            // (an outline just made is as it is to be, at once)
-            let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
-            kept.shown = shown;
-            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, crate::theme::lane_end(), shown);
-            marks.moving = moving || shown != show;
-            // a stop gone into an end: a ripple there, one at a time
-            // (not for an outline just made, or made again)
-            for end in 0..2 {
-                let running = kept.ripples[end].is_some_and(|t| now.duration_since(t) < crate::lane::RIPPLE);
-                if !running {
-                    kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
-                }
-                if let Some(t) = kept.ripples[end] {
-                    crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32(), crate::theme::lane_end());
-                    marks.moving = true;
-                }
-            }
-            kept.ends = marks.ends;
-            (kept.glide, kept.glided) = (glide, Some(now));
-            kept.last = Rc::new(marks);
-            return Some(kept.last.clone());
-        }
+        // each stop beside its line, those out of view held by the
+        // lane's ends -- made again as the view moves, which is what
+        // moves them
+        // (none in a lane too short for them: `lane::SHORT`)
+        let stops = if height < crate::lane::SHORT { Vec::new() } else { self.lane_beside(w, &toc, scroll, height) };
+        // (the marks the pointer's: all of them while it is in the
+        // lane or its list is out, and coming and going between)
+        let show = if self.lane_open(w.view()) || self.outline.open == Some(w) { 1. } else { 0. };
         let kept = self.outline_kept.get_mut(&w)?;
-        let key = crate::lane::MarkKey::new(what ^ long.to_bits().rotate_left(17), current, height, scale);
-        kept.last = kept.marks.of(key, || crate::lane::marks(&lane_stops(&toc, scroll), current, height, scale));
+        // (a stop whose place has jumped -- the text scrolled a
+        // screen in a frame -- glides to it: `lane::settle`)
+        // (it is one lane's: asked for a lane of another height --
+        // the body measured before it is drawn -- the stops are
+        // where they belong in that, at once, and nothing is pulled
+        // back and forth between the two)
+        let now = std::time::Instant::now();
+        let fresh = kept.glide_high != height || kept.glide.at.len() != stops.len();
+        if kept.glide_high != height {
+            (kept.glide, kept.glide_high) = (Default::default(), height);
+        }
+        let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
+        let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
+        // (an outline just made is as it is to be, at once)
+        let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
+        kept.shown = shown;
+        let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, shown);
+        marks.moving = moving || shown != show;
+        // a stop gone into an end: a ripple there, one at a time
+        // (not for an outline just made, or made again)
+        for end in 0..2 {
+            let running = kept.ripples[end].is_some_and(|t| now.duration_since(t) < crate::lane::RIPPLE);
+            if !running {
+                kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
+            }
+            if let Some(t) = kept.ripples[end] {
+                crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32());
+                marks.moving = true;
+            }
+        }
+        kept.ends = marks.ends;
+        (kept.glide, kept.glided) = (glide, Some(now));
+        kept.last = Rc::new(marks);
         Some(kept.last.clone())
     }
 
     /// The stops of `toc` as a lane `height` high has them beside their
-    /// lines (`lane::beside`): how far down the lane each one's line
+    /// lines (`lane::Beside`): how far down the lane each one's line
     /// is, as the view stands. A text's by its lines as they are laid
     /// out -- the middle of the line itself where it shows, and by so
     /// many lines' height above the first or below the last where it
@@ -1017,7 +990,7 @@ impl Acme {
     }
 
     /// The stop chosen from body `w`'s outline, while its lists are
-    /// out: its mark shows in the lane, though it was folded into a run.
+    /// out: its mark in the lane is in the accent.
     pub fn lane_chosen(&self, w: FaceRef) -> Option<usize> {
         self.outline.near.filter(|_| self.outline.open == Some(w))
     }
@@ -1561,78 +1534,6 @@ impl Acme {
         self.term_layouts.iter().map(|(w, l)| (FaceRef::body(*w), l)).find_map(|(w, l)| (l.scrollbar.contains(&pos) && has(&w)).then(|| (w, Bounds::new(l.scrollbar.origin, gpui::size(l.scrollbar.size.width, l.bounds.size.height)))))
     }
 
-    /// The pointer moved to `pos`. In the lane of a window with an
-    /// outline it scrubs: the stop nearest its height is chosen
-    /// (`lane::nearest`, by the lane as it was last drawn) and the scrub
-    /// list is out beside it, level with that stop (`scrub`). On the
-    /// list the rows keep still and the row under the pointer is the
-    /// chosen one. Off both, the list has its grace (`hold`), one timer
-    /// and no frames. The whole outline, pinned, is not the pointer's
-    /// to move or to put away.
-    pub fn outline_hover(&mut self, pos: Point<Pixels>, win: &mut gpui::Window, cx: &mut Context<Self>) {
-        if crate::theme::outline_beside() {
-            return self.outline_hover_beside(pos, win, cx);
-        }
-        let window = win.viewport_size();
-        self.outline.window_h = window.height;
-        if self.outline.whole {
-            return;
-        }
-        let was = (self.outline.open, self.outline.near, self.outline.hold);
-        // a button held from elsewhere -- a sweep, a drag, a chord --
-        // that takes the pointer through a lane is not the pointer come
-        // to the outline: no list is brought out by it (one out already
-        // is as it was, and has its grace)
-        let in_bar = self.outline_bar_at(pos).filter(|_| self.outline.open.is_some() || !self.held_any());
-        // scrolled by the lane: quiet while the pointer stays in it
-        if self.outline.scrolling {
-            self.outline.scrolling = quiet_still(true, in_bar.is_some());
-            if self.outline.scrolling {
-                return;
-            }
-        }
-        let at = match (in_bar, self.outline.bar) {
-            (Some(_), _) => Where::Lane,
-            (None, Some(bar)) if self.outline.open.is_some() => whereabouts(pos, bar, self.outline.panel_at.get()),
-            _ => Where::Away,
-        };
-        let now = Instant::now();
-        self.outline.hold = hold(self.outline.hold, at, now);
-        match (self.outline.hold, in_bar) {
-            (Hold::Lane, Some((w, bar))) => {
-                let kept = self.outline_kept.get(&w);
-                let places = kept.map(|k| k.last.places.clone()).unwrap_or_default();
-                let near = crate::lane::nearest(&places, f32::from(pos.y - bar.top()));
-                if let Some(toc) = kept.and_then(|k| k.toc.as_ref()) {
-                    (self.outline.left, self.outline.room) = side(bar, window.width, widest(toc));
-                }
-                (self.outline.open, self.outline.bar, self.outline.near) = (Some(w), Some(bar), near);
-                match near {
-                    Some(i) => self.outline.scrub = scrub(places.len(), i, f32::from(bar.top()) + places[i].0, f32::from(window.height)),
-                    None => self.outline.hold = Hold::Gone,
-                }
-            }
-            (Hold::List, _) if at == Where::List => {
-                self.outline.near = self.outline.scrub.row_at(f32::from(pos.y));
-                // off the row B2 went down on: not sent
-                if self.outline.b2.is_some() && self.outline.b2 != self.outline.near {
-                    self.outline.b2 = None;
-                }
-            }
-            _ => {}
-        }
-        match self.outline.hold {
-            Hold::Gone if self.outline.open.is_some() && self.outline.sent.is_none() => self.outline_close(),
-            // the grace's one timer: when it is over the list goes, if
-            // the pointer has not come back
-            Hold::Leaving(until) if was.2 != Hold::Leaving(until) => self.outline_grace(until, cx),
-            _ => {}
-        }
-        if was != (self.outline.open, self.outline.near, self.outline.hold) {
-            cx.notify();
-        }
-    }
-
     /// The grace's one timer, to `until`.
     fn outline_grace(&mut self, until: Instant, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -1646,8 +1547,7 @@ impl Acme {
         .detach();
     }
 
-    /// The pointer moved to `pos`, the outlines' marks beside their
-    /// lines (`theme::outline_beside`). A stop beside its line needs no
+    /// The pointer moved to `pos`. A stop beside its line needs no
     /// list -- its line is there to be read: the pointer on one
     /// (`lane::over`) has it chosen, in the accent, and what more it
     /// says in a tag by it (`outline_tag`). A lane's end holds lines
@@ -1656,7 +1556,7 @@ impl Acme {
     /// is on the end, on the list or between them, and a moment after
     /// (`hold`); on the list the row under the pointer is the chosen
     /// one, as ever. The whole outline is not the pointer's.
-    fn outline_hover_beside(&mut self, pos: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub fn outline_hover(&mut self, pos: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
         use crate::lane::Over;
         let size = window.viewport_size();
         self.outline.window_h = size.height;
@@ -1684,7 +1584,7 @@ impl Acme {
                 (self.outline.open, self.outline.bar, self.outline.near, self.outline.hold, self.outline.beside) = (Some(w), Some(bar), Some(i), Hold::Lane, true);
             }
             // (on the end its list is out for: the list as it is)
-            Some((w, _, Over::Stack { top })) if self.outline.open == Some(w) && self.outline.end == Some(top) => self.outline.hold = Hold::Lane,
+            Some((w, _, Over::Stack { top })) if self.outline.open == Some(w) && self.outline.end == Some(top) => self.outline.hold = hold(self.outline.hold, Where::Lane, Instant::now()),
             Some((w, _, Over::Stack { top })) if !self.outline.scrolling && !self.has_field() => {
                 if self.outline.open.is_some() {
                     self.outline_close();
@@ -1897,9 +1797,6 @@ impl Acme {
     /// command opens it. A stop with nothing to send, and B3 on one
     /// that is no command, scroll. True when the press was a stop's.
     pub fn outline_dot_down(&mut self, pos: Point<Pixels>, button: MouseButton, cx: &mut Context<Self>) -> bool {
-        if !crate::theme::outline_beside() {
-            return false;
-        }
         if let Some((w, i)) = self.outline.dot {
             match button {
                 MouseButton::Middle => {
@@ -1978,7 +1875,7 @@ impl Acme {
         }
         // marks beside their lines: which stops are beside a line in
         // view, to be told from those that are not
-        let seen: Vec<bool> = if crate::theme::outline_beside() { self.outline_kept.get(&w).map(|k| k.glide.at.iter().map(|a| !crate::lane::stacked(a.1)).collect()).unwrap_or_default() } else { Vec::new() };
+        let seen: Vec<bool> = self.outline_kept.get(&w).map(|k| k.glide.at.iter().map(|a| !crate::lane::stacked(a.1)).collect()).unwrap_or_default();
         let pinned = self.outline_keys();
         let current = toc.current(self.outline_scroll(w));
         let t = crate::theme::theme();
@@ -2114,8 +2011,7 @@ impl Acme {
     /// The scrub list (`scrub`): the chosen stop's title its middle
     /// row, in a chosen row's colours, B3's -- B3 goes; its neighbours
     /// each step smaller and fainter (`FALL`). A row keeps what says
-    /// what it is: a failed command its diamond, as in the lane, and
-    /// the failed tone; a stop of the top level over deeper ones (a
+    /// what it is: a failed command a diamond, in the failed tone; a stop of the top level over deeper ones (a
     /// prompt over its tool calls) the accent's §; a command its dot.
     fn outline_scrub(&self, w: FaceRef, bar: Bounds<Pixels>, toc: &Toc, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = crate::theme::theme();
@@ -2807,18 +2703,6 @@ mod tests {
         o.filter.set("cargo");
         o.filter.clear();
         assert_eq!(narrow(TURNS, &o.filter).0.len(), TURNS.len());
-    }
-
-    #[test]
-    fn a_lanes_stops_are_placed_by_how_long_the_text_is_now() {
-        let head = |top: f64, level: u8, failed: bool| TocHead { detail: None, failed, level, title: String::new(), top, crop: Crop::End, send: None, id: None };
-        let toc = Toc { height: 1000., heads: vec![head(0., 1, false), head(250., 2, true), head(1000., 1, false)], show: Default::default() };
-        let stops = lane_stops(&toc, Some((0., 1000., 100.)));
-        assert_eq!(stops.iter().map(|s| (s.at, s.level, s.failed)).collect::<Vec<_>>(), vec![(0., 1, false), (0.25, 2, true), (1., 1, false)]);
-        // a terminal whose history has grown since: its commands higher
-        assert_eq!(lane_stops(&toc, Some((0., 2000., 100.)))[1].at, 0.125);
-        // before the view has said where it is: as the outline says
-        assert_eq!(lane_stops(&toc, None)[1].at, 0.25);
     }
 
     #[test]

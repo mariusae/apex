@@ -707,7 +707,7 @@ impl Render for Acme {
                                             let (used, again) = acme.scroller(shows.view(), (t0 * 1e6) as u64);
                                             let open = acme.lane_open(shows.view()) || acme.outline.open == Some(shows);
                                             // the outline's marks, kept between its changes
-                                            let stops = acme.lane_marks(shows, f32::from(bounds.size.height), window.scale_factor());
+                                            let stops = acme.lane_marks(shows, f32::from(bounds.size.height));
                                             let chosen = acme.lane_chosen(shows);
                                             // the places its Look's word is, as it said them
                                             let (ticks, here) = acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor());

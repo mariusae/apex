@@ -1824,9 +1824,6 @@ pub struct Prepaint {
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
     lane: bool,
-    /// The window's outline down a body's scrollbar (`Acme::lane_marks`),
-    /// and the stop chosen from it while its lists are out.
-    stops: Option<std::rc::Rc<crate::lane::Marks>>,
     chosen: Option<usize>,
     /// The Look's word's places down it, every one in the text
     /// (`Acme::look_ticks`), and how far through the text the one the
@@ -3979,10 +3976,6 @@ impl Element for TextElement {
                     round: src.round,
                     scroller: src.scroller,
                     lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
-                    // the outline's marks, kept between its changes
-                    // (beside their lines they are made at paint, from
-                    // the lines as laid out then)
-                    stops: body.filter(|_| !crate::theme::outline_beside()).and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
                     chosen: body.and_then(|at| acme.lane_chosen(at)),
                     // the places the body's marks are, all of them, while
                     // it has marks
@@ -4756,15 +4749,11 @@ impl Element for TextElement {
                 // (the outline's marks beside their lines are placed by the
                 // lines as they are laid out now, not as they were a
                 // frame ago: made again once the layout is kept)
-                let beside = view.face().filter(|_| view.is_body() && crate::theme::outline_beside());
+                let beside = view.face().filter(|_| view.is_body());
                 let high = f32::from(bounds.size.height);
-                let scale = window.scale_factor();
                 let (dropped, stops) = self.acme.update(cx, |acme, _| {
                     acme.layouts.insert(view, layout);
-                    let stops = match beside {
-                        Some(at) => acme.lane_marks(at, high, scale),
-                        None => pp.stops,
-                    };
+                    let stops = beside.and_then(|at| acme.lane_marks(at, high));
                     (acme.pictures.take_dropped(), stops)
                 });
                 // a body's scrollbar

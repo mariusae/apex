@@ -811,13 +811,6 @@ impl Toc {
             .collect()
     }
 
-    /// Where heading `i` is down the page, 0 to 1, the page as long as the
-    /// scroll says it is now (it may have grown since the outline was said).
-    pub fn at(&self, i: usize, scroll: Option<(f64, f64, f64)>) -> f32 {
-        let height = scroll.map_or(self.height, |s| s.1.max(self.height)).max(1.);
-        (self.heads[i].top / height).clamp(0., 1.) as f32
-    }
-
     /// The heading the view is in: the last above a quarter of the way
     /// down it; at the page's foot, the last of all.
     pub fn current(&self, scroll: Option<(f64, f64, f64)>) -> Option<usize> {
@@ -3279,7 +3272,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_outline_is_read_and_placed_down_its_bar() {
+    fn a_pages_outline_is_read_and_the_heading_the_view_is_in_is_known() {
         use apex_core::buffer::{Crop, Show};
         let toc = Toc::parse("4000\n1\t0\t\t\t\tapex\n2\t1000\t\t\twhat\tWhat changed\n2\t3000\tstart\t\t\tcrates/apex-client/src/a.rs\nbad line").unwrap();
         assert_eq!(toc.height, 4000.);
@@ -3290,9 +3283,6 @@ mod tests {
         assert_eq!(said.show, Show { lead: Some("crates/apex-client/".into()), wide: true });
         assert_eq!(said.heads[0].crop, Crop::Middle);
         assert_eq!(said.items()[0].crop, Crop::Middle, "the session has it as the page said it");
-        // down the bar as the page is long now
-        assert_eq!(toc.at(1, Some((0., 4000., 1000.))), 0.25);
-        assert_eq!(toc.at(1, Some((0., 8000., 1000.))), 0.125, "grown since");
         // the heading the view is in: the last a quarter of the way down
         // it, at the foot the last of all
         assert_eq!(toc.current(Some((0., 4000., 1000.))), Some(0));

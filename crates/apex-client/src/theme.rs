@@ -597,20 +597,6 @@ impl Theme {
         (mix(ground, self.text_dim, 0.25), mix(ground, self.text_dim, 0.8), self.text_dim)
     }
 
-    /// A run of an outline's stops in a scrollbar (`lane::marks`): the
-    /// track's own ink, the track made wide for as far as the stops
-    /// crowd. Soft, as the track is, so the bar that lies over it stays
-    /// the darker and narrower thing (twice its contrast and more).
-    pub fn run_ink(&self, ground: u32) -> u32 {
-        self.lane_inks(ground).0
-    }
-
-    /// An outline's stop in a scrollbar: darker than the bar at its
-    /// darkest, whatever it is over.
-    pub fn stop_ink(&self) -> u32 {
-        mix(self.text_dim, self.text, 0.5)
-    }
-
     /// The ground the windows stand on (`text_element::ground`), on
     /// light or dark.
     pub fn ground_in(&self, dark: bool) -> u32 {
@@ -842,65 +828,6 @@ pub fn set_tag_icons(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Behaviour, an outline's marks beside what they mark: a
-/// stop in view is drawn in the lane at the line it is on, and the
-/// stops above and below what shows are squeezed into the lane's two
-/// ends, nearest the view first (`lane::beside`). An experiment: off
-/// until chosen; kept in the `outlinebeside` state file.
-static OUTLINE_BESIDE: AtomicBool = AtomicBool::new(false);
-
-pub fn outline_beside() -> bool {
-    OUTLINE_BESIDE.load(Ordering::Relaxed)
-}
-
-pub fn set_outline_beside(on: bool) {
-    OUTLINE_BESIDE.store(on, Ordering::Relaxed);
-    let p = crate::shell::state_file().with_file_name("outlinebeside");
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
-}
-
-/// Settings ▸ Behaviour, with the marks beside their lines: are they
-/// the pointer's -- shown while it is in their lane, and not at rest,
-/// but for those that matter unasked (`lane::drawn`). Kept in the
-/// `lanehover` state file.
-static LANE_HOVER: AtomicBool = AtomicBool::new(false);
-
-pub fn lane_hover() -> bool {
-    LANE_HOVER.load(Ordering::Relaxed)
-}
-
-pub fn set_lane_hover(on: bool) {
-    LANE_HOVER.store(on, Ordering::Relaxed);
-    let p = crate::shell::state_file().with_file_name("lanehover");
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
-}
-
-/// Settings ▸ Behaviour, what a lane's end that has swallowed stops is
-/// drawn as, with the marks beside their lines (`lane::End`): kept in
-/// the `laneend` state file.
-static LANE_END: AtomicU8 = AtomicU8::new(0);
-const LANE_ENDS: [(crate::lane::End, &str); 9] = [(crate::lane::End::Circle, "circle"), (crate::lane::End::Aperture, "aperture"), (crate::lane::End::Lip, "lip"), (crate::lane::End::Stack, "stack"), (crate::lane::End::Alcove, "alcove"), (crate::lane::End::Blob, "blob"), (crate::lane::End::Pills, "pills"), (crate::lane::End::Taper, "taper"), (crate::lane::End::Rings, "rings")];
-
-pub fn lane_end() -> crate::lane::End {
-    LANE_ENDS[(LANE_END.load(Ordering::Relaxed) as usize).min(LANE_ENDS.len() - 1)].0
-}
-
-pub fn set_lane_end(end: crate::lane::End) {
-    let at = LANE_ENDS.iter().position(|e| e.0 == end).unwrap_or(0);
-    LANE_END.store(at as u8, Ordering::Relaxed);
-    let p = crate::shell::state_file().with_file_name("laneend");
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, format!("{}\n", LANE_ENDS[at].1));
-}
-
 pub fn set_smooth_caret(on: bool) {
     SMOOTH_CARET.store(on, Ordering::Relaxed);
     let p = crate::shell::state_file().with_file_name("smoothcaret");
@@ -975,12 +902,6 @@ pub fn load() {
     NOTIFICATIONS.store(notifications, Ordering::Relaxed);
     let smooth = std::fs::read_to_string(crate::shell::state_file().with_file_name("smoothcaret")).map(|s| s.trim() == "on").unwrap_or(false);
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
-    let beside = std::fs::read_to_string(crate::shell::state_file().with_file_name("outlinebeside")).map(|s| s.trim() == "on").unwrap_or(false);
-    OUTLINE_BESIDE.store(beside, Ordering::Relaxed);
-    let hover = std::fs::read_to_string(crate::shell::state_file().with_file_name("lanehover")).map(|s| s.trim() == "on").unwrap_or(false);
-    LANE_HOVER.store(hover, Ordering::Relaxed);
-    let end = std::fs::read_to_string(crate::shell::state_file().with_file_name("laneend")).ok().and_then(|s| LANE_ENDS.iter().position(|e| e.1 == s.trim())).unwrap_or(0);
-    LANE_END.store(end as u8, Ordering::Relaxed);
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
     TAG_ICONS.store(icons, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
@@ -1253,8 +1174,6 @@ mod default_tests {
                     for (what, ink) in [("the bar in use", full), ("the bar at rest", rest)] {
                         assert!(apart_to_all(tick, ink) >= 20., "{who}: a tick is {:.1} from {what}", apart_to_all(tick, ink));
                     }
-                    let stop = t.stop_ink();
-                    assert!(apart_to_all(tick, stop) >= 15., "{who}: a tick is {:.1} from a stop", apart_to_all(tick, stop));
                     // the wash the places have in the body would be no
                     // line to see
                     assert!(ratio(t.look_mark_in(dark), g) < 2., "{who}: the body's wash is pale");
@@ -1263,30 +1182,17 @@ mod default_tests {
         }
     }
 
-    /// An outline's run in every palette, light and dark, on the paper
-    /// and on a page's ground: soft (the track's ink, 1.3 to 2 from its
-    /// ground), and the bar over it the darker thing by far, at rest
-    /// (2 to 1 on the run and more) and in use. And the marks on it are
-    /// marks: a stop 3 to 1 on the run it may stand in, a failure's
-    /// diamond 3 to 1 on the ground and 2 to 1 on a run, and a step in
-    /// lightness from a stop to every eye -- though it is its shape
-    /// that says it failed, not its red.
+    /// What failed is a mark in a lane in every palette, light and
+    /// dark, on the paper and on a page's ground: a stop beside its
+    /// line and a stack's sliver in the failed tone are 3 to 1 there.
     #[test]
-    fn an_outlines_run_is_soft_under_the_bar_and_its_marks_read_on_it() {
+    fn what_failed_reads_in_a_lane() {
         for p in PALETTES {
             for dark in [false, true] {
                 let t = of(p, dark);
                 for (on, g) in [("the paper", t.body_bg), ("a page's ground", t.column)] {
                     let who = format!("{} on {on}", name(p, dark));
-                    let (_, rest, full) = t.lane_inks(g);
-                    let run = t.run_ink(g);
-                    let r = ratio(run, g);
-                    assert!((1.3..=2.).contains(&r), "{who}: a run {run:06x} is {r:.2}");
-                    assert!(ratio(rest, run) >= 2., "{who}: the bar at rest is {:.2} on a run", ratio(rest, run));
-                    assert!(ratio(full, run) > ratio(rest, run), "{who}: the bar in use");
-                    assert!(ratio(t.stop_ink(), run) >= MARK, "{who}: a stop is {:.2} on a run", ratio(t.stop_ink(), run));
                     assert!(ratio(t.tone_failed, g) >= MARK, "{who}: a failure is {:.2}", ratio(t.tone_failed, g));
-                    assert!(ratio(t.tone_failed, run) >= 2., "{who}: a failure is {:.2} on a run", ratio(t.tone_failed, run));
                 }
             }
         }
