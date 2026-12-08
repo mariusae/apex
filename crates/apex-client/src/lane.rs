@@ -421,7 +421,7 @@ const RECOIL: f32 = 1.;
 const SLIVER: (f32, f32) = (11., 3.);
 const SLIVER_LINE: f32 = 1.;
 const SLIVER_IN: f32 = 1.;
-const PITCH: f32 = 5.;
+const PITCH: f32 = 4.;
 const SLIVERS: usize = 3;
 const BOUNCE: f32 = 0.2;
 /// How many stops an end shows as all it can (`many`).
