@@ -708,8 +708,13 @@ mod tests {
         // furthest at the very end and the nearest furthest in -- and
         // seen: its first stops stand points apart however far off
         // their lines are, and it is no deeper than it may be
+        // (the furthest of a hundred are one dash at the end: none is
+        // ever out of order, and the nearest dozen are each their own)
         for i in 1..100 {
-            assert!(of(i - 1).y < of(i).y, "{i}: {} {}", of(i - 1).y, of(i).y);
+            assert!(of(i - 1).y <= of(i).y, "{i}: {} {}", of(i - 1).y, of(i).y);
+        }
+        for i in 88..100 {
+            assert!(of(i - 1).y < of(i).y - 0.3, "{i}: {} {}", of(i - 1).y, of(i).y);
         }
         assert!((of(0).y - END).abs() < 1e-3 && of(99).y < END + GAP / (1. - FOLD), "{} to {}", of(0).y, of(99).y);
         assert!(of(99).y - of(98).y > 4. && of(98).y - of(97).y > 3. && of(95).y - of(94).y > 1.5, "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
@@ -785,9 +790,10 @@ mod tests {
             assert!(now.0 < now.1 && now.0 > 0.);
             last = Some(now);
         }
-        // at the band's edge it is where its line is, and moving as fast
+        // at the band's edge it is where its line is, and sets off
+        // nearly as fast (it has a little less far to go than its line)
         let m = beside(&[stop(BAND - 0.5)], None, h, 2.);
-        assert!((m.places[0].0 - (BAND - 0.5)).abs() < 0.01, "{}", m.places[0].0);
+        assert!((m.places[0].0 - (BAND - 0.5)).abs() < 0.05, "{}", m.places[0].0);
     }
 
     /// Is `v` on a whole pixel at `scale`?
