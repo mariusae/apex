@@ -360,14 +360,17 @@ pub const GAP: f32 = 6.;
 pub const FOLD: f32 = 0.5;
 /// A stop beside its line, by how deep it is in the outline: how wide
 /// the scrollbar's line swells there, and over what height.
-const BULGE: [(f32, f32); 4] = [(6., 12.), (4.5, 9.), (3.5, 7.), (3.5, 7.)];
+const BULGE: [(f32, f32); 4] = [(6., 11.), (5., 9.), (4., 7.), (4., 7.)];
 /// The swelling at a lane's end that has swallowed stops, at its
 /// fullest: how wide at the end, and how far in it reaches. One stop
 /// swells it some and each one more by less (`SWELL` of what is left),
 /// so that it says there are stops that way, and whether few or many,
 /// and counts none.
-const END_BULGE: (f32, f32) = (8., 16.);
+const END_BULGE: (f32, f32) = (7., 16.);
 const SWELL: f32 = 0.45;
+/// A lane lower than this has its ends' swellings smaller, by as much
+/// (to a little under half).
+const SHORT: f32 = 140.;
 
 /// How deep a stack of `n` stops is, from its first to its last.
 fn deep(n: f32) -> f32 {
@@ -461,6 +464,9 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len() + 2);
+    // a short lane -- a window squeezed to a few lines -- has smaller
+    // ends, so that the two are not most of it
+    let small = (height / SHORT).clamp(0.45, 1.);
     // how many stops each end has swallowed, one going in a part of one
     let mut ends = [0f32; 2];
     for (i, s) in stops.iter().enumerate() {
@@ -491,7 +497,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         if n > 0.01 {
             let full = 1. - (1. - SWELL).powf(n);
             let (y, shape) = if end == 0 { (0., Shape::EndTop) } else { (height, Shape::EndFoot) };
-            marks.insert(0, Mark { stop: usize::MAX, y, wide: BAR + (END_BULGE.0 - BAR) * full, shape, ink: Ink::Bar, high: END_BULGE.1 * (0.4 + 0.6 * full), fade: n.min(1.) });
+            marks.insert(0, Mark { stop: usize::MAX, y, wide: BAR + (END_BULGE.0 - BAR) * full * small, shape, ink: Ink::Bar, high: END_BULGE.1 * (0.4 + 0.6 * full) * small, fade: n.min(1.) });
         }
     }
     Marks { places, marks, runs: Vec::new(), beside: true, moving: false }
@@ -718,9 +724,19 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         }
     }
     // a text that all fits has no bar: the track alone
-    if let Some((y, len)) = bar(height, l.s0, l.s1, scale) {
-        quad(window, BAR, y, len, if l.used { full } else { rest });
+    let span = bar(height, l.s0, l.s1, scale);
+    if let Some((y, len)) = span {
+        if beside {
+            // (round-ended, as all of it is where the stops are its swellings)
+            let (x, w) = across(left, BAR, scale);
+            window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(len))), rgb(if l.used { full } else { rest })).corner_radii(px(w / 2.)));
+        } else {
+            quad(window, BAR, y, len, if l.used { full } else { rest });
+        }
     }
+    // how wide the scrollbar is at a height, by halves: its bar there,
+    // or its track alone -- what a swelling rises from and comes back to
+    let base = move |y: f32| if span.is_some_and(|(at, len)| y >= at && y <= at + len) { BAR / 2. } else { TRACK / 2. };
     let tick = th.look_tick();
     for &(y, high) in l.ticks {
         quad(window, TICK, y, high, tick);
@@ -742,9 +758,9 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
                 window.paint_quad(fill(dot, ink).corner_radii(px(h.min(r))));
             }
             Shape::Diamond => crate::miniature::quad(window, [(axis, y - h), (axis + r, y), (axis, y + h), (axis - r, y)], ink),
-            Shape::Bulge => swelling(window, axis, y, h, h, r, ink),
-            Shape::EndTop => swelling(window, axis, y, 0., high, r, ink),
-            Shape::EndFoot => swelling(window, axis, y, high, 0., r, ink),
+            Shape::Bulge => outline(window, axis, &bead(y, h, r, |at| base(at - f32::from(bounds.top()))), ink),
+            Shape::EndTop => outline(window, axis, &drop(y, high, r, 1., |at| base(at - f32::from(bounds.top()))), ink),
+            Shape::EndFoot => outline(window, axis, &drop(y, high, r, -1., |at| base(at - f32::from(bounds.top()))), ink),
         }
     };
     let ink = |ink: Ink| match ink {
@@ -767,28 +783,58 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     }
 }
 
-/// A swelling of the scrollbar's line down `axis`: `r` to each side
-/// at `y`, and narrowing to nothing `up` above it and `down` below, as
-/// a wave does (so it leaves the line and comes back to it with no
-/// corner). With no reach one way it is cut flat there: a lane's end.
-fn swelling(window: &mut Window, axis: f32, y: f32, up: f32, down: f32, r: f32, ink: gpui::Hsla) {
-    const STEPS: usize = 8;
-    let half = |t: f32| r * (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
-    let mut side: Vec<(f32, f32)> = Vec::with_capacity(2 * STEPS + 1);
-    if up > 0. {
-        side.extend((0..STEPS).map(|i| 1. - i as f32 / STEPS as f32).map(|t| (half(t), y - up * t)));
+/// A stop's swelling of the scrollbar, as heights and half-widths: a
+/// bead on it, `r` to each side at `y` and for most of the way from
+/// it, then drawn in over `h` above and below to the scrollbar's own
+/// width there (`base`: its bar's, where the bar is, so the bar
+/// swells; else its track's). Round, not pointed: it keeps near its
+/// full width about its middle, and leaves the line and comes back to
+/// it with no corner.
+fn bead(y: f32, h: f32, r: f32, base: impl Fn(f32) -> f32) -> Vec<(f32, f32)> {
+    const STEPS: i32 = 14;
+    (-STEPS..=STEPS)
+        .map(|i| {
+            let t = i as f32 / STEPS as f32;
+            let at = y + t * h;
+            let b = base(at).min(r);
+            (at, b + (r - b) * (std::f32::consts::FRAC_PI_2 * t.abs().powf(1.6)).cos().powi(2))
+        })
+        .collect()
+}
+
+/// A lane's end swollen with what it has swallowed: a drop hanging
+/// into the lane from its end at `y` (`dir` 1 from the top, -1 from the
+/// foot) -- a round head `r` across by the end, then drawn out over
+/// `len` to the scrollbar's own width (`base`), with no corner.
+fn drop(y: f32, len: f32, r: f32, dir: f32, base: impl Fn(f32) -> f32) -> Vec<(f32, f32)> {
+    const HEAD: i32 = 8;
+    const TAIL: i32 = 14;
+    let r = r.min(len / 2.);
+    // the head: a half circle, a hair in from the end
+    let mut side: Vec<(f32, f32)> = (0..HEAD).map(|i| i as f32 / HEAD as f32).map(|t| (t * r, (r * r - (r - t * r).powi(2)).max(0.).sqrt())).collect();
+    side.extend((0..=TAIL).map(|i| i as f32 / TAIL as f32).map(|u| {
+        let d = r + u * (len - r);
+        let b = base(y + dir * (1. + d)).min(r);
+        (d, b + (r - b) * (std::f32::consts::FRAC_PI_2 * u).cos().powi(2))
+    }));
+    let mut side: Vec<(f32, f32)> = side.into_iter().map(|(d, half)| (y + dir * (1. + d), half)).collect();
+    if dir < 0. {
+        side.reverse();
     }
-    side.push((r, y));
-    if down > 0. {
-        side.extend((1..=STEPS).map(|i| i as f32 / STEPS as f32).map(|t| (half(t), y + down * t)));
-    }
+    side
+}
+
+/// A shape about `axis` filled: `side` its half-widths down it, from
+/// its top to its foot.
+fn outline(window: &mut Window, axis: f32, side: &[(f32, f32)], ink: gpui::Hsla) {
+    let Some(first) = side.first() else { return };
     let mut p = gpui::PathBuilder::fill();
-    p.move_to(point(px(axis + side[0].0), px(side[0].1)));
-    for &(dx, y) in &side[1..] {
-        p.line_to(point(px(axis + dx), px(y)));
+    p.move_to(point(px(axis + first.1), px(first.0)));
+    for &(y, half) in &side[1..] {
+        p.line_to(point(px(axis + half), px(y)));
     }
-    for &(dx, y) in side.iter().rev() {
-        p.line_to(point(px(axis - dx), px(y)));
+    for &(y, half) in side.iter().rev() {
+        p.line_to(point(px(axis - half), px(y)));
     }
     p.close();
     if let Ok(path) = p.build() {
