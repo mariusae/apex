@@ -269,6 +269,10 @@ pub struct Kept {
     glide: crate::lane::Glide,
     glided: Option<std::time::Instant>,
     glide_high: f32,
+    /// How many stops each end of its lane had swallowed when it was
+    /// last drawn, and the ripple there, since when (`lane::ripple`).
+    ends: [f32; 2],
+    ripples: [Option<std::time::Instant>; 2],
 }
 
 /// The outline's state in the app: which window's is out, its lane (as
@@ -842,6 +846,7 @@ impl Acme {
             // where they belong in that, at once, and nothing is pulled
             // back and forth between the two)
             let now = std::time::Instant::now();
+            let fresh = kept.glide_high != height || kept.glide.at.len() != stops.len();
             if kept.glide_high != height {
                 (kept.glide, kept.glide_high) = (Default::default(), height);
             }
@@ -849,6 +854,19 @@ impl Acme {
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
             let mut marks = crate::lane::drawn(&stops, &glide.at, current, height);
             marks.moving = moving;
+            // a stop gone into an end: a ripple there, one at a time
+            // (not for an outline just made, or made again)
+            for end in 0..2 {
+                let running = kept.ripples[end].is_some_and(|t| now.duration_since(t) < crate::lane::RIPPLE);
+                if !running {
+                    kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
+                }
+                if let Some(t) = kept.ripples[end] {
+                    crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32());
+                    marks.moving = true;
+                }
+            }
+            kept.ends = marks.ends;
             (kept.glide, kept.glided) = (glide, Some(now));
             kept.last = Rc::new(marks);
             return Some(kept.last.clone());
