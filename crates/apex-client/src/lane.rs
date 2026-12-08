@@ -572,7 +572,7 @@ pub fn slot(rank: f32, count: f32) -> (f32, f32) {
 #[cfg(test)]
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
     let _ = scale;
-    drawn(stops, &aims(stops, height), current, height, End::Circle)
+    drawn(stops, &aims(stops, height), current, height, End::Circle, 1.)
 }
 
 /// Where each of `stops` is to be in a lane `height` high, and how
@@ -613,17 +613,37 @@ pub fn aims(stops: &[Beside], height: f32) -> Vec<(f32, f32)> {
     at
 }
 
+/// How long a lane's marks take to come up when the pointer comes
+/// into it, and to go when it leaves (`shown`).
+pub const REVEAL: Duration = Duration::from_millis(80);
+
+/// How much of themselves a lane's marks show a little later (`dt`),
+/// having shown `was` of it and going to `to` (`REVEAL`).
+pub fn shown(was: f32, to: f32, dt: Duration) -> f32 {
+    let step = dt.min(FRAME).as_secs_f32() / REVEAL.as_secs_f32();
+    if to > was { (was + step).min(to) } else { (was - step).max(to) }
+}
+
 /// The marks of `stops` drawn at `at` (each one's place and how
 /// squeezed it is: `aims`, or on the way there).
-pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, end: End) -> Marks {
+///
+/// `shown` is how much of themselves the marks show, 0 to 1: all of
+/// it, but in a lane whose marks are the pointer's (Settings), where
+/// they come up as it comes into the lane. A stop that matters whether
+/// or not it is looked for -- a command that failed -- is shown
+/// whatever that is; and an end holds what would be shown, so a lane
+/// at rest has at its ends only such stops as it has beside its lines.
+pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, end: End, shown: f32) -> Marks {
+    let shown = shown.clamp(0., 1.);
+    let show = |s: &Beside| if s.failed { 1. } else { shown };
     let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len() + 2);
     // how many stops each end has swallowed, one going in a part of one
     let gone = |k: f32| ((1. - k) / 0.5).clamp(0., 1.);
     let mut ends = [0f32; 2];
-    for &(y, k) in at.iter().take(stops.len()) {
-        ends[(y >= height / 2.) as usize] += gone(k);
+    for (&(y, k), s) in at.iter().zip(stops) {
+        ends[(y >= height / 2.) as usize] += gone(k) * show(s);
     }
     let pill = |i: usize| SLIVER_IN + PILL.1 / 2. + PILL_PITCH * i as f32;
     for (i, s) in stops.iter().enumerate() {
@@ -638,7 +658,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         // how much of it its end has: none beside its line, all of it
         // once it is in the stack (`slot`)
         let gone = gone(k);
-        if gone < 1. {
+        if gone < 1. && show(s) > 0.01 {
             // going in: at the end's dot, where its line met it, and
             // smaller as the dot takes it (in a stack, where the sliver
             // it is becoming is, or the last of them)
@@ -648,7 +668,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
                 _ => depth(end, ends[(y >= height / 2.) as usize]),
             };
             let y = if gone > 0. { if y < height / 2. { into } else { height - into } } else { y };
-            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1., line: 0. });
+            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: show(s), line: 0. });
         }
     }
     // the stop the view is in last, over its neighbours
@@ -1168,6 +1188,34 @@ mod tests {
     }
 
     #[test]
+    fn marks_that_are_the_pointers_are_not_shown_at_rest_but_for_those_that_failed() {
+        let stop = |y: f32, failed: bool| Beside { y, level: 1, failed };
+        let h = 600.;
+        // two above the view, one of them failed; two in view, one of
+        // them failed; three below, none failed
+        let stops = [stop(-900., false), stop(-400., true), stop(100., false), stop(300., true), stop(900., false), stop(1500., false), stop(2500., false)];
+        let of = |shown: f32| drawn(&stops, &aims(&stops, h), Some(2), h, End::Stack, shown);
+        // at rest: the failed one in view, and the failed one its end has
+        let rest = of(0.);
+        assert_eq!(rest.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| (m.stop, m.fade)).collect::<Vec<_>>(), vec![(3, 1.)]);
+        assert_eq!(rest.ends, [1., 0.]);
+        assert_eq!(rest.marks.iter().filter(|m| m.stop == usize::MAX).count(), 1);
+        // the places are the pointer's whatever is shown
+        assert_eq!(rest.places.len(), 7);
+        // the pointer in the lane: all of them, as ever
+        let all = of(1.);
+        assert_eq!(all.ends, [2., 3.]);
+        assert_eq!(all.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| m.stop).collect::<Vec<_>>(), vec![3, 2]);
+        // coming up: in part, the failed one in full
+        let half = of(0.5);
+        assert_eq!(half.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| (m.stop, m.fade)).collect::<Vec<_>>(), vec![(3, 1.), (2, 0.5)]);
+        assert_eq!(half.ends, [1.5, 1.5]);
+        // and it comes up over `REVEAL`, a frame at a time at the most
+        assert_eq!(shown(0., 1., Duration::from_secs(5)), FRAME.as_secs_f32() / REVEAL.as_secs_f32());
+        assert_eq!((shown(0.9, 1., FRAME), shown(0.1, 0., FRAME), shown(1., 1., FRAME)), (1., 0., 1.));
+    }
+
+    #[test]
     fn a_stop_in_view_is_beside_its_line_and_those_out_of_view_are_a_stack_at_each_end() {
         let stop = |y: f32, level: u8| Beside { y, level, failed: false };
         let h = 600.;
@@ -1217,7 +1265,7 @@ mod tests {
         // with a line by how many it holds; and a lip, the track ending
         // at it and a pool under it by how many
         let all: Vec<Beside> = (0..100).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1), stop(h + 30., 1)]).collect();
-        let of = |end: End| drawn(&all, &aims(&all, h), None, h, end);
+        let of = |end: End| drawn(&all, &aims(&all, h), None, h, end, 1.);
         let ends = |m: &Marks| m.marks.iter().filter(|m| m.stop == usize::MAX).map(|m| (m.shape, m.y, m.wide, m.high, m.line)).collect::<Vec<_>>();
         // (a circle is ringed from its second stop, and not for one)
         assert_eq!(ends(&of(End::Circle)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, ANCHOR_LINE), (Shape::Ring, END, HALO, HALO, 1.), (Shape::Hollow, END, ANCHOR, ANCHOR, ANCHOR_LINE)]);
@@ -1241,7 +1289,7 @@ mod tests {
         // and a stack: a sliver a stop, to three, from the end in
         let stack = |n: usize| {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
-            ends(&drawn(&some, &aims(&some, h), None, h, End::Stack)).iter().map(|e| (e.0, e.1, e.2, e.3)).collect::<Vec<_>>()
+            ends(&drawn(&some, &aims(&some, h), None, h, End::Stack, 1.)).iter().map(|e| (e.0, e.1, e.2, e.3)).collect::<Vec<_>>()
         };
         let sl = |i: usize| (Shape::Lip, sliver(i), SLIVER.0, SLIVER.1);
         assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0)], vec![sl(0), sl(1)], vec![sl(0), sl(1), sl(2)], vec![sl(0), sl(1), sl(2)]));
@@ -1249,7 +1297,7 @@ mod tests {
         assert_eq!([sliver(0), sliver(1), sliver(2)], [2., 5.5, 9.5]);
         let inks = |n: usize| {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
-            drawn(&some, &aims(&some, h), None, h, End::Stack).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>()
+            drawn(&some, &aims(&some, h), None, h, End::Stack, 1.).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>()
         };
         assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.6, 1.], vec![0.3, 0.6, 1.], vec![0.3, 0.6, 1.]));
         let mut st = of(End::Stack);

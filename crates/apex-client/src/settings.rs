@@ -98,6 +98,7 @@ impl Render for Settings {
                             .flex_col()
                             .gap(px(6.))
                             .pl(px(22.))
+                            .child(self.check("lanehover", "Show them only while the pointer is in their lane", theme::lane_hover(), cx, |cx| crate::shell::toggle_lane_hover(cx)))
                             .child(div().text_color(rgb(t.panel_dim)).child("Its ends, holding what is out of view"))
                             .child(self.segments(
                                 "laneend",

@@ -862,6 +862,25 @@ pub fn set_outline_beside(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Behaviour, with the marks beside their lines: are they
+/// the pointer's -- shown while it is in their lane, and not at rest,
+/// but for those that matter unasked (`lane::drawn`). Kept in the
+/// `lanehover` state file.
+static LANE_HOVER: AtomicBool = AtomicBool::new(false);
+
+pub fn lane_hover() -> bool {
+    LANE_HOVER.load(Ordering::Relaxed)
+}
+
+pub fn set_lane_hover(on: bool) {
+    LANE_HOVER.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("lanehover");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 /// Settings ▸ Behaviour, what a lane's end that has swallowed stops is
 /// drawn as, with the marks beside their lines (`lane::End`): kept in
 /// the `laneend` state file.
@@ -958,6 +977,8 @@ pub fn load() {
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
     let beside = std::fs::read_to_string(crate::shell::state_file().with_file_name("outlinebeside")).map(|s| s.trim() == "on").unwrap_or(false);
     OUTLINE_BESIDE.store(beside, Ordering::Relaxed);
+    let hover = std::fs::read_to_string(crate::shell::state_file().with_file_name("lanehover")).map(|s| s.trim() == "on").unwrap_or(false);
+    LANE_HOVER.store(hover, Ordering::Relaxed);
     let end = std::fs::read_to_string(crate::shell::state_file().with_file_name("laneend")).ok().and_then(|s| LANE_ENDS.iter().position(|e| e.1 == s.trim())).unwrap_or(0);
     LANE_END.store(end as u8, Ordering::Relaxed);
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);

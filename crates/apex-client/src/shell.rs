@@ -128,6 +128,13 @@ pub fn toggle_outline_beside(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ a lane's marks shown only while the pointer is in it,
+/// toggled: kept, and every window drawn again.
+pub fn toggle_lane_hover(cx: &mut App) {
+    crate::theme::set_lane_hover(!crate::theme::lane_hover());
+    cx.refresh_windows();
+}
+
 /// Settings ▸ what a lane's end that has swallowed stops is drawn as,
 /// chosen: kept, and every window drawn again.
 pub fn set_lane_end(end: crate::lane::End, cx: &mut App) {

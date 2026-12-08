@@ -271,6 +271,8 @@ pub struct Kept {
     glide: crate::lane::Glide,
     glided: Option<std::time::Instant>,
     glide_high: f32,
+    /// How much of themselves its marks show (`lane::shown`).
+    shown: f32,
     /// How many stops each end of its lane had swallowed when it was
     /// last drawn, and the ripple there, since when (`lane::ripple`).
     ends: [f32; 2],
@@ -862,6 +864,9 @@ impl Acme {
         if crate::theme::outline_beside() {
             // (none in a lane too short for them: `lane::SHORT`)
             let stops = if height < crate::lane::SHORT { Vec::new() } else { self.lane_beside(w, &toc, scroll, height) };
+            // (the marks the pointer's: all of them while it is in the
+            // lane or its list is out, and coming and going between)
+            let show = if !crate::theme::lane_hover() || self.lane_open(w.view()) || self.outline.open == Some(w) { 1. } else { 0. };
             let kept = self.outline_kept.get_mut(&w)?;
             // (a stop whose place has jumped -- the text scrolled a
             // screen in a frame -- glides to it: `lane::settle`)
@@ -876,14 +881,18 @@ impl Acme {
             }
             let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
-            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, crate::theme::lane_end());
-            marks.moving = moving;
+            // (an outline just made is as it is to be, at once)
+            let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
+            let turning = shown != kept.shown || shown != show;
+            kept.shown = shown;
+            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, crate::theme::lane_end(), shown);
+            marks.moving = moving || shown != show;
             // a stop gone into an end: a ripple there, one at a time
             // (not for an outline just made, or made again)
             for end in 0..2 {
                 let running = kept.ripples[end].is_some_and(|t| now.duration_since(t) < crate::lane::RIPPLE);
                 if !running {
-                    kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
+                    kept.ripples[end] = (!fresh && !turning && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
                 }
                 if let Some(t) = kept.ripples[end] {
                     crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32(), crate::theme::lane_end());
