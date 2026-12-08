@@ -3980,7 +3980,9 @@ impl Element for TextElement {
                     scroller: src.scroller,
                     lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
                     // the outline's marks, kept between its changes
-                    stops: body.and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
+                    // (beside their lines they are made at paint, from
+                    // the lines as laid out then)
+                    stops: body.filter(|_| !crate::theme::outline_beside()).and_then(|at| acme.lane_marks(at, f32::from(bounds.size.height), window.scale_factor())),
                     chosen: body.and_then(|at| acme.lane_chosen(at)),
                     // the places the body's marks are, all of them, while
                     // it has marks

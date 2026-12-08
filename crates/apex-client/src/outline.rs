@@ -248,6 +248,7 @@ pub struct Kept {
     /// when they were last moved (`lane::settle`).
     glide: crate::lane::Glide,
     glided: Option<std::time::Instant>,
+    glide_high: f32,
 }
 
 /// The outline's state in the app: which window's is out, its lane (as
@@ -786,7 +787,14 @@ impl Acme {
             let kept = self.outline_kept.get_mut(&w)?;
             // (a stop whose place has jumped -- the text scrolled a
             // screen in a frame -- glides to it: `lane::settle`)
+            // (it is one lane's: asked for a lane of another height --
+            // the body measured before it is drawn -- the stops are
+            // where they belong in that, at once, and nothing is pulled
+            // back and forth between the two)
             let now = std::time::Instant::now();
+            if kept.glide_high != height {
+                (kept.glide, kept.glide_high) = (Default::default(), height);
+            }
             let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), height, dt);
             let mut marks = crate::lane::drawn(&stops, &glide.at, current, scale);
@@ -821,6 +829,13 @@ impl Acme {
             _ => None,
         };
         let (top, _, shown) = scroll.unwrap_or((0., toc.height, toc.height));
+        // a terminal's rows as they are laid out: where the first is
+        // down the lane, and how high each (the lane is the body's,
+        // which has room round its rows)
+        let rows: Option<(f32, f32)> = match self.node.pane(w).map(|p| p.body) {
+            Some(apex_core::Body::Term(_)) => self.term_layouts.get(&w.window).map(|l| (f32::from(l.text_origin.y - l.bounds.top()), f32::from(l.line_height))),
+            _ => None,
+        };
         toc.heads
             .iter()
             .map(|h| {
@@ -839,7 +854,11 @@ impl Acme {
                             lines.get(i).filter(|l| l.0 == n).or_else(|| lines.get(i.saturating_sub(1))).map_or(first.1, |l| l.1)
                         }
                     }
-                    None => ((h.top - top) / shown.max(1e-6)) as f32 * height,
+                    None => match rows {
+                        // (the middle of its prompt's row)
+                        Some((first, high)) => first + ((h.top - top) as f32 + 0.5) * high,
+                        None => ((h.top - top) / shown.max(1e-6)) as f32 * height,
+                    },
                 };
                 crate::lane::Beside { y, level: h.level, failed: h.failed }
             })
