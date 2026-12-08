@@ -1819,7 +1819,7 @@ impl Acme {
             return Some(&mut e.field);
         }
         // the whole outline by a scrollbar, pinned: its search
-        if self.outline.whole && !self.outline.hovered {
+        if self.outline.whole {
             self.outline.caret_since = Some(std::time::Instant::now());
             return Some(&mut self.outline.filter);
         }

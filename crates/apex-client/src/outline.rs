@@ -39,11 +39,13 @@
 //! by the line, so the pointer on it brings only what more it says, in
 //! a tag (`outline_tag`), and B1 there selects what it is of, with a
 //! row's chords (`outline_dot_down`); the other buttons scroll, as
-//! anywhere in the lane. The stacks at the lane's ends are of lines
-//! out of view: the pointer staying on one brings the whole outline,
-//! opened at the first stop out of view that way, the stops in view
-//! ruled down their left. It is there while the pointer is on it and
-//! is pinned by a press in it (`outline_hover_beside`).
+//! anywhere in the lane. The lane's ends hold the stops of lines out
+//! of view: the pointer staying on one brings the scrub list, its
+//! middle row the first stop out of view that way -- the last thing,
+//! most often what is wanted, under the pointer as it comes -- and
+//! from there it is the scrub list it ever was, B1 on it opening the
+//! whole outline, the stops in view ruled down their left
+//! (`outline_hover_beside`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -343,10 +345,10 @@ pub struct Outline {
     /// on a stop there (`near`): no list is out, only what more the
     /// stop says, in a tag by it (`outline_tag`).
     pub beside: bool,
-    /// The whole outline is out because the pointer stayed on a stack:
-    /// not pinned -- it goes when the pointer leaves it, and the keys
-    /// are not its -- until a button goes down in it (`outline_pin`).
-    pub hovered: bool,
+    /// The scrub list is out for a lane's end, marks beside their
+    /// lines (the top one?): it keeps still there, the end being no
+    /// place to scrub by.
+    pub end: Option<bool>,
     /// The stack the pointer is on (the top one?), and since when.
     pub dwell: Option<(FaceRef, bool, Instant)>,
     /// B1 is down on this stop in a lane, and B2 has gone down since:
@@ -1136,7 +1138,6 @@ impl Acme {
     /// copies a command and its output, as on its dot).
     fn outline_row_down(&mut self, w: FaceRef, i: usize, b: MouseButton, y: Pixels, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.outline_pin();
         let command = apex_server::outline::run_of(&self.node, w, i).is_some();
         let o = &self.outline;
         let held = o.b1 == Some(i);
@@ -1350,7 +1351,7 @@ impl Acme {
     pub fn outline_close(&mut self) {
         let o = &mut self.outline;
         (o.open, o.whole, o.near, o.hover, o.b2, o.b1, o.sent, o.hold) = (None, false, None, None, None, None, None, Hold::Gone);
-        (o.b12, o.b1_opened, o.beside, o.hovered) = (false, false, false, false);
+        (o.b12, o.b1_opened, o.beside, o.end) = (false, false, false, None);
         o.scrub = Scrub::default();
         o.panel_at.set(None);
         o.filter.clear();
@@ -1594,16 +1595,17 @@ impl Acme {
     /// lines (`theme::outline_beside`). A stop beside its line needs no
     /// list -- its line is there to be read: the pointer on one
     /// (`lane::over`) has it chosen, in the accent, and what more it
-    /// says in a tag by it (`outline_tag`). A stack is of lines that
-    /// are not there: the pointer staying on one (`DWELL`) brings the
-    /// whole outline (`outline_dwelt`), which stays while the pointer
-    /// is on the stack, on the list or between them, and a moment
-    /// after (`hold`). Pinned, it is not the pointer's.
+    /// says in a tag by it (`outline_tag`). A lane's end holds lines
+    /// that are not there: the pointer staying on one (`DWELL`) brings
+    /// the scrub list (`outline_dwelt`), which stays while the pointer
+    /// is on the end, on the list or between them, and a moment after
+    /// (`hold`); on the list the row under the pointer is the chosen
+    /// one, as ever. The whole outline is not the pointer's.
     fn outline_hover_beside(&mut self, pos: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
         use crate::lane::Over;
         let size = window.viewport_size();
         self.outline.window_h = size.height;
-        if self.outline.whole && !self.outline.hovered {
+        if self.outline.whole {
             return;
         }
         let was = (self.outline.open, self.outline.near, self.outline.hold, self.outline.whole);
@@ -1617,45 +1619,58 @@ impl Acme {
             let k = self.outline_kept.get(&w)?;
             Some((w, bar, crate::lane::over(&k.glide.at, f32::from(pos.y - bar.top()), f32::from(bar.size.height))))
         });
-        if self.outline.whole {
-            let on_stack = matches!(over, Some((w, _, Over::Stack { .. })) if Some(w) == self.outline.open);
-            let at = match self.outline.bar {
-                _ if on_stack => Where::Lane,
-                Some(bar) => whereabouts(pos, bar, self.outline.panel_at.get()),
-                None => Where::Away,
-            };
-            self.outline.hold = hold(self.outline.hold, at, Instant::now());
-            match self.outline.hold {
-                Hold::Gone if self.outline.sent.is_none() => self.outline_close(),
-                Hold::Leaving(until) if was.2 != Hold::Leaving(until) => self.outline_grace(until, cx),
-                _ => {}
+        match over {
+            Some((w, bar, Over::Dot(i))) => {
+                self.outline.dwell = None;
+                if self.outline.end.is_some() {
+                    self.outline_close();
+                }
+                (self.outline.left, self.outline.room) = side(bar, size.width, SCRUB_W);
+                (self.outline.open, self.outline.bar, self.outline.near, self.outline.hold, self.outline.beside) = (Some(w), Some(bar), Some(i), Hold::Lane, true);
             }
-        } else {
-            match over {
-                Some((w, bar, Over::Dot(i))) => {
-                    self.outline.dwell = None;
-                    (self.outline.left, self.outline.room) = side(bar, size.width, SCRUB_W);
-                    (self.outline.open, self.outline.bar, self.outline.near, self.outline.hold, self.outline.beside) = (Some(w), Some(bar), Some(i), Hold::Lane, true);
+            // (on the end its list is out for: the list as it is)
+            Some((w, _, Over::Stack { top })) if self.outline.open == Some(w) && self.outline.end == Some(top) => self.outline.hold = Hold::Lane,
+            Some((w, _, Over::Stack { top })) if !self.outline.scrolling && !self.has_field() => {
+                if self.outline.open.is_some() {
+                    self.outline_close();
                 }
-                Some((w, _, Over::Stack { top })) if !self.outline.scrolling && !self.has_field() => {
-                    if self.outline.open.is_some() {
-                        self.outline_close();
-                    }
-                    if self.outline.dwell.map(|d| (d.0, d.1)) != Some((w, top)) {
-                        let since = Instant::now();
-                        self.outline.dwell = Some((w, top, since));
-                        cx.spawn_in(window, async move |this, cx| {
-                            cx.background_executor().timer(DWELL).await;
-                            let _ = this.update_in(cx, |acme, window, cx| acme.outline_dwelt((w, top, since), window, cx));
-                        })
-                        .detach();
-                    }
+                if self.outline.dwell.map(|d| (d.0, d.1)) != Some((w, top)) {
+                    let since = Instant::now();
+                    self.outline.dwell = Some((w, top, since));
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(DWELL).await;
+                        let _ = this.update_in(cx, |acme, window, cx| acme.outline_dwelt((w, top, since), window, cx));
+                    })
+                    .detach();
                 }
-                _ => {
-                    self.outline.dwell = None;
-                    if self.outline.open.is_some() {
-                        self.outline_close();
+            }
+            // off the end with its list out: on the list, on the way to
+            // it, or away, with the list's grace (elsewhere in the lane
+            // is away: it is the end's list, not the lane's)
+            _ if self.outline.end.is_some() => {
+                self.outline.dwell = None;
+                let at = match self.outline.bar {
+                    Some(bar) if in_bar.is_none() => whereabouts(pos, bar, self.outline.panel_at.get()),
+                    _ => Where::Away,
+                };
+                self.outline.hold = hold(self.outline.hold, at, Instant::now());
+                match self.outline.hold {
+                    Hold::List if at == Where::List => {
+                        self.outline.near = self.outline.scrub.row_at(f32::from(pos.y));
+                        // off the row B2 went down on: not sent
+                        if self.outline.b2.is_some() && self.outline.b2 != self.outline.near {
+                            self.outline.b2 = None;
+                        }
                     }
+                    Hold::Gone if self.outline.sent.is_none() => self.outline_close(),
+                    Hold::Leaving(until) if was.2 != Hold::Leaving(until) => self.outline_grace(until, cx),
+                    _ => {}
+                }
+            }
+            _ => {
+                self.outline.dwell = None;
+                if self.outline.open.is_some() {
+                    self.outline_close();
                 }
             }
         }
@@ -1664,11 +1679,11 @@ impl Acme {
         }
     }
 
-    /// The pointer has been on a stack for `DWELL` (`dwell`, as it was
-    /// when the wait began: a pointer that left, or went to the other
-    /// stack, began another): the whole outline, beside the lane, the
-    /// stack's front -- the first stop out of view that way -- chosen
-    /// and level with the pointer. It is not pinned (`hovered`).
+    /// The pointer has been on a lane's end for `DWELL` (`dwell`, as it
+    /// was when the wait began: a pointer that left, or went to the
+    /// other end, began another): the scrub list, beside the lane, its
+    /// middle row the first stop out of view that way (`lane::front`)
+    /// and level with the pointer.
     fn outline_dwelt(&mut self, dwell: (FaceRef, bool, Instant), window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.outline.dwell != Some(dwell) || self.outline.whole || self.has_field() || self.held_any() {
             return;
@@ -1676,30 +1691,22 @@ impl Acme {
         self.outline.dwell = None;
         let (w, top, _) = dwell;
         let (Some(bar), Some(kept)) = (self.outline_bar_of(w), self.outline_kept.get(&w)) else { return };
-        let Some(toc) = kept.toc.clone() else { return };
+        let Some(wide) = kept.toc.as_ref().map(|t| widest(t)) else { return };
         let Some(i) = crate::lane::front(&kept.glide.at, top, f32::from(bar.size.height)) else { return };
+        let n = kept.glide.at.len();
         let size = window.viewport_size();
         let y = self.pointer(window).y;
         self.outline_close();
-        (self.outline.left, self.outline.room) = side(bar, size.width, outline_width(&toc, window));
+        (self.outline.left, self.outline.room) = side(bar, size.width, wide);
         (self.outline.open, self.outline.bar, self.outline.window_h) = (Some(w), Some(bar), size.height);
-        self.outline_expand(i, y, window, cx);
-        (self.outline.hovered, self.outline.hold) = (true, Hold::Lane);
+        (self.outline.near, self.outline.hold, self.outline.end) = (Some(i), Hold::Lane, Some(top));
+        self.outline.scrub = scrub(n, i, f32::from(y), f32::from(size.height));
         cx.notify();
     }
 
-    /// The whole outline, out by the pointer (`hovered`), pinned: a
-    /// button went down in it, and it is the user's until put away.
-    pub fn outline_pin(&mut self) {
-        if self.outline.hovered {
-            (self.outline.hovered, self.outline.hold) = (false, Hold::Gone);
-            self.outline.caret_since = Some(Instant::now());
-        }
-    }
-
-    /// Do the keys go to the whole outline: it is out, and pinned.
+    /// Do the keys go to the whole outline: it is out.
     pub fn outline_keys(&self) -> bool {
-        self.outline.whole && !self.outline.hovered
+        self.outline.whole
     }
 
     /// A button up at `pos` with B2 down on a stop: on that stop
@@ -1958,11 +1965,6 @@ impl Acme {
             .w(px(self.outline.wide).min(self.outline.room))
             .h(tall(n.max(1), head_of(&toc), self.outline.window_h))
             .overflow_hidden()
-            // a button down in it, out by the pointer: it is pinned
-            .on_mouse_down(MouseButton::Left, cx.listener(|acme, _, _, cx| {
-                acme.outline_pin();
-                cx.notify();
-            }))
             .child(self.overlay_mark_by(px(0.)))
             .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full())
             .child(field)
