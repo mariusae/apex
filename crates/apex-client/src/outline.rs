@@ -619,6 +619,12 @@ pub fn step(rows: &[(usize, bool)], near: Option<usize>, m: crate::list::Move, p
     Some(hits[to])
 }
 
+/// How far down a line's height the middle of its writing is: a mark
+/// beside a line is level with its small letters, which stand lower in
+/// the line's box than the box's own middle (there is more room over a
+/// letter than under it).
+const MIDDLE: f32 = 0.6;
+
 /// The stops of `toc` as a lane has them, each where it is in the text
 /// as long as `scroll` says it is now (`Toc::at`: a page may have grown
 /// since it said its outline, a terminal's history since its last command).
@@ -824,7 +830,7 @@ impl Acme {
             Some(apex_core::Body::Text(b)) if !self.node.is_bytes(w) => self.layouts.get(&w.view()).filter(|l| !l.lines.is_empty()).zip(self.node.state.buffer(b).ok()).map(|(l, buf)| {
                 let lh = f32::from(l.line_height);
                 let first = f32::from(l.text_origin.y - l.bounds.top());
-                (l.lines.iter().map(|line| (buf.text.line_of(line.start.min(buf.text.len())), first + f32::from(line.y) + lh / 2.)).collect(), lh)
+                (l.lines.iter().map(|line| (buf.text.line_of(line.start.min(buf.text.len())), first + f32::from(line.y) + lh * MIDDLE)).collect(), lh)
             }),
             _ => None,
         };
@@ -856,7 +862,7 @@ impl Acme {
                     }
                     None => match rows {
                         // (the middle of its prompt's row)
-                        Some((first, high)) => first + ((h.top - top) as f32 + 0.5) * high,
+                        Some((first, high)) => first + ((h.top - top) as f32 + MIDDLE) * high,
                         None => ((h.top - top) / shown.max(1e-6)) as f32 * height,
                     },
                 };
