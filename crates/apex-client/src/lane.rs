@@ -631,8 +631,13 @@ pub fn shown(was: f32, to: f32, dt: Duration) -> f32 {
 /// it, but in a lane whose marks are the pointer's (Settings), where
 /// they come up as it comes into the lane. A stop that matters whether
 /// or not it is looked for -- a command that failed -- is shown
-/// whatever that is; and an end holds what would be shown, so a lane
-/// at rest has at its ends only such stops as it has beside its lines.
+/// whatever that is. The ends are not the pointer's: they are the
+/// scrollbar's, saying what is out of view as its bar says where the
+/// view is, there always and in the bar's ink -- quiet at rest, full
+/// while it is in use (`paint_lane`). A stack's sliver for a command
+/// that failed is in the failed tone, at rest too: each sliver is for
+/// one stop, the nearest the view innermost, and the outermost for
+/// all the rest.
 pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, end: End, shown: f32) -> Marks {
     let shown = shown.clamp(0., 1.);
     let show = |s: &Beside| if s.failed { 1. } else { shown };
@@ -642,9 +647,17 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     // how many stops each end has swallowed, one going in a part of one
     let gone = |k: f32| ((1. - k) / 0.5).clamp(0., 1.);
     let mut ends = [0f32; 2];
+    // (and which of them failed, the nearest the view first)
+    let mut failed: [Vec<bool>; 2] = Default::default();
     for (&(y, k), s) in at.iter().zip(stops) {
-        ends[(y >= height / 2.) as usize] += gone(k) * show(s);
+        let side = (y >= height / 2.) as usize;
+        ends[side] += gone(k);
+        if gone(k) >= 0.5 {
+            failed[side].push(s.failed);
+        }
     }
+    // (above, the last is the nearest the view)
+    failed[0].reverse();
     let pill = |i: usize| SLIVER_IN + PILL.1 / 2. + PILL_PITCH * i as f32;
     for (i, s) in stops.iter().enumerate() {
         let (y, k) = at[i];
@@ -745,9 +758,15 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
                     // behind it fainter: they go back, towards the edge)
                     let back = (n.min(SLIVERS as f32) - 1. - i as f32).clamp(0., (DEPTH.len() - 1) as f32);
                     let (a, b) = (DEPTH[back.floor() as usize], DEPTH[back.ceil() as usize]);
-                    let fade = (n - i as f32).clamp(0., 1.) * (a + (b - a) * back.fract());
+                    let there = (n - i as f32).clamp(0., 1.);
+                    // (whose it is: the outermost, all that are left)
+                    let shown = (n.min(SLIVERS as f32).ceil() as usize).max(1);
+                    let rank = shown.saturating_sub(1 + i);
+                    let bad = if i == 0 { failed[side].iter().skip(rank).any(|f| *f) } else { failed[side].get(rank).copied().unwrap_or(false) };
+                    // (what failed is not faint for being far back)
+                    let (ink, fade) = if bad { (Ink::Failed, there) } else { (Ink::Bar, there * (a + (b - a) * back.fract())) };
                     if fade > 0.01 {
-                        marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Lip, ink: Ink::Bar, high: SLIVER.1, fade, line: 0. });
+                        marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Lip, ink, high: SLIVER.1, fade, line: 0. });
                     }
                 }
             }
@@ -1195,21 +1214,30 @@ mod tests {
         // them failed; three below, none failed
         let stops = [stop(-900., false), stop(-400., true), stop(100., false), stop(300., true), stop(900., false), stop(1500., false), stop(2500., false)];
         let of = |shown: f32| drawn(&stops, &aims(&stops, h), Some(2), h, End::Stack, shown);
-        // at rest: the failed one in view, and the failed one its end has
+        // at rest: the failed one in view, and no other beside a line
         let rest = of(0.);
         assert_eq!(rest.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| (m.stop, m.fade)).collect::<Vec<_>>(), vec![(3, 1.)]);
-        assert_eq!(rest.ends, [1., 0.]);
-        assert_eq!(rest.marks.iter().filter(|m| m.stop == usize::MAX).count(), 1);
+        // the ends are the scrollbar's: all that is out of view, at rest
+        // as with the pointer there
+        let all = of(1.);
+        assert_eq!((rest.ends, all.ends), ([2., 3.], [2., 3.]));
+        let ends = |m: &Marks| m.marks.iter().filter(|m| m.stop == usize::MAX).map(|m| (m.y, m.ink, m.fade)).collect::<Vec<_>>();
+        assert_eq!(ends(&rest), ends(&all));
+        // a sliver is one stop's, the nearest the view innermost: above,
+        // the failed one is the nearer, and in the failed tone, in full;
+        // below, none failed
+        assert_eq!(ends(&rest), vec![(h - sliver(0), Ink::Bar, DEPTH[2]), (h - sliver(1), Ink::Bar, DEPTH[1]), (h - sliver(2), Ink::Bar, 1.), (sliver(0), Ink::Bar, DEPTH[1]), (sliver(1), Ink::Failed, 1.)]);
+        // the outermost sliver is for all the rest: one failed far back
+        // is told by it
+        let far: Vec<Beside> = (0..6).map(|i| stop(-3000. + i as f32 * 100., i == 0)).collect();
+        assert_eq!(ends(&drawn(&far, &aims(&far, h), None, h, End::Stack, 0.)), vec![(sliver(0), Ink::Failed, 1.), (sliver(1), Ink::Bar, DEPTH[1]), (sliver(2), Ink::Bar, 1.)]);
         // the places are the pointer's whatever is shown
         assert_eq!(rest.places.len(), 7);
-        // the pointer in the lane: all of them, as ever
-        let all = of(1.);
-        assert_eq!(all.ends, [2., 3.]);
+        // the pointer in the lane: the marks beside their lines too
         assert_eq!(all.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| m.stop).collect::<Vec<_>>(), vec![3, 2]);
         // coming up: in part, the failed one in full
         let half = of(0.5);
         assert_eq!(half.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| (m.stop, m.fade)).collect::<Vec<_>>(), vec![(3, 1.), (2, 0.5)]);
-        assert_eq!(half.ends, [1.5, 1.5]);
         // and it comes up over `REVEAL`, a frame at a time at the most
         assert_eq!(shown(0., 1., Duration::from_secs(5)), FRAME.as_secs_f32() / REVEAL.as_secs_f32());
         assert_eq!((shown(0.9, 1., FRAME), shown(0.1, 0., FRAME), shown(1., 1., FRAME)), (1., 0., 1.));

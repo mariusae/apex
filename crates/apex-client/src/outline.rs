@@ -912,7 +912,6 @@ impl Acme {
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
             // (an outline just made is as it is to be, at once)
             let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
-            let turning = shown != kept.shown || shown != show;
             kept.shown = shown;
             let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, crate::theme::lane_end(), shown);
             marks.moving = moving || shown != show;
@@ -921,7 +920,7 @@ impl Acme {
             for end in 0..2 {
                 let running = kept.ripples[end].is_some_and(|t| now.duration_since(t) < crate::lane::RIPPLE);
                 if !running {
-                    kept.ripples[end] = (!fresh && !turning && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
+                    kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
                 }
                 if let Some(t) = kept.ripples[end] {
                     crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32(), crate::theme::lane_end());
