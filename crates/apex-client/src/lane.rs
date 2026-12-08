@@ -210,8 +210,11 @@ pub enum Shape {
     Circle,
     /// A square on its corner: what failed.
     Diamond,
-    /// A circle's line and no more: about a lane's end that has
-    /// swallowed many stops, and the ripple of one going in.
+    /// A circle's line and no more, and nothing within it: a lane's end
+    /// that has swallowed stops, which the scrollbar's line ends at.
+    Hollow,
+    /// A thinner one, with what is under it showing: the ripple of a
+    /// stop going in.
     Ring,
 }
 
@@ -363,17 +366,16 @@ const BULGE: [f32; 4] = [6., 5., 4., 4.];
 /// How much bigger the stop the pointer is on is, in the accent: lit,
 /// as what a button there acts on.
 const LIT: f32 = 2.5;
-/// A lane's end that has swallowed stops: a dot there, `END` in from
-/// the edge, the size of nothing else in the lane -- the first stop to
-/// go out stays as it -- and never bigger, whether it has one stop or
-/// six hundred. That it has many is a ring about it, which comes as
-/// they do, from `FEW` of them to `MANY`, and is `HALO` across: the
-/// most the end is ever given.
-const ANCHOR: f32 = 4.;
-pub const HALO: f32 = 8.;
-const HALO_INK: f32 = 0.45;
-const FEW: f32 = 3.;
-const MANY: f32 = 10.;
+/// A lane's end that has swallowed stops: a hollow circle there, `END`
+/// in from the edge, where a stop beside its line is a filled one --
+/// so the two are never taken for each other, as a small dot and a
+/// bigger one were. It is of one size whether it holds one stop or six
+/// hundred, the first to go out opening into it and the rest going
+/// into it, and the scrollbar's line ends at it: what is past it is in
+/// it. `HALO` is how far the ripple of a stop going in spreads.
+const ANCHOR: f32 = 6.;
+const ANCHOR_LINE: f32 = 1.5;
+pub const HALO: f32 = 10.;
 /// How long the ripple of a stop going in takes to spread from the dot
 /// to the ring's size and fade. One at a time: stops going in faster
 /// than this are one ripple, not a flicker (`Kept`).
@@ -407,9 +409,9 @@ pub fn slot(rank: f32, count: f32) -> (f32, f32) {
 /// as long as its line is in view: to the lane's very end. It is a
 /// circle on the scrollbar, in its ink, as big as its level has it. The
 /// stops whose lines are out of view above are swallowed by the lane's
-/// top, and those below by its foot: the end has a dot for them
-/// (`ANCHOR`), which the first to go out stays as and the rest go
-/// into, with a ring about it when they are many. Where each swallowed
+/// top, and those below by its foot: the end has a hollow circle for
+/// them (`ANCHOR`), which the first to go out opens into and the rest
+/// go into, and which the scrollbar's line ends at. Where each swallowed
 /// stop is, is reckoned still (`slot`: a stack at the end, the nearest
 /// the view first), for the pointer and for the going in.
 ///
@@ -502,13 +504,8 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     for (end, n) in ends.into_iter().enumerate() {
         if n > 0.01 {
             let y = if end == 0 { END } else { height - END };
-            // under the stops going in: the ring, then the dot
-            let many = ((n - FEW) / (MANY - FEW)).clamp(0., 1.);
-            let many = many * many * (3. - 2. * many);
-            marks.insert(0, Mark { stop: usize::MAX, y, wide: ANCHOR, shape: Shape::Circle, ink: Ink::Bar, high: ANCHOR, fade: n.min(1.) });
-            if many > 0.01 {
-                marks.insert(0, Mark { stop: usize::MAX, y, wide: HALO, shape: Shape::Ring, ink: Ink::Bar, high: HALO, fade: HALO_INK * many });
-            }
+            // (under the stops going in)
+            marks.insert(0, Mark { stop: usize::MAX, y, wide: ANCHOR, shape: Shape::Hollow, ink: Ink::Bar, high: ANCHOR, fade: n.min(1.) });
         }
     }
     Marks { places, marks, runs: Vec::new(), beside: true, moving: false, ends }
@@ -740,7 +737,18 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         let (x, w) = across(left, wide, scale);
         window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(high))), rgb(ink)));
     };
-    let (y, len) = track(height, scale);
+    let (mut y, mut len) = track(height, scale);
+    // an end that has swallowed stops: the track ends at its circle,
+    // and is not drawn through it or past it
+    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| m.shape == Shape::Hollow) {
+        if m.y < height / 2. {
+            let to = (y + (m.y + m.wide / 2. - y) * m.fade).clamp(y, y + len);
+            (y, len) = (to, y + len - to);
+        } else {
+            let to = (y + len + (m.y - m.wide / 2. - y - len) * m.fade).clamp(y, y + len);
+            len = to - y;
+        }
+    }
     quad(window, TRACK, y, len, track_ink);
     // the runs: under the bar, round-ended
     if let Some(m) = l.marks {
@@ -782,9 +790,9 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
                 window.paint_quad(fill(dot, ink).corner_radii(px(h.min(r))));
             }
             Shape::Diamond => crate::miniature::quad(window, [(axis, y - h), (axis + r, y), (axis, y + h), (axis - r, y)], ink),
-            Shape::Ring => {
+            Shape::Ring | Shape::Hollow => {
                 let ring = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
-                window.paint_quad(gpui::quad(ring, px(h.min(r)), gpui::transparent_black(), px(1.), ink, gpui::BorderStyle::Solid));
+                window.paint_quad(gpui::quad(ring, px(h.min(r)), gpui::transparent_black(), px(if shape == Shape::Hollow { ANCHOR_LINE } else { 1. }), ink, gpui::BorderStyle::Solid));
             }
         }
     };
@@ -800,10 +808,11 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     };
     let ground: gpui::Hsla = rgb(l.ground).into();
     for mark in &m.marks {
-        // (an end's dot is cut out of the bar where the bar is under
-        // it, or it would be the bar's own round end)
-        if mark.stop == usize::MAX && mark.shape == Shape::Circle {
-            shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground.opacity(mark.fade));
+        // (an end's circle is hollow whatever is under it: the bar,
+        // where the bar has come to the end, is cut away within it and
+        // a hair about it)
+        if mark.shape == Shape::Hollow {
+            shape(window, Shape::Circle, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground.opacity(mark.fade));
         }
         shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(mark));
     }
@@ -858,15 +867,10 @@ mod tests {
         let stops_drawn: Vec<usize> = m.marks.iter().map(|m| m.stop).filter(|i| *i != usize::MAX).collect();
         assert_eq!(stops_drawn, [101, 102, 100]);
         let ends: Vec<Mark> = m.marks.iter().filter(|m| m.stop == usize::MAX).copied().collect();
-        // a hundred above: the dot, and the ring about it; three below:
-        // the dot alone. Neither bigger than the other, nor than `HALO`
-        assert_eq!(ends.iter().map(|e| (e.shape, e.y, e.wide)).collect::<Vec<_>>(), [(Shape::Circle, h - END, ANCHOR), (Shape::Ring, END, HALO), (Shape::Circle, END, ANCHOR)]);
-        assert!((ends[1].fade - HALO_INK).abs() < 1e-3 && ends[0].fade == 1.);
+        // a hundred above and three below: a hollow circle at each end,
+        // the one no bigger than the other
+        assert_eq!(ends.iter().map(|e| (e.shape, e.y, e.wide, e.fade)).collect::<Vec<_>>(), [(Shape::Hollow, h - END, ANCHOR, 1.), (Shape::Hollow, END, ANCHOR, 1.)]);
         assert_eq!(m.ends, [100., 3.]);
-        // the ring comes as the stops do
-        let some: Vec<Beside> = (0..6).map(|i| stop(-500. + i as f32 * 20., 1)).chain([stop(300., 1)]).collect();
-        let ring = beside(&some, None, h, 2.).marks.iter().find(|m| m.shape == Shape::Ring).map(|m| m.fade).unwrap();
-        assert!(ring > 0.02 && ring < HALO_INK - 0.1, "{ring}");
         // where they are is still known, for the pointer: gathered at
         // the end in the lines' order
         let y = |i: usize| m.places[i].0;
