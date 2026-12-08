@@ -845,7 +845,7 @@ impl Acme {
             }
             let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
-            let mut marks = crate::lane::drawn(&stops, &glide.at, current, scale);
+            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height);
             marks.moving = moving;
             (kept.glide, kept.glided) = (glide, Some(now));
             kept.last = Rc::new(marks);
