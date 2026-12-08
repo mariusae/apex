@@ -143,6 +143,20 @@ pub fn entries(hosts: &[(Host, Vec<apex_server::providers::SessionUrl>, bool)], 
     out
 }
 
+/// A session's row dragged over another's, the pointer at `y` and the
+/// other's middle at `mid`: does the dragged one (at `from` among the
+/// tabs) go after the other (at `to`), before it, or stay. It moves
+/// only once the pointer is past the other's middle on the far side
+/// from where it came, so the row that then lies under the pointer is
+/// the dragged one, and nothing moves back.
+pub fn drop_side(from: usize, to: usize, y: f32, mid: f32) -> Option<bool> {
+    match from.cmp(&to) {
+        std::cmp::Ordering::Less if y > mid => Some(true),
+        std::cmp::Ordering::Greater if y < mid => Some(false),
+        _ => None,
+    }
+}
+
 // ---- the rows ----------------------------------------------------------------
 
 /// A row's one glyph: what kind of window it is, or -- the window having
@@ -503,7 +517,10 @@ impl Acme {
     /// mark, still). At its right, under the pointer, an × that lets the
     /// session go (the session stays on its host; the tab goes). B1
     /// shows it, B3 renames it, and the pointer on it has its card
-    /// (`session_preview`).
+    /// (`session_preview`). Dragged by B1 over another row of its host
+    /// it takes that row's place (`drop_side`, `Pool::move_tab`): the
+    /// sessions' order under a host is the user's. So B1 shows a
+    /// session when it is let go, not moved.
     fn session_row(&self, i: usize, tab: Tab, look: Option<Look>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::theme();
         let hover = theme::step(t.strip, 1);
@@ -561,6 +578,8 @@ impl Acme {
             .gap(px(8.))
             .cursor_default()
             .hover(move |s| s.bg(rgb(hover)))
+            // (being dragged: held up, as under the pointer)
+            .when(self.session_drag.is_some_and(|d| d.0 == id && d.1), |d| d.bg(rgb(hover)))
             .child(avatar)
             .child(text);
         // the pointer on it: put it away -- let go of here, its tab gone,
@@ -611,6 +630,7 @@ impl Acme {
                 ));
         }
         let url = u.clone();
+        let host_of = u.clone();
         row.on_hover(cx.listener(move |this, over: &bool, _, cx| {
             if *over {
                 this.sidebar_hover = Some(id);
@@ -621,12 +641,49 @@ impl Acme {
         }))
         .on_mouse_down(
             MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.session_drag = Some((id, false));
+                cx.notify();
+                cx.stop_propagation();
+            }),
+        )
+        // another's row dragged over this one, of the same host: it
+        // takes this one's place
+        .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+            let Some((dragged, _)) = this.session_drag.filter(|d| d.0 != id) else { return };
+            if e.pressed_button != Some(MouseButton::Left) {
+                this.session_drag = None;
+                return;
+            }
+            let tabs = Pool::tabs(cx);
+            let Some(from) = tabs.iter().position(|t| t.id == dragged) else { return };
+            if Host::of(&tabs[from].url) != Host::of(&host_of) {
+                return;
+            }
+            let Some(mid) = this.sidebar_rows.borrow().get(&id).map(|b| f32::from(b.center().y)) else { return };
+            if let Some(after) = drop_side(from, i, f32::from(e.position.y), mid) {
+                Pool::move_tab(cx, dragged, id, after);
+                this.session_drag = Some((dragged, true));
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
-                if !current {
+                // let go where it went down, not moved: shown
+                if this.session_drag.take() == Some((id, false)) && !current {
                     this.switch_to(id, window, cx);
                 }
                 cx.notify();
-                cx.stop_propagation();
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                if this.session_drag.is_some_and(|d| d.0 == id) {
+                    this.session_drag = None;
+                    cx.notify();
+                }
             }),
         )
         .on_mouse_down(
@@ -1147,6 +1204,18 @@ mod tests {
         assert_eq!(split_name("/tmp/proj/main.rs"), ("main.rs".into(), "/tmp/proj".into()));
         assert_eq!(split_name("/tmp/proj/"), ("proj/".into(), "/tmp".into()));
         assert_eq!(split_name("+Errors"), ("+Errors".into(), "".into()));
+    }
+
+    #[test]
+    fn a_dragged_session_takes_a_rows_place_once_the_pointer_is_past_its_middle() {
+        // from above: after it, once below its middle
+        assert_eq!(drop_side(0, 2, 99., 100.), None);
+        assert_eq!(drop_side(0, 2, 101., 100.), Some(true));
+        // from below: before it, once above its middle
+        assert_eq!(drop_side(3, 1, 101., 100.), None);
+        assert_eq!(drop_side(3, 1, 99., 100.), Some(false));
+        // over itself: nothing
+        assert_eq!(drop_side(2, 2, 0., 100.), None);
     }
 
     #[test]

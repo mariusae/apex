@@ -812,6 +812,10 @@ pub struct Acme {
     /// The sidebar's session row under the pointer: its × shows, and its
     /// session's card stands beside it.
     pub sidebar_hover: Option<crate::pool::TabId>,
+    /// B1 is down on this session's row in the sidebar, and whether it
+    /// has been moved among its host's since (`sidebar::drop_side`):
+    /// let go unmoved, the session is shown.
+    pub session_drag: Option<(crate::pool::TabId, bool)>,
     /// The sidebar's host row under the pointer (its place in the list).
     pub host_hover: Option<usize>,
     /// The sessions not shown as the sidebar last read them from their
@@ -2469,6 +2473,7 @@ impl Acme {
             diag_seen: Default::default(),
             diag_primed: false,
             sidebar_hover: None,
+            session_drag: None,
             host_hover: None,
             others_seen: Default::default(),
             win_hover: None,

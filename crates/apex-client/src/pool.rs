@@ -696,6 +696,20 @@ impl Pool {
         }
     }
 
+    /// Tab `id` moved to stand just before tab `by`, or just `after` it:
+    /// the user's order (`place`), kept for next time as the tabs are.
+    pub fn move_tab(cx: &mut App, id: TabId, by: TabId, after: bool) {
+        if cx.try_global::<Pool>().is_none() {
+            return;
+        }
+        let pool = cx.global_mut::<Pool>();
+        let at = |pool: &Pool, id: TabId| pool.tabs.iter().position(|t| t.id == id);
+        let (Some(from), Some(to)) = (at(pool, id), at(pool, by)) else { return };
+        if place(&mut pool.tabs, from, to, after) {
+            pool.save_tabs();
+        }
+    }
+
     /// Let a tab go: its link closes, its place in the bar with it.
     pub fn let_go(cx: &mut App, id: TabId) {
         if cx.try_global::<Pool>().is_none() {
@@ -1069,9 +1083,44 @@ fn said_of(url: &SessionUrl, why: &str) -> String {
     }
 }
 
+/// The item at `from` taken out and put just before the one at `to`,
+/// or just `after` it, the rest in their order. Whether anything moved
+/// (onto itself, or to where it already is, nothing does).
+pub fn place<T>(items: &mut Vec<T>, from: usize, to: usize, after: bool) -> bool {
+    if from >= items.len() || to >= items.len() || from == to {
+        return false;
+    }
+    // where it lands, counted once it is out
+    let dest = if from < to { to - 1 } else { to } + after as usize;
+    if dest == from {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(dest, item);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_is_put_before_another_or_after_it_and_the_rest_keep_their_order() {
+        let go = |from, to, after| {
+            let mut v = vec!['a', 'b', 'c', 'd'];
+            let moved = place(&mut v, from, to, after);
+            (v.into_iter().collect::<String>(), moved)
+        };
+        assert_eq!(go(0, 2, true), ("bcad".to_string(), true));
+        assert_eq!(go(0, 2, false), ("bacd".to_string(), true));
+        assert_eq!(go(3, 0, false), ("dabc".to_string(), true));
+        assert_eq!(go(3, 1, true), ("abdc".to_string(), true));
+        // where it is already, and onto itself: nothing moves
+        assert_eq!(go(1, 2, false), ("abcd".to_string(), false));
+        assert_eq!(go(2, 1, true), ("abcd".to_string(), false));
+        assert_eq!(go(2, 2, true), ("abcd".to_string(), false));
+        assert_eq!(go(9, 0, true), ("abcd".to_string(), false));
+    }
 
     #[test]
     fn a_session_whose_lead_was_taken_is_not_one_that_stepped_aside() {
