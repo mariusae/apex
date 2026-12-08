@@ -227,14 +227,17 @@ pub enum Shape {
 /// What a lane's end that has swallowed stops is drawn as (Settings):
 /// a hollow circle, the same whatever it holds; an aperture, a circle
 /// of that size whose line is thinner the more it holds, from all but
-/// solid to a hairline; or a lip across the end, with more pooled
-/// under it the more it holds.
+/// solid to a hairline; a lip across the end, with more pooled under
+/// it the more it holds; or a stack of slivers, one a stop, to three.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum End {
     #[default]
     Circle,
     Aperture,
     Lip,
+    /// A sliver across the end for each stop it holds, to `SLIVERS` of
+    /// them and no more: one, two, and then many.
+    Stack,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -409,6 +412,13 @@ const GLOW: (f32, f32) = (4., 12.);
 const GLOW_INK: (f32, f32) = (0.25, 0.6);
 /// How far a lip lifts as a stop goes in under it.
 const RECOIL: f32 = 1.;
+/// A stack (`End::Stack`): how wide and how thick each sliver is, how
+/// far one is from the next, how many there are at most, and how much
+/// the stack is stretched as it takes a stop (`ripple`).
+const SLIVER: (f32, f32) = (4., 2.);
+const PITCH: f32 = 3.;
+const SLIVERS: usize = 3;
+const BOUNCE: f32 = 0.2;
 /// How many stops an end shows as all it can (`many`).
 const MANY: f32 = 100.;
 
@@ -515,7 +525,14 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len() + 2);
     // how many stops each end has swallowed, one going in a part of one
+    let gone = |k: f32| ((1. - k) / 0.5).clamp(0., 1.);
     let mut ends = [0f32; 2];
+    for &(y, k) in at.iter().take(stops.len()) {
+        ends[(y >= height / 2.) as usize] += gone(k);
+    }
+    // (where a stack's sliver `i` is, from its end: the first at the
+    // very end of the track, each next one further in)
+    let sliver = |i: usize| END - PITCH + SLIVER.1 / 2. + PITCH * i as f32;
     for (i, s) in stops.iter().enumerate() {
         let (y, k) = at[i];
         places.push((y, s.failed));
@@ -527,14 +544,16 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         };
         // how much of it its end has: none beside its line, all of it
         // once it is in the stack (`slot`)
-        let gone = ((1. - k) / 0.5).clamp(0., 1.);
-        if gone > 0. {
-            ends[(y >= height / 2.) as usize] += gone;
-        }
+        let gone = gone(k);
         if gone < 1. {
             // going in: at the end's dot, where its line met it, and
-            // smaller as the dot takes it
-            let y = if gone > 0. { if y < height / 2. { END } else { height - END } } else { y };
+            // smaller as the dot takes it (in a stack, where the sliver
+            // it is becoming is, or the last of them)
+            let into = match end {
+                End::Stack => sliver((ends[(y >= height / 2.) as usize].floor() as usize).min(SLIVERS - 1)),
+                _ => END,
+            };
+            let y = if gone > 0. { if y < height / 2. { into } else { height - into } } else { y };
             marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1., line: 0. });
         }
     }
@@ -555,6 +574,15 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             // (under the stops going in)
             End::Circle => marks.insert(0, hollow(ANCHOR_LINE)),
             End::Aperture => marks.insert(0, hollow(APERTURE.0 + (APERTURE.1 - APERTURE.0) * many(n))),
+            End::Stack => {
+                // (from the end in, which is how the track is cut to them)
+                for i in (0..SLIVERS).rev() {
+                    let fade = (n - i as f32).clamp(0., 1.);
+                    if fade > 0.01 {
+                        marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Lip, ink: Ink::Bar, high: SLIVER.1, fade, line: 0. });
+                    }
+                }
+            }
             End::Lip => {
                 // the lip's inner edge where the circle's middle would
                 // be, which is where a stop going in is: it goes under
@@ -575,12 +603,21 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
 /// most the end is given, quickly at first, and fading as it goes.
 ///
 /// A lip has no ring: it lifts a little, off the end, and comes back.
+/// Nor has a stack, which is stretched and springs back.
 pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32, end: End) {
     let phase = phase.clamp(0., 1.);
     if end == End::Lip {
         let lift = RECOIL * (phase * std::f32::consts::PI).sin();
         for m in marks.marks.iter_mut().filter(|m| m.shape == Shape::Lip && (m.y < height / 2.) == top) {
             m.y += if top { -lift } else { lift };
+        }
+        return;
+    }
+    if end == End::Stack {
+        // (stretched from the end, the furthest in the most, and back)
+        let by = 1. + BOUNCE * (phase * std::f32::consts::PI).sin();
+        for m in marks.marks.iter_mut().filter(|m| m.shape == Shape::Lip && (m.y < height / 2.) == top) {
+            m.y = if top { m.y * by } else { height - (height - m.y) * by };
         }
         return;
     }
@@ -981,6 +1018,16 @@ mod tests {
         assert_eq!(ends(&of(End::Aperture)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, APERTURE.0), (Shape::Hollow, END, ANCHOR, ANCHOR, APERTURE.1)]);
         assert_eq!(ends(&of(End::Lip)), [(Shape::Glow, END + GLOW.1 / 2., GLOW.0, GLOW.1, 0.), (Shape::Lip, END - LIP.1 / 2., LIP.0, LIP.1, 0.), (Shape::Lip, h - END + LIP.1 / 2., LIP.0, LIP.1, 0.)]);
         assert!(many(1.) == 0. && many(0.3) == 0. && many(10.) > 0.45 && many(10.) < 0.55 && many(5000.) == 1.);
+        // and a stack: a sliver a stop, to three, from the end in
+        let stack = |n: usize| {
+            let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
+            ends(&drawn(&some, &aims(&some, h), None, h, End::Stack)).iter().map(|e| (e.0, e.1, e.2, e.3)).collect::<Vec<_>>()
+        };
+        let sl = |i: f32| (Shape::Lip, END - PITCH + SLIVER.1 / 2. + PITCH * i, SLIVER.0, SLIVER.1);
+        assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0.)], vec![sl(0.), sl(1.)], vec![sl(0.), sl(1.), sl(2.)], vec![sl(0.), sl(1.), sl(2.)]));
+        let mut st = of(End::Stack);
+        ripple(&mut st, true, h, 0.5, End::Stack);
+        assert_eq!(ends(&st)[3].1, sl(2.).1 * (1. + BOUNCE));
         // a stop going in under a lip lifts it, and it comes back
         let mut lip = of(End::Lip);
         ripple(&mut lip, true, h, 0.5, End::Lip);

@@ -93,7 +93,7 @@ impl Render for Settings {
                     // stops out of view: under its check, and of it)
                     .child(div().flex().flex_row().items_center().gap(px(10.)).pl(px(22.)).child(div().text_color(rgb(t.panel_dim)).child("Its ends, holding what is out of view")).child(self.segments(
                         "laneend",
-                        &[("Circle", crate::lane::End::Circle), ("Aperture", crate::lane::End::Aperture), ("Lip", crate::lane::End::Lip)],
+                        &[("Circle", crate::lane::End::Circle), ("Aperture", crate::lane::End::Aperture), ("Lip", crate::lane::End::Lip), ("Stack", crate::lane::End::Stack)],
                         theme::lane_end(),
                         cx,
                         crate::shell::set_lane_end,
