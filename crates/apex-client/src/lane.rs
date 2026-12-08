@@ -442,6 +442,10 @@ const RECOIL: f32 = 1.;
 /// a stop (`ripple`).
 const SLIVER: (f32, f32) = (9., 2.);
 const SLIVER_IN: f32 = 1.;
+/// How much ink a stack's sliver has by how many are between it and
+/// the view: the innermost all of it, the one against the lane's edge
+/// the least.
+const DEPTH: [f32; 3] = [1., 0.6, 0.3];
 const PITCH: f32 = 4.;
 const SLIVERS: usize = 3;
 const BOUNCE: f32 = 0.2;
@@ -708,7 +712,11 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             End::Stack => {
                 // (from the end in, which is how the track is cut to them)
                 for i in (0..SLIVERS).rev() {
-                    let fade = (n - i as f32).clamp(0., 1.);
+                    // (the nearest the view in the full ink, each one
+                    // behind it fainter: they go back, towards the edge)
+                    let back = (n.min(SLIVERS as f32) - 1. - i as f32).clamp(0., (DEPTH.len() - 1) as f32);
+                    let (a, b) = (DEPTH[back.floor() as usize], DEPTH[back.ceil() as usize]);
+                    let fade = (n - i as f32).clamp(0., 1.) * (a + (b - a) * back.fract());
                     if fade > 0.01 {
                         marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Lip, ink: Ink::Bar, high: SLIVER.1, fade, line: 0. });
                     }
@@ -1222,6 +1230,11 @@ mod tests {
         };
         let sl = |i: f32| (Shape::Lip, SLIVER_IN + SLIVER.1 / 2. + PITCH * i, SLIVER.0, SLIVER.1);
         assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0.)], vec![sl(0.), sl(1.)], vec![sl(0.), sl(1.), sl(2.)], vec![sl(0.), sl(1.), sl(2.)]));
+        let inks = |n: usize| {
+            let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
+            drawn(&some, &aims(&some, h), None, h, End::Stack).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>()
+        };
+        assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.6, 1.], vec![0.3, 0.6, 1.], vec![0.3, 0.6, 1.]));
         let mut st = of(End::Stack);
         ripple(&mut st, true, h, 0.5, End::Stack);
         assert_eq!(ends(&st)[3].1, sl(2.).1 * (1. + BOUNCE));
