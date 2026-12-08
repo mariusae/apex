@@ -434,13 +434,13 @@ const GLOW_INK: (f32, f32) = (0.25, 0.6);
 /// How far a lip lifts as a stop goes in under it.
 const RECOIL: f32 = 1.;
 /// A stack (`End::Stack`): how wide and how high each sliver is -- a
-/// plain line across the lane, two points short of its inner width
+/// plain line across the lane, three points short of its inner width
 /// each side and thick enough to be no hairline (they were pills in
 /// outline, which were more to look at than what they said) -- how far
 /// the first is from the lane's edge and one from the next, how many
 /// there are at most, and how much the stack is stretched as it takes
 /// a stop (`ripple`).
-const SLIVER: (f32, f32) = (11., 2.);
+const SLIVER: (f32, f32) = (9., 2.);
 const SLIVER_IN: f32 = 1.;
 const PITCH: f32 = 4.;
 const SLIVERS: usize = 3;
