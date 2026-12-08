@@ -852,7 +852,7 @@ impl Acme {
             }
             let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
             let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), dt);
-            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height);
+            let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, crate::theme::lane_end());
             marks.moving = moving;
             // a stop gone into an end: a ripple there, one at a time
             // (not for an outline just made, or made again)
@@ -862,7 +862,7 @@ impl Acme {
                     kept.ripples[end] = (!fresh && crate::lane::swallowed(kept.ends[end], marks.ends[end])).then_some(now);
                 }
                 if let Some(t) = kept.ripples[end] {
-                    crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32());
+                    crate::lane::ripple(&mut marks, end == 0, height, now.duration_since(t).as_secs_f32() / crate::lane::RIPPLE.as_secs_f32(), crate::theme::lane_end());
                     marks.moving = true;
                 }
             }

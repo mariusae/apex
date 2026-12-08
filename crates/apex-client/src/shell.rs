@@ -128,6 +128,13 @@ pub fn toggle_outline_beside(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ what a lane's end that has swallowed stops is drawn as,
+/// chosen: kept, and every window drawn again.
+pub fn set_lane_end(end: crate::lane::End, cx: &mut App) {
+    crate::theme::set_lane_end(end);
+    cx.refresh_windows();
+}
+
 /// View ▸ Smooth Cursor toggled: kept, the menus remade with the mark.
 pub fn toggle_smooth_caret(cx: &mut App) {
     crate::theme::set_smooth_caret(!crate::theme::smooth_caret());

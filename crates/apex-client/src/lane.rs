@@ -216,6 +216,25 @@ pub enum Shape {
     /// A thinner one, with what is under it showing: the ripple of a
     /// stop going in.
     Ring,
+    /// A short bar across the lane's end, which the scrollbar's line
+    /// ends at and stops go in under (`End::Lip`).
+    Lip,
+    /// What has pooled under a lip: the bar's ink, fading away from
+    /// the end it is at.
+    Glow,
+}
+
+/// What a lane's end that has swallowed stops is drawn as (Settings):
+/// a hollow circle, the same whatever it holds; an aperture, a circle
+/// of that size whose line is thinner the more it holds, from all but
+/// solid to a hairline; or a lip across the end, with more pooled
+/// under it the more it holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum End {
+    #[default]
+    Circle,
+    Aperture,
+    Lip,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -244,6 +263,8 @@ pub struct Mark {
     pub high: f32,
     /// How much of its ink it has, 0 to 1: less, squeezed and deep.
     pub fade: f32,
+    /// How thick a hollow circle's line is (nothing, for the rest).
+    pub line: f32,
 }
 
 /// An outline in a lane: every stop's place down it (and whether it
@@ -332,7 +353,7 @@ pub fn marks(stops: &[Stop], current: Option<usize>, height: f32, scale: f32) ->
                 (false, false) if s.level != top && !crowded[i] => (Shape::Circle, Ink::Stop, wide),
                 _ => return None,
             };
-            Some(Mark { stop: i, y: places[i].0, wide, shape, ink, high: wide, fade: 1. })
+            Some(Mark { stop: i, y: places[i].0, wide, shape, ink, high: wide, fade: 1., line: 0. })
         })
         .collect();
     Marks { places, marks, runs, beside: false, moving: false, ends: [0.; 2] }
@@ -376,6 +397,27 @@ const LIT: f32 = 2.5;
 const ANCHOR: f32 = 6.;
 const ANCHOR_LINE: f32 = 1.5;
 pub const HALO: f32 = 10.;
+/// An aperture's line (`End::Aperture`), holding one stop and holding
+/// `MANY` or more: a dot with a pinhole, opening to a hairline ring.
+/// The circle is `ANCHOR` across throughout.
+const APERTURE: (f32, f32) = (2.5, 1.);
+/// A lip (`End::Lip`): how wide and how thick the bar across the end
+/// is, and how wide and (holding `MANY`) how long the pool under it,
+/// which is not there for one stop, and how much ink it has at most.
+const LIP: (f32, f32) = (6., 2.);
+const GLOW: (f32, f32) = (4., 12.);
+const GLOW_INK: (f32, f32) = (0.25, 0.6);
+/// How far a lip lifts as a stop goes in under it.
+const RECOIL: f32 = 1.;
+/// How many stops an end shows as all it can (`many`).
+const MANY: f32 = 100.;
+
+/// How full an end holding `n` stops looks, 0 (one) to 1 (`MANY` and
+/// over): by the order of the count, since ten more means much to an
+/// end with three and nothing to one with three hundred.
+fn many(n: f32) -> f32 {
+    (n.max(1.).ln() / MANY.ln()).clamp(0., 1.)
+}
 /// How long the ripple of a stop going in takes to spread from the dot
 /// to the ring's size and fade. One at a time: stops going in faster
 /// than this are one ripple, not a flicker (`Kept`).
@@ -425,7 +467,7 @@ pub fn slot(rank: f32, count: f32) -> (f32, f32) {
 #[cfg(test)]
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
     let _ = scale;
-    drawn(stops, &aims(stops, height), current, height)
+    drawn(stops, &aims(stops, height), current, height, End::Circle)
 }
 
 /// Where each of `stops` is to be in a lane `height` high, and how
@@ -468,7 +510,7 @@ pub fn aims(stops: &[Beside], height: f32) -> Vec<(f32, f32)> {
 
 /// The marks of `stops` drawn at `at` (each one's place and how
 /// squeezed it is: `aims`, or on the way there).
-pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32) -> Marks {
+pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, end: End) -> Marks {
     let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len() + 2);
@@ -493,7 +535,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             // going in: at the end's dot, where its line met it, and
             // smaller as the dot takes it
             let y = if gone > 0. { if y < height / 2. { END } else { height - END } } else { y };
-            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1. });
+            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1., line: 0. });
         }
     }
     // the stop the view is in last, over its neighbours
@@ -501,11 +543,28 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         let m = marks.remove(at);
         marks.push(m);
     }
-    for (end, n) in ends.into_iter().enumerate() {
-        if n > 0.01 {
-            let y = if end == 0 { END } else { height - END };
+    for (side, n) in ends.into_iter().enumerate() {
+        if n <= 0.01 {
+            continue;
+        }
+        // (`at`: so far in from this end)
+        let at = |d: f32| if side == 0 { d } else { height - d };
+        let fade = n.min(1.);
+        let hollow = |line: f32| Mark { stop: usize::MAX, y: at(END), wide: ANCHOR, shape: Shape::Hollow, ink: Ink::Bar, high: ANCHOR, fade, line };
+        match end {
             // (under the stops going in)
-            marks.insert(0, Mark { stop: usize::MAX, y, wide: ANCHOR, shape: Shape::Hollow, ink: Ink::Bar, high: ANCHOR, fade: n.min(1.) });
+            End::Circle => marks.insert(0, hollow(ANCHOR_LINE)),
+            End::Aperture => marks.insert(0, hollow(APERTURE.0 + (APERTURE.1 - APERTURE.0) * many(n))),
+            End::Lip => {
+                // the lip's inner edge where the circle's middle would
+                // be, which is where a stop going in is: it goes under
+                let full = many(n);
+                if full > 0. {
+                    let long = GLOW.1 * full;
+                    marks.insert(0, Mark { stop: usize::MAX, y: at(END + long / 2.), wide: GLOW.0, shape: Shape::Glow, ink: Ink::Bar, high: long, fade: fade * (GLOW_INK.0 + (GLOW_INK.1 - GLOW_INK.0) * full), line: 0. });
+                }
+                marks.push(Mark { stop: usize::MAX, y: at(END - LIP.1 / 2.), wide: LIP.0, shape: Shape::Lip, ink: Ink::Bar, high: LIP.1, fade, line: 0. });
+            }
         }
     }
     Marks { places, marks, runs: Vec::new(), beside: true, moving: false, ends }
@@ -514,10 +573,20 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
 /// The ripple of a stop going into a lane's end (the top one?), `phase`
 /// of the way through (0 to 1): a ring spreading from the dot to the
 /// most the end is given, quickly at first, and fading as it goes.
-pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32) {
-    let out = 1. - (1. - phase.clamp(0., 1.)).powi(3);
+///
+/// A lip has no ring: it lifts a little, off the end, and comes back.
+pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32, end: End) {
+    let phase = phase.clamp(0., 1.);
+    if end == End::Lip {
+        let lift = RECOIL * (phase * std::f32::consts::PI).sin();
+        for m in marks.marks.iter_mut().filter(|m| m.shape == Shape::Lip && (m.y < height / 2.) == top) {
+            m.y += if top { -lift } else { lift };
+        }
+        return;
+    }
+    let out = 1. - (1. - phase).powi(3);
     let wide = ANCHOR + (HALO - ANCHOR) * out;
-    marks.marks.push(Mark { stop: usize::MAX, y: if top { END } else { height - END }, wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: 0.6 * (1. - out) });
+    marks.marks.push(Mark { stop: usize::MAX, y: if top { END } else { height - END }, wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: 0.6 * (1. - out), line: 1. });
 }
 
 /// Has a lane's end taken a stop whole since it had `was` of them: is
@@ -659,7 +728,7 @@ impl Marks {
         if self.beside {
             return self.marks.iter().find(|m| m.stop == stop).map(|m| Mark { ink: Ink::Here, fade: 1., wide: m.wide + LIT, high: m.high + LIT, ..*m });
         }
-        Some(Mark { stop, y, wide, shape, ink: Ink::Here, high: wide, fade: 1. })
+        Some(Mark { stop, y, wide, shape, ink: Ink::Here, high: wide, fade: 1., line: 0. })
     }
 }
 
@@ -738,14 +807,14 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         window.paint_quad(fill(Bounds::new(point(px(x), px(top + y)), size(px(w), px(high))), rgb(ink)));
     };
     let (mut y, mut len) = track(height, scale);
-    // an end that has swallowed stops: the track ends at its circle,
-    // and is not drawn through it or past it
-    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| m.shape == Shape::Hollow) {
+    // an end that has swallowed stops: the track ends at its circle
+    // (or its lip), and is not drawn through it or past it
+    for m in l.marks.iter().flat_map(|m| &m.marks).filter(|m| matches!(m.shape, Shape::Hollow | Shape::Lip)) {
         if m.y < height / 2. {
-            let to = (y + (m.y + m.wide / 2. - y) * m.fade).clamp(y, y + len);
+            let to = (y + (m.y + m.high / 2. - y) * m.fade).clamp(y, y + len);
             (y, len) = (to, y + len - to);
         } else {
-            let to = (y + len + (m.y - m.wide / 2. - y - len) * m.fade).clamp(y, y + len);
+            let to = (y + len + (m.y - m.high / 2. - y - len) * m.fade).clamp(y, y + len);
             len = to - y;
         }
     }
@@ -782,7 +851,8 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         window.request_animation_frame();
     }
     let axis = f32::from(bounds.left()) + SPINE;
-    let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, high: f32, ink: gpui::Hsla| {
+    let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, high: f32, line: f32, ink: gpui::Hsla| {
+        let upper = y < height / 2.;
         let (y, r, h) = (f32::from(bounds.top()) + y, wide / 2., high / 2.);
         match shape {
             Shape::Circle => {
@@ -792,7 +862,17 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
             Shape::Diamond => crate::miniature::quad(window, [(axis, y - h), (axis + r, y), (axis, y + h), (axis - r, y)], ink),
             Shape::Ring | Shape::Hollow => {
                 let ring = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
-                window.paint_quad(gpui::quad(ring, px(h.min(r)), gpui::transparent_black(), px(if shape == Shape::Hollow { ANCHOR_LINE } else { 1. }), ink, gpui::BorderStyle::Solid));
+                window.paint_quad(gpui::quad(ring, px(h.min(r)), gpui::transparent_black(), px(line), ink, gpui::BorderStyle::Solid));
+            }
+            Shape::Lip => {
+                let lip = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
+                window.paint_quad(fill(lip, ink).corner_radii(px(h.min(1.))));
+            }
+            Shape::Glow => {
+                // (its ink at the end it is at, and none at the other)
+                let pool = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
+                let (from, to) = if upper { (ink, ink.opacity(0.)) } else { (ink.opacity(0.), ink) };
+                window.paint_quad(fill(pool, gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.))));
             }
         }
     };
@@ -812,13 +892,13 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         // where the bar has come to the end, is cut away within it and
         // a hair about it)
         if mark.shape == Shape::Hollow {
-            shape(window, Shape::Circle, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground.opacity(mark.fade));
+            shape(window, Shape::Circle, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, 0., ground.opacity(mark.fade));
         }
-        shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(mark));
+        shape(window, mark.shape, mark.y, mark.wide, mark.high, mark.line, inked(mark));
     }
     if let Some(mark) = l.chosen.and_then(|i| m.chosen(i)) {
-        shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground);
-        shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(&mark));
+        shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, 0., ground);
+        shape(window, mark.shape, mark.y, mark.wide, mark.high, mark.line, inked(&mark));
     }
 }
 
@@ -888,9 +968,24 @@ mod tests {
         // still, none
         assert!(swallowed(2.9, 3.) && swallowed(0.4, 1.2) && !swallowed(3.2, 3.9) && !swallowed(3., 2.5) && !swallowed(0., 0.5));
         let mut r = Marks::default();
-        ripple(&mut r, false, h, 0.);
-        ripple(&mut r, false, h, 1.);
+        ripple(&mut r, false, h, 0., End::Circle);
+        ripple(&mut r, false, h, 1., End::Circle);
         assert_eq!((r.marks[0].wide, r.marks[0].y, r.marks[1].wide, r.marks[1].fade), (ANCHOR, h - END, HALO, 0.));
+        // the other ends an end can be given: an aperture, the circle
+        // with a line by how many it holds; and a lip, the track ending
+        // at it and a pool under it by how many
+        let all: Vec<Beside> = (0..100).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1), stop(h + 30., 1)]).collect();
+        let of = |end: End| drawn(&all, &aims(&all, h), None, h, end);
+        let ends = |m: &Marks| m.marks.iter().filter(|m| m.stop == usize::MAX).map(|m| (m.shape, m.y, m.wide, m.high, m.line)).collect::<Vec<_>>();
+        assert_eq!(ends(&of(End::Circle)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, ANCHOR_LINE), (Shape::Hollow, END, ANCHOR, ANCHOR, ANCHOR_LINE)]);
+        assert_eq!(ends(&of(End::Aperture)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, APERTURE.0), (Shape::Hollow, END, ANCHOR, ANCHOR, APERTURE.1)]);
+        assert_eq!(ends(&of(End::Lip)), [(Shape::Glow, END + GLOW.1 / 2., GLOW.0, GLOW.1, 0.), (Shape::Lip, END - LIP.1 / 2., LIP.0, LIP.1, 0.), (Shape::Lip, h - END + LIP.1 / 2., LIP.0, LIP.1, 0.)]);
+        assert!(many(1.) == 0. && many(0.3) == 0. && many(10.) > 0.45 && many(10.) < 0.55 && many(5000.) == 1.);
+        // a stop going in under a lip lifts it, and it comes back
+        let mut lip = of(End::Lip);
+        ripple(&mut lip, true, h, 0.5, End::Lip);
+        assert_eq!(ends(&lip)[1].1, END - LIP.1 / 2. - RECOIL);
+        assert_eq!(ends(&lip)[2].1, h - END + LIP.1 / 2.);
         assert_eq!(nearest(&m.places, y(99)), Some(99));
         assert_eq!(nearest(&m.places, h - 1.), Some(105));
         // a window with nothing out of view: every mark on its line,

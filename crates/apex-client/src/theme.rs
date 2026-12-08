@@ -862,6 +862,26 @@ pub fn set_outline_beside(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Behaviour, what a lane's end that has swallowed stops is
+/// drawn as, with the marks beside their lines (`lane::End`): kept in
+/// the `laneend` state file.
+static LANE_END: AtomicU8 = AtomicU8::new(0);
+const LANE_ENDS: [(crate::lane::End, &str); 3] = [(crate::lane::End::Circle, "circle"), (crate::lane::End::Aperture, "aperture"), (crate::lane::End::Lip, "lip")];
+
+pub fn lane_end() -> crate::lane::End {
+    LANE_ENDS[(LANE_END.load(Ordering::Relaxed) as usize).min(LANE_ENDS.len() - 1)].0
+}
+
+pub fn set_lane_end(end: crate::lane::End) {
+    let at = LANE_ENDS.iter().position(|e| e.0 == end).unwrap_or(0);
+    LANE_END.store(at as u8, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("laneend");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, format!("{}\n", LANE_ENDS[at].1));
+}
+
 pub fn set_smooth_caret(on: bool) {
     SMOOTH_CARET.store(on, Ordering::Relaxed);
     let p = crate::shell::state_file().with_file_name("smoothcaret");
@@ -938,6 +958,8 @@ pub fn load() {
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
     let beside = std::fs::read_to_string(crate::shell::state_file().with_file_name("outlinebeside")).map(|s| s.trim() == "on").unwrap_or(false);
     OUTLINE_BESIDE.store(beside, Ordering::Relaxed);
+    let end = std::fs::read_to_string(crate::shell::state_file().with_file_name("laneend")).ok().and_then(|s| LANE_ENDS.iter().position(|e| e.1 == s.trim())).unwrap_or(0);
+    LANE_END.store(end as u8, Ordering::Relaxed);
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
     TAG_ICONS.store(icons, Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);

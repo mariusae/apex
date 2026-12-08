@@ -89,6 +89,15 @@ impl Render for Settings {
                     .child(self.check("blink", "Blink the cursor", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
                     .child(self.check("smooth", "Move the cursor smoothly", theme::smooth_caret(), cx, |cx| crate::shell::toggle_smooth_caret(cx)))
                     .child(self.check("beside", "Draw an outline's marks beside their lines (experiment)", theme::outline_beside(), cx, |cx| crate::shell::toggle_outline_beside(cx)))
+                    // (what the ends of a lane so drawn are, holding the
+                    // stops out of view: under its check, and of it)
+                    .child(div().flex().flex_row().items_center().gap(px(10.)).pl(px(22.)).child(div().text_color(rgb(t.panel_dim)).child("Its ends, holding what is out of view")).child(self.segments(
+                        "laneend",
+                        &[("Circle", crate::lane::End::Circle), ("Aperture", crate::lane::End::Aperture), ("Lip", crate::lane::End::Lip)],
+                        theme::lane_end(),
+                        cx,
+                        crate::shell::set_lane_end,
+                    )))
                     .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx)))
                     .child(self.check("fullfront", "Leave full screen when another app comes in front", theme::full_in_front(), cx, |cx| crate::shell::toggle_full_in_front(cx)))
                     .child(self.check("tagicons", "Show a window's icon in place of its handle (experimental)", theme::tag_icons(), cx, |cx| crate::shell::toggle_tag_icons(cx))),
