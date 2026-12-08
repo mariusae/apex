@@ -626,11 +626,10 @@ fn lane_debug() -> bool {
     *ON.get_or_init(|| crate::shell::state_file().with_file_name("lanedebug").exists())
 }
 
-/// How far down a line's height the middle of its writing is: a mark
-/// beside a line is level with its small letters, which stand lower in
-/// the line's box than the box's own middle (there is more room over a
-/// letter than under it).
-const MIDDLE: f32 = 0.6;
+/// How far down a line's height a mark beside it is: its middle. (Six
+/// tenths, tried for the small letters' sake, read as sitting on the
+/// line's foot.)
+const MIDDLE: f32 = 0.5;
 
 /// The stops of `toc` as a lane has them, each where it is in the text
 /// as long as `scroll` says it is now (`Toc::at`: a page may have grown
