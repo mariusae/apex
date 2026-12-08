@@ -812,10 +812,10 @@ pub struct Acme {
     /// The sidebar's session row under the pointer: its × shows, and its
     /// session's card stands beside it.
     pub sidebar_hover: Option<crate::pool::TabId>,
-    /// B1 is down on this session's row in the sidebar, and whether it
-    /// has been moved among its host's since (`sidebar::drop_side`):
-    /// let go unmoved, the session is shown.
-    pub session_drag: Option<(crate::pool::TabId, bool)>,
+    /// B1 is down on this session's row in the sidebar
+    /// (`sidebar::SessionDrag`): picked up, it follows the pointer; let
+    /// go where it went down, the session is shown.
+    pub session_drag: Option<crate::sidebar::SessionDrag>,
     /// The sidebar's host row under the pointer (its place in the list).
     pub host_hover: Option<usize>,
     /// The sessions not shown as the sidebar last read them from their
@@ -5187,6 +5187,8 @@ impl Acme {
 
     pub fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pos = e.position;
+        // a session's row held in the sidebar: it is the pointer's
+        self.session_dragged(pos, e.pressed_button, cx);
         // onto a prompt's row, or off one, or onto its dot: drawn again
         let dot = |a: &Self, p| a.run_dot_near(p).map(|d| (d.window, d.entry, d.hit(p)));
         if dot(self, self.last_mouse) != dot(self, pos) {

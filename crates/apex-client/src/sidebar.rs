@@ -157,6 +157,28 @@ pub fn drop_side(from: usize, to: usize, y: f32, mid: f32) -> Option<bool> {
     }
 }
 
+/// A session's row with B1 down on it: where the button went down and
+/// where in the row that was, where the pointer is now, and whether
+/// the row has been picked up (`picked_up`) -- from then on it is under
+/// the pointer, out of the list, until it is let go.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SessionDrag {
+    pub id: TabId,
+    pub from: gpui::Point<gpui::Pixels>,
+    pub grab: gpui::Point<gpui::Pixels>,
+    pub at: gpui::Point<gpui::Pixels>,
+    pub lifted: bool,
+}
+
+/// How far the pointer goes with B1 down on a row before the row is
+/// picked up: a press that shows a session is not a steady hand's.
+pub const LIFT: f32 = 4.;
+
+/// Has a row pressed at `from` been picked up, the pointer at `at`.
+pub fn picked_up(from: (f32, f32), at: (f32, f32)) -> bool {
+    (at.0 - from.0).hypot(at.1 - from.1) > LIFT
+}
+
 // ---- the rows ----------------------------------------------------------------
 
 /// A row's one glyph: what kind of window it is, or -- the window having
@@ -287,6 +309,8 @@ impl Acme {
         let mut list = div().id("sessions").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.)).px(px(PAD));
         let others = self.other_sessions(cx);
         let now = now_secs();
+        // a session's row picked up (`SessionDrag`): drawn at the pointer
+        let mut ghost = None;
         for entry in self.sidebar_entries(cx) {
             match entry {
                 Entry::Host { at, name, down, forget } => list = list.child(self.host_row(at, name, down, forget, cx)),
@@ -296,6 +320,9 @@ impl Acme {
                     let other = others.get(&id);
                     // the shown session's from this window's replica
                     let look = if id == self.tab { (self.connected && self.waiting.is_none()).then(|| crate::activity::session_look(&self.node)).flatten() } else { other.and_then(|o| o.0) };
+                    if let Some(d) = self.session_drag.filter(|d| d.lifted && d.id == id) {
+                        ghost = Some(self.session_ghost(&tab, look, d, cx));
+                    }
                     list = list.child(self.session_row(i, tab, look, cx));
                     if id == self.tab && self.waiting.is_none() {
                         list = list.child(self.window_rows(cx));
@@ -367,6 +394,7 @@ impl Acme {
                     .children(self.transfers_foot(cx))
                     .child(self.sidebar_foot(cx)),
             )
+            .children(ghost)
             // a click in the sidebar is the sidebar's, not acme's
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -517,19 +545,22 @@ impl Acme {
     /// mark, still). At its right, under the pointer, an × that lets the
     /// session go (the session stays on its host; the tab goes). B1
     /// shows it, B3 renames it, and the pointer on it has its card
-    /// (`session_preview`). Dragged by B1 over another row of its host
-    /// it takes that row's place (`drop_side`, `Pool::move_tab`): the
-    /// sessions' order under a host is the user's. So B1 shows a
-    /// session when it is let go, not moved.
-    fn session_row(&self, i: usize, tab: Tab, look: Option<Look>, cx: &mut Context<Self>) -> impl IntoElement {
+    /// (`session_preview`). Dragged by B1 it is picked up, and follows
+    /// the pointer (`session_dragged`, `session_ghost`); let go, it is
+    /// where the list had opened for it among its host's: the sessions'
+    /// order under a host is the user's. So B1 shows a session when it
+    /// is let go, not moved.
+    /// What a session's row says (`session_row`): its disc, with how its
+    /// work stands cut out of it by the ground `under`, and its name
+    /// with what is under that.
+    fn session_face(&self, tab: &Tab, look: Option<Look>, under: u32, cx: &mut Context<Self>) -> (gpui::Div, gpui::Div) {
         let t = theme::theme();
-        let hover = theme::step(t.strip, 1);
         let id = tab.id;
         let current = id == self.tab;
         let u = tab.url.clone();
         let name = if current && self.in_process() { "in-process".to_string() } else { u.session.clone() };
         // what the tab is doing, else where it is when elsewhere
-        let word = self.tab_word(&tab, cx);
+        let word = self.tab_word(tab, cx);
         let second = word.clone().or_else(|| (!u.is_local()).then(|| u.arg.clone()));
         let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into());
         let disc = if current { t.accent } else { avatar_idle(theme::is_dark()) };
@@ -548,7 +579,6 @@ impl Acme {
             .child(initial);
         // how its work stands, over the disc's upper right (the shown
         // session's too): one mark, cut out of the disc by the row's ground
-        let under = if self.sidebar_hover == Some(id) { hover } else { t.strip };
         let avatar = div().flex_none().relative().size(px(AVATAR)).child(avatar).children(crate::activity::corner(look, AVATAR, under, t.text, &t));
         let mut text = div().flex_1().min_w_0().flex().flex_col().child(
             div()
@@ -562,6 +592,70 @@ impl Acme {
         if let Some(s) = second {
             text = text.child(div().truncate().text_size(px(11.)).line_height(px(13.)).text_color(rgb(t.text_dim)).child(s));
         }
+        (avatar, text)
+    }
+
+    /// A session's row picked up (`SessionDrag`): the row as it is in
+    /// the list, on a card of its own that casts a shadow, where the
+    /// pointer has it -- held where it was taken hold of.
+    fn session_ghost(&self, tab: &Tab, look: Option<Look>, d: SessionDrag, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme::theme();
+        let ground = theme::step(t.strip, 2);
+        let (avatar, text) = self.session_face(tab, look, ground, cx);
+        let wide = self.sidebar_rows.borrow().get(&d.id).map_or(px(crate::shell::SIDEBAR_W - 2. * (INSET + PAD)), |b| b.size.width);
+        let shadow = BoxShadow { color: gpui::hsla(0., 0., 0., if theme::is_dark() { 0.6 } else { 0.22 }), offset: gpui::point(px(0.), px(4.)), blur_radius: px(12.), spread_radius: px(0.), inset: false };
+        let card = div().w(wide).min_h(px(ROW_H)).py(px(4.)).px(px(8.)).rounded(px(8.)).bg(rgb(ground)).border_1().border_color(rgb(t.border)).shadow(vec![shadow]).flex().items_center().gap(px(8.)).font_family(crate::fonts::ui()).child(avatar).child(text);
+        gpui::deferred(gpui::anchored().position(d.at - d.grab).snap_to_window().child(card)).with_priority(3).into_any_element()
+    }
+
+    /// The pointer moved to `pos` with a session's row held (`SessionDrag`):
+    /// picked up once it has gone far enough, the row follows it, and
+    /// passing the middle of another row of its host it takes that
+    /// row's place (`drop_side`, `Pool::move_tab`) -- the list closes up
+    /// behind it and opens where it would be let go.
+    pub fn session_dragged(&mut self, pos: gpui::Point<gpui::Pixels>, pressed: Option<MouseButton>, cx: &mut Context<Self>) {
+        let Some(mut d) = self.session_drag else { return };
+        if pressed != Some(MouseButton::Left) {
+            self.session_drag = None;
+            cx.notify();
+            return;
+        }
+        d.at = pos;
+        d.lifted = d.lifted || picked_up((f32::from(d.from.x), f32::from(d.from.y)), (f32::from(pos.x), f32::from(pos.y)));
+        if d.lifted {
+            self.sidebar_hover = None;
+            let tabs = Pool::tabs(cx);
+            // (by the picked-up row's middle, not the pointer: it is the
+            // row that passes another)
+            let to = (|| {
+                let rows = self.sidebar_rows.borrow();
+                let from = tabs.iter().position(|t| t.id == d.id)?;
+                let y = f32::from(pos.y - d.grab.y + rows.get(&d.id)?.size.height / 2.);
+                let host = Host::of(&tabs[from].url);
+                tabs.iter().enumerate().filter(|(_, t)| t.id != d.id && Host::of(&t.url) == host).find_map(|(to, t)| {
+                    let b = rows.get(&t.id)?;
+                    (y >= f32::from(b.top()) && y < f32::from(b.bottom())).then(|| drop_side(from, to, y, f32::from(b.center().y)).map(|after| (t.id, after)))?
+                })
+            })();
+            if let Some((by, after)) = to {
+                Pool::move_tab(cx, d.id, by, after);
+            }
+        }
+        self.session_drag = Some(d);
+        cx.notify();
+    }
+
+    fn session_row(&self, i: usize, tab: Tab, look: Option<Look>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme::theme();
+        let hover = theme::step(t.strip, 1);
+        let id = tab.id;
+        let current = id == self.tab;
+        let u = tab.url.clone();
+        // (picked up: it is at the pointer, and here is the room it has
+        // in the list, where it would be let go)
+        let lifted = self.session_drag.is_some_and(|d| d.lifted && d.id == id);
+        let dragging = self.session_drag.is_some_and(|d| d.lifted);
+        let (avatar, text) = self.session_face(&tab, look, if self.sidebar_hover == Some(id) && !dragging { hover } else { t.strip }, cx);
         // where the row is drawn: its card stands beside it
         let rows = self.sidebar_rows.clone();
         let mut row = div()
@@ -577,16 +671,19 @@ impl Acme {
             .items_center()
             .gap(px(8.))
             .cursor_default()
-            .hover(move |s| s.bg(rgb(hover)))
-            // (being dragged: held up, as under the pointer)
-            .when(self.session_drag.is_some_and(|d| d.0 == id && d.1), |d| d.bg(rgb(hover)))
+            .when(!dragging, |d| d.hover(move |s| s.bg(rgb(hover))))
             .child(avatar)
             .child(text);
+        // (picked up: its room in the list, with nothing in it but a
+        // faint ground that says where it would go)
+        if lifted {
+            row = row.opacity(0.35);
+        }
         // the pointer on it: put it away -- let go of here, its tab gone,
         // the session running on where it is -- and, at the row's end,
         // × to end it there (asked first: its windows and its commands
         // go with it)
-        if self.sidebar_hover == Some(id) {
+        if self.sidebar_hover == Some(id) && !dragging {
             let button = |name: &'static str, glyph: &'static str| {
                 div()
                     .id((name, i))
@@ -630,8 +727,12 @@ impl Acme {
                 ));
         }
         let url = u.clone();
-        let host_of = u.clone();
         row.on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            // (a row picked up is the pointer's business: no other
+            // row's buttons or card come out under it)
+            if *over && this.session_drag.is_some_and(|d| d.lifted) {
+                return;
+            }
             if *over {
                 this.sidebar_hover = Some(id);
             } else if this.sidebar_hover == Some(id) {
@@ -641,37 +742,18 @@ impl Acme {
         }))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.session_drag = Some((id, false));
+            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                let origin = this.sidebar_rows.borrow().get(&id).map_or(e.position, |b| b.origin);
+                this.session_drag = Some(SessionDrag { id, from: e.position, grab: e.position - origin, at: e.position, lifted: false });
                 cx.notify();
                 cx.stop_propagation();
             }),
         )
-        // another's row dragged over this one, of the same host: it
-        // takes this one's place
-        .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
-            let Some((dragged, _)) = this.session_drag.filter(|d| d.0 != id) else { return };
-            if e.pressed_button != Some(MouseButton::Left) {
-                this.session_drag = None;
-                return;
-            }
-            let tabs = Pool::tabs(cx);
-            let Some(from) = tabs.iter().position(|t| t.id == dragged) else { return };
-            if Host::of(&tabs[from].url) != Host::of(&host_of) {
-                return;
-            }
-            let Some(mid) = this.sidebar_rows.borrow().get(&id).map(|b| f32::from(b.center().y)) else { return };
-            if let Some(after) = drop_side(from, i, f32::from(e.position.y), mid) {
-                Pool::move_tab(cx, dragged, id, after);
-                this.session_drag = Some((dragged, true));
-                cx.notify();
-            }
-        }))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
                 // let go where it went down, not moved: shown
-                if this.session_drag.take() == Some((id, false)) && !current {
+                if this.session_drag.take().is_some_and(|d| d.id == id && !d.lifted) && !current {
                     this.switch_to(id, window, cx);
                 }
                 cx.notify();
@@ -680,7 +762,7 @@ impl Acme {
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
-                if this.session_drag.is_some_and(|d| d.0 == id) {
+                if this.session_drag.is_some_and(|d| d.id == id) {
                     this.session_drag = None;
                     cx.notify();
                 }
@@ -1216,6 +1298,8 @@ mod tests {
         assert_eq!(drop_side(3, 1, 99., 100.), Some(false));
         // over itself: nothing
         assert_eq!(drop_side(2, 2, 0., 100.), None);
+        // a row is picked up once the pointer has gone a little way
+        assert!(!picked_up((10., 10.), (12., 13.)) && picked_up((10., 10.), (10., 15.)) && picked_up((10., 10.), (14., 13.5)));
     }
 
     #[test]
