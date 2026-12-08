@@ -244,6 +244,10 @@ pub struct Kept {
     marks: crate::lane::KeptMarks,
     /// The marks as last made: the lane as the pointer finds it.
     last: Rc<crate::lane::Marks>,
+    /// Its stops on their way to their places beside their lines, and
+    /// when they were last moved (`lane::settle`).
+    glide: crate::lane::Glide,
+    glided: Option<std::time::Instant>,
 }
 
 /// The outline's state in the app: which window's is out, its lane (as
@@ -780,7 +784,15 @@ impl Acme {
         if crate::theme::outline_beside() {
             let stops = self.lane_beside(w, &toc, scroll, height);
             let kept = self.outline_kept.get_mut(&w)?;
-            kept.last = Rc::new(crate::lane::beside(&stops, current, height, scale));
+            // (a stop whose place has jumped -- the text scrolled a
+            // screen in a frame -- glides to it: `lane::settle`)
+            let now = std::time::Instant::now();
+            let dt = kept.glided.map_or(std::time::Duration::ZERO, |t| now.duration_since(t));
+            let (glide, moving) = crate::lane::settle(&kept.glide, &crate::lane::aims(&stops, height), height, dt);
+            let mut marks = crate::lane::drawn(&stops, &glide.at, current, scale);
+            marks.moving = moving;
+            (kept.glide, kept.glided) = (glide, Some(now));
+            kept.last = Rc::new(marks);
             return Some(kept.last.clone());
         }
         let kept = self.outline_kept.get_mut(&w)?;

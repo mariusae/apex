@@ -250,6 +250,9 @@ pub struct Marks {
     /// whole (`beside`): the bar keeps to the lane's left and the
     /// marks to its right, since the two are measured differently.
     pub beside: bool,
+    /// Some stop is not yet where it is going (`settle`): the lane is
+    /// to be drawn again at the next frame.
+    pub moving: bool,
 }
 
 /// An outline's `stops` in a lane `height` high, the view at stop
@@ -322,7 +325,7 @@ pub fn marks(stops: &[Stop], current: Option<usize>, height: f32, scale: f32) ->
             Some(Mark { stop: i, y: places[i].0, wide, shape, ink, high: wide, fade: 1. })
         })
         .collect();
-    Marks { places, marks, runs, beside: false }
+    Marks { places, marks, runs, beside: false, moving: false }
 }
 
 /// A stop as `beside` has it: where its line is down the lane, from the
@@ -335,13 +338,18 @@ pub struct Beside {
     pub failed: bool,
 }
 
-/// How much of each end of the lane the stops out of view are stacked
-/// in (`slot`). To be tuned by eye.
+/// How much of each end of the lane a stop crosses on its way into
+/// that end's stack: its line is in this band, still in view, while
+/// the stop leaves it for the stack. To be tuned by eye.
 pub const BAND: f32 = 52.;
-/// How much nearer the lane's end each stop of a stack is than the one
-/// before it, of what was left: the stack's first gaps are wide and
-/// its last ones close, as an accordion's folds are. Nearer 1 is more
-/// stops told apart and each gap smaller.
+/// How far from the lane's end a stack begins: its furthest stop.
+const END: f32 = 4.;
+/// How far apart a stack's two stops nearest the view are; and how much
+/// of that each gap further in is of the one before it -- the stack's
+/// first gaps wide and its last ones close, as an accordion's folds
+/// are, so that it is never deeper than `GAP / (1 - FOLD)` however
+/// many stops are in it.
+pub const GAP: f32 = 6.;
 pub const FOLD: f32 = 0.8;
 /// The flattest a stacked stop is drawn, and how much wider than its
 /// circle it gets as it is flattened: a dash, seen as one.
@@ -352,21 +360,29 @@ const WIDER: f32 = 3.;
 const BAR_LEFT: f32 = 4.;
 const MARKS_RIGHT: f32 = 3.;
 
-/// How far from the lane's end the stop at place `rank` of a stack is,
-/// in a band `band` high, and how squeezed it is there (1: not at all).
-/// A rank is a count: the stop nearest the view is at 1 once it is
-/// wholly in, the next at 2. It is not whole while a stop is on its way
-/// in (`beside`), which is what moves the stack.
-pub fn slot(rank: f32, band: f32) -> (f32, f32) {
-    let k = FOLD.powf(rank.max(0.));
-    (band * k, k)
+/// How deep a stack of `n` stops is, from its first to its last.
+fn deep(n: f32) -> f32 {
+    GAP * (1. - FOLD.powf(n.max(0.))) / (1. - FOLD)
 }
 
-/// How far a line travels past a band's edge while its stop goes from
-/// the edge to the stack's first place: so much that the stop starts
-/// out as fast as its line (`slot`'s slope at rank 0 is the line's).
-fn entry(band: f32) -> f32 {
-    band * -FOLD.ln()
+/// How far from the lane's end the stop at place `rank` is, of a stack
+/// of `count` in a band `band` high, and how squeezed it is there (1:
+/// not at all).
+///
+/// A stack is gathered at the lane's end: its furthest stop there, and
+/// each nearer one a gap further in, so a stack of two is two dashes
+/// at the very end and one of a hundred reaches `GAP / (1 - FOLD)` in
+/// and no further. A rank is a count -- the stop nearest the view is
+/// at 1 once it is wholly in, the furthest at `count` -- and it is not
+/// whole while a stop is on its way in (`beside`): under 1, the stop is
+/// between the band's edge and the stack's front, by as much.
+pub fn slot(rank: f32, count: f32, band: f32) -> (f32, f32) {
+    let front = END + (deep(count) - deep(1.)).max(0.);
+    if rank < 1. {
+        let r = rank.max(0.);
+        return (band + (front.min(band) - band) * r, 1. - 0.5 * r);
+    }
+    (END + deep(count) - deep(rank), 0.5 * FOLD.powf(rank - 1.))
 }
 
 /// An outline's stops in a lane `height` high, each beside the line it
@@ -374,39 +390,51 @@ fn entry(band: f32) -> f32 {
 ///
 /// Between the lane's two bands a stop is where its line is: a circle
 /// as big as its level has it, moving as the line does. The stops
-/// whose lines are above the top band's edge are a stack in that band,
-/// and those below the bottom one's a stack in that: the nearest the
-/// view first, each a place nearer the lane's end than the one before
-/// (`slot`), however far off its line is -- so a window with many
-/// entries has a stack that is seen, and one with few a short one. A
-/// stop is flattened to a dash as it is stacked, and paler the deeper
-/// it is.
+/// whose lines are above the top band's edge are a stack at the lane's
+/// top, and those below the bottom one's a stack at its foot (`slot`):
+/// the nearest the view first, however far off its line is -- so a
+/// window with many entries has a stack that is seen, and one with
+/// few a short one, at the very end. A stop is flattened to a dash as
+/// it is stacked, and paler the deeper it is.
 ///
 /// Scrolling is the whole of the motion. A stop's rank is how many
 /// stops are between it and the view, itself among them, and one
-/// whose line has only just passed the band's edge counts for less
-/// than one, by how far it has got (`entry`): it slides from the edge
-/// into the first place as its line goes, and every stop behind it
-/// moves up by as much.
+/// whose line is in the band counts for less than one, by how far
+/// through it the line has got: the stop leaves the band's edge as its
+/// line does and is in the stack as its line leaves the view, and
+/// every stop behind it is moved up by as much.
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
-    let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
+    drawn(stops, &aims(stops, height), current, scale)
+}
+
+/// Where each of `stops` is to be in a lane `height` high, and how
+/// squeezed there (`beside`): where it is going, which is where it is
+/// drawn once it has got there (`settle`).
+pub fn aims(stops: &[Beside], height: f32) -> Vec<(f32, f32)> {
     let band = BAND.min(height / 3.).max(1.);
-    let into = entry(band).max(1e-3);
     // each stop: where it is drawn, and how squeezed
     let mut at: Vec<(f32, f32)> = stops.iter().map(|s| (s.y, 1.)).collect();
     // (an end's stack: the stops past its edge, by how far, nearest first)
     let mut stack = |past: &dyn Fn(f32) -> f32, place: &dyn Fn(f32) -> f32| {
-        let mut out: Vec<(usize, f32)> = stops.iter().enumerate().map(|(i, s)| (i, past(s.y))).filter(|(_, d)| *d > 0.).collect();
+        let mut out: Vec<(usize, f32)> = stops.iter().enumerate().map(|(i, s)| (i, past(s.y) / band)).filter(|(_, d)| *d > 0.).collect();
         out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let count: f32 = out.iter().map(|(_, d)| d.min(1.)).sum();
         let mut rank = 0.;
         for (i, d) in out {
-            rank += (d / into).min(1.);
-            let (from_end, k) = slot(rank, band);
+            rank += d.min(1.);
+            let (from_end, k) = slot(rank, count, band);
             at[i] = (place(from_end), k);
         }
     };
     stack(&|y| band - y, &|from_end| from_end);
     stack(&|y| y - (height - band), &|from_end| height - from_end);
+    at
+}
+
+/// The marks of `stops` drawn at `at` (each one's place and how
+/// squeezed it is: `aims`, or on the way there).
+pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, scale: f32) -> Marks {
+    let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks { beside: true, ..Default::default() } };
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len());
     for (i, s) in stops.iter().enumerate() {
@@ -433,7 +461,64 @@ pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32)
         let m = marks.remove(i);
         marks.push(m);
     }
-    Marks { places, marks, runs: Vec::new(), beside: true }
+    Marks { places, marks, runs: Vec::new(), beside: true, moving: false }
+}
+
+/// How long a stop takes to get most of the way (all but a third) to
+/// where it is going, when it does not move with its line (`settle`).
+pub const GLIDE: Duration = Duration::from_millis(70);
+/// The longest a frame is taken to have been: the first move after a
+/// rest is one frame's, not the rest's.
+const FRAME: Duration = Duration::from_millis(34);
+
+/// Stops on their way: where each is drawn now and how squeezed, and
+/// whether it is with its line -- in view and arrived, so that it
+/// moves exactly as the line does.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Glide {
+    pub at: Vec<(f32, f32)>,
+    with: Vec<bool>,
+}
+
+/// `was` a little later (`dt`), the stops going to `aims` in a lane
+/// `height` high; and whether any has still to arrive.
+///
+/// A stop in view that has arrived is on its line and stays on it,
+/// however the text moves. Any other glides: a stop in a stack, to the
+/// place its rank gives it, and a stop whose line has just come into
+/// view or gone out of it, between the stack and the line. Scrolled
+/// slowly, that is the stack's own motion, a little softened; scrolled
+/// fast -- a screen in a frame or two, where the places themselves
+/// jump -- it is what shows a stop leaving a stack for the text, or
+/// the text for a stack, and which way the stacks are filling.
+/// A new outline (other stops than `was` has) is where it is at once.
+pub fn settle(was: &Glide, aims: &[(f32, f32)], height: f32, dt: Duration) -> (Glide, bool) {
+    let band = BAND.min(height / 3.).max(1.);
+    let in_view = |y: f32| y >= band && y <= height - band;
+    if was.at.len() != aims.len() {
+        return (Glide { at: aims.to_vec(), with: aims.iter().map(|a| in_view(a.0)).collect() }, false);
+    }
+    let part = 1. - (-dt.min(FRAME).as_secs_f32() / GLIDE.as_secs_f32()).exp();
+    let mut moving = false;
+    let mut now = Glide { at: Vec::with_capacity(aims.len()), with: Vec::with_capacity(aims.len()) };
+    for (i, &(y, k)) in aims.iter().enumerate() {
+        let (wy, wk) = was.at[i];
+        if was.with[i] && in_view(y) {
+            now.at.push((y, k));
+            now.with.push(true);
+            continue;
+        }
+        let (ny, nk) = (wy + (y - wy) * part, wk + (k - wk) * part);
+        if (ny - y).abs() < 0.5 {
+            now.at.push((y, k));
+            now.with.push(in_view(y));
+        } else {
+            moving = true;
+            now.at.push((ny, nk));
+            now.with.push(false);
+        }
+    }
+    (now, moving)
 }
 
 /// The stop nearest `y` down the lane (from its top), of stops at
@@ -566,6 +651,10 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         quad(window, if beside { TICK } else { HERE }, y, high, tick);
     }
     let Some(m) = l.marks else { return };
+    // (stops on their way: drawn again as they go)
+    if m.moving {
+        window.request_animation_frame();
+    }
     let axis = f32::from(bounds.left()) + SPINE + if beside { MARKS_RIGHT } else { 0. };
     let shape = |window: &mut Window, shape: Shape, y: f32, wide: f32, high: f32, ink: gpui::Hsla| {
         let (y, r, h) = (f32::from(bounds.top()) + y, wide / 2., high / 2.);
@@ -615,22 +704,67 @@ mod tests {
         assert_eq!((of(101).y, of(101).high, of(101).wide, of(101).fade), (300., 3., 3., 1.));
         // the one the view is in is drawn last, in the accent
         assert_eq!((m.marks.last().unwrap().stop, of(100).y, of(100).ink), (100, 120., Ink::Here));
-        // above: a stack in the band, in the lines' order, the nearest
-        // nearest the view -- and seen: its first stops stand points
-        // apart however far off their lines are
+        // above: a stack at the lane's top, in the lines' order, the
+        // furthest at the very end and the nearest furthest in -- and
+        // seen: its first stops stand points apart however far off
+        // their lines are, and it is no deeper than it may be
         for i in 1..100 {
-            assert!(of(i - 1).y < of(i).y && of(i).y < BAND, "{i}: {} {}", of(i - 1).y, of(i).y);
+            assert!(of(i - 1).y < of(i).y, "{i}: {} {}", of(i - 1).y, of(i).y);
         }
-        assert!((of(99).y - BAND * FOLD).abs() < 1e-3, "the nearest is at the first place: {}", of(99).y);
-        assert!(of(99).y - of(98).y > 6. && of(98).y - of(97).y > 5. && of(94).y - of(93).y > 2., "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
+        assert!((of(0).y - END).abs() < 1e-3 && of(99).y < END + GAP / (1. - FOLD), "{} to {}", of(0).y, of(99).y);
+        assert!(of(99).y - of(98).y > 4. && of(98).y - of(97).y > 3. && of(95).y - of(94).y > 1.5, "{:?}", (90..100).map(|i| of(i).y).collect::<Vec<_>>());
         // flattened to a dash, wider than its circle, never less than a dash
         assert!(of(99).high < 4. && of(90).high == DASH && of(90).wide > 4.);
-        // below: the same, from the foot
-        assert!((of(102).y - (h - BAND * FOLD)).abs() < 1e-3 && of(103).y > of(102).y && of(104).y > of(103).y && of(104).y < h);
+        // below: three, gathered at the foot -- not where a long stack's
+        // front would be
+        assert!((of(104).y - (h - END)).abs() < 1e-3 && of(103).y < of(104).y && of(102).y < of(103).y);
+        assert!(of(102).y > h - END - 2. * GAP, "{}", of(102).y);
         assert!(of(103).fade < of(102).fade, "the deeper is the paler");
         // the pointer finds them where they are drawn
         assert_eq!(nearest(&m.places, of(99).y), Some(99));
         assert_eq!(nearest(&m.places, h - 1.), Some(104));
+    }
+
+    #[test]
+    fn a_stop_whose_place_jumps_glides_to_it_and_one_on_its_line_stays_on_it() {
+        let stop = |y: f32| Beside { y, level: 1, failed: false };
+        let (h, frame) = (600., Duration::from_millis(16));
+        // at rest: two in view, one far below
+        let before = [stop(200.), stop(400.), stop(3000.)];
+        let (mut g, moving) = settle(&Glide::default(), &aims(&before, h), h, frame);
+        assert!(!moving && g.at[0].0 == 200.);
+        // scrolled two screens in one frame: the first two are far above
+        // now and the third is in view
+        let after = [stop(-1000.), stop(-800.), stop(300.)];
+        let to = aims(&after, h);
+        let mut frames = 0;
+        let mut last = g.at.clone();
+        loop {
+            let (next, moving) = settle(&g, &to, h, frame);
+            g = next;
+            frames += 1;
+            if !moving {
+                break;
+            }
+            // each on its way, between where it was and where it goes
+            for i in 0..3 {
+                let (a, b) = (last[i].0.min(to[i].0), last[i].0.max(to[i].0));
+                assert!(g.at[i].0 >= a - 1e-3 && g.at[i].0 <= b + 1e-3, "frame {frames}, stop {i}");
+            }
+            last = g.at.clone();
+            assert!(frames < 60, "it arrives");
+        }
+        assert!((6..40).contains(&frames), "seen, and soon over: {frames} frames");
+        assert_eq!(g.at, to);
+        // arrived in view, it is on its line: moved with it, not after it
+        let (g2, moving) = settle(&g, &aims(&[stop(-1010.), stop(-810.), stop(290.)], h), h, frame);
+        assert_eq!(g2.at[2].0, 290.);
+        assert!(moving || g2.at[0] == aims(&[stop(-1010.), stop(-810.), stop(290.)], h)[0]);
+        // the first move after a long rest is a frame's, not the rest's
+        let (g3, moving) = settle(&g, &aims(&before, h), h, Duration::from_secs(60));
+        assert!(moving && g3.at[0].0 < 150., "{:?}", g3.at[0]);
+        // another outline is where it is at once
+        assert!(!settle(&g, &aims(&before[..2], h), h, frame).1);
     }
 
     #[test]
