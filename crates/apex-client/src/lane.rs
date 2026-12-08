@@ -242,8 +242,8 @@ pub enum End {
     Circle,
     Aperture,
     Lip,
-    /// A sliver across the end for each stop it holds, a pill in
-    /// outline, to `SLIVERS` of them and no more: one, two, and then many.
+    /// A sliver across the end for each stop it holds, a plain line,
+    /// to `SLIVERS` of them and no more: one, two, and then many.
     Stack,
     /// The circle, and from the second stop it holds a pocket round it
     /// that is docked to the lane's edge.
@@ -434,13 +434,13 @@ const GLOW_INK: (f32, f32) = (0.25, 0.6);
 /// How far a lip lifts as a stop goes in under it.
 const RECOIL: f32 = 1.;
 /// A stack (`End::Stack`): how wide and how high each sliver is -- a
-/// pill in outline, `SLIVER_LINE` thick, a point short of the lane's
-/// inner width each side
-/// -- how far the first is from the lane's edge and one from the next,
-/// how many there are at most, and how much the stack is stretched as
-/// it takes a stop (`ripple`).
-const SLIVER: (f32, f32) = (11., 3.);
-const SLIVER_LINE: f32 = 1.;
+/// plain line across the lane, two points short of its inner width
+/// each side and thick enough to be no hairline (they were pills in
+/// outline, which were more to look at than what they said) -- how far
+/// the first is from the lane's edge and one from the next, how many
+/// there are at most, and how much the stack is stretched as it takes
+/// a stop (`ripple`).
+const SLIVER: (f32, f32) = (11., 2.);
 const SLIVER_IN: f32 = 1.;
 const PITCH: f32 = 4.;
 const SLIVERS: usize = 3;
@@ -710,7 +710,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
                 for i in (0..SLIVERS).rev() {
                     let fade = (n - i as f32).clamp(0., 1.);
                     if fade > 0.01 {
-                        marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Hollow, ink: Ink::Bar, high: SLIVER.1, fade, line: SLIVER_LINE });
+                        marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Lip, ink: Ink::Bar, high: SLIVER.1, fade, line: 0. });
                     }
                 }
             }
@@ -1215,7 +1215,7 @@ mod tests {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
             ends(&drawn(&some, &aims(&some, h), None, h, End::Stack)).iter().map(|e| (e.0, e.1, e.2, e.3)).collect::<Vec<_>>()
         };
-        let sl = |i: f32| (Shape::Hollow, SLIVER_IN + SLIVER.1 / 2. + PITCH * i, SLIVER.0, SLIVER.1);
+        let sl = |i: f32| (Shape::Lip, SLIVER_IN + SLIVER.1 / 2. + PITCH * i, SLIVER.0, SLIVER.1);
         assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0.)], vec![sl(0.), sl(1.)], vec![sl(0.), sl(1.), sl(2.)], vec![sl(0.), sl(1.), sl(2.)]));
         let mut st = of(End::Stack);
         ripple(&mut st, true, h, 0.5, End::Stack);
