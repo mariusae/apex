@@ -619,6 +619,13 @@ pub fn step(rows: &[(usize, bool)], near: Option<usize>, m: crate::list::Move, p
     Some(hits[to])
 }
 
+/// Is what the lanes' marks are placed by to be written out
+/// (`lane_beside`)? Asked once: the file is there when the app starts.
+fn lane_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::shell::state_file().with_file_name("lanedebug").exists())
+}
+
 /// How far down a line's height the middle of its writing is: a mark
 /// beside a line is level with its small letters, which stand lower in
 /// the line's box than the box's own middle (there is more room over a
@@ -842,7 +849,7 @@ impl Acme {
             Some(apex_core::Body::Term(_)) => self.term_layouts.get(&w.window).map(|l| (f32::from(l.text_origin.y - l.bounds.top()), f32::from(l.line_height))),
             _ => None,
         };
-        toc.heads
+        let out: Vec<crate::lane::Beside> = toc.heads
             .iter()
             .map(|h| {
                 let y = match &text {
@@ -868,7 +875,29 @@ impl Acme {
                 };
                 crate::lane::Beside { y, level: h.level, failed: h.failed }
             })
-            .collect()
+            .collect();
+        // (to find why a mark is not beside its line: with the file
+        // `lanedebug` beside the app's state, what each lane's marks
+        // were placed by is written out, once for each change)
+        if lane_debug() {
+            use std::fmt::Write;
+            let mut d = format!("window {:?} height {height} scroll {scroll:?} text-lines {:?} term-rows {rows:?}\n", w, text.as_ref().map(|t| (t.0.len(), t.0.first().copied(), t.0.last().copied(), t.1)));
+            let term = self.term_layouts.get(&w.window).filter(|_| rows.is_some());
+            for (h, b) in toc.heads.iter().zip(&out) {
+                let row = term.and_then(|l| l.rows.get((h.top - top) as usize).filter(|_| h.top >= top)).map(|r| r.chars().take(40).collect::<String>());
+                let _ = writeln!(d, "  top {:>8.2}  y {:>8.2}  level {} failed {}  {:?}  row {:?}", h.top, b.y, h.level, h.failed, h.title.chars().take(30).collect::<String>(), row);
+            }
+            thread_local!(static LAST: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default());
+            let name = format!("/tmp/apex-lane-debug-{}.txt", format!("{:?}", w).chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>());
+            LAST.with(|last| {
+                let mut last = last.borrow_mut();
+                if last.get(&name) != Some(&d) {
+                    let _ = std::fs::write(&name, &d);
+                    last.insert(name, d);
+                }
+            });
+        }
+        out
     }
 
     /// The stop chosen from body `w`'s outline, while its lists are
