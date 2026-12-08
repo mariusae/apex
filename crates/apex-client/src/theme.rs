@@ -866,7 +866,7 @@ pub fn set_outline_beside(on: bool) {
 /// drawn as, with the marks beside their lines (`lane::End`): kept in
 /// the `laneend` state file.
 static LANE_END: AtomicU8 = AtomicU8::new(0);
-const LANE_ENDS: [(crate::lane::End, &str); 5] = [(crate::lane::End::Circle, "circle"), (crate::lane::End::Aperture, "aperture"), (crate::lane::End::Lip, "lip"), (crate::lane::End::Stack, "stack"), (crate::lane::End::Alcove, "alcove")];
+const LANE_ENDS: [(crate::lane::End, &str); 9] = [(crate::lane::End::Circle, "circle"), (crate::lane::End::Aperture, "aperture"), (crate::lane::End::Lip, "lip"), (crate::lane::End::Stack, "stack"), (crate::lane::End::Alcove, "alcove"), (crate::lane::End::Blob, "blob"), (crate::lane::End::Pills, "pills"), (crate::lane::End::Taper, "taper"), (crate::lane::End::Rings, "rings")];
 
 pub fn lane_end() -> crate::lane::End {
     LANE_ENDS[(LANE_END.load(Ordering::Relaxed) as usize).min(LANE_ENDS.len() - 1)].0

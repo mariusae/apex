@@ -222,6 +222,10 @@ pub enum Shape {
     /// A pocket open to the lane's end: two sides down from the edge
     /// and a round foot, in a thin line (`End::Alcove`).
     Alcove,
+    /// The scrollbar's line flared: as wide as the mark is at the end
+    /// of it nearer the lane's end, drawn in to the line's own width at
+    /// the other, its sides hollowed (`End::Blob`'s neck, `End::Taper`).
+    Flare,
     /// What has pooled under a lip: the bar's ink, fading away from
     /// the end it is at.
     Glow,
@@ -244,6 +248,17 @@ pub enum End {
     /// The circle, and from the second stop it holds a pocket round it
     /// that is docked to the lane's edge.
     Alcove,
+    /// A drop the scrollbar's line runs into, bigger the more it holds.
+    Blob,
+    /// Filled pills packed at the end, one more each time what it
+    /// holds doubles, to `PILLS` of them.
+    Pills,
+    /// No mark: the line itself flared towards the end, wider and from
+    /// further off the more it holds.
+    Taper,
+    /// A dot, and rings round it as what it holds grows: one from a
+    /// few stops, two from many.
+    Rings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -437,6 +452,46 @@ const HALO_INK: f32 = 0.6;
 /// circle is than a circle alone, so that the pocket round it (`HALO`
 /// across, as the halo is) has sides to it before its round foot.
 const DOCK: f32 = 2.;
+/// A blob (`End::Blob`): how big its drop is across, holding one stop
+/// and holding `MANY`, how far past the drop its neck is drawn out
+/// into the line, and how much it swells as it takes a stop.
+const BLOB: (f32, f32) = (6., 10.);
+const NECK: f32 = 7.;
+const SWELL: f32 = 0.15;
+/// Pills (`End::Pills`): how wide and how high each is, how far one is
+/// from the next, and how many there are at most.
+const PILL: (f32, f32) = (7., 2.);
+const PILL_PITCH: f32 = 3.;
+const PILLS: usize = 5;
+/// A taper (`End::Taper`): how wide the line is at the lane's end and
+/// from how far off it flares, each holding one stop and holding
+/// `MANY`, and how much of the bar's ink it has.
+const TAPER_WIDE: (f32, f32) = (3., 7.);
+const TAPER_LONG: (f32, f32) = (10., 24.);
+const TAPER_INK: f32 = 0.8;
+/// Rings (`End::Rings`): how big the dot is, how far in from the
+/// lane's edge (so that the outer ring is in the lane), and how big
+/// each ring is and how much ink it has.
+const RING_DOT: f32 = 4.;
+const RING_IN: f32 = 6.;
+const RINGS: [(f32, f32); 2] = [(8., 0.7), (12., 0.45)];
+
+/// How far in from its end of the lane an end's mark has its middle,
+/// holding `n` stops: where a stop going in goes, and a ripple is from.
+fn depth(end: End, n: f32) -> f32 {
+    match end {
+        End::Alcove => END + DOCK * (n - 1.).clamp(0., 1.),
+        End::Rings => RING_IN,
+        _ => END,
+    }
+}
+
+/// How many pills an end holding `n` stops has, a part of one while it
+/// comes: one, and one more each time `n` doubles.
+fn pills(n: f32) -> f32 {
+    if n < 1. { n.max(0.) } else { (1. + n.log2()).min(PILLS as f32) }
+}
+
 /// The shortest lane that has its outline's stops beside their lines.
 /// Each end's mark is a dozen points of it, so in a lane of two or
 /// three lines the two would be most of what is there, with a line's
@@ -557,6 +612,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     // (where a stack's sliver `i` is, from its end: the first at the
     // very end of the track, each next one further in)
     let sliver = |i: usize| SLIVER_IN + SLIVER.1 / 2. + PITCH * i as f32;
+    let pill = |i: usize| SLIVER_IN + PILL.1 / 2. + PILL_PITCH * i as f32;
     for (i, s) in stops.iter().enumerate() {
         let (y, k) = at[i];
         places.push((y, s.failed));
@@ -575,8 +631,8 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             // it is becoming is, or the last of them)
             let into = match end {
                 End::Stack => sliver((ends[(y >= height / 2.) as usize].floor() as usize).min(SLIVERS - 1)),
-                End::Alcove => END + DOCK * (ends[(y >= height / 2.) as usize] - 1.).clamp(0., 1.),
-                _ => END,
+                End::Pills => pill((pills(ends[(y >= height / 2.) as usize]).floor() as usize).min(PILLS - 1)),
+                _ => depth(end, ends[(y >= height / 2.) as usize]),
             };
             let y = if gone > 0. { if y < height / 2. { into } else { height - into } } else { y };
             marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1., line: 0. });
@@ -617,6 +673,38 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
                 }
             }
             End::Aperture => marks.insert(0, hollow(APERTURE.0 + (APERTURE.1 - APERTURE.0) * many(n))),
+            End::Blob => {
+                // the drop at the end, and its neck from the drop's
+                // middle out into the line
+                let wide = BLOB.0 + (BLOB.1 - BLOB.0) * many(n);
+                let long = wide / 2. + NECK;
+                marks.insert(0, Mark { stop: usize::MAX, y: at(END + long / 2.), wide, shape: Shape::Flare, ink: Ink::Bar, high: long, fade, line: 0. });
+                marks.insert(0, Mark { stop: usize::MAX, y: at(END), wide, shape: Shape::Circle, ink: Ink::Bar, high: wide, fade, line: 0. });
+            }
+            End::Pills => {
+                let level = pills(n);
+                for i in (0..PILLS).rev() {
+                    let fade = (level - i as f32).clamp(0., 1.);
+                    if fade > 0.01 {
+                        marks.insert(0, Mark { stop: usize::MAX, y: at(pill(i)), wide: PILL.0, shape: Shape::Lip, ink: Ink::Bar, high: PILL.1, fade, line: 0. });
+                    }
+                }
+            }
+            End::Taper => {
+                let full = many(n);
+                let (wide, long) = (TAPER_WIDE.0 + (TAPER_WIDE.1 - TAPER_WIDE.0) * full, TAPER_LONG.0 + (TAPER_LONG.1 - TAPER_LONG.0) * full);
+                marks.insert(0, Mark { stop: usize::MAX, y: at(SLIVER_IN + long / 2.), wide, shape: Shape::Flare, ink: Ink::Bar, high: long, fade: fade * TAPER_INK, line: 0. });
+            }
+            End::Rings => {
+                let full = many(n) * RINGS.len() as f32;
+                for (j, &(wide, ink)) in RINGS.iter().enumerate() {
+                    let on = (full - j as f32).clamp(0., 1.);
+                    if on > 0.01 {
+                        marks.insert(0, Mark { stop: usize::MAX, y: at(RING_IN), wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: fade * ink * on, line: 1. });
+                    }
+                }
+                marks.insert(0, Mark { stop: usize::MAX, y: at(RING_IN), wide: RING_DOT, shape: Shape::Circle, ink: Ink::Bar, high: RING_DOT, fade, line: 0. });
+            }
             End::Stack => {
                 // (from the end in, which is how the track is cut to them)
                 for i in (0..SLIVERS).rev() {
@@ -656,10 +744,22 @@ pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32, end: End) {
         }
         return;
     }
-    if end == End::Stack {
+    // (a taper has nothing: the line is all there is of it)
+    if end == End::Taper {
+        return;
+    }
+    if end == End::Blob {
+        // (the drop swells, and is as it was)
+        let by = 1. + SWELL * (phase * std::f32::consts::PI).sin();
+        for m in marks.marks.iter_mut().filter(|m| m.stop == usize::MAX && m.shape == Shape::Circle && (m.y < height / 2.) == top) {
+            (m.wide, m.high) = (m.wide * by, m.high * by);
+        }
+        return;
+    }
+    if matches!(end, End::Stack | End::Pills) {
         // (stretched from the end, the furthest in the most, and back)
         let by = 1. + BOUNCE * (phase * std::f32::consts::PI).sin();
-        for m in marks.marks.iter_mut().filter(|m| m.shape == Shape::Hollow && (m.y < height / 2.) == top) {
+        for m in marks.marks.iter_mut().filter(|m| m.stop == usize::MAX && matches!(m.shape, Shape::Hollow | Shape::Lip) && (m.y < height / 2.) == top) {
             m.y = if top { m.y * by } else { height - (height - m.y) * by };
         }
         return;
@@ -667,7 +767,7 @@ pub fn ripple(marks: &mut Marks, top: bool, height: f32, phase: f32, end: End) {
     let out = 1. - (1. - phase).powi(3);
     let wide = ANCHOR + (HALO - ANCHOR) * out;
     // (from the circle, wherever that is)
-    let deep = if end == End::Alcove { END + DOCK * (marks.ends[!top as usize] - 1.).clamp(0., 1.) } else { END };
+    let deep = depth(end, marks.ends[!top as usize]);
     marks.marks.push(Mark { stop: usize::MAX, y: if top { deep } else { height - deep }, wide, shape: Shape::Ring, ink: Ink::Bar, high: wide, fade: 0.6 * (1. - out), line: 1. });
 }
 
@@ -961,6 +1061,27 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
                 };
                 window.paint_quad(gpui::quad(pocket, corners, gpui::transparent_black(), edges, ink, gpui::BorderStyle::Solid));
             }
+            Shape::Flare => {
+                // from as wide as it is, at the end of it nearer the
+                // lane's end, to the line's width at the other: its
+                // sides hollowed, so it runs into the line and is no wedge
+                let (from, way) = if upper { (y - h, 1.) } else { (y + h, -1.) };
+                let side = |t: f32| (TRACK + (wide - TRACK) * (1. - t).powi(2)) / 2.;
+                const STEPS: usize = 10;
+                let at = |i: usize| i as f32 / STEPS as f32;
+                let mut p = gpui::PathBuilder::fill();
+                p.move_to(point(px(axis - side(0.)), px(from)));
+                for i in 1..=STEPS {
+                    p.line_to(point(px(axis - side(at(i))), px(from + way * high * at(i))));
+                }
+                for i in (0..=STEPS).rev() {
+                    p.line_to(point(px(axis + side(at(i))), px(from + way * high * at(i))));
+                }
+                p.close();
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, ink);
+                }
+            }
             Shape::Glow => {
                 // (its ink at the end it is at, and none at the other)
                 let pool = Bounds::new(point(px(axis - r), px(y - h)), size(px(wide), px(high)));
@@ -1079,6 +1200,16 @@ mod tests {
         assert_eq!(ends(&of(End::Aperture)), [(Shape::Hollow, h - END, ANCHOR, ANCHOR, APERTURE.0), (Shape::Hollow, END, ANCHOR, ANCHOR, APERTURE.1)]);
         assert_eq!(ends(&of(End::Lip)), [(Shape::Glow, END + GLOW.1 / 2., GLOW.0, GLOW.1, 0.), (Shape::Lip, END - LIP.1 / 2., LIP.0, LIP.1, 0.), (Shape::Lip, h - END + LIP.1 / 2., LIP.0, LIP.1, 0.)]);
         assert!(many(1.) == 0. && many(0.3) == 0. && many(10.) > 0.45 && many(10.) < 0.55 && many(5000.) == 1.);
+        // a blob: a drop the size of what it holds, and its neck
+        assert_eq!(ends(&of(End::Blob)), [(Shape::Circle, h - END, BLOB.0, BLOB.0, 0.), (Shape::Flare, h - END - (BLOB.0 / 2. + NECK) / 2., BLOB.0, BLOB.0 / 2. + NECK, 0.), (Shape::Circle, END, BLOB.1, BLOB.1, 0.), (Shape::Flare, END + (BLOB.1 / 2. + NECK) / 2., BLOB.1, BLOB.1 / 2. + NECK, 0.)]);
+        // pills: one, and one more as what is held doubles, to five
+        assert_eq!([0.5, 1., 2., 4., 8., 16., 1000.].map(pills), [0.5, 1., 2., 3., 4., 5., 5.]);
+        let p = |i: f32, top: bool| (Shape::Lip, if top { SLIVER_IN + PILL.1 / 2. + PILL_PITCH * i } else { h - SLIVER_IN - PILL.1 / 2. - PILL_PITCH * i }, PILL.0, PILL.1, 0.);
+        assert_eq!(ends(&of(End::Pills)), [p(0., false), p(0., true), p(1., true), p(2., true), p(3., true), p(4., true)]);
+        // a taper: the line flared, wider and longer for more
+        assert_eq!(ends(&of(End::Taper)), [(Shape::Flare, h - SLIVER_IN - TAPER_LONG.0 / 2., TAPER_WIDE.0, TAPER_LONG.0, 0.), (Shape::Flare, SLIVER_IN + TAPER_LONG.1 / 2., TAPER_WIDE.1, TAPER_LONG.1, 0.)]);
+        // rings: a dot, and for many both rings round it
+        assert_eq!(ends(&of(End::Rings)), [(Shape::Circle, h - RING_IN, RING_DOT, RING_DOT, 0.), (Shape::Circle, RING_IN, RING_DOT, RING_DOT, 0.), (Shape::Ring, RING_IN, RINGS[1].0, RINGS[1].0, 1.), (Shape::Ring, RING_IN, RINGS[0].0, RINGS[0].0, 1.)]);
         // and a stack: a sliver a stop, to three, from the end in
         let stack = |n: usize| {
             let some: Vec<Beside> = (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect();
