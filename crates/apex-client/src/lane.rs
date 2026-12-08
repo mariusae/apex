@@ -210,11 +210,9 @@ pub enum Shape {
     Circle,
     /// A square on its corner: what failed.
     Diamond,
-    /// A swelling of the scrollbar's own line, widest at its middle
-    /// and gone to nothing at its ends: a stop beside its line.
-    Bulge,
-    /// Half of one, widest at the lane's top (or its foot) and gone
-    /// to nothing towards the view: the stops an end has swallowed.
+    /// The scrollbar swollen at the lane's top (or its foot), widest
+    /// there and gone to nothing towards the view: the stops an end
+    /// has swallowed.
     EndTop,
     EndFoot,
 }
@@ -358,9 +356,10 @@ const END: f32 = 4.;
 /// (Nothing is drawn at those places now: `drawn`.)
 pub const GAP: f32 = 6.;
 pub const FOLD: f32 = 0.5;
-/// A stop beside its line, by how deep it is in the outline: how wide
-/// the scrollbar's line swells there, and over what height.
-const BULGE: [(f32, f32); 4] = [(6., 11.), (5., 9.), (4., 7.), (4., 7.)];
+/// A stop beside its line, by how deep it is in the outline: how big
+/// a circle on the scrollbar, in its ink. (It was a bead drawn out
+/// along the line; a circle sits on the bar as well, and is a mark.)
+const BULGE: [f32; 4] = [6., 5., 4., 4.];
 /// The swelling at a lane's end that has swallowed stops, at its
 /// fullest: how wide at the end, and how far in it reaches. One stop
 /// swells it some and each one more by less (`SWELL` of what is left),
@@ -400,9 +399,8 @@ pub fn slot(rank: f32, count: f32) -> (f32, f32) {
 /// is on, the view at stop `current`.
 ///
 /// A stop is where its line is, moving exactly as the line does, for
-/// as long as its line is in view: to the lane's very end. It is not a
-/// thing on the scrollbar but the scrollbar's own line swollen there
-/// (`Shape::Bulge`), in its ink, by as much as its level has it. The
+/// as long as its line is in view: to the lane's very end. It is a
+/// circle on the scrollbar, in its ink, as big as its level has it. The
 /// stops whose lines are out of view above are swallowed by the lane's
 /// top, and those below by its foot: the end is swollen with them
 /// (`Shape::EndTop`), more for the more there are and soon full, and
@@ -475,7 +473,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
     for (i, s) in stops.iter().enumerate() {
         let (y, k) = at[i];
         places.push((y, s.failed));
-        let (wide, high) = BULGE[((s.level - top) as usize).min(BULGE.len() - 1)];
+        let wide = BULGE[((s.level - top) as usize).min(BULGE.len() - 1)];
         let ink = match (s.failed, current == Some(i)) {
             (_, true) => Ink::Here,
             (true, _) => Ink::Failed,
@@ -488,7 +486,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             ends[(y >= height / 2.) as usize] += gone;
         }
         if gone < 1. {
-            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Bulge, ink, high: high * (1. - gone), fade: 1. });
+            marks.push(Mark { stop: i, y, wide: wide * (1. - gone), shape: Shape::Circle, ink, high: wide * (1. - gone), fade: 1. });
         }
     }
     // the stop the view is in last, over its neighbours
@@ -761,7 +759,6 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
                 window.paint_quad(fill(dot, ink).corner_radii(px(h.min(r))));
             }
             Shape::Diamond => crate::miniature::quad(window, [(axis, y - h), (axis + r, y), (axis, y + h), (axis - r, y)], ink),
-            Shape::Bulge => outline(window, axis, &bead(y, h, r, |at| base(at - f32::from(bounds.top()))), ink),
             Shape::EndTop => outline(window, axis, &drop(y, high, r, 1., |at| base(at - f32::from(bounds.top()))), ink),
             Shape::EndFoot => outline(window, axis, &drop(y, high, r, -1., |at| base(at - f32::from(bounds.top()))), ink),
         }
@@ -784,25 +781,6 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
         shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground);
         shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(&mark));
     }
-}
-
-/// A stop's swelling of the scrollbar, as heights and half-widths: a
-/// bead on it, `r` to each side at `y` and for most of the way from
-/// it, then drawn in over `h` above and below to the scrollbar's own
-/// width there (`base`: its bar's, where the bar is, so the bar
-/// swells; else its track's). Round, not pointed: it keeps near its
-/// full width about its middle, and leaves the line and comes back to
-/// it with no corner.
-fn bead(y: f32, h: f32, r: f32, base: impl Fn(f32) -> f32) -> Vec<(f32, f32)> {
-    const STEPS: i32 = 14;
-    (-STEPS..=STEPS)
-        .map(|i| {
-            let t = i as f32 / STEPS as f32;
-            let at = y + t * h;
-            let b = base(at).min(r);
-            (at, b + (r - b) * (std::f32::consts::FRAC_PI_2 * t.abs().powf(1.6)).cos().powi(2))
-        })
-        .collect()
 }
 
 /// A lane's end swollen with what it has swallowed: a drop hanging
@@ -881,8 +859,8 @@ mod tests {
         let of = |i: usize| *m.marks.iter().find(|m| m.stop == i).unwrap();
         // in view: where its line is, the scrollbar's line swollen there
         // by as much as its level has it -- near the lane's end too
-        assert_eq!((of(101).y, of(101).shape, of(101).wide, of(101).ink), (300., Shape::Bulge, BULGE[1].0, Ink::Bar));
-        assert_eq!((of(102).y, of(102).wide, of(102).high), (570., BULGE[0].0, BULGE[0].1));
+        assert_eq!((of(101).y, of(101).shape, of(101).wide, of(101).ink), (300., Shape::Circle, BULGE[1], Ink::Bar));
+        assert_eq!((of(102).y, of(102).wide, of(102).high), (570., BULGE[0], BULGE[0]));
         // the one the view is in, in the accent
         assert_eq!((of(100).y, of(100).ink), (120., Ink::Here));
         // those out of view have no marks of their own: the three in
@@ -910,14 +888,14 @@ mod tests {
         // and the end swollen by as much
         let going = beside(&[stop(END - GAP * 0.5, 1), stop(300., 1)], None, h, 2.);
         let (g, e) = (going.marks.iter().find(|m| m.stop == 0).unwrap(), going.marks.iter().find(|m| m.stop == usize::MAX).unwrap());
-        assert!(g.wide < BULGE[0].0 && g.wide > 0.5 && e.fade < 1. && e.fade > 0.2, "{g:?} {e:?}");
+        assert!(g.wide < BULGE[0] && g.wide > 0.5 && e.fade < 1. && e.fade > 0.2, "{g:?} {e:?}");
         assert_eq!(nearest(&m.places, y(99)), Some(99));
         assert_eq!(nearest(&m.places, h - 1.), Some(105));
         // a window with nothing out of view: every mark on its line,
         // the first and the last too
         let m = beside(&[stop(9., 1), stop(40., 1), stop(591., 1)], None, h, 2.);
         assert_eq!(m.places.iter().map(|p| p.0).collect::<Vec<_>>(), [9., 40., 591.]);
-        assert!(m.marks.iter().all(|m| m.shape == Shape::Bulge && m.wide == BULGE[0].0 && m.fade == 1.));
+        assert!(m.marks.iter().all(|m| m.shape == Shape::Circle && m.wide == BULGE[0] && m.fade == 1.));
     }
 
     #[test]
