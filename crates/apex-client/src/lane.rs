@@ -366,7 +366,7 @@ const BULGE: [(f32, f32); 4] = [(6., 11.), (5., 9.), (4., 7.), (4., 7.)];
 /// swells it some and each one more by less (`SWELL` of what is left),
 /// so that it says there are stops that way, and whether few or many,
 /// and counts none.
-const END_BULGE: (f32, f32) = (7., 16.);
+const END_BULGE: (f32, f32) = (8.5, 12.);
 const SWELL: f32 = 0.45;
 /// How much bigger the stop the pointer is on is, in the accent: lit,
 /// as what a button there acts on.
@@ -500,7 +500,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
         if n > 0.01 {
             let full = 1. - (1. - SWELL).powf(n);
             let (y, shape) = if end == 0 { (0., Shape::EndTop) } else { (height, Shape::EndFoot) };
-            marks.insert(0, Mark { stop: usize::MAX, y, wide: BAR + (END_BULGE.0 - BAR) * full * small, shape, ink: Ink::Bar, high: END_BULGE.1 * (0.4 + 0.6 * full) * small, fade: n.min(1.) });
+            marks.insert(0, Mark { stop: usize::MAX, y, wide: BAR + (END_BULGE.0 - BAR) * (0.35 + 0.65 * full) * small, shape, ink: Ink::Bar, high: END_BULGE.1 * (0.5 + 0.5 * full) * small, fade: n.min(1.) });
         }
     }
     Marks { places, marks, runs: Vec::new(), beside: true, moving: false }
