@@ -2327,7 +2327,10 @@ the height, on nothing). Since macOS 26 a bundle's icon is set in a
 rounded square, so the bundle's is an Icon Composer icon,
 `mac/apex.icon` -- the sticker on navy -- compiled by Xcode's `actool`
 into `Assets.car` and `apex.icns` (without Xcode, the sticker alone,
-scaled by `sips`). While the app runs it sets the sticker alone as its
+scaled by `sips`). The icon is two layers, the sticker's shape in
+white and the drawing's ink over it, and its navy is a deeper one in
+the dark: the system's dark, clear and tinted icons are made of those,
+a shape of glass with a drawing on it. While the app runs it sets the sticker alone as its
 Dock icon: the outline, with no square round it. Launched with no arguments the app makes sure a daemon
 answers on the default socket — starting one through the bundled `apex`
 with the home directory as its working directory — and opens its window

@@ -39,13 +39,16 @@ echo -n "APPL????" > "$app/Contents/PkgInfo"
 # nothing). macOS 26 and later set a bundle's icon in a rounded square
 # of their own unless it is one already, so the bundle's is an Icon
 # Composer icon (mac/apex.icon: the sticker on navy) compiled by Xcode's
-# actool -- Assets.car, and apex.icns for older systems. The app sets the
-# sticker alone as its Dock icon while it runs. Without Xcode, the
-# sticker alone at every size, set in the system's square.
+# actool -- Assets.car, and apex.icns for older systems. It is two
+# layers, the sticker's shape in white and the drawing's ink over it
+# (the 1024 drawing taken apart: white at its alpha, and black at its
+# alpha by how dark it is), so that the system's dark, clear and tinted
+# icons are made of a shape and a drawing, not of a picture. The app
+# sets the sticker alone as its Dock icon while it runs. Without Xcode,
+# the sticker alone at every size, set in the system's square.
 icon=target/apex.icon
-rm -rf "$icon"; mkdir -p "$icon/Assets"
-cp mac/apex.icon/icon.json "$icon/"
-cp mac/space-bunny-1024.png "$icon/Assets/space-bunny.png"
+rm -rf "$icon"
+cp -R mac/apex.icon "$icon"
 # (absolute paths: actool's helper may not run where we are)
 if ! xcrun actool "$PWD/$icon" --compile "$(cd "$app/Contents/Resources" && pwd)" --app-icon apex --platform macosx \
      --minimum-deployment-target 12.0 --output-partial-info-plist "$PWD/target/apex-icon.plist" >/dev/null 2>&1; then
