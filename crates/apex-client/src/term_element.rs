@@ -181,6 +181,9 @@ impl Element for TermElement {
             let sel = acme.term_sel.filter(|(sw, _, _)| *sw == self.window).map(|(_, a, b)| order(a, b));
             // a B2/B3 sweep shows in the button's colour, over the selection
             let hl = acme.term_hl.filter(|(sw, ..)| *sw == self.window).map(|(_, b, p0, p1)| (b, order(p0, p1)));
+            // ⌘ or ⌥ held over what a click would take: drawn as that
+            // click's sweep would be, before it is made
+            let hl = hl.or_else(|| acme.term_hint.as_ref().filter(|h| h.window == self.window).map(|h| (if h.kind == crate::app::HlKind::Exec { gpui::MouseButton::Middle } else { gpui::MouseButton::Right }, (h.from, h.to))));
             // what B2 just ran here, going as the B4 menu's choice goes
             // (`app::ran_fade`): its cells taken that far to the sweep's
             let ran = acme.term_ran.filter(|(sw, ..)| *sw == self.window).and_then(|(_, p0, p1, at)| crate::app::ran_fade(at.elapsed()).map(|f| (order(p0, p1), f)));

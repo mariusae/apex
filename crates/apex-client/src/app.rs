@@ -259,9 +259,26 @@ struct Smooth {
     spent: f32,
 }
 
-/// A text a hint was asked about: its view, its range, and its buffer's
-/// version -- changed, it is another text.
-type HintKey = (ViewId, usize, usize, Version);
+/// What a hint was asked about: a text's view, its range, and its
+/// buffer's version -- changed, it is another text; or a terminal's
+/// window and the words themselves, which are all that is sent of them.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum HintKey {
+    Text(ViewId, usize, usize, Version),
+    Term(WindowId, String),
+}
+
+/// ⌘ or ⌥ held over a terminal's screen: what a click would take there
+/// (`Acme::term_take`) -- its cells, from the first to just past the
+/// last, by column and line of the terminal's history, and its words.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TermHint {
+    pub window: WindowId,
+    pub from: (usize, u64),
+    pub to: (usize, u64),
+    pub kind: HlKind,
+    pub text: String,
+}
 
 /// What a click would do, as the last line of the host's account of
 /// its rules says it (a dry plumb's trace: `Server::plumb_advance`):
@@ -1134,6 +1151,8 @@ pub struct Acme {
     scrolled_at: HashMap<ViewId, std::time::Instant>,
     /// ⌘ or ⌥ held over text: what a click would take there.
     pub hint: Option<(ViewId, usize, usize, HlKind)>,
+    /// The same over a terminal's screen, which is no text with offsets.
+    pub term_hint: Option<TermHint>,
     /// What a click on the hint would do, in a few words, when that is
     /// more than the plain thing (a Look, a command run): drawn by the
     /// pill (`hint_says_element`) unless the pointer's badge says it.
@@ -2561,6 +2580,7 @@ impl Acme {
             ran: None,
             copied: None,
             hint: None,
+            term_hint: None,
             hover_view: None,
             lane_hover: None,
             hint_says: None,
@@ -5473,14 +5493,12 @@ impl Acme {
                     };
                     self.term_ran = span.map(|(p0, p1)| (w, p0, p1, std::time::Instant::now()));
                 }
+                // (a plain click: the word under it, or for B3 what is
+                // more than a word there -- `term_look_at`)
                 let text = match (swept.or(selected), button) {
                     (Some(t), _) => Some(t),
                     (None, MouseButton::Middle) => self.term_word(w, cell.0, cell.1, is_exec_char),
-                    // B3 on an OSC 8 link plumbs the link, not its text;
-                    // on a URL, the whole URL (a file word stops at `?`)
-                    // on a window's name, `%12:3,5`, all of it; and on
-                    // a manual page's name, `cat(1)` whole
-                    (None, _) => self.term_link(w, cell.0, cell.1).or_else(|| self.term_url(w, cell.0, cell.1)).or_else(|| self.term_named(w, cell.0, cell.1)).or_else(|| self.term_man(w, cell.0, cell.1)).or_else(|| self.term_word(w, cell.0, cell.1, is_file_char)),
+                    (None, _) => self.term_look_at(w, cell.0, cell.1).map(|(t, _)| t),
                 };
                 if let Some(text) = text {
                     match button {
@@ -5925,46 +5943,53 @@ impl Acme {
         t.links.get(cell.link as usize - 1).cloned()
     }
 
-    /// A URL under a terminal cell: the run of non-blank text there,
-    /// from its `http://` or `https://` on, less any punctuation that
-    /// closes the sentence around it.
-    fn term_url(&self, w: WindowId, c: usize, r: usize) -> Option<String> {
-        let line = self.term_line(w, c, r)?;
-        let (chars, c) = (&line.chars, line.at);
-        if c >= chars.len() || chars[c].is_whitespace() {
-            return None;
-        }
-        let mut a = c;
-        while a > 0 && !chars[a - 1].is_whitespace() {
-            a -= 1;
-        }
-        let mut b = c + 1;
-        while b < chars.len() && !chars[b].is_whitespace() {
-            b += 1;
-        }
-        let run: String = chars[a..b].iter().collect();
-        let start = ["https://", "http://"].iter().filter_map(|s| run.find(s)).min()?;
-        let url = run[start..].trim_end_matches(|ch: char| ".,;:!?)>]}'\"".contains(ch));
-        (url.len() > start && url.contains("://") && url.split("://").nth(1).is_some_and(|rest| !rest.is_empty())).then(|| url.to_string())
-    }
-
     fn term_word(&self, w: WindowId, c: usize, r: usize, pred: fn(char) -> bool) -> Option<String> {
         self.term_word_at(w, c, r, pred).map(|(t, _)| t)
     }
 
-    /// A manual page's name at cell `c` of row `r` (`cat(1)`), whole.
-    fn term_man(&self, w: WindowId, c: usize, r: usize) -> Option<String> {
+    /// What a plain B3 at cell `c` of row `r` plumbs, and the cells it
+    /// spans (as `term_word_at` says them): an OSC 8 link plumbs the
+    /// link, not its text; a URL, the whole URL (a file word stops at
+    /// `?`); a window's name, `%12:3,5`, all of it; a manual page's
+    /// name, `cat(1)` whole; else the word, as a file's name is one.
+    fn term_look_at(&self, w: WindowId, c: usize, r: usize) -> Option<(String, ((usize, usize), (usize, usize)))> {
+        if let Some(link) = self.term_link(w, c, r) {
+            // (the cells of the link on this row)
+            let row = self.node.state.terms.get(&self.term_of(w)?)?.grid.get(r)?;
+            let id = row.get(c)?.link;
+            let a = (0..c).rev().take_while(|&x| row[x].link == id).last().unwrap_or(c);
+            let b = (c..row.len()).take_while(|&x| row[x].link == id).last().map_or(c + 1, |x| x + 1);
+            return Some((link, ((a, r), (b, r))));
+        }
         let line = self.term_line(w, c, r)?;
-        apex_core::expand::man_ref_at(&line.chars, line.at).map(|(a, b)| line.chars[a..b].iter().collect())
-    }
-
-    /// A window's name at cell `c` of row `r`, with its faces and its
-    /// address (`%12%conversation:3`), whole (`Node::reference_at`).
-    fn term_named(&self, w: WindowId, c: usize, r: usize) -> Option<String> {
-        let line = self.term_line(w, c, r)?;
+        let part = |a: usize, b: usize| (line.chars[a..b].iter().collect::<String>(), (line.cell(a), line.cell(b)));
+        if let Some((a, b)) = term_url_in(&line.chars, line.at) {
+            return Some(part(a, b));
+        }
         let dir = apex_core::node::base_of(&self.node.window_path(w));
         let root = |p: &str| if p.starts_with('/') { p.to_string() } else { format!("{dir}{p}") };
-        self.node.reference_at(&line.chars, line.at, &root).map(|(a, b)| line.chars[a..b].iter().collect())
+        if let Some((a, b)) = self.node.reference_at(&line.chars, line.at, &root).or_else(|| apex_core::expand::man_ref_at(&line.chars, line.at)) {
+            return Some(part(a, b));
+        }
+        line.word(is_file_char)
+    }
+
+    /// What a plain click at cell `c` of row `r` of terminal `w` would
+    /// take, B2's (`Exec`) or B3's (`Look`), and the cells it spans: for
+    /// B2 the selection when the click is in it, as acme's execute has
+    /// it, else the word; for B3 `term_look_at`.
+    fn term_take(&self, w: WindowId, c: usize, r: usize, kind: HlKind) -> Option<(String, ((usize, usize), (usize, usize)))> {
+        if kind == HlKind::Look {
+            return self.term_look_at(w, c, r);
+        }
+        let top = self.term_top(w);
+        if let Some((_, a, b)) = self.term_sel.filter(|(sw, a, b)| *sw == w && in_selection(*a, *b, (c, top + r as u64))) {
+            let (lo, hi) = if (a.1, a.0) <= (b.1, b.0) { (a, b) } else { (b, a) };
+            // (as much of it as is on the screen is what is drawn)
+            let row = |p: (usize, u64)| (p.0, p.1.saturating_sub(top) as usize);
+            return Some((self.term_grid_text(w, a, b)?, (row(lo), row(hi))));
+        }
+        self.term_word_at(w, c, r, is_exec_char)
     }
 
     /// `term_word`, and the cells, (column, row), it spans: from its
@@ -6615,8 +6640,18 @@ impl Acme {
             }
             _ => None,
         });
-        let changed = new != self.hint;
+        // a terminal's screen: what the click would take of it
+        let term = kind.and_then(|k| match self.locate(pos) {
+            Some((Target::Term(w, _), Region::Term(c, r))) => {
+                let (text, (a, b)) = self.term_take(w, c, r, k)?;
+                let top = self.term_top(w);
+                Some(TermHint { window: w, from: (a.0, top + a.1 as u64), to: (b.0, top + b.1 as u64), kind: k, text })
+            }
+            _ => None,
+        });
+        let changed = new != self.hint || term != self.term_hint;
         self.hint = new;
+        self.term_hint = term;
         if changed {
             self.hint_ask();
         }
@@ -6635,6 +6670,26 @@ impl Acme {
     fn hint_ask(&mut self) {
         self.hint_says = None;
         self.hint_badge = None;
+        // a terminal's: its words are what a click sends, with no place
+        // to expand at (`mouse_up`'s `look`)
+        if let Some(h) = self.term_hint.clone() {
+            if h.kind == HlKind::Exec {
+                self.hint_says = crate::commands::about(&h.text).map(|(says, _)| says.to_string());
+                return;
+            }
+            let key = HintKey::Term(h.window, h.text.clone());
+            if let Some((says, badge)) = self.hint_known.get(&key) {
+                (self.hint_says, self.hint_badge) = (says.clone(), *badge);
+                return;
+            }
+            if self.hint_asked.contains(&key) {
+                return;
+            }
+            let Backend::Remote(link) = &mut self.backend else { return };
+            link.send(&ClientMsg::Plumb { ctx: ExecCtx::Window(h.window), text: h.text.trim().to_string(), dir: None, edit_only: false, dry: true, at: None, sel: None, alt: None, reverse: false, verb: None });
+            self.hint_asked.push_back(key);
+            return;
+        }
         let Some((v, a, z, kind)) = self.hint else { return };
         let Some(text) = self.text_of(v).map(|t| t.slice(a, z)) else { return };
         if kind == HlKind::Exec {
@@ -6660,7 +6715,7 @@ impl Acme {
         let link = link.and_then(|d| d.text());
         let Ok(buffer) = self.node.view_buffer(v) else { return };
         let version = self.node.state.buffer(buffer).map(|b| b.version).unwrap_or(0);
-        let key: HintKey = (v, a, z, version);
+        let key = HintKey::Text(v, a, z, version);
         if let Some((says, badge)) = self.hint_known.get(&key) {
             (self.hint_says, self.hint_badge) = (says.clone(), *badge);
             return;
@@ -6703,6 +6758,7 @@ impl Acme {
         self.win_hover = None;
         self.menu = None;
         self.hint = None;
+        self.term_hint = None;
         self.hint_says = None;
         self.hint_badge = None;
         self.hint_at = None;
@@ -6744,8 +6800,12 @@ impl Acme {
             if self.hint_known.len() > 512 {
                 self.hint_known.clear();
             }
-            self.hint_known.insert(key, (says.clone(), badge));
-            if self.hint.is_some_and(|(v, a, z, k)| k == HlKind::Look && (v, a, z) == (key.0, key.1, key.2)) {
+            self.hint_known.insert(key.clone(), (says.clone(), badge));
+            let current = match &key {
+                HintKey::Text(kv, ka, kz, _) => self.hint.is_some_and(|(v, a, z, k)| k == HlKind::Look && (v, a, z) == (*kv, *ka, *kz)),
+                HintKey::Term(w, text) => self.term_hint.as_ref().is_some_and(|h| h.kind == HlKind::Look && h.window == *w && h.text == *text),
+            };
+            if current {
                 (self.hint_says, self.hint_badge) = (says, badge);
             }
         }
@@ -6854,7 +6914,7 @@ impl Acme {
     /// show it. As the hint goes the style asked is another (the arrow),
     /// which gpui sets itself, as it did the plain hand's going.
     pub fn hint_pointer(&mut self, window: &Window) {
-        let badge = self.hint.and(self.hint_badge);
+        let badge = self.hint_badge.filter(|_| self.hinted());
         let worn = badge.and_then(|b| crate::cursor::wear(b.symbol()).map(|another| (b, another)));
         let was = std::mem::replace(&mut self.hint_wore, worn.map(|(b, _)| b));
         if !window.is_window_active() {
@@ -6864,7 +6924,7 @@ impl Acme {
             Some((b, another)) if another || was != Some(b) => crate::dragdata::cursor_again(window, crate::cursor::BADGED_HAND),
             // the badge gone and the hint still there (another text, not
             // yet answered for): the plain hand, as promptly
-            None if was.is_some() && self.hint.is_some() => crate::dragdata::cursor_again(window, gpui::CursorStyle::PointingHand),
+            None if was.is_some() && self.hinted() => crate::dragdata::cursor_again(window, gpui::CursorStyle::PointingHand),
             _ => {}
         }
     }
@@ -6872,7 +6932,9 @@ impl Acme {
     /// The style a text asks for while there is a hint: the hand, badged
     /// or plain, as `hint_pointer` found it for this frame.
     pub fn hint_hand(&self) -> Option<gpui::CursorStyle> {
-        self.hint?;
+        if !self.hinted() {
+            return None;
+        }
         Some(if self.hint_wore.is_some() { crate::cursor::BADGED_HAND } else { gpui::CursorStyle::PointingHand })
     }
 
@@ -6885,10 +6947,26 @@ impl Acme {
     /// Where the hint's words go, from the frame just drawn (the layouts
     /// are made again in this one): under the hint's first rune.
     pub fn hint_anchor(&mut self) {
-        self.hint_at = self.hint.filter(|_| self.hint_words_drawn().is_some()).and_then(|(v, a, _, _)| {
+        if self.hint_words_drawn().is_none() {
+            self.hint_at = None;
+            return;
+        }
+        // (a terminal's: its first cell, where that is on the screen)
+        if let Some(h) = &self.term_hint {
+            let top = self.term_top(h.window);
+            self.hint_at = self.term_layouts.get(&h.window).filter(|_| h.from.1 >= top).map(|l| (l.text_origin + point(l.cell_w * h.from.0 as f32, l.line_height * (h.from.1 - top) as f32), l.line_height));
+            return;
+        }
+        self.hint_at = self.hint.and_then(|(v, a, _, _)| {
             let l = self.layouts.get(&v)?;
             Some((l.point_of(a)?, l.line_height))
         });
+    }
+
+    /// Is there a hint: ⌘ or ⌥ held over what a click would take, in a
+    /// text or on a terminal's screen.
+    pub fn hinted(&self) -> bool {
+        self.hint.is_some() || self.term_hint.is_some()
     }
 
     /// The hint's words: a small label under the pill, in the sweep's own
@@ -6898,7 +6976,8 @@ impl Acme {
     /// words are drawn for it.
     pub fn hint_says_element(&self, viewport: gpui::Size<Pixels>) -> Option<gpui::AnyElement> {
         use gpui::{div, prelude::*};
-        let (says, (at, lh), (_, _, _, kind)) = (self.hint_words_drawn()?.to_string(), self.hint_at?, self.hint?);
+        let kind = self.term_hint.as_ref().map(|h| h.kind).or(self.hint.map(|h| h.3))?;
+        let (says, (at, lh)) = (self.hint_words_drawn()?.to_string(), self.hint_at?);
         let t = crate::theme::theme();
         let ink = t.sweep(kind == HlKind::Exec).1;
         // kept in the window: over the pill where there is no room under
@@ -9353,6 +9432,29 @@ impl TermLine {
     }
 }
 
+/// A URL at place `c` of a line's `chars`, from where to where: the run
+/// of non-blank text there, from its `http://` or `https://` on, less
+/// any punctuation that closes the sentence around it.
+fn term_url_in(chars: &[char], c: usize) -> Option<(usize, usize)> {
+    if c >= chars.len() || chars[c].is_whitespace() {
+        return None;
+    }
+    let mut a = c;
+    while a > 0 && !chars[a - 1].is_whitespace() {
+        a -= 1;
+    }
+    let mut b = c + 1;
+    while b < chars.len() && !chars[b].is_whitespace() {
+        b += 1;
+    }
+    let run: String = chars[a..b].iter().collect();
+    let start = ["https://", "http://"].iter().filter_map(|s| run.find(s)).min()?;
+    let url = run[start..].trim_end_matches(|ch: char| ".,;:!?)>]}'\"".contains(ch));
+    let ok = url.contains("://") && url.split("://").nth(1).is_some_and(|rest| !rest.is_empty());
+    let from = a + run[..start].chars().count();
+    ok.then(|| (from, from + url.chars().count()))
+}
+
 /// acme's double-click (`node::double_click`) on a terminal's screen, so
 /// a terminal selects as a text window does: the rows as lines, each
 /// without the blanks after its text, so that a click anywhere past the
@@ -10106,6 +10208,24 @@ mod laptop_tests {
 #[cfg(test)]
 mod hint_tests {
     use super::{hint_badge, hint_words, words_drawn, Badge};
+
+    #[test]
+    fn a_url_on_a_terminals_line_is_taken_whole_from_its_scheme_and_less_what_closes_the_sentence() {
+        let at = |line: &str, c: usize| {
+            let chars: Vec<char> = line.chars().collect();
+            super::term_url_in(&chars, c).map(|(a, b)| chars[a..b].iter().collect::<String>())
+        };
+        let line = "see (https://example.org/a?b=1). and é http://x.y/z, then";
+        // anywhere in the run, the scheme's own letters too; the bracket
+        // before it and the stop after are not of it
+        for c in [4, 5, 12, 30] {
+            assert_eq!(at(line, c).as_deref(), Some("https://example.org/a?b=1"), "{c}");
+        }
+        // places are runes, not bytes
+        assert_eq!(at(line, 41).as_deref(), Some("http://x.y/z"));
+        // not on blank, not on a word that is no URL, not on a bare scheme
+        assert_eq!((at(line, 3), at(line, 0), at("http:// x", 2)), (None, None, None));
+    }
 
     #[test]
     fn a_hint_says_what_the_rules_would_do_in_words_and_as_a_badge() {
