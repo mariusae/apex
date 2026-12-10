@@ -166,6 +166,9 @@ flowchart LR
 | python | py, pyi | `pyright-langserver --stdio` | pyproject.toml, setup.py, requirements.txt |
 | typescript | ts, tsx, js, jsx | `typescript-language-server --stdio` | package.json |
 | c | c, h, cc, cpp, cxx, hh, hpp, hxx | `clangd` | compile_commands.json, Makefile |
+| lean | lean | `lake serve --` | lean-toolchain, lakefile.toml, lakefile.lean |
+
+Lean's windows have one verb more, `Goal` (`crates/apex-tool-lsp/src/lean.rs`). It makes a scratch window at the project's root with the label `Goal` (one per project; the label is explicit, and no path has `+Goal` in it). While that window exists, the tool watches the selections of the project's Lean windows, follows the one whose caret last moved, and once the caret and text have been still for 120 ms asks the server `$/lean/plainGoal` and `$/lean/plainTermGoal` there. The window's text is the place (`T.lean:2:14`, relative to the root so B3 opens it), the goals, the expected type when no goal already says it, and the full messages of the diagnostics that cover the caret's line. Deleting the window stops the asking until `Goal` is used again.
 
 Session settings (see [Configuration](configuration.md)) are read through `meta.setting(attachment, key)`:
 

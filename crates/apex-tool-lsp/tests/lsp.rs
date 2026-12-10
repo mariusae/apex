@@ -206,3 +206,98 @@ fn the_tool_ends_when_its_daemon_is_gone() {
     apex_server::remote::stop_any(&sock).unwrap();
     assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the tool went with its daemon");
 }
+
+/// Lean's goal window: `Goal` in a Lean file makes it at the project's
+/// root, labelled, and from then on it is the goal where the caret is,
+/// with that line's messages, asked again as the caret moves.
+#[test]
+fn the_goal_window_follows_the_caret_in_a_lean_file() {
+    let sock = daemon();
+    let root = std::env::temp_dir().join(format!("apex-lsp-lean-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("lean-toolchain"), "stable\n").unwrap();
+    let file = root.join("T.lean");
+    std::fs::write(&file, "theorem t : True := by\n  trivial\n").unwrap();
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-lsp.py");
+    let mut c = Remote::connect_as(&sock, "main", "test", AttachmentKind::Tool).unwrap();
+    c.send(&ClientMsg::Set { key: "lsp.lean".into(), value: format!("python3 {}", fake.display()), attachment: None });
+    let col = c.node.state.layout.cols[0].id;
+    c.send(&ClientMsg::OpenFile { col, ctx: ExecCtx::Top, name: file.display().to_string() });
+    assert!(until(&mut c, |n| text_of(n, "T.lean").is_some()), "file opened");
+    let s2 = sock.clone();
+    std::thread::spawn(move || {
+        let _ = apex_tool_lsp::run(&s2, "main", false);
+    });
+    // Lean's windows have Goal beside every language's verbs
+    assert!(until(&mut c, |n| n.state.meta.rules.values().any(|r| r.rule.verb == "Goal")), "Goal offered");
+    let w = c.node.state.windows.keys().copied().find(|w| c.node.window_path(*w).ends_with("T.lean")).unwrap();
+    let goal = |n: &Node| n.state.windows.keys().copied().find(|w| n.window_label(*w).as_deref() == Some("Goal"));
+    let text = |n: &Node| window_text(n, |n, w| n.window_label(w).as_deref() == Some("Goal")).unwrap_or_default();
+    assert!(goal(&c.node).is_none(), "no goal window until it is asked for");
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: 3, q1: 3 }, Duration::from_secs(5)).unwrap();
+    c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Goal".into() }, Duration::from_secs(5)).unwrap();
+    // at the root, labelled, laid out (no diagnostic window, which is stashed)
+    assert!(until(&mut c, |n| goal(n).is_some()), "the goal window");
+    let g = goal(&c.node).unwrap();
+    let root_name = format!("{}/", std::fs::canonicalize(&root).unwrap_or(root.clone()).display());
+    assert!(c.node.window_path(g) == root_name || c.node.window_path(g) == format!("{}/", root.display()), "at the root: {}", c.node.window_path(g));
+    assert!(!c.node.window_diagnostic(g) && !c.node.state.layout.is_stashed(g));
+    // the place, the goal there, and that line's messages
+    assert!(until(&mut c, |n| text(n).contains("⊢ fake")), "goal: {}", text(&c.node));
+    assert!(until(&mut c, |n| text(n).starts_with("T.lean:1:4\n\nh : at 0 3\n⊢ fake\n\nMessages\nwarning: len=")), "goal: {}", text(&c.node));
+    // the caret moves: asked again, and line 2 has no messages
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: 25, q1: 25 }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, |n| text(n) == "T.lean:2:3\n\nh : at 1 2\n⊢ fake\n"), "moved: {}", text(&c.node));
+    // the text changes under a caret that stays: asked again (the
+    // message is the new text's)
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: 0, q1: 0 }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, |n| text(n).contains("len=33")), "back on line 1: {}", text(&c.node));
+    let b = c.node.state.window(w).unwrap().body_buffer().unwrap();
+    let version = c.node.state.buffer(b).unwrap().version;
+    c.propose(Proposal::ReplaceRange { select: false, dir: None, buffer: b, version, q0: 33, q1: 33, text: "-- more\n".into() }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, |n| text(n).contains("len=41")), "edited: {}", text(&c.node));
+    // Goal again makes no second window
+    c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Goal".into() }, Duration::from_secs(5)).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = c.step(Duration::from_millis(50));
+    assert_eq!(c.node.state.windows.keys().filter(|w| c.node.window_label(**w).as_deref() == Some("Goal")).count(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The same against Lean itself (`lake serve`, by elan): run with
+/// `--ignored` where Lean is installed.
+#[test]
+#[ignore = "needs Lean (lake) on the PATH"]
+fn lean_itself_says_the_goal_at_the_caret() {
+    let sock = daemon();
+    let root = std::env::temp_dir().join(format!("apex-lsp-lean-real-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("lean-toolchain"), "stable\n").unwrap();
+    let file = root.join("T.lean");
+    let src = "theorem foo (p q : Prop) (hp : p) (hq : q) : p ∧ q := by\n  constructor\n  · exact hp\n  · exact hq\n\n#eval 1 + 1\n";
+    std::fs::write(&file, src).unwrap();
+    let mut c = Remote::connect_as(&sock, "main", "test", AttachmentKind::Tool).unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    c.send(&ClientMsg::OpenFile { col, ctx: ExecCtx::Top, name: file.display().to_string() });
+    assert!(until(&mut c, |n| text_of(n, "T.lean").is_some()), "file opened");
+    let s2 = sock.clone();
+    std::thread::spawn(move || {
+        let _ = apex_tool_lsp::run(&s2, "main", false);
+    });
+    let until = |c: &mut Remote, done: &dyn Fn(&Node) -> bool| (0..8).any(|_| until(c, |n| done(n)));
+    assert!(until(&mut c, &|n| n.state.meta.rules.values().any(|r| r.rule.verb == "Goal")), "Goal offered");
+    let w = c.node.state.windows.keys().copied().find(|w| c.node.window_path(*w).ends_with("T.lean")).unwrap();
+    let text = |n: &Node| window_text(n, |n, w| n.window_label(w).as_deref() == Some("Goal")).unwrap_or_default();
+    let at = |s: &str| src.chars().count() - src[src.find(s).unwrap()..].chars().count();
+    // after `constructor`: both goals
+    let q = at("constructor") + "constructor".len();
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: q, q1: q }, Duration::from_secs(5)).unwrap();
+    c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Goal".into() }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, &|n| text(n).contains("case right")), "goals: {}", text(&c.node));
+    assert!(text(&c.node).starts_with("T.lean:2:14\n\ncase left\np q : Prop\nhp : p\nhq : q\n⊢ p\n\ncase right\n"), "{}", text(&c.node));
+    // on the #eval: its answer, the line's message
+    let q = at("#eval");
+    c.propose(Proposal::Select { view: ViewId::Body(w), q0: q, q1: q }, Duration::from_secs(5)).unwrap();
+    assert!(until(&mut c, &|n| text(n) == "T.lean:6:1\n\nMessages\ninfo: 2\n"), "eval: {}", text(&c.node));
+    let _ = std::fs::remove_dir_all(&root);
+}

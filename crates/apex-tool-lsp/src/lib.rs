@@ -20,7 +20,8 @@
 //! under its qualified name, its extent the symbol's range. The client
 //! shows it down the window's scrollbar, and the Edit language
 //! addresses the file by it: `src/lane.rs:@paint_lane` is that
-//! function, `120@` the one line 120 is in.
+//! function, `120@` the one line 120 is in. Lean has more (`lean.rs`):
+//! `Goal`, a window that is the goal where the caret is.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
@@ -38,6 +39,7 @@ use apex_server::proto::{ClientMsg, ServerMsg};
 use apex_server::remote::{Remote, ToolPlumb};
 use apex_server::Proposal;
 
+pub mod lean;
 pub mod pos;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,6 +68,7 @@ const BUILTIN: &[(&str, &[&str], &str, &[&str])] = &[
     ("rust", &["rs"], "rust-analyzer", &["Cargo.toml"]),
     ("python", &["py", "pyi"], "pyright-langserver --stdio", &["pyproject.toml", "setup.py", "requirements.txt"]),
     ("typescript", &["ts", "tsx", "js", "jsx"], "typescript-language-server --stdio", &["package.json"]),
+    ("lean", &["lean"], "lake serve --", &["lean-toolchain", "lakefile.toml", "lakefile.lean"]),
     ("c", &["c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx"], "clangd", &["compile_commands.json", "Makefile"]),
 ];
 
@@ -328,6 +331,8 @@ struct Server {
     progress: HashMap<String, Option<u8>>,
     /// The progress last said on its window: (working, how far).
     said: Option<(bool, Option<u8>)>,
+    /// A Lean server's goal window and what it follows (`lean.rs`).
+    goals: lean::Goals,
 }
 
 impl Server {
@@ -374,6 +379,7 @@ impl Server {
             messages: Vec::new(),
             progress: HashMap::new(),
             said: None,
+            goals: lean::Goals::default(),
         })
     }
 
@@ -502,6 +508,9 @@ enum Waiting {
     Plumb { plumb: u64, verb: String, buffer: BufferId, ctx: ExecCtx, dir: String },
     /// A document's symbols, for its outline, as the text was at `version`.
     Symbols { buffer: BufferId, version: Version },
+    /// Lean's goal at the caret (`lean.rs`): which asking it is of, and
+    /// whether it is the expected type or the tactic state.
+    Goal { asking: u64, term: bool },
 }
 
 pub struct Tool {
@@ -559,7 +568,8 @@ impl Tool {
         let Some(l) = self.languages().into_iter().find(|l| l.id == lang) else { return Ok(()) };
         let file = format!(r"\.({})$", l.exts.join("|"));
         let mut ids = Vec::new();
-        for v in VERBS {
+        let more: &[&str] = if lang == lean::LANG { &lean::VERBS } else { &[] };
+        for v in VERBS.iter().chain(more) {
             let rule = PlumbRule { says: Vec::new(), start: None, lens: None, verb: v.to_string(), owner: None, unlisted: false, tag: false, text: None, file: Some(file.clone()), kind: Some(WinKind::File), isfile: None, isdir: None, action: RuleAction::Tool("lsp".into()), win: None, to: None };
             ids.push(self.remote.rule_add(rule, 0, true, TIMEOUT)?);
         }
@@ -680,6 +690,7 @@ impl Tool {
             }
             self.sync_docs();
             busy |= self.ask_symbols();
+            busy |= self.follow_goals();
             if !busy {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -872,7 +883,11 @@ impl Tool {
                         self.log(&format!("rules for {}: {e}", key.0));
                     }
                     self.say_progress(&key);
+                    if key.0 == lean::LANG {
+                        self.lean_ready(&key);
+                    }
                 }
+                Waiting::Goal { asking, term } => self.on_goal(&key, asking, term, &v),
                 Waiting::Symbols { buffer, version } => self.on_symbols(buffer, version, &v["result"]),
                 Waiting::Plumb { plumb, verb, buffer, ctx, dir } => {
                     let ok = self.answer(&key, &verb, buffer, ctx, &dir, &v);
@@ -937,6 +952,9 @@ impl Tool {
             }
             Some("textDocument/publishDiagnostics") => {
                 let uri = v["params"]["uri"].as_str().unwrap_or("").to_string();
+                if key.0 == lean::LANG {
+                    self.lean_diagnostics(&key, &uri, v["params"]["diagnostics"].as_array().cloned().unwrap_or_default());
+                }
                 let path = path_of_uri(&uri).map(|p| p.display().to_string()).unwrap_or(uri);
                 let lines: Vec<String> = v["params"]["diagnostics"]
                     .as_array()
@@ -1059,6 +1077,10 @@ impl Tool {
             self.remote.plumb_ack(p.id, false);
             return;
         };
+        if key.0 == lean::LANG && lean::VERBS.contains(&p.verb.as_str()) {
+            self.lean_verb(p, key);
+            return;
+        }
         let Ok(buf) = self.remote.node.state.buffer(span.buffer) else {
             self.remote.plumb_ack(p.id, false);
             return;

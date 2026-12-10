@@ -697,8 +697,8 @@ the user's shell.
 
 apex tool lsp attaches as the tool named lsp and runs language
 servers for the files open in it, one per workspace root: gopls,
-rust-analyzer, pyright, typescript-language-server and clangd unless a
-setting lsp.LANG names another command. Any other language is the
+rust-analyzer, pyright, typescript-language-server, clangd and Lean's
+(lake serve) unless a setting lsp.LANG names another command. Any other language is the
 extensions of its files and its server, two settings:
 
 	apex set lsp.ocaml.ext 'ml mli'

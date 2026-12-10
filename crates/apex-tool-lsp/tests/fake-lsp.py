@@ -102,6 +102,10 @@ while True:
                 else:
                     syms.append(sym)
         send({"jsonrpc": "2.0", "id": id_, "result": syms})
+    elif method == "$/lean/plainGoal":
+        # a goal that says where it was asked about
+        at = m["params"]["position"]
+        send({"jsonrpc": "2.0", "id": id_, "result": {"goals": ["h : at %d %d\n⊢ fake" % (at["line"], at["character"])]}})
     elif method == "textDocument/references":
         send({"jsonrpc": "2.0", "id": id_, "result": []})
     elif id_ is not None:

@@ -181,8 +181,8 @@ the user's shell. `Kill Win` ends it.
 top row and `apex ps` (`Kill lsp` ends it), and nothing in the daemon
 knows it. It runs one language server per workspace root for the
 files open in the session (`lsp.LANG` names the command: `apex set
-lsp.go gopls`; gopls, rust-analyzer, pyright, typescript-language-server
-and clangd are the defaults), opens and closes documents as buffers come
+lsp.go gopls`; gopls, rust-analyzer, pyright, typescript-language-server,
+clangd and Lean's `lake serve` are the defaults), opens and closes documents as buffers come
 and go, and feeds every edit incrementally, read off the entry stream.
 The nearest language marker determines the workspace root by default.
 `lsp.root` names an overriding marker for every language, and

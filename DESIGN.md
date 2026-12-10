@@ -1978,7 +1978,20 @@ left of the connection mark, the heartbeat's round trip and the log's
   is the server's diagnostics, written once they have been still for a
   second and a half -- a line being typed has errors that go with the
   next key -- and below them what the server said for the user
-  (`window/showMessage`), and that it exited, if it does. The preview
+  (`window/showMessage`), and that it exited, if it does. Lean is one
+  of its languages (`lake serve`, a project's root where its
+  `lean-toolchain` or lakefile is), and has a verb more, `Goal`
+  (`lean.rs`): a window at the project's root labelled `Goal` -- a
+  label, as the server's window has, and no `+Goal` in a name; one a
+  project, laid out and not stashed, as it is asked for -- that is
+  what Lean says of where the caret is, in whichever of the project's
+  files it last moved: the place (`T.lean:2:14`), the goals there
+  (`$/lean/plainGoal`), the expected type where no goal says it
+  (`$/lean/plainTermGoal`), and that line's messages whole (an
+  `#eval`'s answer). Asked again as the caret moves or the text
+  changes, once still; `Del` ends it. Not yet: where Lean has got to
+  in a file (`$/lean/fileProgress`), `\` abbreviations, what it
+  suggests (`Try this`), its widgets. The preview
   tool says a converter's complaint in the file's directory's errors
   window, the page left as it was, rather than ending.
 - *As built:* apex has one window. Everything else it has open is a tab

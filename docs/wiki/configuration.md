@@ -166,7 +166,7 @@ Sources: [crates/apex-core/src/state.rs:436-438](crates/apex-core/src/state.rs#L
 | `Preview.EXT` | `apex tool preview` (`converters::converter`) | session, then any attachment, then defaults | A command that reads the file on stdin and writes HTML. `md`/`markdown` default to `apex md`; `html`/`htm`/`svg` to `cat`. An empty value turns one off. |
 | `Preview.EXT`, then `Preview` | the UI's `preview_app`, for a rule with `-client=preview` | `Meta::setting(me, …)` | The app that previews the file on the UI's machine; with neither set, the platform's own previewer |
 | `Preview.md` | `apex tool agent`'s pages | the tool's `setting` | The Markdown converter; defaults to `apex md` |
-| `lsp.LANG` | `apex tool lsp` | the tool's `setting` | The server command for `go`, `rust`, `python`, `typescript` or `c`; defaults to `gopls`, `rust-analyzer`, `pyright-langserver --stdio`, `typescript-language-server --stdio`, `clangd` |
+| `lsp.LANG` | `apex tool lsp` | the tool's `setting` | The server command for `go`, `rust`, `python`, `typescript`, `c` or `lean`; defaults to `gopls`, `rust-analyzer`, `pyright-langserver --stdio`, `typescript-language-server --stdio`, `clangd`, `lake serve --` |
 | `lsp.LANG.root`, then `lsp.root` | `apex tool lsp` | the same | A workspace-root marker that takes precedence over the language's built-in markers |
 | `Newterm.shell` | `Newterm`, `apex term new` | the session's only (`setting(SERVER, …)`) | The shell a terminal runs; otherwise the daemon's `$SHELL`, otherwise `/bin/sh` |
 | `Newterm.scrollback` | new terminals | the session's only | Lines of history kept; `DEFAULT_SCROLLBACK` is 10000; a value that does not parse as a number is ignored |
