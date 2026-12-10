@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{canvas, div, px, rgb, AnyElement, Bounds, Context, HoverListenerMode, MouseButton, Pixels, ScrollWheelEvent, Window};
+use gpui::{canvas, div, px, rgb, AnyElement, Bounds, Context, HoverListenerMode, MouseButton, Pixels, ScrollEvent, Window};
 
 use apex_core::WindowId;
 
@@ -395,7 +395,7 @@ impl Acme {
                 this.shelf.touch(true, *on);
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(CARD_H));
                 let d = f32::from(if d.y.abs() >= d.x.abs() { d.y } else { -d.x });
                 this.shelf.hover(true);

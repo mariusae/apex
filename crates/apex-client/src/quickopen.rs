@@ -269,7 +269,7 @@ impl Acme {
         let q = self.quick.as_ref()?;
         let hint = format!("Open in {}", crate::sidebar::shown(&q.root, "").trim_end_matches('/'));
         let field = crate::shell::palette_field(crate::field::field_view(&q.filter, crate::tagedit::caret_on(q.caret_since), &hint, true));
-        let mut list = div().id("quick-rows").flex().flex_col().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+        let mut list = div().id("quick-rows").flex().flex_col().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
             if this.quick.as_mut().is_some_and(|q| q.wheel(crate::shell::wheel_rows(e))) {
                 this.quick_moved();
                 cx.notify();

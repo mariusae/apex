@@ -238,12 +238,12 @@ impl Key {
 }
 
 /// gpui's bindings: every key of the list that is one.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(cx: &gpui::App) -> Vec<KeyBinding> {
     let mut out = Vec::new();
     for k in KEYS {
         for keys in k.keys {
             if let Some(action) = k.action() {
-                out.push(KeyBinding::load(keys, action, None, false, None, &gpui::DummyKeyboardMapper).expect("a key of the list is a keystroke"));
+                out.push(KeyBinding::load(keys, action, None, false, None, cx).expect("a key of the list is a keystroke"));
             }
         }
     }
@@ -344,10 +344,19 @@ mod tests {
                 assert!(seen.insert(*keys), "{keys}: bound twice");
             }
         }
-        // (a keystroke gpui cannot read would panic here, not at launch)
-        let bound = bindings();
+        // (a keystroke gpui cannot read fails here, not at launch: the
+        // bindings themselves are made of the running app)
+        let mut bound = 0;
+        for k in KEYS.iter().filter(|k| k.action().is_some()) {
+            for keys in k.keys {
+                for stroke in keys.split_whitespace() {
+                    assert!(gpui::Keystroke::parse(stroke).is_ok(), "{keys}: not a keystroke");
+                }
+                bound += 1;
+            }
+        }
         let heard: usize = KEYS.iter().filter(|k| matches!(k.does, Heard(_))).map(|k| k.keys.len()).sum();
-        assert_eq!(bound.len(), seen.len() - heard);
+        assert_eq!(bound, seen.len() - heard);
         // the keys that are gone stay gone
         for gone in ["cmd-shift-p", "cmd-shift-j", "cmd-1", "cmd-9", "cmd-shift-k", "cmd-shift-[", "cmd-shift-]"] {
             assert!(!seen.contains(gone), "{gone}");

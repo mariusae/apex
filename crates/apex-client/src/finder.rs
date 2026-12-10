@@ -1430,7 +1430,7 @@ impl Acme {
             .flex_col()
             .px(px(crate::shell::POPOVER_PAD))
             .pb(px(crate::shell::POPOVER_PAD))
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
                 if this.finder.as_mut().is_some_and(|f| f.wheel(crate::shell::wheel_rows(e))) {
                     cx.notify();
                 }

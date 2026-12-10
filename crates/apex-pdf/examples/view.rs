@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use apex_pdf::view::{waker, PdfView};
 use apex_pdf::{Document, Pool};
-use gpui::{canvas, div, point, prelude::*, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseMoveEvent, Pixels, Point, ScrollWheelEvent, Window, WindowBounds, WindowOptions};
+use gpui::{canvas, div, point, prelude::*, px, rgb, size, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, Window, WindowBounds, WindowOptions};
 
 struct Viewer {
     view: PdfView,
@@ -107,7 +107,7 @@ impl Render for Viewer {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(40.));
                 this.view.scroll_by(-f32::from(d.x), -f32::from(d.y));
                 cx.notify();
@@ -149,7 +149,7 @@ fn main() {
         let title = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }), ..Default::default() },
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     let pool = Pool::new(0);
                     let view = PdfView::new(doc.clone(), &pool, waker(cx, |_: &mut Viewer, cx| cx.notify()));
@@ -160,7 +160,7 @@ fn main() {
                 })
             },
         )
-        .unwrap();
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });

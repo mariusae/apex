@@ -279,7 +279,7 @@ impl Render for Acme {
                     this.drop_paths(paths.paths(), window.mouse_position(), cx);
                 }))
                 .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-                .on_scroll_wheel(cx.listener(Self::scroll_wheel));
+                .on_scroll(cx.listener(Self::scroll_wheel));
             // the Mac's full screen (the green button) or apex's own (⌘L),
             // which takes the menu bar's band, round a notch where there is one
             self.fullscreen = window.is_fullscreen() || window.is_simple_fullscreen();
@@ -1151,7 +1151,8 @@ fn main() {
         cx.on_action(|_: &shell::FontBigger, cx| shell::zoom_or_resize(1, cx));
         cx.on_action(|_: &shell::FontSmaller, cx| shell::zoom_or_resize(-1, cx));
         cx.on_action(|_: &shell::FontActual, cx| shell::zoom_or_resize(0, cx));
-        cx.bind_keys(shell::bindings());
+        let keys = shell::bindings(cx);
+        cx.bind_keys(keys);
         // every key, before it is a binding's or a text's: the trackpad's
         // chord hears of it (`Acme::key_before`), since ⌘C pressed with
         // the finger still down is an action's and no `key_down` sees it
@@ -1279,38 +1280,46 @@ fn main() {
         // last time in apex's full screen: into it again once open, the
         // frame remembered the one to come back to
         let own_full = geometry.is_none() && session.is_none() && shell::remembered().first().is_some_and(|r| r.own_full);
-        let opened = open_window(cx, target, frame);
-        if let (true, Some(h)) = (own_full, opened) {
-            cx.defer(move |cx| {
-                let _ = h.update(cx, |acme, window, cx| {
-                    if !window.is_simple_fullscreen() {
-                        crate::fullscreen::toggle(acme, window);
-                        cx.notify();
+        let opening = open_window(cx, target, frame);
+        // what follows waits for the window: it is opened in a turn of
+        // gpui's own
+        cx.spawn(async move |cx| {
+            let opened = opening.await;
+            cx.update(move |cx| {
+                if let (true, Some(h)) = (own_full, opened) {
+                    cx.defer(move |cx| {
+                        let _ = h.update(cx, |acme, window, cx| {
+                            if !window.is_simple_fullscreen() {
+                                crate::fullscreen::toggle(acme, window);
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+                if let (true, Some(h)) = (choosing, opened) {
+                    let _ = h.update(cx, |acme, _, cx| acme.open_selector(cx));
+                }
+                if let (Some(why), Some(h)) = (stale.take(), opened) {
+                    let _ = h.update(cx, |acme, window, cx| acme.offer_restart(&why, window, cx));
+                }
+                if let Some(files) = start {
+                    if let Some(tab) = opened.and_then(|h| h.read(cx).ok().map(|a| a.tab)) {
+                        pool::Pool::start(cx, tab, pool::Why::Attaching, false, files);
                     }
-                });
+                }
+                shell::save_open(cx);
+                // the tabs of last time, attached again in the background and
+                // parked -- unless nothing is to be reopened: they wait in the bar
+                if !choosing {
+                    pool::Pool::restore(cx);
+                }
+                // the pointer goes while text is typed, and only then: not for a
+                // key that does something (gpui's default), which a tab switch is
+                cx.set_cursor_hide_mode(gpui::CursorHideMode::OnTyping);
+                cx.activate(true);
             });
-        }
-        if let (true, Some(h)) = (choosing, opened) {
-            let _ = h.update(cx, |acme, _, cx| acme.open_selector(cx));
-        }
-        if let (Some(why), Some(h)) = (stale.take(), opened) {
-            let _ = h.update(cx, |acme, window, cx| acme.offer_restart(&why, window, cx));
-        }
-        if let Some(files) = start {
-            if let Some(tab) = opened.and_then(|h| h.read(cx).ok().map(|a| a.tab)) {
-                pool::Pool::start(cx, tab, pool::Why::Attaching, false, files);
-            }
-        }
-        shell::save_open(cx);
-        // the tabs of last time, attached again in the background and
-        // parked -- unless nothing is to be reopened: they wait in the bar
-        if !choosing {
-            pool::Pool::restore(cx);
-        }
-        // the pointer goes while text is typed, and only then: not for a
-        // key that does something (gpui's default), which a tab switch is
-        cx.set_cursor_hide_mode(gpui::CursorHideMode::OnTyping);
-        cx.activate(true);
+        })
+        .detach();
         // quitting from the Dock or by AppleScript does not run our Quit
         // action: remember the windows before they close on the way out
         cx.on_app_quit(|cx| {
@@ -1331,8 +1340,10 @@ fn main() {
 }
 
 /// The window. apex has one, on a session, with the rest of what it has
-/// open as tabs in it.
-fn open_window(cx: &mut App, target: Target, frame: Option<WindowBounds>) -> Option<gpui::WindowHandle<Acme>> {
+/// open as tabs in it. gpui opens a window in a turn of its own, so
+/// this is the window once it is: a task to wait for, and to keep until
+/// then (dropped, the window is not opened).
+fn open_window(cx: &mut App, target: Target, frame: Option<WindowBounds>) -> gpui::Task<Option<gpui::WindowHandle<Acme>>> {
     let bounds = frame.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(760.)), cx)));
     let title = match &target {
         Target::Local(_) | Target::Choose(_) => "apex".to_string(),
@@ -1485,23 +1496,23 @@ fn open_window(cx: &mut App, target: Target, frame: Option<WindowBounds>) -> Opt
             view
         },
     );
-    if let Ok(h) = &opened {
+    cx.spawn(async move |cx| {
+        let h = match opened.await {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("apex-ui: open window: {e}");
+                return None;
+            }
+        };
         // the red button too: the session stays, parked
-        let h = *h;
         let _ = h.update(cx, |_, window, cx| {
             window.on_window_should_close(cx, move |_, cx| {
                 let _ = h.update(cx, |acme, _, cx| acme.park_into_pool(cx));
                 true
             });
         });
-    }
-    match opened {
-        Ok(h) => Some(h),
-        Err(e) => {
-            eprintln!("apex-ui: open window: {e}");
-            None
-        }
-    }
+        Some(h)
+    })
 }
 
 /// A window with nothing behind it when the local daemon cannot be

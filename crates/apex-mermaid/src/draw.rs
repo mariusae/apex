@@ -79,7 +79,7 @@ pub fn paint(scene: &Scene, origin: Point<Pixels>, scale: f32, palette: &dyn Fn(
     // paper under an edge's label -- is painted as a shape, which is
     // drawn among the lines in its turn.
     let mut lined = false;
-    window.paint_layer(all, |window| {
+    window.paint_layer(|window| {
         for item in &scene.items {
             if matches!(item, Item::Path { .. } | Item::Ellipse { .. }) {
                 lined = true;

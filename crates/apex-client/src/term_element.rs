@@ -113,13 +113,6 @@ pub struct TermElement {
     pub term: TermId,
 }
 
-impl IntoElement for TermElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TermElement {
     type RequestLayoutState = ();
     type PrepaintState = Option<Prepaint>;
@@ -310,7 +303,7 @@ impl Element for TermElement {
             // and underlines all of one order, each kind drawn in a batch,
             // instead of every glyph placed among all that is drawn so far
             // -- which, a cell at a time, was most of a frame's work
-            window.paint_layer(bounds, |window| {
+            window.paint_layer(|window| {
                 for (i, row) in pp.rows.iter().enumerate() {
                     let y = origin.y + lh * i as f32;
                     for &(x, n, c) in &row.bgs {

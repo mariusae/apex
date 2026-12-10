@@ -742,8 +742,7 @@ fn paint_glyphs(
     let mut sub = 0usize;
     let mut sub_x = px(0.);
     let mut ci = 0usize;
-    let line_bounds = Bounds::new(origin, size(layout.width, line_height * subs.len().max(1) as f32));
-    window.paint_layer(line_bounds, |window| {
+    window.paint_layer(|window| {
         for run in &layout.runs {
             // the run's face's slashed zero, where it has one to swap in
             let zero = zero_for(window, run.font_id);
@@ -1604,8 +1603,12 @@ fn retab(line: &mut WrappedLine, tabs: &[usize], maxtab: Pixels, wrap: Option<Pi
             .collect();
         let (xs, width, rows) = tab_layout(&cells, f32::from(maxtab), wrap.map(f32::from));
         let mut runs = lay.runs.clone();
+        let mut glyphs: Vec<Vec<gpui::ShapedGlyph>> = runs.iter_mut().map(|r| std::mem::take(&mut r.glyphs).into_vec()).collect();
         for (&(r, g), x) in at.iter().zip(xs) {
-            runs[r].glyphs[g].position.x = px(x);
+            glyphs[r][g].position.x = px(x);
+        }
+        for (run, glyphs) in runs.iter_mut().zip(glyphs) {
+            run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
         }
         let unwrapped = LineLayout { font_size: lay.font_size, width: px(width), ascent: lay.ascent, descent: lay.descent, runs, len: lay.len };
         let wrap_boundaries = rows.iter().map(|&i| WrapBoundary { run_ix: at[i].0, glyph_ix: at[i].1 }).collect();
@@ -3409,9 +3412,11 @@ fn to_columns(line: &mut WrappedLine, cells: &[(usize, usize)], xs: &[f32]) {
         let shift = |index: usize| shifts.get(cells.partition_point(|c| c.0 <= index).saturating_sub(1)).copied().unwrap_or(px(0.));
         let mut runs = lay.runs.clone();
         for run in &mut runs {
-            for g in &mut run.glyphs {
+            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            for g in &mut glyphs {
                 g.position.x += shift(g.index);
             }
+            run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
         }
         let width = lay.width + shifts.last().copied().unwrap_or(px(0.));
         let unwrapped = LineLayout { font_size: lay.font_size, width, ascent: lay.ascent, descent: lay.descent, runs, len: lay.len };
@@ -3603,13 +3608,6 @@ fn paint_foot(window: &mut Window, f: &Foot, at: Point<Pixels>, cx: &mut App) {
     let line = window.text_system().shape_line(SharedString::from(words), fs.size, &[run], None);
     let lift = ink_lift(window, &fs);
     let _ = line.paint(point(at.x + side + px(7.), top - lift), lh, gpui::TextAlign::Left, None, window, cx);
-}
-
-impl IntoElement for TextElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for TextElement {

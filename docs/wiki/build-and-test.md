@@ -26,7 +26,7 @@ Debug builds compile the workspace's own crates at `opt-level = 1`, which keeps 
 | `crates/apex-edit` | library | Edit language; criterion bench `edit` |
 | `crates/apex-core` | library | state machine; criterion bench `core`; `blake3` with the `pure` feature so it cross-compiles with no C or assembly |
 | `crates/apex-server` | library, `apexd`, `apex-bench` | its `build.rs` computes the build id |
-| `crates/apex-client` | `apex-ui` | gpui from Zed's git `main` branch |
+| `crates/apex-client` | `apex-ui` | gpui from its own repository (`zed-industries/gpui`), at the tag `v0.3.0` |
 | `crates/apex-cli` | `apex` | the public command |
 | `crates/apex-tool-*`, `apex-diff`, `apex-tool`, `apex-tool-bridge` | libraries and tools | see [Writing Tools](tool-sdk.md) |
 | `crates/ghostty-vt-sys` | FFI library | builds and links libghostty-vt and a C shim |

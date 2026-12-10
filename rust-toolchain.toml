@@ -1,0 +1,6 @@
+# gpui (0.3.0) is written for Rust 1.100: an older compiler does not
+# build it. The musl target is the app's Linux `apex` (mac/build-app.sh).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]
+targets = ["x86_64-unknown-linux-musl"]

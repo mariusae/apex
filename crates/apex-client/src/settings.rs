@@ -49,9 +49,13 @@ fn open_now(cx: &mut App) {
             v
         },
     );
-    if let Ok(h) = opened {
-        cx.set_global(Open(Some(h)));
-    }
+    // gpui opens it in a turn of its own: known as open once it is
+    cx.spawn(async move |cx| {
+        if let Ok(h) = opened.await {
+            cx.update(|cx| cx.set_global(Open(Some(h))));
+        }
+    })
+    .detach();
 }
 
 const WIDTH: f32 = 780.;

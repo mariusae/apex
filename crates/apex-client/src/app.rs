@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{
     point, px, Bounds, ClipboardItem, TouchPhase, Context, FocusHandle, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window,
 };
 
 use std::path::{Path, PathBuf};
@@ -7248,7 +7248,7 @@ impl Acme {
         self.term_scroll(t, n * dir as isize);
     }
 
-    pub fn scroll_wheel(&mut self, e: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn scroll_wheel(&mut self, e: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
         // an overlay up has the wheel (its list scrolls itself)
         if self.selector.is_some() || self.finder.is_some() || self.quick.is_some() || self.commands.is_some() {
             return;

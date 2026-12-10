@@ -424,7 +424,7 @@ impl Acme {
         let c = self.commands.as_ref()?;
         let hint = format!("Run a command in {}…", c.target);
         let field = crate::shell::palette_field(crate::field::field_view(&c.filter, c.caret_on(), &hint, true));
-        let mut list = div().id("command-rows").flex().flex_col().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+        let mut list = div().id("command-rows").flex().flex_col().px(px(crate::shell::POPOVER_PAD)).pb(px(crate::shell::POPOVER_PAD)).on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
             if this.commands.as_mut().is_some_and(|c| c.wheel(crate::shell::wheel_rows(e))) {
                 cx.notify();
             }

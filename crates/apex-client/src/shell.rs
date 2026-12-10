@@ -317,8 +317,8 @@ pub fn menus() -> Vec<Menu> {
 }
 
 /// The keys, as gpui binds them: `keys::KEYS`'s.
-pub fn bindings() -> Vec<KeyBinding> {
-    crate::keys::bindings()
+pub fn bindings(cx: &App) -> Vec<KeyBinding> {
+    crate::keys::bindings(cx)
 }
 
 /// The menu bar's items, flat: each menu's name, each item's name and
@@ -920,7 +920,7 @@ pub fn foot_keys(does: Option<&str>, own: Option<&str>) -> String {
 /// The wheel's turn over a picker's list, in rows (`List::wheel`): a
 /// wheel that clicks says lines, a trackpad pixels, a palette row's
 /// worth to the row.
-pub fn wheel_rows(e: &gpui::ScrollWheelEvent) -> f32 {
+pub fn wheel_rows(e: &gpui::ScrollEvent) -> f32 {
     match e.delta {
         gpui::ScrollDelta::Lines(p) => -f32::from(p.y),
         gpui::ScrollDelta::Pixels(p) => -f32::from(p.y) / 34.,
@@ -2145,7 +2145,7 @@ impl Acme {
         let field = palette_field(crate::field::field_view(&sel.filter, caret_on, &hint, true));
         // the rows in view alone; the keys move the cursor through the
         // rest and the wheel the rows, as in every picker
-        let mut list = div().id("picker-rows").flex().flex_col().px(px(POPOVER_PAD)).pb(px(POPOVER_PAD)).on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+        let mut list = div().id("picker-rows").flex().flex_col().px(px(POPOVER_PAD)).pb(px(POPOVER_PAD)).on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
             if this.selector.as_mut().is_some_and(|s| s.wheel(wheel_rows(e))) {
                 cx.notify();
             }
