@@ -176,6 +176,8 @@ impl Ticks {
     }
 }
 
+/// How far out from a mark its pulse goes at its strongest, a side.
+const PULSE: f32 = 4.;
 /// The ring of the lane's ground round the chosen stop, which stands
 /// it off the bar.
 const RING: f32 = 1.;
@@ -226,6 +228,9 @@ pub struct Marks {
     pub moving: bool,
     /// How many stops the lane's top holds, and its foot (`drawn`).
     pub ends: [f32; 2],
+    /// A stop just taken by reference, and how strong its pulse is now,
+    /// 0 to 1 (`shimmer::pulse`): its mark says so (`paint_lane`).
+    pub pulsed: Option<(usize, f32)>,
 }
 
 /// A stop as its lane has it: where its line is down the lane, from the
@@ -467,7 +472,7 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             }
         }
     }
-    Marks { places, marks, moving: false, ends }
+    Marks { places, marks, moving: false, ends, pulsed: None }
 }
 
 /// The ripple of a stop going into a lane's end (the top one?), `phase`
@@ -703,6 +708,13 @@ pub fn paint_lane(window: &mut Window, bounds: Bounds<Pixels>, l: Lane) {
     if let Some(mark) = l.chosen.and_then(|i| m.chosen(i)) {
         shape(window, mark.shape, mark.y, mark.wide + 2. * RING, mark.high + 2. * RING, ground);
         shape(window, mark.shape, mark.y, mark.wide, mark.high, inked(&mark));
+    }
+    // taken by reference: its mark in the accent, and a round of the
+    // accent's light out from it and gone, as a row's pulse is
+    if let Some((mark, v)) = m.pulsed.and_then(|(i, v)| m.chosen(i).map(|m| (m, v))) {
+        let accent: gpui::Hsla = rgb(th.accent).into();
+        shape(window, mark.shape, mark.y, mark.wide + 2. * PULSE * v, mark.high + 2. * PULSE * v, accent.opacity(0.45 * v));
+        shape(window, mark.shape, mark.y, mark.wide, mark.high, accent);
     }
 }
 #[cfg(test)]
