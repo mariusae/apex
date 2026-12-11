@@ -1105,6 +1105,14 @@ impl Tool {
         Ok(())
     }
 
+    /// Window `w`'s text drawn as the diff it is (`diff`, which makes
+    /// such a window, says how), or as its text again: for a tool that
+    /// keeps a diff in a window of its own.
+    pub fn set_diff(&mut self, w: impl Into<FaceRef>, on: bool) -> Result<()> {
+        self.propose(Proposal::Diff { window: w.into(), on })?;
+        Ok(())
+    }
+
     /// A diff (what `diff -u` or `git diff` writes) shown as one
     /// (DESIGN.md "Diffs"): its text in a window, drawn by the client
     /// as the diff it is -- each file under its name, its lines numbered

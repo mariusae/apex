@@ -2,8 +2,8 @@
 //! where things stood when the session began. Git, Sapling and
 //! Mercurial are known by the directory they keep at the root of a
 //! repository, and asked in their own words; what they say is written
-//! as it is, with one thing added -- each hunk's header is followed by
-//! the `path:line` it lands at, so B3 on it opens the file there.
+//! as it is, the diff a diff any tool would read: the window it is
+//! shown in draws it as one, and a line's number there opens the file.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,8 +78,9 @@ pub fn head(dir: &Path) -> Option<String> {
 
 /// What has changed in `dir`'s repository since `base` (a commit
 /// `head` gave), or since the last commit when there is no base: the
-/// status, a line a file, and then the diff without its `a/` `b/`
-/// prefixes, each hunk's header followed by where it lands.
+/// status, a line a file, and then the diff as the repository writes
+/// it, without its `a/` `b/` prefixes: its window draws it as a diff
+/// (`Tool::set_diff`), the status before it the diff's prose.
 pub fn changes(dir: &Path, base: Option<&str>) -> Result<String, String> {
     let r = repo(dir).ok_or_else(|| format!("{}: not in a git, sapling or mercurial repository", dir.display()))?;
     // asked at the root, so that every path is relative to it, which
@@ -111,55 +112,19 @@ pub fn changes(dir: &Path, base: Option<&str>) -> Result<String, String> {
         out.push_str(status);
         out.push_str("\n\n");
     }
-    out.push_str(&located(&diff));
+    out.push_str(&diff);
+    if !diff.is_empty() && !diff.ends_with('\n') {
+        out.push('\n');
+    }
     if out.trim().is_empty() {
         out.push_str("nothing changed\n");
     }
     Ok(out)
 }
 
-/// The diff with each hunk header followed by the `path:line` its new
-/// side starts at, which B3 opens.
-pub fn located(diff: &str) -> String {
-    let mut out = String::new();
-    let mut file: Option<String> = None;
-    for line in diff.lines() {
-        if let Some(p) = line.strip_prefix("+++ ") {
-            let p = p.split('\t').next().unwrap_or(p).trim();
-            file = if p == "/dev/null" { None } else { Some(p.to_string()) };
-        }
-        if line.starts_with("@@ ") {
-            if let (Some(f), Some(n)) = (&file, new_side_line(line)) {
-                out.push_str(line);
-                out.push_str(&format!("  {f}:{n}\n"));
-                continue;
-            }
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
-/// The line a hunk's new side begins at: the `+N` of `@@ -a,b +N,c @@`.
-fn new_side_line(header: &str) -> Option<usize> {
-    let plus = header.split_whitespace().find(|w| w.starts_with('+'))?;
-    plus[1..].split(',').next()?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_hunk_header_says_where_it_lands() {
-        let diff = "diff --git src/a.rs src/a.rs\n--- src/a.rs\n+++ src/a.rs\n@@ -1,3 +1,4 @@\n a\n+b\n c\n@@ -10,2 +11,3 @@\n x\n+y\n--- /dev/null\n+++ new.txt\n@@ -0,0 +1 @@\n+hi\n";
-        let got = located(diff);
-        assert!(got.contains("@@ -1,3 +1,4 @@  src/a.rs:1\n"), "{got}");
-        assert!(got.contains("@@ -10,2 +11,3 @@  src/a.rs:11\n"), "{got}");
-        assert!(got.contains("@@ -0,0 +1 @@  new.txt:1\n"), "{got}");
-        assert_eq!(new_side_line("@@ -5 +7 @@"), Some(7));
-    }
 
     #[test]
     fn a_git_repository_is_found_and_its_changes_said() {
@@ -193,7 +158,8 @@ mod tests {
         assert!(got.contains("+++ src/a.rs\n"), "{got}");
         assert!(got.contains("-b\n+B\n"), "{got}");
         assert!(got.contains("+d\n"), "{got}");
-        assert!(got.contains("  src/a.rs:1\n"), "{got}");
+        // (the diff as the repository wrote it: the window draws it)
+        assert!(got.contains("@@ -1,3 +1,4 @@\n"), "{got}");
         // no base: since the last commit only
         let got = changes(&sub, None).unwrap();
         assert!(!got.contains("+B\n"), "{got}");

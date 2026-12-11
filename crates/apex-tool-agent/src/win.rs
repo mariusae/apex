@@ -1730,11 +1730,12 @@ impl Pane {
     // ---- the changes ----
 
     /// `Changes`: what the agent's repository says has changed since
-    /// the session began -- the status, then the diff, each hunk's
-    /// header followed by the `path:line` it lands at -- in a window at
-    /// the root of the repository, `ROOT/-claude+ID+diff`, so that the
-    /// paths in it are B3'd from where they are relative to. Again,
-    /// and it is written afresh.
+    /// the session began -- the status, then the diff -- in a window at
+    /// the root of the repository, labelled with the agent, and drawn
+    /// as a diff, as `apex diff` shows one (`Tool::set_diff`): each
+    /// file under its name, the old beside the new, a line's number a
+    /// way to that line of the file, the paths taken from the root the
+    /// window is at. Again, and it is written afresh.
     fn changes_verb(&mut self, args: &str, at: Option<Range>) -> apex_tool::Result<bool> {
         let Some(key) = self.meant("Changes", args, at)? else { return Ok(!args.trim().is_empty()) };
         self.changes_for(&key)
@@ -1751,9 +1752,10 @@ impl Pane {
             Some(r) => format!("since the session began ({})", r.chars().take(12).collect::<String>()),
             None => "since the last commit (where the session began was not recorded)".to_string(),
         };
-        let body = match vcs::changes(cwd, a.rev.as_deref()) {
-            Ok(text) => format!("– changes in {} {since}\n\n{text}", root.display()),
-            Err(e) => format!("– {e}\n"),
+        let (body, diff) = match vcs::changes(cwd, a.rev.as_deref()) {
+            Ok(text) => (format!("– changes in {} {since}\n\n{text}", root.display()), true),
+            // (why there is no diff is said in plain text)
+            Err(e) => (format!("– {e}\n"), false),
         };
         let w = match self.diffs.iter().find(|(_, s)| **s == key).map(|(w, _)| *w) {
             Some(w) => w,
@@ -1770,6 +1772,7 @@ impl Pane {
             }
         };
         self.t.replace(w, 0, END, &body)?;
+        let _ = self.t.set_diff(w, diff);
         let _ = self.t.select(w, 0, 0);
         let _ = self.t.set_clean(w);
         Ok(true)

@@ -278,13 +278,19 @@ fn an_agents_log_is_a_block_and_b3_on_it_opens_the_transcript() {
     wait_text(&mut c, &pane_name, |t| t.contains("Removed."));
 
     // Changes: the repository's diff since the session began, in a
-    // window at its root, each hunk saying where it lands
+    // window at its root, drawn as a diff
     std::fs::write(proj.join("src/a.rs"), "a\nB\nb\n").unwrap();
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "Changes 0b1c".into() }, Duration::from_secs(5)).unwrap();
     let diff_name = format!("{}/ (claude 0b1c1425 diff)", proj.display());
     let text = wait_text(&mut c, &diff_name, |t| t.contains("@@"));
     assert!(text.starts_with(&format!("– changes in {} since the session began ({})\n\n M src/a.rs\n\n", proj.display(), &rev[..12])), "{text}");
-    assert!(text.contains("+++ src/a.rs\n@@ -1,2 +1,3 @@  src/a.rs:1\n"), "{text}");
+    assert!(text.contains("+++ src/a.rs\n@@ -1,2 +1,3 @@\n a\n+B\n b\n"), "{text}");
+    let dw = window_named(&c, &diff_name).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !c.node.pane(dw).is_some_and(|p| p.diff) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(c.node.pane(dw).is_some_and(|p| p.diff), "the changes are drawn as a diff");
 
     // History: the directory's past sessions; B3 on an id opens its transcript
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Window(w), text: "History".into() }, Duration::from_secs(5)).unwrap();

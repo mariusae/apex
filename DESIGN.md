@@ -2801,8 +2801,8 @@ that asked, having seen a pane's presence file, waits on the log and
 hands the decision to the agent; a prompt is `apex term send` into the
 agent's terminal; an agent is `Newterm claude`; its changes since the
 session began are its repository's own diff (git, sapling, mercurial),
-in a window at the repository's root with each hunk located as
-`path:line`; the directory's past sessions are listed as apex-acp's
+in a window at the repository's root drawn as a diff (as `apex diff`
+shows one, a line's number the way to that line); the directory's past sessions are listed as apex-acp's
 `Resume` lists them, and an id B3'd anywhere opens a transcript by a
 plumbing rule the tool offers. An agent in a terminal of the tool's own
 session (the recorded `apexsession` is this one's, which

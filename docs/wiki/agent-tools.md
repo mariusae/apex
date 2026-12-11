@@ -401,14 +401,14 @@ On each `Stop`, `show_page` moves the page to the new exchange, but only if it w
 
 ### Changes
 
-`Changes` writes a scratch window at the repository root, labelled `KIND ID diff`, and reuses it on later runs ([crates/apex-tool-agent/src/win.rs:1153-1198](crates/apex-tool-agent/src/win.rs#L1153-L1198)).
+`Changes` writes a scratch window at the repository root, labelled `KIND ID diff`, and reuses it on later runs. The window is drawn as a diff, the way `apex diff` shows one (`Tool::set_diff`, `Proposal::Diff`): each file under its name, old beside new, and each line number a link to that line of the file, with paths taken from the root the window is at. The status lines before the first file are drawn as plain text. If the repository cannot be read, the window says why in plain text and is not drawn as a diff ([crates/apex-tool-agent/src/win.rs:1153-1198](crates/apex-tool-agent/src/win.rs#L1153-L1198)).
 
 `vcs::repo` finds the nearest `.git`, `.sl` or `.hg` going up the tree; a `.git` file, as in a worktree, counts too. `vcs::head` records the base revision when the session starts, using `git rev-parse HEAD`, `sl whereami` or `hg id -i --debug`. `vcs::changes` runs the status command and then the diff against that base, so commits the agent made are included. With no base it diffs against the last commit:
 
 - git: `git diff --no-prefix --no-color BASE`
 - Sapling and Mercurial: `diff --noprefix --color=never -r BASE`
 
-`located` follows each hunk header with `path:line` for the start of the new side, so B3 opens the file there ([crates/apex-tool-agent/src/vcs.rs:36-148](crates/apex-tool-agent/src/vcs.rs#L36-L148)).
+The diff is written as the repository gives it ([crates/apex-tool-agent/src/vcs.rs](crates/apex-tool-agent/src/vcs.rs)).
 
 Sources: [crates/apex-tool-agent/src/page.rs:1-67](crates/apex-tool-agent/src/page.rs#L1-L67), [crates/apex-tool-agent/src/vcs.rs:1-148](crates/apex-tool-agent/src/vcs.rs#L1-L148), [crates/apex-tool-agent/src/win.rs:1067-1198](crates/apex-tool-agent/src/win.rs#L1067-L1198)
 
