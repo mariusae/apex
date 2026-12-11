@@ -191,6 +191,8 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-p"], Does::Act(Act::Commands)),
     key(&["cmd-["], Word("Back")),
     key(&["cmd-]"], Word("Fwd")),
+    key(&["cmd-alt-]"], Word("Next")),
+    key(&["cmd-alt-["], Word("Prev")),
     key(&["cmd-j"], Does::Act(Act::NextNotification)),
     // the session's
     key(&["cmd-t"], Does::Act(Act::NewSession)),

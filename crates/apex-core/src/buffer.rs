@@ -549,6 +549,11 @@ impl Buffer {
                     }
                 }
             }
+            // a run of output all of whose text is gone is no entry (an
+            // output window's: `Node::output`; what was cut of it)
+            if nd > 0 && self.kind == crate::entry::WinKind::Output {
+                o.items.retain(|it| it.end.is_none_or(|e| e > it.at));
+            }
         }
         for v in self.views.values_mut() {
             if nd > 0 {

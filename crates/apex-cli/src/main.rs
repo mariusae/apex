@@ -140,7 +140,7 @@ const RULE_FLAGS: &[Flag] = &[
     flag("says", "KEY=RE: what the window says of itself under KEY (apex win set) must match this regexp, whole; type is its text's kind, said or by its name's suffix"),
     flag("win", "the rule is for the window with this id alone (ids are never reused)"),
     flag("face", "with -win: for that face of the window alone, by its number there (as apex plumb rule ls prints it)"),
-    flag("kind", "the window must be: file, dir, term or errors"),
+    flag("kind", "the window must be: file, dir, term, errors or output"),
     flag("isfile", "this (expanded, relative to the window's directory) must be a file"),
     flag("isdir", "... a directory"),
     flag("edit", "open this (name or name:line) in the session"),
@@ -295,7 +295,7 @@ window. A file already open gets no second window." },
     Cmd { name: "win", usage: "apex win list [-json] [-names] [-where KEY=VALUE] | del WIN | rename WIN PATH | label WIN [TEXT] | set WIN KEY=VALUE... | get WIN [KEY] | status WIN STATE [kind=K] [progress=N] [MSG] | tag WIN [TEXT]", short: "list windows; delete, rename, label, status or tag one; say things of one", flags: &[], run: win, long: "\
 Win list prints every window, column by column, a line each, the
 fields separated by tabs: its id, its kind (file, dir, term, errors,
-web, preview), its marks (* for unsaved text; > for a live window, a
+output, web, preview), its marks (* for unsaved text; > for a live window, a
 process behind it, a terminal's or a win's, which is neither clean nor
 dirty; + for a scratch window, which is never saved; - for none), its
 path, its label, and its status (its state, and its message). A
@@ -722,7 +722,7 @@ apex tool bridge NAME attaches as the tool named NAME and speaks JSON,
 one object per line, on its standard input and output, so a tool can
 be written in any language without the wire protocol: commands in
 (windows, new, open, read, write, select, rename, live, delete, exec,
-errors, rule, unrule, ack, watch, set) answered in order, events out
+errors, output, rule, unrule, ack, watch, set) answered in order, events out
 (hello, plumb when a rule of the tool's matched, edit for a watched
 window, renamed, deleted, bye). The Go package under go/ is a client
 of it; its source lists every command and event. A tool in Rust uses
@@ -731,7 +731,8 @@ the apex-tool crate, which the bridge is built on, in-process.
 Its rules, gone when it exits: cmd-B3 on an identifier in a source file
 goes to the definition (B3 itself stays acme's look; on a laptop, where
 cmd-click is B3, ctrl-cmd-click is cmd-B3), and the tools menu of a
-source window offers Def Refs Type Hov Sig Fmt Rn. Definitions open and select; references, hover and signatures go
+source window offers Def Refs Type Hov Sig Fmt Rn. Definitions open and select; references are listed in the
+output window, a place a line with the line's text (Next and Prev go through them); hover and signatures go
 to the errors window; Fmt replaces the text with the server's formatting; Rn NAME
 renames. Back and Fwd are apex's own words, this tool running or not:
 they walk the session's navigation stack. Every jump (Def, B3 on
@@ -925,7 +926,7 @@ Predicates (all given must hold):
 	              in its own body
 	-face=N       with -win: in that face of the window instead, by its
 	              number there (apex plumb rule ls prints it)
-	-kind=K       file, dir, term, errors, web or preview
+	-kind=K       file, dir, term, errors, output, web or preview
 	-isfile=EXPR  EXPR, expanded, is a file (relative to the window's directory)
 	-isdir=EXPR   ... a directory
 Actions (exactly one):
@@ -957,10 +958,12 @@ would do."),
 A window has a path, a kind and perhaps a label, and these are its
 state, not words in its tag. A file's window has the file's path; a
 directory's ends in /; a terminal's is the directory its shell is in,
-labelled with the host or the command; a directory's errors window
-(command output) and a file's preview are at the directory or file,
-of kind errors and preview. A web window's path is its URL. A scratch
-window (errors, a tool's pane) is never saved and never dirty.
+labelled with the host or the command; a directory's output window
+(what commands run there printed, a run of it an entry of its
+outline), its errors window (what they complained of, and notes) and
+a file's preview are at the directory or file, of kind output, errors
+and preview. A web window's path is its URL. A scratch window (output,
+errors, a tool's pane) is never saved and never dirty.
 
 A window has a name, by which it is pointed at. %N is the window
 whose id is N (apex win list prints the ids, and with -names each
@@ -2588,7 +2591,7 @@ fn rule_of(f: &Parsed) -> Result<(PlumbRule, i32, bool), String> {
         _ => return Err("rule add: only one of -edit, -run, -client and -tool".into()),
     };
     let kind = match f.get("kind") {
-        Some(k) => Some(WinKind::parse(k).ok_or_else(|| format!("-kind={k}: file, dir, term or errors"))?),
+        Some(k) => Some(WinKind::parse(k).ok_or_else(|| format!("-kind={k}: file, dir, term, errors or output"))?),
         None => None,
     };
     let to = match f.get("to") {

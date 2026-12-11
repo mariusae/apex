@@ -40,7 +40,7 @@ The server reads the rest of the session through a `view: &Node` that the caller
 |---|---|---|
 | `Term(id, ev)` | terminal reader, forwarded by a thread in `Server::new` | term-shard entries (progress, marks, exit); `SetPath`/`Set` (the key `label`)/`Snarf` proposals, plus window status from OSC 9;4 working and OSC 7501 reports |
 | `ProcStarted { pid, … }` | a shell thread, once the child has a pid | a `MetaOp::ProcStart` |
-| `Shell { out, err, exit, mode, … }` | a shell thread, when the child exits | `Errors`, `ReplaceRange`, `Status` proposals and a `ProcExit` |
+| `Shell { out, err, exit, mode, … }` | a shell thread, when the child exits | `Output`, `Errors`, `ReplaceRange`, `Status` proposals and a `ProcExit` |
 | `File(path)` | the `notify` watcher | `SetContent` or `Stale`; a directory relisted |
 | `Rescan` | a thread that ticks every `RESCAN` (2 s) | the same, for changes no watcher reported |
 
@@ -77,7 +77,7 @@ When a user B2s a word, the leader's `Node::exec` resolves it. If a rule has *cl
 ```mermaid
 flowchart TD
     E["pending exec (ctx, seq, text)"] --> P{"starts with | < > ?"}
-    P -->|yes| Pipe["spawn_shell with ShellMode Replace or Errors"]
+    P -->|yes| Pipe["spawn_shell with ShellMode Replace or Output"]
     P -->|no| C{"claimed by a rule here and not plain?"}
     C -->|yes| V["verb_request: push to plumb_starts"]
     C -->|no| B{"plain and a leader built-in?"}
@@ -93,12 +93,12 @@ flowchart TD
     O -->|yes| V
     O -->|no| TT{"terminal window?"}
     TT -->|yes| TY["type the line to the shell"]
-    TT -->|no| SH["spawn_shell, output to +Errors"]
+    TT -->|no| SH["spawn_shell, stdout to Output, stderr to Errors"]
 ```
 
 A few cases need more explanation:
 
-- **Pipes.** The input is the exec's recorded span (`ExecAt`: buffer, `q0..q1`, version) read from the view. `|` and `<` replace that range with the output: `ShellMode::Replace` produces a `ReplaceRange { select: true, version }` that is valid only at the recorded version. `>` sends the output to `+Errors`. `<` gets no stdin, and a pipe with no buffer also sends its output to `+Errors`.
+- **Pipes.** The input is the exec's recorded span (`ExecAt`: buffer, `q0..q1`, version) read from the view. `|` and `<` replace that range with the output: `ShellMode::Replace` produces a `ReplaceRange { select: true, version }` that is valid only at the recorded version. `>` sends the output to the output window. `<` gets no stdin, and a pipe with no buffer also sends its output to the output window.
 - **`Newterm`.** `Newterm cmd args` makes the terminal run that command instead of a shell. The session settings `Newterm.shell` (the shell to use) and `Newterm.scrollback` (lines of history, via `scrollback_setting`, default 10000) are read from the view's metalog and passed to `new_term`.
 - **Words in a terminal.** In a terminal window, a word that nothing else took is typed into the running shell with a trailing newline. No second shell is started beside it. The test `b2_in_a_terminal_types_the_text_to_the_program_there` checks this, and also that a rule's verb in a terminal still goes to the rules.
 - **`Win`.** This runs `apex tool win …` (see [win and Language Servers](tool-win-and-lsp.md)) under the name `Win`, so `Kill Win` ends it.
@@ -166,7 +166,7 @@ sequenceDiagram
     H->>L: proposals applied
 ```
 
-When `pump` handles a `Shell` event, it records `ProcExit`. A non-empty exit adds `"{name}: exit {exit}\n"` to `+Errors`. Output goes to `+Errors` or replaces the range, stderr goes to `+Errors`, and a final `Status { Done }` closes the exec.
+When `pump` handles a `Shell` event, it records `ProcExit`. A non-empty exit adds `"{name}: exit {exit}\n"` to `+Errors`. Under `ShellMode::Output` (a command run by B2, and `>cmd`) the standard output becomes a `Proposal::Output`: a run in the directory's output window, titled with the command, with the exit status as a number. Under `ShellMode::Errors` (the profile, an attach script, a tool started by a rule) it goes to the errors window, and under `Replace` it replaces the range. stderr goes to the errors window, and a final `Status { Done }` closes the exec.
 
 Sources: [crates/apex-server/src/lib.rs:244-271](crates/apex-server/src/lib.rs#L244-L271), [crates/apex-server/src/lib.rs:787-816](crates/apex-server/src/lib.rs#L787-L816), [crates/apex-server/src/lib.rs:1197-1218](crates/apex-server/src/lib.rs#L1197-L1218), [crates/apex-server/src/lib.rs:2051-2089](crates/apex-server/src/lib.rs#L2051-L2089), [crates/apex-server/src/lib.rs:2126-2159](crates/apex-server/src/lib.rs#L2126-L2159), [crates/apex-server/src/lib.rs:2197-2313](crates/apex-server/src/lib.rs#L2197-L2313), [crates/apex-server/tests/server.rs:380](crates/apex-server/tests/server.rs#L380), [crates/apex-server/tests/server.rs:1385](crates/apex-server/tests/server.rs#L1385), [crates/apex-server/tests/signals.rs:1-46](crates/apex-server/tests/signals.rs#L1-L46)
 

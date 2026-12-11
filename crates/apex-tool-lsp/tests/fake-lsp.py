@@ -107,6 +107,11 @@ while True:
         at = m["params"]["position"]
         send({"jsonrpc": "2.0", "id": id_, "result": {"goals": ["h : at %d %d\n⊢ fake" % (at["line"], at["character"])]}})
     elif method == "textDocument/references":
-        send({"jsonrpc": "2.0", "id": id_, "result": []})
+        # two, in the document asked about: where it is asked, and the
+        # file's first line
+        uri, at = m["params"]["textDocument"]["uri"], m["params"]["position"]
+        here = {"start": at, "end": at}
+        top = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+        send({"jsonrpc": "2.0", "id": id_, "result": [{"uri": uri, "range": here}, {"uri": uri, "range": top}]})
     elif id_ is not None:
         send({"jsonrpc": "2.0", "id": id_, "result": None})

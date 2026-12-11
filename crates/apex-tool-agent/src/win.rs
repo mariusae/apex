@@ -420,7 +420,7 @@ impl Pane {
         let look_any = t.offer(Rule::plumb().text(r"[0-9a-fA-F]{6,}(-[0-9a-fA-F]{4,})*").priority(-1))?;
         // a selection, with where it is, for an agent's prompt
         let mut copy = Vec::new();
-        for kind in [WinKind::File, WinKind::Dir, WinKind::Errors] {
+        for kind in [WinKind::File, WinKind::Dir, WinKind::Errors, WinKind::Output] {
             copy.push(t.offer(Rule::verb("CopyContext").kind(kind))?);
         }
         let home = std::env::var("HOME").ok();

@@ -71,6 +71,7 @@ mod pool;
 mod quickopen;
 mod procs;
 mod text_element;
+mod walk;
 mod theme;
 mod warp;
 mod watch;

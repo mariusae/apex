@@ -1743,7 +1743,15 @@ impl Acme {
                     return crate::attention::beep();
                 }
                 let _ = self.node.mark(&mut self.log, w.view());
-                self.chord_cut(w.view(), cx);
+                // (a run of an output window is copied, as a terminal's
+                // command is: cut and put back, the text would be there
+                // again and its entry not -- `Node::output`; Cut takes
+                // it out, selected)
+                if self.node.kind_of(w) == apex_core::WinKind::Output {
+                    self.chord_copy(w.view(), cx);
+                } else {
+                    self.chord_cut(w.view(), cx);
+                }
                 self.after();
                 // (in a list the text may be out of sight: the row says it)
                 if row {

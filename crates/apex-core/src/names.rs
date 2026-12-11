@@ -319,7 +319,7 @@ impl Node {
     /// though a name that is no path (a page's address) finds its page.
     pub fn at_path(&self, path: &str) -> Option<FaceRef> {
         let all = || self.state.windows.values().flat_map(|w| w.bodies().map(|(at, _)| at)).filter(|at| self.path_of(*at) == path);
-        let own = |at: &FaceRef| !matches!(self.kind_of(*at), WinKind::Errors | WinKind::Page);
+        let own = |at: &FaceRef| !matches!(self.kind_of(*at), WinKind::Errors | WinKind::Output | WinKind::Page);
         let rooted = path.starts_with('/');
         all().find(|at| own(at) && at.face.is_none()).or_else(|| all().find(own)).or_else(|| all().find(|at| !rooted || self.kind_of(*at) != WinKind::Page))
     }

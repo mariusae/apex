@@ -188,7 +188,7 @@ Sources: [crates/apex-core/src/node.rs:17-64](crates/apex-core/src/node.rs#L17-L
 3. `Intent::Undo { n }` is performed here as `n` undos, or `-n` redos.
 4. Every other intent, along with the output and warnings, is returned in `EditRun` ([node.rs:213-219](crates/apex-core/src/node.rs#L213-L219)).
 
-The `Edit` built-in appends the output and each warning to the window's +Errors. It then fails with "Edit: file and pipe commands are not supported here yet" if any intents remain ([node.rs:2202-2215](crates/apex-core/src/node.rs#L2202-L2215)). The changes are applied before that error is raised. Errors from the Edit language come back as `CoreError::Edit`. A server-side `Proposal::Edit` takes the same route, running `Edit {program}` through `exec` ([proposal.rs:445-448](crates/apex-server/src/proposal.rs#L445-L448)). See [tests/core.rs:119-140](crates/apex-core/tests/core.rs#L119-L140).
+The `Edit` built-in puts what the program printed in the directory's output window (`Node::output`, a run titled `Edit PROGRAM`) and appends each warning to its errors window. It then fails with "Edit: file and pipe commands are not supported here yet" if any intents remain ([node.rs:2202-2215](crates/apex-core/src/node.rs#L2202-L2215)). The changes are applied before that error is raised. Errors from the Edit language come back as `CoreError::Edit`. A server-side `Proposal::Edit` takes the same route, running `Edit {program}` through `exec` ([proposal.rs:445-448](crates/apex-server/src/proposal.rs#L445-L448)). See [tests/core.rs:119-140](crates/apex-core/tests/core.rs#L119-L140).
 
 Sources: [crates/apex-core/src/node.rs:213-219](crates/apex-core/src/node.rs#L213-L219), [crates/apex-core/src/node.rs:1780-1813](crates/apex-core/src/node.rs#L1780-L1813), [crates/apex-core/tests/core.rs:119-140](crates/apex-core/tests/core.rs#L119-L140)
 
@@ -264,7 +264,7 @@ Execs deferred to the server are picked up by `Server::poll_execs` ([lib.rs:1029
 |---|---|
 | `Cut` `Paste` `Snarf` `Undo` `Redo` | On `edit_target(ctx)`; nothing if there is none |
 | `Look [text]` | Searches the body for the text, or for the body's selection; in pages and terminals, queued for the client |
-| `Edit prog` | `run_edit`; output and warnings go to +Errors |
+| `Edit prog` | `run_edit`; output goes to the output window, warnings to the errors window |
 | `New` | A new empty buffer in a window placed by `make_window`; makes a column if there are none; sets `seltext` to it |
 | `Newcol` | A new column with one empty window |
 | `Delcol` | `colclean` (warn once per dirty window), then deletes every window and the column |

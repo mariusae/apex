@@ -855,6 +855,12 @@ pub struct Acme {
     /// Each diagnostic window's text as this client last saw it: what is
     /// new against it is a toast (`diagnostic_news`).
     pub diag_seen: std::collections::HashMap<WindowId, String>,
+    /// The output windows, and how long each one's text was when last
+    /// looked at (`output_news`).
+    pub output_seen: std::collections::HashMap<WindowId, usize>,
+    /// The output window `Next` and `Prev` go through: the one last
+    /// printed to, or last acted in (`walk.rs`).
+    pub walked: Option<WindowId>,
     /// The diagnostic windows there at the start have been seen.
     pub diag_primed: bool,
     /// Windows on their way to where the tiling put them.
@@ -2490,6 +2496,8 @@ impl Acme {
             toasts: Vec::new(),
             toasts_at: Default::default(),
             diag_seen: Default::default(),
+            output_seen: Default::default(),
+            walked: None,
             diag_primed: false,
             sidebar_hover: None,
             session_drag: None,
@@ -2638,6 +2646,8 @@ impl Acme {
         self.hint_answers();
         // what is new in the diagnostic windows: toasts
         self.diagnostic_news();
+        // and which output window was printed to last (`Next` walks it)
+        self.output_news();
         for (v, q) in self.node.take_shows() {
             // errors just written to a diagnostic window not open: its
             // toast says them, and it is not brought out
@@ -4187,7 +4197,11 @@ impl Acme {
         let verbs = n.window_verbs(w);
         // and the tools' words for it, which the user cannot erase
         let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(shown), n.window_says(w));
-        let label = n.label_of(at).or_else(|| (kind == WinKind::Errors).then(|| "Errors".into()));
+        let label = n.label_of(at).or_else(|| match kind {
+            WinKind::Errors => Some("Errors".into()),
+            WinKind::Output => Some("Output".into()),
+            _ => None,
+        });
         // the lenses it has, on it or not (`Node::window_lenses`): each
         // its icon -- a tool's own set for it, else apex's for the
         // lenses it knows -- or its name; a preview in a window of its
@@ -8334,6 +8348,17 @@ impl Acme {
         }
     }
 
+    /// A chord's B2 where the text is to be kept though it could be
+    /// cut: what is selected in `v` copied, and said so.
+    pub(crate) fn chord_copy(&mut self, v: ViewId, cx: &mut Context<Self>) {
+        let sel = self.node.selection(v).ok().filter(|(q0, q1)| q0 < q1);
+        self.snarf(v, Snarfed::Asked, cx);
+        self.mouse.cut_chord = false;
+        if sel.is_some() {
+            self.copied_sel(v);
+        }
+    }
+
     /// A chord's paste. After its cut it is acme's copy, 1-2-3: what was
     /// cut is back, selected. Nothing more is said of it: the text was
     /// seen to go and come back, which says it was taken.
@@ -9034,6 +9059,13 @@ impl Acme {
                 self.mark_all_seen(cx);
                 true
             }
+            // Next, Prev: to the next place of the list last printed, or
+            // the one before (`walk.rs`; a diff's page answers them
+            // itself, before this)
+            ClientWord::Next | ClientWord::Prev => {
+                self.walk(word == ClientWord::Prev, ctx, cx);
+                true
+            }
             // Send in a terminal, as win's: the selection (swept with B1),
             // typed into the shell with a newline; without one, the server
             // sends the snarf buffer. (In a window of text it is the
@@ -9208,6 +9240,8 @@ impl Acme {
         if text.is_empty() {
             return;
         }
+        // (B3 in an output window: its list is the one walked now)
+        self.walk_here(ctx.at());
         match &mut self.backend {
             Backend::Local(server) => {
                 let req = PlumbReq { ctx, text: text.to_string(), dir: None, verb: verb.unwrap_or("plumb").into(), edit_only: false, dry: false, exec: None, at, sel, alt, reverse, word: None };

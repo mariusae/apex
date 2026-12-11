@@ -1969,6 +1969,46 @@ left of the connection mark, the heartbeat's round trip and the log's
   window always has. Working, its card comes out of the stash's bunch
   as a notified one does, its handle turning (or filling), and goes back
   when the work ends.
+- *As built (protocol 98):* a directory has an **output** window beside
+  its errors window (kind `Output`, at the directory's path as the
+  errors window is, labelled `Output`; `Node::output`,
+  `Proposal::Output`). Acme puts all a command says in `+Errors`, and
+  apex made that window a diagnostic one, kept out of the way and said
+  in toasts -- right for what went wrong, and wrong for what was asked
+  for: grep's lines, run from a tag to be gone through with B3, were
+  six lines of a toast for eight seconds. So the two are told apart by
+  the stream, as Unix tells them: what a command run by B2 prints on
+  its standard output (and `>cmd`'s, and what an Edit program's `p` and
+  `=` print) goes to the output window; what it says on its standard
+  error, and how it ended if badly, go to the errors window still, with
+  apex's own notes (`ID`, a refusal). A compiler's complaints are on
+  its standard error and stay toasts unless it is run with the two
+  joined. A tool says which it means: `Tool::output` beside
+  `Tool::errors` (the bridge's `output`, Go's `Tool.Output`); `Refs`
+  lists its references there, each with its line's text.
+
+  The output window is no diagnostic: it is made in a column, on
+  screen, and brought back from the stash by what is printed next. It
+  is a transcript. Each run is put at its end under a line that says
+  what it answers (`% ` and the command), its output selected and
+  shown, and is an entry of the buffer's outline -- its title the
+  command, its output what was printed, its `exit` how it ended, its id
+  a number -- so a run has what any section has: a mark in the lane (in
+  the failed tone, for one that failed), a reference, and its text
+  taken whole from its mark. A run that printed nothing is no entry.
+  The text is editable and never saved; a run cut out whole is an entry
+  no more (`Buffer::adjust_views`). The chord on a run's mark copies
+  and does not cut, as on a terminal's command: cut and put back, the
+  text would return without its entry.
+
+  **`Next` and `Prev`** (⌥⌘] and ⌥⌘[; the client's, `walk.rs`) go
+  through a run's places -- its lines that begin `path:line` or
+  `path:line:col` -- one at a time, from wherever the keys are: the
+  place is selected in the list and gone to as B3 on it goes. The
+  list's selection is where the walk is: a run just printed is selected
+  whole, and the walk begins at its first place; a click in the list
+  moves it. The list walked is the output window last printed to, or
+  last acted in. A diff's page answers the same two words itself.
 - *As built:* `apex tool lsp` gives each server it starts (one a
   language and a project root) a diagnostic window at the root,
   labelled with the server's name (its command's, or its script's when

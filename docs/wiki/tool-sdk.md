@@ -358,7 +358,8 @@ Sources: [crates/apex-tool/src/lib.rs:83-111](crates/apex-tool/src/lib.rs#L83-L1
 
 The remaining calls are small:
 
-- `errors(dir, text)` appends to `+Errors` for `dir` or the session.
+- `errors(dir, text)` appends to the errors window for `dir` or the session: what went wrong or is worth a note. It is shown in a toast.
+- `output(dir, title, text)` appends an entry to the output window for `dir` or the session, under `title`: what the user asked the tool for. The window is on screen and the entry is kept (`Node::output`). The bridge's command is `output`, and the Go package's is `Tool.Output`.
 - `snarf(text)` sets the snarf buffer and the clipboard of every UI ([crates/apex-tool/tests/tool.rs:436-454](crates/apex-tool/tests/tool.rs#L436-L454)).
 - `exec_in(w, text)` and `exec(text)` run `text` as B2 would, as `Proposal::Exec`: in a window's own body, or the top row. `exec_at(Some(face), text)` runs it in a face, where a word acts on that face's text.
 - `delete(w)` of a window is just `exec_in(Some(w), "Del")`. Of a face it is `Proposal::Unface`: the face is the tool's own, and nothing is asked.

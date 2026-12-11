@@ -79,8 +79,13 @@ const RESCAN: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub enum ShellMode {
-    /// Output goes to `dir/+Errors`.
+    /// Output goes to `dir`'s errors window.
     Errors { dir: Option<String> },
+    /// What it prints is what was asked for: its standard output goes
+    /// to `dir`'s output window, an entry there under `title` (the
+    /// command as it was run), and what it complains of to the errors
+    /// window still.
+    Output { dir: Option<String>, title: String },
     /// Output replaces a range of a buffer (`|cmd`, `<cmd`).
     Replace { dir: Option<String>, buffer: BufferId, version: Version, q0: usize, q1: usize },
 }
@@ -95,6 +100,8 @@ pub struct EditRun {
     version: Version,
     /// Where its errors go.
     dir: String,
+    /// The program, as it was run: what its printing is the answer to.
+    program: String,
     outcome: Result<apex_edit::Outcome, String>,
     /// The interpreter, with the last pattern the program left.
     edit: apex_edit::Edit,
@@ -448,7 +455,7 @@ impl Server {
             // a path with its slash is a directory, and the window's own:
             // a directory's, an errors window's, and a scratch window's
             // at one (win's shell, a tool's pane), whatever its kind
-            if (name.ends_with('/') || matches!(leader.kind_of(w), WinKind::Dir | WinKind::Errors)) && p.is_dir() {
+            if (name.ends_with('/') || matches!(leader.kind_of(w), WinKind::Dir | WinKind::Errors | WinKind::Output)) && p.is_dir() {
                 return p.to_path_buf();
             }
             if let Some(parent) = p.parent() {
@@ -1385,6 +1392,11 @@ impl Server {
                             props.push(Proposal::Errors { dir, text: out });
                         }
                     }
+                    ShellMode::Output { dir, title } => {
+                        if !out.is_empty() {
+                            props.push(Proposal::Output { dir, title, text: out, exit: Some(exit_code(&exit)) });
+                        }
+                    }
                     ShellMode::Replace { dir, buffer, version, q0, q1 } => {
                         props.push(Proposal::ReplaceRange { select: true, dir, buffer, version, q0, q1, text: out });
                     }
@@ -1736,7 +1748,9 @@ impl Server {
                 .map(|b| b.text.slice(at.q0, at.q1))
                 .unwrap_or_default();
             let mode = match (kind, at.buffer) {
-                (b'>', _) | (_, None) => ShellMode::Errors { dir: errdir },
+                // (what a command makes of the selection, or of nothing,
+                // and puts nowhere in the text: an answer)
+                (b'>', _) | (_, None) => ShellMode::Output { dir: errdir, title: text.trim().to_string() },
                 (_, Some(b)) => ShellMode::Replace { dir: errdir, buffer: b, version: at.version, q0: at.q0, q1: at.q1 },
             };
             let stdin = if kind == b'<' { None } else { Some(input) };
@@ -1893,9 +1907,11 @@ impl Server {
                     self.term_type(log, t, &text);
                     return Ok(Some(props));
                 }
-                // anything else is a shell command; output goes to +Errors
+                // anything else is a shell command: what it prints goes to
+                // the directory's output window, what it complains of to
+                // its errors window
                 let env = self.command_env(view, ctx);
-                self.spawn_shell(ctx, seq, text.to_string(), dir, None, ShellMode::Errors { dir: errdir }, env);
+                self.spawn_shell(ctx, seq, text.to_string(), dir, None, ShellMode::Output { dir: errdir, title: text.trim().to_string() }, env);
                 return Ok(None);
             }
         }
@@ -1953,7 +1969,7 @@ impl Server {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let outcome = edit.run_over(&text, &sections, dot, own.as_deref(), &program, &mut host).map_err(|e| e.0);
-            let run = EditRun { ctx, exec: seq, window: w, buffer: b, version, dir: dir.to_string_lossy().to_string(), outcome, edit, written: host.written, own_hash: host.own_hash, refused: host.refused };
+            let run = EditRun { ctx, exec: seq, window: w, buffer: b, version, dir: dir.to_string_lossy().to_string(), program, outcome, edit, written: host.written, own_hash: host.own_hash, refused: host.refused };
             let _ = tx.unbounded_send(ServerEvent::Edit(Box::new(run)));
         });
         Ok(())
@@ -1963,7 +1979,7 @@ impl Server {
     /// changes to the leader (`Proposal::EditDone`), then what it did to
     /// the window's name and the windows it opened or closed.
     fn edit_done(&mut self, view: &Node, run: EditRun) -> Vec<Proposal> {
-        let EditRun { ctx, exec, window: w, buffer: b, version, dir, outcome, edit, written, own_hash, refused } = run;
+        let EditRun { ctx, exec, window: w, buffer: b, version, dir, program, outcome, edit, written, own_hash, refused } = run;
         self.edit = edit;
         for (path, hash) in written {
             self.watches.written.insert(path, hash);
@@ -1983,9 +1999,10 @@ impl Server {
                 return props;
             }
         };
+        // (what `p` and `=` printed is what was asked for)
         let output = out.output_string();
         if !output.is_empty() {
-            props.push(Proposal::Errors { dir: errdir.clone(), text: output });
+            props.push(Proposal::Output { dir: errdir.clone(), title: format!("Edit {program}"), text: output, exit: None });
         }
         for wmsg in &out.warnings {
             props.push(Proposal::Errors { dir: errdir.clone(), text: format!("{wmsg}\n") });
@@ -2933,6 +2950,7 @@ pub fn perform(node: &mut Node, log: &mut Log, props: Vec<Proposal>) -> Option<W
 fn proc_out(m: &ShellMode) -> ProcOut {
     match m {
         ShellMode::Errors { dir } => ProcOut::Errors { dir: dir.clone() },
+        ShellMode::Output { dir, .. } => ProcOut::Output { dir: dir.clone() },
         ShellMode::Replace { buffer, .. } => ProcOut::Buffer(*buffer),
     }
 }
@@ -3116,8 +3134,18 @@ fn now_secs() -> u64 {
 
 fn mode_dir(m: &ShellMode) -> Option<String> {
     match m {
-        ShellMode::Errors { dir } | ShellMode::Replace { dir, .. } => dir.clone(),
+        ShellMode::Errors { dir } | ShellMode::Output { dir, .. } | ShellMode::Replace { dir, .. } => dir.clone(),
     }
+}
+
+/// How a command ended, as a number, of what its wait message says
+/// (`exit`: empty for one that ended well, else acme's `exit status N`,
+/// or a signal's name): 0, the status, or 1 for an end that has none.
+fn exit_code(exit: &str) -> i32 {
+    if exit.is_empty() {
+        return 0;
+    }
+    exit.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|n| n.parse().ok()).filter(|n| *n != 0).unwrap_or(1)
 }
 
 pub fn column_of(leader: &Node, ctx: ExecCtx) -> Result<ColumnId, String> {
@@ -3623,14 +3651,16 @@ pub fn self_exe() -> Option<PathBuf> {
 
 /// The `apex` binary, for scripts the server writes: this executable
 /// when it is apex, else (a test binary in a dev tree) the `apex` beside
-/// it or one directory up, else `apex` on the path.
+/// it or in a directory above it -- as far up as cargo puts a test's
+/// binary under the profile's directory, `debug/build/PKG/HASH/out`
+/// since Rust 1.100, `debug/deps` before -- else `apex` on the path.
 pub fn apex_command() -> String {
     if let Some(exe) = self_exe() {
         if exe.file_name().map(|n| n == "apex").unwrap_or(false) {
             return exe.display().to_string();
         }
         if let Some(dir) = exe.parent() {
-            for d in [dir.to_path_buf(), dir.parent().map(|p| p.to_path_buf()).unwrap_or_default()] {
+            for d in dir.ancestors().take(5) {
                 let p = d.join("apex");
                 if p.is_file() {
                     return p.display().to_string();

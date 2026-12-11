@@ -473,6 +473,10 @@ impl Bridge {
                 self.tool.errors(v["dir"].as_str(), v["text"].as_str().ok_or("text")?).map_err(e)?;
                 Ok(json!({}))
             }
+            "output" => {
+                self.tool.output(v["dir"].as_str(), v["title"].as_str().ok_or("title")?, v["text"].as_str().ok_or("text")?).map_err(e)?;
+                Ok(json!({}))
+            }
             "switch" => {
                 let session = v["session"].as_str().ok_or("session")?;
                 let w = v["window"].as_u64().map(WindowId);

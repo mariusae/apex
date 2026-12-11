@@ -2699,7 +2699,7 @@ impl Node {
             return None;
         }
         match self.kind_of(w) {
-            WinKind::Dir | WinKind::Errors | WinKind::Term => Some(match path.trim_end_matches('/') {
+            WinKind::Dir | WinKind::Errors | WinKind::Output | WinKind::Term => Some(match path.trim_end_matches('/') {
                 "" => "/".to_string(),
                 d => d.to_string(),
             }),
@@ -2755,6 +2755,67 @@ impl Node {
         self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0, q1: end }))?;
         self.shows.push((view, q0));
         Ok(window)
+    }
+
+    /// A directory's output window, or the session's with no directory:
+    /// its path the directory's, with its slash, as its errors window's
+    /// is.
+    pub fn output_window(&self, dir: Option<&str>) -> Option<WindowId> {
+        self.window_of(&errors_path(dir), WinKind::Output)
+    }
+
+    /// What was asked for in `dir` (or of the session), and answered:
+    /// `text`, what a command run there printed or a tool found, put at
+    /// the end of the directory's output window under a line that says
+    /// what it answers (`title`: the command), and an entry of the
+    /// window's outline -- the line its title, the text its output,
+    /// `exit` how it ended. The window is made in the last column if
+    /// there is none, and brought back from the stash if it is there:
+    /// it is what was asked for, and is on screen, the new entry shown
+    /// and selected as an errors window's new text is. Nothing printed
+    /// is no entry.
+    pub fn output(&mut self, log: &mut Log, dir: Option<&str>, title: &str, text: &str, exit: Option<i32>) -> Result<Option<WindowId>> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let window = match self.output_window(dir) {
+            Some(w) => w,
+            None => {
+                let col = match self.state.layout.cols.last() {
+                    Some(c) => c.id,
+                    None => self.new_column(log, None)?,
+                };
+                self.new_window_as(log, col, &errors_path(dir), "", &Spec { kind: WinKind::Output, scratch: true, label: None, diagnostic: false })?
+            }
+        };
+        if self.state.layout.stashed_of(window).is_some() {
+            self.unstash_window(log, window)?;
+        }
+        let view = ViewId::Body(window);
+        let b = self.view_buffer(view)?;
+        let (q0, ends) = {
+            let t = &self.state.buffer(b)?.text;
+            (t.len(), t.len() == 0 || t.char_at(t.len() - 1) == '\n')
+        };
+        // (what was last there may have been cut short of its newline)
+        let lead = if ends { "" } else { "\n" };
+        let title = title.trim().lines().next().unwrap_or("").to_string();
+        let head = format!("{lead}{OUTPUT_PROMPT}{title}\n");
+        let tail = if text.ends_with('\n') { "" } else { "\n" };
+        let group = self.new_group();
+        self.edit_op(log, b, q0, 0, &format!("{head}{text}{tail}"), group)?;
+        let at = q0 + lead.chars().count();
+        let from = q0 + head.chars().count();
+        let end = self.state.buffer(b)?.text.len();
+        // the entries there are, and this one: numbered as they come,
+        // one more than the highest there
+        let mut items = self.state.buffer(b)?.outline.as_ref().map(|o| o.items.clone()).unwrap_or_default();
+        let n = items.iter().filter_map(|i| i.id.as_deref()?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
+        items.push(crate::buffer::OutlineItem { level: 1, title, at, output: Some((from, Some(end))), end: Some(end), exit, id: Some(n.to_string()), ..Default::default() });
+        self.set_outline(log, b, self.attachment, Some(items))?;
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0: from, q1: end }))?;
+        self.shows.push((view, at));
+        Ok(Some(window))
     }
 
     /// The session's `+Recovered` window, if it has one.
@@ -3274,7 +3335,8 @@ impl Node {
                 let run = self.run_edit(log, w, rest)?;
                 let dir = self.error_dir_of(Some(w));
                 if !run.output.is_empty() {
-                    self.errors(log, dir.as_deref(), &run.output)?;
+                    // (what `p` and `=` printed is what was asked for)
+                    self.output(log, dir.as_deref(), &format!("Edit {rest}"), &run.output, None)?;
                 }
                 for wmsg in run.warnings {
                     self.errors(log, dir.as_deref(), &format!("{wmsg}\n"))?;
@@ -3495,6 +3557,10 @@ impl Node {
 
 /// The name of the window text is recovered into (`Node::recovered`).
 pub const RECOVERED: &str = "+Recovered";
+
+/// What begins the line over a run of output in an output window
+/// (`Node::output`), before what the run answers.
+pub const OUTPUT_PROMPT: &str = "% ";
 
 /// The path of a directory's errors window: the directory with its
 /// slash, or empty for the session's own.

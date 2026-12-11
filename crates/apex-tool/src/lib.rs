@@ -1682,6 +1682,16 @@ impl Tool {
         Ok(())
     }
 
+    /// An answer in the output window (of `dir`, or the session's):
+    /// what the user asked this tool for, which is put on screen and
+    /// kept, an entry there under `title` (what was asked, as its
+    /// command would be written). Where `errors` is for what went wrong
+    /// or is worth a note, which is shown in passing.
+    pub fn output(&mut self, dir: Option<&str>, title: &str, text: &str) -> Result<()> {
+        self.propose(Proposal::Output { dir: dir.map(String::from), title: title.to_string(), text: text.to_string(), exit: None })?;
+        Ok(())
+    }
+
     /// Put `text` in the snarf buffer, where Paste and Send find it, and
     /// on the clipboard of every UI on the session.
     pub fn snarf(&mut self, text: &str) -> Result<()> {

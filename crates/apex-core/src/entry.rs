@@ -595,6 +595,11 @@ pub enum WinKind {
     /// bytes (`Buffer::bytes`, a `File`'s): read in a dump an older apex
     /// wrote, and opened as such a file again. Nothing is made of it.
     Media,
+    /// A directory's output (`Node::output`): what was asked for there
+    /// -- what a command run there printed, a tool's answer -- a run of
+    /// it after another, each an entry of its outline. On screen, where
+    /// an errors window is not.
+    Output,
 }
 
 impl WinKind {
@@ -607,6 +612,7 @@ impl WinKind {
             // (the two kinds pages were before they were one)
             "page" | "web" | "preview" => Some(WinKind::Page),
             "media" => Some(WinKind::Media),
+            "output" => Some(WinKind::Output),
             _ => None,
         }
     }
@@ -618,6 +624,7 @@ impl WinKind {
             WinKind::Errors => "errors",
             WinKind::Page => "page",
             WinKind::Media => "media",
+            WinKind::Output => "output",
         }
     }
 }
@@ -719,6 +726,9 @@ pub enum ProcOut {
     /// Nowhere apex sees.
     #[default]
     None,
+    /// A directory's output window (or the session's), what it says
+    /// that it should not in the directory's errors window.
+    Output { dir: Option<String> },
 }
 
 impl WindowOp {

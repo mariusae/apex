@@ -300,13 +300,60 @@ fn commands_are_logged_with_their_handler() {
     node.select(&mut log, v, 0, 0).unwrap();
     node.exec(&mut log, ExecCtx::Window(w), "Look orl").unwrap();
     assert_eq!(sel(&node, v), (2, 5));
-    // Edit from the tag runs on the body and prints to the errors window
+    // Edit from the tag runs on the body and prints to the output
+    // window: what it printed, under the program
     node.exec(&mut log, ExecCtx::Window(w), "Edit ,p").unwrap();
-    let errors = node.state.buffers.values().find(|b| b.kind == WinKind::Errors).expect("errors window created");
-    assert_eq!(errors.text.to_string(), " world");
+    let output = node.state.buffers.values().find(|b| b.kind == WinKind::Output).expect("output window created");
+    assert_eq!(output.text.to_string(), "% Edit ,p\n world\n");
     // Exit asks the client to quit
     assert!(matches!(node.exec(&mut log, ExecCtx::Top, "Exit").unwrap(), Executed::Quit(_)));
     assert_eq!(f_hash(&log), node.state.hash());
+}
+
+/// What was asked for in a directory is in its output window: a run of
+/// it after another, each under what it answers and each an entry of
+/// the window's outline; on screen, where an errors window is not.
+#[test]
+fn a_directorys_output_is_a_window_of_runs_each_an_entry() {
+    let (mut log, mut node, _col) = session();
+    // nothing printed is no entry, and no window
+    assert_eq!(node.output(&mut log, Some("/tmp/out"), "true", "", Some(0)).unwrap(), None);
+    assert!(node.output_window(Some("/tmp/out")).is_none());
+    let w = node.output(&mut log, Some("/tmp/out"), "grep -n foo *.rs", "a.rs:3:foo\nb.rs:9:foo\n", Some(0)).unwrap().unwrap();
+    assert_eq!((node.window_kind(w), node.window_path(w)), (WinKind::Output, "/tmp/out/".to_string()));
+    // in a column, and no diagnostic: it is not kept out of the way
+    assert!(node.state.layout.stashed_of(w).is_none() && !node.window_diagnostic(w));
+    assert_eq!(text(&node, w), "% grep -n foo *.rs\na.rs:3:foo\nb.rs:9:foo\n");
+    // what it printed is selected, as an errors window's new text is
+    assert_eq!(sel(&node, ViewId::Body(w)), (19, 41));
+    // a second run, which failed and did not end its last line: under
+    // the first, in the same window, and the errors window is another
+    assert_eq!(node.output(&mut log, Some("/tmp/out"), "make", "cc x.c", Some(2)).unwrap(), Some(w));
+    node.errors(&mut log, Some("/tmp/out"), "make: exit 2\n").unwrap();
+    assert_ne!(node.errors_window(Some("/tmp/out")), Some(w));
+    assert_eq!(text(&node, w), "% grep -n foo *.rs\na.rs:3:foo\nb.rs:9:foo\n% make\ncc x.c\n");
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    let items = |n: &Node| n.state.buffer(b).unwrap().outline.clone().unwrap().items;
+    let said: Vec<_> = items(&node).iter().map(|i| (i.title.clone(), i.at, i.output, i.exit, i.id.clone())).collect();
+    assert_eq!(said, [("grep -n foo *.rs".to_string(), 0, Some((19, Some(41))), Some(0), Some("1".to_string())), ("make".to_string(), 41, Some((48, Some(55))), Some(2), Some("2".to_string()))]);
+    // a run cut out whole is no entry
+    node.select(&mut log, ViewId::Body(w), 41, 55).unwrap();
+    node.cut(&mut log, ViewId::Body(w)).unwrap();
+    assert_eq!(items(&node).len(), 1);
+    node.select(&mut log, ViewId::Body(w), 0, 41).unwrap();
+    node.cut(&mut log, ViewId::Body(w)).unwrap();
+    assert!(items(&node).is_empty() && text(&node, w).is_empty());
+    node.output(&mut log, Some("/tmp/out"), "date", "now\n", None).unwrap();
+    assert_eq!(items(&node).iter().map(|i| (i.at, i.id.clone())).collect::<Vec<_>>(), [(0, Some("1".to_string()))]);
+    // stashed, it comes back for what is printed next: it was asked for
+    node.stash_window(&mut log, w).unwrap();
+    assert!(node.state.layout.stashed_of(w).is_some());
+    node.output(&mut log, Some("/tmp/out"), "date", "later\n", None).unwrap();
+    assert!(node.state.layout.stashed_of(w).is_none());
+    // another directory's is another window, and the session's its own
+    let other = node.output(&mut log, Some("/tmp/elsewhere"), "ls", "x\n", None).unwrap().unwrap();
+    let top = node.output(&mut log, None, "ls", "x\n", None).unwrap().unwrap();
+    assert!(other != w && top != w && top != other);
 }
 
 #[test]

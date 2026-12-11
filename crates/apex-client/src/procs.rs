@@ -114,6 +114,9 @@ impl Acme {
         let Some(p) = self.proc(id) else { return };
         let w = match &p.out {
             ProcOut::Errors { dir } => self.node.errors_window(dir.as_deref()).or_else(|| self.node.errors(&mut self.log, dir.as_deref(), "").ok()),
+            // (its output window, when it has printed there; until
+            // then where it would complain)
+            ProcOut::Output { dir } => self.node.output_window(dir.as_deref()).or_else(|| self.node.errors_window(dir.as_deref())),
             ProcOut::Buffer(b) => self.node.state.windows.values().find(|w| w.bodies().any(|(_, p)| p.body == Body::Text(*b))).map(|w| w.id),
             ProcOut::None => None,
         };

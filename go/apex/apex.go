@@ -444,6 +444,19 @@ func (t *Tool) Errors(dir, text string) error {
 	return t.call("errors", args, nil)
 }
 
+// Output puts text in the output window of dir (the session's when dir
+// is empty) as an entry there under title, which says what it answers
+// as a command would be written: what the user asked the tool for,
+// which is put on screen and kept. Errors is for what went wrong or is
+// worth a note, which is shown in passing.
+func (t *Tool) Output(dir, title, text string) error {
+	args := map[string]any{"title": title, "text": text}
+	if dir != "" {
+		args["dir"] = dir
+	}
+	return t.call("output", args, nil)
+}
+
 // Switch shows another session, at the window with this id there when
 // window is not 0. The session is named by its id, a unique prefix of
 // it, or its label. The UI showing this session switches to it.

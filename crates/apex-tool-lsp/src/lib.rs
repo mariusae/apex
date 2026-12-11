@@ -505,7 +505,9 @@ enum Event {
 enum Waiting {
     Initialize,
     /// A plumb (B3 or a verb): answer it with ACK/NACK.
-    Plumb { plumb: u64, verb: String, buffer: BufferId, ctx: ExecCtx, dir: String },
+    /// (`what`: the text it is of, the word at the caret -- what a
+    /// list of its answers is headed by)
+    Plumb { plumb: u64, verb: String, buffer: BufferId, ctx: ExecCtx, dir: String, what: String },
     /// A document's symbols, for its outline, as the text was at `version`.
     Symbols { buffer: BufferId, version: Version },
     /// Lean's goal at the caret (`lean.rs`): which asking it is of, and
@@ -889,8 +891,8 @@ impl Tool {
                 }
                 Waiting::Goal { asking, term } => self.on_goal(&key, asking, term, &v),
                 Waiting::Symbols { buffer, version } => self.on_symbols(buffer, version, &v["result"]),
-                Waiting::Plumb { plumb, verb, buffer, ctx, dir } => {
-                    let ok = self.answer(&key, &verb, buffer, ctx, &dir, &v);
+                Waiting::Plumb { plumb, verb, buffer, ctx, dir, what } => {
+                    let ok = self.answer(&key, &verb, buffer, ctx, &dir, &what, &v);
                     self.vlog(&format!("{verb}: {}", if ok { "answered" } else { "nothing" }));
                     self.remote.plumb_ack(plumb, ok);
                 }
@@ -1086,6 +1088,12 @@ impl Tool {
             return;
         };
         let at = pos::position(&buf.text, span.q0);
+        // (what is asked about, in words: what is selected, or the word
+        // the caret is in)
+        let what = {
+            let (q0, q1) = if span.q1 > span.q0 { (span.q0, span.q1) } else { apex_core::node::double_click(&buf.text, span.q0) };
+            buf.text.slice(q0, q1).lines().next().unwrap_or("").trim().to_string()
+        };
         let td = json!({ "textDocument": { "uri": uri }, "position": at });
         let (method, params) = match p.verb.as_str() {
             "plumb" | "Def" => ("textDocument/definition", td),
@@ -1120,11 +1128,11 @@ impl Tool {
         let s = self.servers.get_mut(&key).unwrap();
         let id = s.request(method, params);
         self.vlog(&format!("{}: {method} for {}", key.0, p.verb));
-        self.waiting.insert((key, id), Waiting::Plumb { plumb: p.id, verb: p.verb, buffer: span.buffer, ctx: p.ctx, dir: p.dir });
+        self.waiting.insert((key, id), Waiting::Plumb { plumb: p.id, verb: p.verb, buffer: span.buffer, ctx: p.ctx, dir: p.dir, what });
     }
 
     /// Act on a server's answer to a plumb; true when it was taken.
-    fn answer(&mut self, key: &(String, PathBuf), verb: &str, buffer: BufferId, _ctx: ExecCtx, dir: &str, v: &Value) -> bool {
+    fn answer(&mut self, key: &(String, PathBuf), verb: &str, buffer: BufferId, _ctx: ExecCtx, dir: &str, what: &str, v: &Value) -> bool {
         let result = &v["result"];
         if result.is_null() {
             return false;
@@ -1142,17 +1150,27 @@ impl Tool {
             }
             "Refs" => {
                 let Some(a) = result.as_array() else { return false };
+                // a place a line, as grep writes one: the file (from the
+                // directory the list is in, where it is under it), the
+                // line and column, and the line's text as the file has
+                // it -- enough to tell many of them by without going
+                let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
                 let text: String = a
                     .iter()
                     .filter_map(|l| {
                         let p = path_of_uri(l["uri"].as_str()?)?;
-                        Some(format!("{}:{}:{}\n", p.display(), l["range"]["start"]["line"].as_u64()? + 1, l["range"]["start"]["character"].as_u64()? + 1))
+                        let (line, col) = (l["range"]["start"]["line"].as_u64()?, l["range"]["start"]["character"].as_u64()?);
+                        let said = files.entry(p.clone()).or_insert_with(|| std::fs::read_to_string(&p).ok()).as_deref().and_then(|t| t.lines().nth(line as usize)).map(str::trim).unwrap_or("");
+                        let name = p.strip_prefix(dir).unwrap_or(&p);
+                        Some(format!("{}:{}:{}: {said}\n", name.display(), line + 1, col + 1).replace(": \n", ":\n"))
                     })
                     .collect();
                 if text.is_empty() {
                     return false;
                 }
-                self.errors(Some(dir), &text);
+                // (the list is what was asked for: on screen, and kept)
+                let title = if what.is_empty() { "Refs".to_string() } else { format!("Refs {what}") };
+                let _ = self.propose(Proposal::Output { dir: Some(dir.to_string()), title, text, exit: None }, TIMEOUT);
                 true
             }
             "Hov" => {

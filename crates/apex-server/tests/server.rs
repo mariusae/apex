@@ -66,6 +66,11 @@ fn errors_text(node: &Node) -> String {
     node.state.buffers.values().find(|b| b.kind == WinKind::Errors).map(|b| b.text.to_string()).unwrap_or_default()
 }
 
+/// What was printed for the asking: the output window's text.
+fn output_text(node: &Node) -> String {
+    node.state.buffers.values().find(|b| b.kind == WinKind::Output).map(|b| b.text.to_string()).unwrap_or_default()
+}
+
 fn open(server: &Server, log: &mut Log, node: &mut Node, col: ColumnId, dir: &std::path::Path, name: &str) -> WindowId {
     let p = server.open_file(col, None, dir, name, None).unwrap();
     perform(node, log, vec![p]).unwrap()
@@ -262,10 +267,28 @@ fn timed_out_get_rule_fails_without_reloading_generated_content() {
 fn shell_commands_and_pipes() {
     let (mut log, mut node, col, mut server, mut rx) = session();
     let w = node.new_window(&mut log, col, "scratch", "b\na\nc\n").unwrap();
-    // an unknown word runs in the shell; output goes to +Errors
+    // an unknown word runs in the shell; what it prints goes to the
+    // output window, under the command, and none of it to the errors
     node.exec(&mut log, ExecCtx::Window(w), "echo hello-apex").unwrap();
     poll(&mut server, &mut log, &mut node);
-    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| errors_text(n).contains("hello-apex")));
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| output_text(n).contains("hello-apex\n")));
+    assert_eq!(output_text(&node), "% echo hello-apex\nhello-apex\n");
+    assert!(errors_text(&node).is_empty(), "{}", errors_text(&node));
+    // what a command complains of, and how it ended, are the errors
+    // window's; its run in the output window says that it failed
+    node.exec(&mut log, ExecCtx::Window(w), "sh -c 'echo to-out; echo to-err >&2; exit 3'").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| output_text(n).contains("to-out\n") && errors_text(n).contains("to-err\n")), "{:?} {:?}", output_text(&node), errors_text(&node));
+    // (the command's own line, over its run, has both words in it)
+    assert!(!output_text(&node).contains("\nto-err\n") && !errors_text(&node).contains("to-out"));
+    assert!(errors_text(&node).contains("sh: exit 3\n"), "{}", errors_text(&node));
+    let runs = node.state.buffers.values().find(|b| b.kind == WinKind::Output).and_then(|b| b.outline.clone()).unwrap().items;
+    assert_eq!(runs.iter().map(|r| r.exit).collect::<Vec<_>>(), [Some(0), Some(3)]);
+    // a command that prints nothing has no run there
+    node.exec(&mut log, ExecCtx::Window(w), "true").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| exec_status(n, w) == ExecStatus::Done));
+    assert!(!output_text(&node).contains("% true"));
     assert_eq!(exec_status(&node, w), ExecStatus::Done);
     // |sort replaces the selection with sorted input
     let v = ViewId::Body(w);
@@ -307,8 +330,10 @@ fn edit_shell_commands_run_on_the_server_in_program_order() {
     // acme's idiom: the unsaved changes, as diff sees them
     assert!(matches!(node.exec(&mut log, ExecCtx::Window(w), "Edit ,>diff $% -").unwrap(), Executed::Deferred(_)));
     poll(&mut server, &mut log, &mut node);
-    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| errors_text(n).contains("diff: exit 1")), "{}", errors_text(&node));
-    let e = errors_text(&node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| output_text(n).contains("diff: exit 1")), "{}", output_text(&node));
+    // (what the program printed, and what the commands it ran said, are
+    // its answer: the output window's)
+    let e = output_text(&node);
     assert!(e.contains("2c2\n< line two\n---\n> line TWO changed\n"), "{e}");
     assert_eq!(exec_status(&node, w), ExecStatus::Done);
     assert_eq!(body_text(&node, w), "line one\nline TWO changed\nline three\n");
@@ -405,7 +430,7 @@ fn edit_file_commands_read_write_and_name_the_file() {
     let new = dir.join("new.txt").to_string_lossy().to_string();
     assert_eq!(node.window_path(w), new);
     assert!(dirty(&node, w));
-    assert!(errors_text(&node).contains(&format!("'+. {new}\n")), "{}", errors_text(&node));
+    assert!(output_text(&node).contains(&format!("'+. {new}\n")), "{}", output_text(&node));
     // B opens a window on each file named
     run(&mut log, &mut node, &mut server, &mut rx, "B g.txt");
     let g = dir.join("g.txt").to_string_lossy().to_string();
@@ -490,7 +515,7 @@ fn running_commands_are_the_sessions_processes() {
     assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| running(n, "sleep").is_some()));
     let sleep = running(&node, "sleep").unwrap();
     assert_eq!((sleep.cmd.as_str(), sleep.origin, sleep.kind), ("sleep 30", ExecCtx::Window(w), ProcKind::Command));
-    assert!(matches!(sleep.out, ProcOut::Errors { .. }), "{:?}", sleep.out);
+    assert!(matches!(sleep.out, ProcOut::Output { .. }), "{:?}", sleep.out);
     assert!(sleep.pid > 0);
     node.exec(&mut log, ExecCtx::Window(w), "false").unwrap();
     poll(&mut server, &mut log, &mut node);
@@ -519,15 +544,15 @@ fn commands_run_in_rc_with_acmes_environment() {
     // acme's runproc: $winid, $% and $samfile name the window and its file
     node.exec(&mut log, ExecCtx::Window(w), "echo id=$winid file=$% same=$samfile").unwrap();
     poll(&mut server, &mut log, &mut node);
-    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| errors_text(n).contains("same=/tmp/some/file.txt")), "{}", errors_text(&node));
-    let e = errors_text(&node);
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| output_text(n).contains("same=/tmp/some/file.txt")), "{}", output_text(&node));
+    let e = output_text(&node);
     assert!(e.contains(&format!("id={}", w.0)) && e.contains("file=/tmp/some/file.txt"), "{e}");
     // and the shell is rc: its syntax, not sh's
     let shell = apex_server::command_shell();
     if shell.ends_with("rc") {
         node.exec(&mut log, ExecCtx::Window(w), "for(i in a b) echo rc-$i").unwrap();
         poll(&mut server, &mut log, &mut node);
-        assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| errors_text(n).contains("rc-b")), "{}", errors_text(&node));
+        assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| output_text(n).contains("rc-b")), "{}", output_text(&node));
     } else {
         eprintln!("no rc built (target/rc-host/bin/rc): commands fell back to {shell}");
     }

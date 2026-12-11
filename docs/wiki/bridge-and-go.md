@@ -93,6 +93,7 @@ Each command maps one-to-one onto an `apex_tool::Tool` method. The table lists t
 | `lens_text` | `base`, `face?`, `path`, `text` | `window`, `face` | `lens_text` |
 | `exec` | `window?`, `text` | — | `exec_in` (top row when `window` is null) |
 | `errors` | `dir?`, `text` | — | `errors` |
+| `output` | `dir?`, `title`, `text` | — | `output` |
 | `snarf` | `text` | — | `snarf` |
 | `switch` | `session`, `window?` | — | `switch` |
 | `rule` | `verb?`, `text?`, `file?`, `owner?`, `kind?`, `window?`, `priority?`, `unlisted?`, `start?`, `lasting?` | `rule: ID` | `offer` / `offer_lasting` |
@@ -212,7 +213,7 @@ Sources: [go/apex/apex.go:151-232](go/apex/apex.go#L151-L232), [go/apex/apex.go:
 | `w.Notify`, `w.Unnotify`, `w.Notified` | `notify`, `unnotify`, `notified` |
 | `w.Delete`, `w.Exec`, `t.Exec` | `delete`, `exec` (with / without `window`) |
 | `w.Lens(face, path, label, html)`, `w.LensText(face, path, text)` | `lens`, `lens_text`; each returns a `*Window` that names the face |
-| `t.Snarf`, `t.Errors`, `t.Switch` | `snarf`, `errors`, `switch` |
+| `t.Snarf`, `t.Errors`, `t.Output`, `t.Switch` | `snarf`, `errors`, `output`, `switch` |
 | `t.Set`, `t.Setting` (returns value, set?, err) | `set`, `setting` |
 | `w.Post`, `t.HandlePages` | `post`, `pages` |
 | `w.Watch(fn)`, `w.Unwatch()` | `watch`, `unwatch` (and the `watchers` map) |

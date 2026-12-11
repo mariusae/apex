@@ -240,7 +240,7 @@ The language verbs are added only once a server of that language has answered `i
 |---|---|---|
 | `Def` (also `plumb`) | `textDocument/definition` | `open_at` the first location (`Location` or `LocationLink`'s `targetSelectionRange`). |
 | `Type` | `textDocument/typeDefinition` | Same as `Def`. |
-| `Refs` | `textDocument/references` (`includeDeclaration`) | Writes `path:line:col` lines to the `+Errors` window for `dir`. |
+| `Refs` | `textDocument/references` (`includeDeclaration`) | Writes a run to the output window for `dir`, titled `Refs NAME`: a `path:line:col: text` line for each reference, the path relative to `dir` when under it and the text the file's line as it is on disk. `Next` and `Prev` go through them. |
 | `Hov` | `textDocument/hover` | Writes the hover text (string, `MarkupContent` or array) to `+Errors`. |
 | `Sig` | `textDocument/signatureHelp` | Writes signature labels to `+Errors`. |
 | `Fmt` | `textDocument/formatting` (tabSize 8, tabs) | Applies the edits and proposes one whole-buffer `ReplaceRange` at the buffer's version. |

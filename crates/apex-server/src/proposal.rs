@@ -270,6 +270,13 @@ pub enum Proposal {
     /// The window's body drawn as the diff its text is
     /// (`WindowOp::Diff`), or as its text again.
     Diff { window: FaceRef, on: bool },
+    /// What was asked for in `dir` (or of the session), for its output
+    /// window (`Node::output`): `text`, under `title` -- what it
+    /// answers, a command as it was run -- and `exit` how that ended,
+    /// if it is known. Where `Errors` is what went wrong or is to be
+    /// noted, and is shown in passing, this is the answer, and is put
+    /// on screen.
+    Output { dir: Option<String>, title: String, text: String, exit: Option<i32> },
 }
 
 impl Proposal {
@@ -541,6 +548,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Errors { dir, text } => {
             node.errors(log, dir.as_deref(), &text)?;
+            Ok(None)
+        }
+        Proposal::Output { dir, title, text, exit } => {
+            node.output(log, dir.as_deref(), &title, &text, exit)?;
             Ok(None)
         }
         Proposal::Recovered { text } => Ok(Some(node.recovered(log, &text)?)),

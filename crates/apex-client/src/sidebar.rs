@@ -1117,6 +1117,7 @@ pub(crate) fn names_of(node: &apex_core::Node, w: apex_core::FaceRef) -> (String
     let buffer_page = node.pane(w).is_some_and(|x| matches!(x.body, apex_core::Body::Page(apex_core::Source::Buffer(_))));
     let label = node.label_of(w).or_else(|| match kind {
         WinKind::Errors => Some("Errors".into()),
+        WinKind::Output => Some("Output".into()),
         WinKind::Page if buffer_page => Some(format!("{} preview", split_name(&path).0)),
         _ => None,
     });

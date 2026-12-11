@@ -63,7 +63,7 @@ differently, and what it adds.</p>
 <li><a href="#layout">Arranging windows</a></li>
 <li><a href="#keyboard">The keyboard</a></li>
 <li><a href="#finding">Finding things</a></li>
-<li><a href="#errors">Errors and notifications</a></li>
+<li><a href="#errors">Output, errors and notifications</a></li>
 <li><a href="#terminals">Terminals</a></li>
 <li><a href="#pages">Pages</a></li>
 <li><a href="#sessions">Sessions</a></li>
@@ -208,13 +208,15 @@ tool does it; otherwise the text is run as a shell command in the
 window's directory, with acme's <code>$winid</code>, <code>$%</code> and
 <code>$samfile</code> set. Shell commands run through
 <a href="https://github.com/mariusae/rustrc">rc</a>, which is bundled.
-Their output goes to the directory's <code>+Errors</code> window.</p>
+What one prints goes to the directory's <i>Output</i> window, and what
+it complains of to the directory's <i>Errors</i> window
+(<a href="#errors">Output, errors and notifications</a>).</p>
 
 <p>As in acme, a command may begin with <code>|</code>, <code>&lt;</code>
 or <code>&gt;</code>: <code>|cmd</code> pipes the selection through
 <code>cmd</code>, replacing it; <code>&lt;cmd</code> replaces it with
 <code>cmd</code>'s output; and <code>&gt;cmd</code> sends the selection
-to <code>cmd</code>, its output to <code>+Errors</code>.</p>
+to <code>cmd</code>, its output to the <i>Output</i> window.</p>
 
 <h3>Built-in commands</h3>
 <!-- Written by hand from the one table of Apex's words,
@@ -240,6 +242,7 @@ to <code>cmd</code>, its output to <code>+Errors</code>.</p>
 <tr><td>Delcol</td><td>close a column and its windows; warns once for each that is unsaved</td></tr>
 <tr><td>Sort</td><td>sort a column's windows by name</td></tr>
 <tr><td>Back Fwd</td><td>back to where the last jump left from, and forward again; in a web page, its own history</td></tr>
+<tr><td>Next Prev</td><td>to the next place in the list of them last printed in an Output window (grep's lines, a language server's references), and to the one before; in a diff, the next change and the one before</td></tr>
 <tr><td>Addr</td><td>copy a reference to what is selected here (⌘⇧C): its section, or its lines, under the window's name</td></tr>
 <tr><td>Wide</td><td>set a document (a preview) as wide as its window, and again to its measure</td></tr>
 <tr><td>Reopen</td><td>open again the window closed last</td></tr>
@@ -485,6 +488,7 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘⇧O</td><td>go to a window in any session</td></tr>
 <tr><td>⌘K</td><td>the window's outline (a file's symbols, a document's headings, a terminal's commands, a conversation's turns), beside its scrollbar: type to filter it, ↑ ↓ to choose, ↩ to go; what was typed is kept for that window, selected the next time, until you empty the field (its ×, or ⌘⌫); ⌘K again or esc puts it away</td></tr>
 <tr><td>⌘[ ⌘]</td><td><code>Back</code>, <code>Fwd</code></td></tr>
+<tr><td>⌥⌘[ ⌥⌘]</td><td><code>Prev</code>, <code>Next</code>: the place before and the place after, in the list last printed</td></tr>
 <tr><td>⌘J</td><td>go to the next window that wants you</td></tr>
 <tr><td>⌘T</td><td>open a session, or make one</td></tr>
 <tr><td>⌘⇧W</td><td>close this session here; it stays on its host</td></tr>
@@ -536,21 +540,43 @@ is shown in the title bar; click it to change directory.</p>
 <p>^F completes the file name before the caret, listing the choices when
 there is more than one.</p>
 
-<h2 id="errors">Errors and notifications</h2>
+<h2 id="errors">Output, errors and notifications</h2>
 
-<p>A command's output and errors go to its directory's
-<code>+Errors</code> window, as in acme. In Apex, though, that window is
-created in the stash rather than over your work, and whatever is new in
-it appears briefly in a toast at the lower right. B3 on a
-<code>file:line</code> in the toast goes there; <i>Show All</i> shows the
-window. Language servers and other tools report the same way.</p>
+<p>Acme sends everything a command says to its directory's
+<code>+Errors</code> window. Apex keeps two windows for a directory,
+because what was asked for and what went wrong are wanted differently.</p>
+
+<p>What a command prints on its standard output is what you asked it
+for, and goes to the directory's <i>Output</i> window, which opens in a
+column and stays. Each run is an entry there: a line with the command,
+then what it printed. The entries are the window's outline, so each has
+a mark in the scrollbar's lane, can be selected or copied whole from it,
+and can be referred to. A tool's answers go there
+too: <code>Refs</code> lists a symbol's references, each with its
+line's text. An Output window is never saved; select a run and
+<code>Cut</code> to drop it, or <code>Del</code> the window.</p>
+
+<p>A list of places there (lines that begin <code>file:line</code>) can
+be gone through without going back to it: ⌥⌘] (<code>Next</code>) goes
+to the place after the one last gone to, and ⌥⌘[ (<code>Prev</code>) to
+the one before, selecting each in the list as it goes. The walk is
+through the run last printed, until you click or B3 in another.</p>
+
+<p>What a command says on its standard error, and how it ended if it
+ended badly, go to the directory's <i>Errors</i> window, with what Apex
+and its tools have to note. That window is created in the stash rather
+than over your work, and whatever is new in it appears briefly in a
+toast at the lower right. B3 on a <code>file:line</code> in the toast
+goes there; <i>Show All</i> shows the window. A compiler's complaints
+are on its standard error: run it with <code>&gt;[2=1]</code> (rc), or
+<code>2&gt;&amp;1</code>, to have them as a list in Output.</p>
 
 <p>A key that finds nothing to do beeps, and writes nothing: ⌘G when
 the word is nowhere, ⌘↩ where no tool shows the window another way, ⌘Z
 with nothing to undo, ⌘M with the pointer on no window. A command you
-typed and ran that fails says why in <code>+Errors</code>.</p>
+typed and ran that fails says why in <i>Errors</i>.</p>
 
-<figure><img src="guide-toast.png" alt="A toast headed Errors /Users/marius/, with Show All and a close button, listing file:line:col lines from a search." width="584" height="212"><figcaption>A toast with what is new in <code>+Errors</code>. Each <code>file:line</code> can be clicked with B3.</figcaption></figure>
+<figure><img src="guide-toast.png" alt="A toast headed Errors /Users/marius/, with Show All and a close button, listing file:line:col lines from a search." width="584" height="212"><figcaption>A toast with what is new in an Errors window. Each <code>file:line</code> can be clicked with B3.</figcaption></figure>
 
 <p>A window can ask for your attention: an agent waiting for an answer,
 say, or a script running <code>apex notify</code>. Its tag is tinted,

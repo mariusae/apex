@@ -98,6 +98,8 @@ pub fn kind_of(node: &Node, w: FaceRef) -> Kind {
             WinKind::Page => Kind::Page,
             WinKind::File => Kind::Text,
             WinKind::Media => Kind::Media,
+            // (a transcript of what was run, as win's is)
+            WinKind::Output => Kind::Term,
         },
     }
 }

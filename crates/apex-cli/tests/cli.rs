@@ -1578,11 +1578,11 @@ fn the_profiles_environment_at_its_end_is_the_sessions() {
     // a command started now has the function
     ok(&sock, &["exec", "g there"]);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !apex(&sock, &["text", "read", "errors"]).1.contains("hi there") && Instant::now() < deadline {
+    while !apex(&sock, &["text", "read", "output"]).1.contains("hi there") && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let errors = apex(&sock, &["text", "read", "errors"]).1;
-    assert!(errors.contains("hi there\n"), "{errors}");
+    let output = apex(&sock, &["text", "read", "output"]).1;
+    assert!(output.contains("hi there\n"), "{output}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1865,7 +1865,7 @@ fn the_session_has_a_current_directory() {
     let col = c.node.state.layout.cols[0].id;
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Top, text: "pwd".into() }, Duration::from_secs(5)).unwrap();
     c.propose(apex_server::Proposal::Exec { ctx: ExecCtx::Column(col), text: "pwd".into() }, Duration::from_secs(5)).unwrap();
-    let errors = |n: &Node| n.state.windows.keys().filter(|w| n.window_kind(**w) == WinKind::Errors).filter_map(|w| n.state.window(*w).ok()?.body_buffer()).filter_map(|b| n.state.buffer(b).ok()).map(|b| b.text.to_string()).collect::<String>();
+    let errors = |n: &Node| n.state.windows.keys().filter(|w| n.window_kind(**w) == WinKind::Output).filter_map(|w| n.state.window(*w).ok()?.body_buffer()).filter_map(|b| n.state.buffer(b).ok()).map(|b| b.text.to_string()).collect::<String>();
     let deadline = Instant::now() + Duration::from_secs(5);
     let base = dir.display().to_string();
     // (in rc or sh alike: pwd, twice, and the directory both times)

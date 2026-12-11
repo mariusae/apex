@@ -767,6 +767,7 @@ impl Acme {
             let what = n.window_label(w).unwrap_or_else(|| {
                 match kind {
                     WinKind::Errors => "Errors",
+                    WinKind::Output => "Output",
                     WinKind::Page => "Preview",
                     WinKind::Term => "Terminal",
                     _ => "Window",

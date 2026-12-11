@@ -105,6 +105,14 @@ fn documents_sync_diagnostics_show_and_verbs_act() {
     // Hov: the hover text lands in the errors window
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Hov".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| errors_text(n).unwrap_or_default().contains("hover: f is a func")), "hover: {:?}", errors_text(&c.node));
+    // Refs: the references are a run in the directory's output window,
+    // under what was asked: a place a line, with the line's text
+    c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Refs".into() }, Duration::from_secs(5)).unwrap();
+    let output = |n: &Node| window_text(n, |n, w| n.window_kind(w) == WinKind::Output).unwrap_or_default();
+    assert!(until(&mut c, |n| output(n).contains(":1:1: package main\n")), "refs: {:?}", output(&c.node));
+    let refs = output(&c.node);
+    assert!(refs.starts_with("% Refs f\n") && refs.contains("main.go:2:6: func f() {}\n"), "{refs:?}");
+    assert!(!errors_text(&c.node).unwrap_or_default().contains("main.go:2:6"));
     // Fmt: the server's edit replaces the text
     c.propose(Proposal::Exec { ctx: ExecCtx::Window(w), text: "Fmt".into() }, Duration::from_secs(5)).unwrap();
     assert!(until(&mut c, |n| text_of(n, "main.go").as_deref() == Some("package main\n\nfunc f() {}\n")), "formatted: {:?}", text_of(&c.node, "main.go"));
