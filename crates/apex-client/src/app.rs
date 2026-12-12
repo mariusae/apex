@@ -4142,9 +4142,8 @@ impl Acme {
             // a card's outer corners: a tag's top (and foot, folded to its
             // tag), a body's foot
             round: match view {
-                // (not the top of a window that is its column: square, as
-                // the column's is)
-                ViewId::Tag(w) => (!layout.place_of(w).is_some_and(|(ci, _)| layout.cols[ci].taken()), layout.slot(w).is_none_or(|s| s.body.dy() <= 0) && !layout.is_stashed(w)),
+                // (a window that is its column too: a card as the rest)
+                ViewId::Tag(w) => (true, layout.slot(w).is_none_or(|s| s.body.dy() <= 0) && !layout.is_stashed(w)),
                 v if v.is_body() => (false, true),
                 _ => (false, false),
             },

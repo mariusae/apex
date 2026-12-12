@@ -505,10 +505,11 @@ impl Render for Acme {
                     // the tag its top (and all of it when folded), the body
                     // the rest
                     let folded = s.body.dy() <= 0;
-                    // (the window that is the column: its top the column's,
-                    // square and with no ground over it)
-                    let whole = col.taken();
-                    let over = if whole { 0 } else { CARD_Y };
+                    // (the window that is the column is a card as any other
+                    // is, the ground over it and its top round: flush and
+                    // square, its tag was a band across the column, hard
+                    // against the paper under it)
+                    let over = CARD_Y;
                     let (tx, ty, tw) = (s.r.x0 + CARD_X, s.r.y0 + over, s.r.dx() - 2 * CARD_X);
                     let th = if folded { tag_h - over - CARD_Y } else { tag_h - over };
                     let (bx, bw, bh) = (s.body.x0 + CARD_X, s.body.dx() - 2 * CARD_X, s.body.dy() - CARD_Y);
@@ -632,7 +633,7 @@ impl Render for Acme {
                         // ground between this card and the next, so it is
                         // across nothing of the card's -- its lane's marks
                         // come to the card's very edge)
-                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).when(whole, |d| d.rounded_t(px(0.))).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
+                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
                         let high = (s.r.y1 - CARD_Y - ty).max(0) as f32;
                         rings.push(div().absolute().left(px(tx as f32 - KEY_RING)).top(px(ty as f32 - KEY_RING)).w(px(tw.max(0) as f32 + 2. * KEY_RING)).h(px(high + 2. * KEY_RING)).child(ring));
                     }
@@ -642,7 +643,7 @@ impl Render for Acme {
                     // the keys go, and they do not go here (told from the
                     // accent by having no colour, not by its hue)
                     else if pointed_window == Some(w) {
-                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).when(whole, |d| d.rounded_t(px(0.))).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.text)).opacity(0.6));
+                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.text)).opacity(0.6));
                         let high = (s.r.y1 - CARD_Y - ty).max(0) as f32;
                         rings.push(div().absolute().left(px(tx as f32 - KEY_RING)).top(px(ty as f32 - KEY_RING)).w(px(tw.max(0) as f32 + 2. * KEY_RING)).h(px(high + 2. * KEY_RING)).child(ring));
                     }

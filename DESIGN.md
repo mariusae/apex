@@ -1900,8 +1900,10 @@ left of the connection mark, the heartbeat's round trip and the log's
   the hidden back, as B1 on the grown one's box does. And the window
   is the column for as long: it has the column's tag's row, its own
   tag where that was and the column's not drawn (nor its grip, nor its
-  commands, until it gives the column back), its top square where a
-  card's is round. A window alone in its column is taken into it the
+  commands, until it gives the column back). It is a card still, the
+  ground over it and its top round as any card's: flush and square,
+  as it was first drawn, its tag was a band across the column, hard
+  against the paper under it. A window alone in its column is taken into it the
   same way, by B3 on its box (and given back, under the column's tag,
   by B3 or B1 again): the column is the window's, with nothing behind
   it to show at its foot. A window merely alone in its column, not
