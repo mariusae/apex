@@ -191,6 +191,8 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-p"], Does::Act(Act::Commands)),
     key(&["cmd-["], Word("Back")),
     key(&["cmd-]"], Word("Fwd")),
+    key(&["ctrl--"], Heard("Back, as ⌘[: not in a terminal, whose shell has the key")),
+    key(&["ctrl-shift--"], Heard("Forward, as ⌘]: not in a terminal")),
     key(&["cmd-alt-]"], Word("Next")),
     key(&["cmd-alt-["], Word("Prev")),
     key(&["cmd-j"], Does::Act(Act::NextNotification)),

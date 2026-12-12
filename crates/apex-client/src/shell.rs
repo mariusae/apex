@@ -385,10 +385,11 @@ mod menu_tests {
             let Some(action) = k.action() else { continue };
             assert!(items.iter().any(|(_, _, a)| a.partial_eq(action.as_ref())), "{:?} is in no menu", k.keys);
         }
-        // those that are no bindings (ctrl-tab, ⌃⌥, ^F, a terminal's) have
+        // those that are no bindings (⌃- and ⌃⇧-, which a terminal keeps;
+        // ctrl-tab, ⌃⌥, ^F, a terminal's) have
         // no item to stand beside: Help ▸ Keys lists them
         let heard: Vec<&str> = KEYS.iter().filter(|k| matches!(k.does, Does::Heard(_))).map(|k| k.keys[0]).collect();
-        assert_eq!(heard, ["ctrl-tab", "ctrl-shift-tab", "ctrl-alt", "ctrl-f", "cmd-up", "cmd-down", "cmd-alt-c"]);
+        assert_eq!(heard, ["ctrl--", "ctrl-shift--", "ctrl-tab", "ctrl-shift-tab", "ctrl-alt", "ctrl-f", "cmd-up", "cmd-down", "cmd-alt-c"]);
         let keys = crate::keys::text();
         for h in heard {
             assert!(keys.contains(&crate::keys::keycap(h)), "{h}");

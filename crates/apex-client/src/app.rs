@@ -7495,6 +7495,18 @@ impl Acme {
             return;
         }
         let s = self.subject(window, cx);
+        // ⌃- and ⌃⇧-: back and forward through where the keys have been,
+        // as ⌘[ and ⌘] (another editor's keys for it) -- but not in a
+        // terminal, whose shell has ⌃- (it is ^_, undo in a line being
+        // typed), so they are heard here and are no binding
+        {
+            let (ks, m) = (&e.keystroke, e.keystroke.modifiers);
+            if m.control && !m.platform && !m.alt && !m.function && matches!(ks.key.as_str(), "-" | "_") && s.term.is_none() {
+                let word = if m.shift || ks.key == "_" { "Fwd" } else { "Back" };
+                self.run_word(&crate::keys::Run::word(word), window, cx);
+                return;
+            }
+        }
         // the pointer on a PDF: the keys that move through a body move
         // through it, as acme's do a text -- ↑ ↓ a third of what shows,
         // Page Up, Page Down and the space bar two thirds, Home and End
