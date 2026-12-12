@@ -350,6 +350,22 @@ fn a_directorys_output_is_a_window_of_runs_each_an_entry() {
     assert!(node.state.layout.stashed_of(w).is_some());
     node.output(&mut log, Some("/tmp/out"), "date", "later\n", None).unwrap();
     assert!(node.state.layout.stashed_of(w).is_none());
+    // squeezed to its tag by a window beside it maximized (B2), or
+    // hidden behind one given the column (B3): it shows lines again
+    let col = node.state.layout.cols[node.state.layout.place_of(w).unwrap().0].id;
+    let other = node.new_window(&mut log, col, "/tmp/out/x", "x\n").unwrap();
+    let lines = |n: &Node| {
+        let (ci, wi) = n.state.layout.place_of(w).unwrap();
+        (n.state.layout.cols[ci].hides(w), n.state.layout.cols[ci].wins[wi].fr_maxlines(n.tiling.body_font_height(w).max(1)))
+    };
+    node.grow_window(&mut log, other, 2).unwrap();
+    assert_eq!(lines(&node), (false, 0));
+    node.output(&mut log, Some("/tmp/out"), "date", "squeezed\n", None).unwrap();
+    assert!(lines(&node).1 > 0, "{:?}", lines(&node));
+    node.grow_window(&mut log, other, 3).unwrap();
+    assert!(lines(&node).0);
+    node.output(&mut log, Some("/tmp/out"), "date", "hidden\n", None).unwrap();
+    assert!(!lines(&node).0 && lines(&node).1 > 0, "{:?}", lines(&node));
     // another directory's is another window, and the session's its own
     let other = node.output(&mut log, Some("/tmp/elsewhere"), "ls", "x\n", None).unwrap().unwrap();
     let top = node.output(&mut log, None, "ls", "x\n", None).unwrap().unwrap();

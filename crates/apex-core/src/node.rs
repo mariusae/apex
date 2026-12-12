@@ -2788,9 +2788,10 @@ impl Node {
                 self.new_window_as(log, col, &errors_path(dir), "", &Spec { kind: WinKind::Output, scratch: true, label: None, diagnostic: false })?
             }
         };
-        if self.state.layout.stashed_of(window).is_some() {
-            self.unstash_window(log, window)?;
-        }
+        // seen, wherever it had been put: back from the stash, out from
+        // behind a window grown to its column, and given some lines if it
+        // was squeezed to its tag
+        self.reveal(log, window)?;
         let view = ViewId::Body(window);
         let b = self.view_buffer(view)?;
         let (q0, ends) = {
