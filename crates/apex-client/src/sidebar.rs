@@ -874,7 +874,10 @@ impl Acme {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.win_hover = None;
-                        // (as its tag's ×: Del in what it shows)
+                        // (as its tag's ×: Del in what it shows -- but the
+                        // mouse is not sent to the window that takes its
+                        // place: it is here, on the list)
+                        this.closed_from_list = Some((w, std::time::Instant::now()));
                         this.execute(this.node.ctx_of(w), "Del", cx);
                         cx.stop_propagation();
                     }),

@@ -842,6 +842,10 @@ pub struct Acme {
     /// The sidebar's window row under the pointer, and since when: its ×
     /// shows, and its card once the pointer has rested.
     pub win_hover: Option<WindowId>,
+    /// A window closed from its row in the sidebar's list, and when: its
+    /// going moves no mouse (`take_warp`) -- the pointer is on the list,
+    /// where the next row is, and not in the windows.
+    pub closed_from_list: Option<(WindowId, std::time::Instant)>,
     pub win_hover_since: std::time::Instant,
     /// Where each session's row was drawn in the sidebar, and each
     /// window's.
@@ -2504,6 +2508,7 @@ impl Acme {
             host_hover: None,
             others_seen: Default::default(),
             win_hover: None,
+            closed_from_list: None,
             win_hover_since: std::time::Instant::now(),
             sidebar_rows: Default::default(),
             win_rows: Default::default(),
@@ -3373,6 +3378,17 @@ impl Acme {
     /// The mouse move acme would make after the last layout change.
     fn take_warp(&mut self) {
         let Some(w) = self.node.warp.take() else { return };
+        // a window closed from the sidebar's list: the pointer stays on
+        // the list (a close asked for there and refused -- unsaved text,
+        // warned of -- is forgotten in a moment, so that a later one from
+        // its tag goes on as any does)
+        if let Warp::Closed { window, .. } = w {
+            if self.closed_from_list.take().is_some_and(|(c, at)| c == window && at.elapsed() < std::time::Duration::from_secs(5)) {
+                // (nor is there a mouse to put back where it was)
+                self.mouse_saved = self.mouse_saved.filter(|(s, _)| *s != window);
+                return;
+            }
+        }
         // taken to a window in a collapsed or hidden column: the column comes
         // back first, and the warp lands on the frame that shows it
         let onto = match w {
