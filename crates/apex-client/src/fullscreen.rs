@@ -288,8 +288,40 @@ pub fn toggle(acme: &mut crate::app::Acme, window: &mut Window) {
     if !window.is_simple_fullscreen() {
         acme.full_restore = Some(window.bounds());
     }
+    hear_moves(window);
     window.toggle_simple_fullscreen();
 }
+
+/// The window told to send the mouse's moves itself, to whatever has
+/// the keys. gpui hears them by a tracking area on its view, and going
+/// into apex's full screen (and out) gives the window another style,
+/// its view put into another frame: the area then says nothing until
+/// the pointer has left the window and come back, which over a window
+/// that is the whole screen it cannot. With no moves heard the keys
+/// stay where a warp last put the pointer (`Acme::pointer`), and
+/// nothing under the pointer answers it. The window's own moves do not
+/// depend on the area; where both speak a move is heard twice, which
+/// costs a second look at where the pointer is.
+#[cfg(target_os = "macos")]
+fn hear_moves(window: &Window) {
+    use objc::runtime::{Object, YES};
+    use objc::{msg_send, sel, sel_impl};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+    // SAFETY: the window's own view, alive while the window is, on the
+    // main thread; a flag set on its NSWindow
+    unsafe {
+        let view = h.ns_view.as_ptr() as *mut Object;
+        let ns_window: *mut Object = msg_send![view, window];
+        if !ns_window.is_null() {
+            let _: () = msg_send![ns_window, setAcceptsMouseMovedEvents: YES];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn hear_moves(_window: &Window) {}
 
 /// ⌃⌘F: into the Mac's own full screen, as its green button, or out
 /// of it -- out of apex's first, when the window is in that.
