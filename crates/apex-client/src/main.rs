@@ -432,6 +432,8 @@ impl Render for Acme {
             // the ground the windows stand on, and the one the keys go to
             let ground = text_element::ground(&t);
             let key_window = self.key_window();
+            // and the one the pointer is on in the sidebar's list
+            let pointed_window = self.win_hover;
             let mut rings = Vec::new();
             // a face looked under (⌃⌥ held): the body under it drawn in its
             // window's place, for as long
@@ -631,6 +633,16 @@ impl Render for Acme {
                         // across nothing of the card's -- its lane's marks
                         // come to the card's very edge)
                         let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).when(whole, |d| d.rounded_t(px(0.))).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.accent)).opacity(strong)).when(peeking.is_some(), |d| d.border_dashed());
+                        let high = (s.r.y1 - CARD_Y - ty).max(0) as f32;
+                        rings.push(div().absolute().left(px(tx as f32 - KEY_RING)).top(px(ty as f32 - KEY_RING)).w(px(tw.max(0) as f32 + 2. * KEY_RING)).h(px(high + 2. * KEY_RING)).child(ring));
+                    }
+                    // the window the pointer is on in the sidebar's list: a ring
+                    // round it too, so that the row is seen to be this window --
+                    // in the text's ink and not the accent, which says where
+                    // the keys go, and they do not go here (told from the
+                    // accent by having no colour, not by its hue)
+                    else if pointed_window == Some(w) {
+                        let ring = div().size_full().rounded(px(text_element::CARD_RADIUS + KEY_RING)).when(whole, |d| d.rounded_t(px(0.))).border(px(KEY_RING)).border_color(gpui::Hsla::from(gpui::rgb(t.text)).opacity(0.6));
                         let high = (s.r.y1 - CARD_Y - ty).max(0) as f32;
                         rings.push(div().absolute().left(px(tx as f32 - KEY_RING)).top(px(ty as f32 - KEY_RING)).w(px(tw.max(0) as f32 + 2. * KEY_RING)).h(px(high + 2. * KEY_RING)).child(ring));
                     }
