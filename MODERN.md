@@ -43,15 +43,14 @@ windows put away out of the tiling, which is the core's
   apex diff, as `--apex-font` and `--apex-mono`), with a prose face for
   pages' running text -- a preview's, an agent's conversation
   (`--apex-prose`; what the user wrote to an agent is in the sans, the
-  agent's words in the prose) -- Lucida Bright in Apex and Humanist
-  (Lucida Grande where it is not installed), the text's own in System: Apex (what was
-  Classic: Lucida Grande 13/17, Menlo 12/16), System (SF Pro with its
-  high legibility set and tabular figures, 14/20; Terminal's own SF Mono
-  at Medium, 12/16, the Regular being thin) and Humanist (what was
-  Lucida: Lucida Grande with Lucida Grande Mono W1G, offered only where
-  that is installed), and Apex Sans, 13/17 with Menlo: apex's own face, a
-  first cut to live with, and the only one it brings (`exp/type`: the Go
-  sans, whose heights and weight are Lucida Grande's, given open widths in
+  agent's words in the prose) -- Lucida Bright in Apex and Humanist (the
+  text's own where it is not installed), the text's own in System: Apex
+  (Apex Sans 13/17, Menlo 12/16), System (SF Pro with its high
+  legibility set and tabular figures, 14/20; Terminal's own SF Mono at
+  Medium, 12/16, the Regular being thin) and Humanist (Lucida Grande
+  13/17, Menlo 12/16: what Apex was before). Apex Sans is apex's own
+  face, and the only one it brings (`exp/type`: the Go sans, whose
+  heights and weight are Lucida Grande's, given open widths in
   place of Arial's; a figure two spaces wide in either weight, so columns
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,

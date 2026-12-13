@@ -227,7 +227,7 @@ impl Settings {
         let t = theme::theme();
         let now = fonts::current();
         let mut list = div().flex().flex_col().w(px(420.)).p(px(3.)).rounded(px(8.)).border(px(0.5)).border_color(rgb(t.panel_border));
-        for s in fonts::offered() {
+        for s in fonts::ALL {
             let on = s == now;
             let (text, mono) = fonts::families(s);
             let prose = fonts::prose(s);
@@ -257,10 +257,7 @@ impl Settings {
                     ),
             );
         }
-        let mut note = String::from("Text and the interface in the first; the prose of previews and agents in the second; terminals and mono windows in the third.");
-        if !fonts::Set::Lucida.available() {
-            note.push_str(" Humanist is offered with Lucida Grande Mono W1G installed.");
-        }
+        let note = "Text and the interface in the first; the prose of previews and agents in the second; terminals and mono windows in the third.";
         div()
             .flex()
             .flex_col()

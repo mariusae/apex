@@ -3,19 +3,19 @@
 //! sidebar, sheets and menus are, and what pages from buffers
 //! (previews, apex diff) are -- their prose, what a preview or an agent's
 //! conversation reads in, a font of its own (`prose`): Lucida Bright in
-//! Apex and Humanist (Lucida Grande where it is not installed), the
+//! Apex and Humanist (the text's where it is not installed), the
 //! text's in System.
 //!
-//! - Apex (what was Classic, and keeps its word): Lucida Grande and
-//!   Menlo, apex's as it was.
+//! - Apex: Apex Sans, a face of apex's own -- the Go sans given open
+//!   widths (`exp/type`), bundled -- and Menlo.
 //! - System: SF Pro, with its high legibility set and tabular figures,
 //!   and SF Mono -- Terminal's own copy, which is the whole family, at
 //!   its Medium weight, since the Regular draws thin at 12.
-//! - Humanist (what was Lucida): Lucida Grande and Bigelow & Holmes's
-//!   Lucida Grande Mono, its W1G cut -- offered only where that is
-//!   installed; not to be bundled.
-//! - Apex Sans: a face of apex's own, a first cut to live with -- the Go
-//!   sans given open widths (`exp/type`), bundled -- and Menlo.
+//! - Humanist: Lucida Grande and Menlo, what Apex was before it had a
+//!   face of its own.
+//!
+//! A set keeps the word it is saved by when what is in it changes: who
+//! chose Apex has Apex.
 //!
 //! The bundled faces go to gpui at launch (`install`) and to pages by
 //! `@font-face` from `apexfile://localhost/.apex-font/FILE`, which the
@@ -29,15 +29,13 @@ use gpui::{px, App, FontWeight, Pixels};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Set {
     /// Apex's own (`classic`, its word as it was).
-    Classic,
+    Apex,
     System,
-    /// Humanist (`lucida`, its word as it was).
-    Lucida,
-    /// Apex Sans, apex's own face.
-    Sans,
+    /// Lucida Grande and Menlo (`lucida`, its word as it was).
+    Humanist,
 }
 
-pub const ALL: [Set; 4] = [Set::Classic, Set::System, Set::Lucida, Set::Sans];
+pub const ALL: [Set; 3] = [Set::Apex, Set::System, Set::Humanist];
 
 /// The font set until one is chosen: Apex's (its place in `ALL`), and
 /// what one chosen before, and gone since, comes back as.
@@ -46,50 +44,25 @@ const DEFAULT_SET: u8 = 0;
 impl Set {
     pub fn title(self) -> &'static str {
         match self {
-            Set::Classic => "Apex",
+            Set::Apex => "Apex",
             Set::System => "System",
-            Set::Lucida => "Humanist",
-            Set::Sans => SANS,
+            Set::Humanist => "Humanist",
         }
     }
     fn word(self) -> &'static str {
         match self {
-            Set::Classic => "classic",
+            Set::Apex => "classic",
             Set::System => "system",
-            Set::Lucida => "lucida",
-            Set::Sans => "sans",
+            Set::Humanist => "lucida",
         }
     }
-    /// Whether it can be had here: Humanist only with Lucida Grande
-    /// Mono W1G installed (`install` looks).
-    pub fn available(self) -> bool {
-        match self {
-            Set::Lucida => LUCIDA_MONO.get().is_some(),
-            _ => true,
-        }
-    }
-}
-
-/// The sets offered here, in their order.
-pub fn offered() -> Vec<Set> {
-    ALL.into_iter().filter(|s| s.available()).collect()
 }
 
 static SET: AtomicU8 = AtomicU8::new(DEFAULT_SET);
 
 pub fn current() -> Set {
-    let s = ALL[SET.load(Ordering::Relaxed) as usize % ALL.len()];
-    // Humanist chosen, and its mono not installed (since gone, or
-    // another Mac): Apex's
-    if INSTALLED.load(Ordering::Relaxed) && !s.available() {
-        Set::Classic
-    } else {
-        s
-    }
+    ALL[SET.load(Ordering::Relaxed) as usize % ALL.len()]
 }
-
-/// `install` has looked at what is installed.
-static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Chosen: kept in the `fonts` state file, beside the theme's.
 pub fn set(s: Set) {
@@ -172,10 +145,6 @@ const LEGIBLE: &[(&str, u32)] = &[("ss06", 1), ("tnum", 1)];
 static SF_MONO: AtomicBool = AtomicBool::new(false);
 /// The system's own copy of it, `.SF NS Mono`, was, where Terminal's is not.
 static SF_NS_MONO: AtomicBool = AtomicBool::new(false);
-/// Lucida Grande Mono as it is installed, by the family name it gives
-/// (`install` looks: its W1G cut, or another): the Lucida set's mono,
-/// else Menlo.
-static LUCIDA_MONO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// Lucida Bright is installed (`install` looks): every set's prose but
 /// System's, Lucida Grande's serif -- its x-height and widths the same, so
 /// at the same 13.
@@ -194,7 +163,7 @@ const MARKS: [char; 4] = ['❮', '❯', '❰', '❱'];
 /// that is the set: a font is asked for what it has before any fallback
 /// is, and Menlo has chevrons of its own.
 pub fn marks(text: &str, runs: &mut Vec<gpui::TextRun>) {
-    if current() == Set::Sans && text.contains(MARKS) {
+    if current() == Set::Apex && text.contains(MARKS) {
         *runs = marked(text, std::mem::take(runs));
     }
 }
@@ -221,11 +190,6 @@ fn marked(text: &str, runs: Vec<gpui::TextRun>) -> Vec<gpui::TextRun> {
     out
 }
 
-/// Humanist's mono as it is here: Lucida Grande Mono, else Menlo.
-fn humanist_mono() -> &'static str {
-    LUCIDA_MONO.get().map(String::as_str).unwrap_or("Menlo")
-}
-
 /// What text windows and tags are set in.
 pub fn text() -> Spec {
     let s = text_as_set();
@@ -236,8 +200,8 @@ pub fn text() -> Spec {
 fn text_as_set() -> Spec {
     match current() {
         Set::System => Spec { family: ".SystemUIFont", size: px(14.), line_height: px(20.), weight: FontWeight::NORMAL, features: LEGIBLE },
-        Set::Classic | Set::Lucida => Spec { family: "Lucida Grande", size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
-        Set::Sans => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Humanist => Spec { family: "Lucida Grande", size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Apex => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
 
@@ -264,8 +228,7 @@ fn mono_as_set() -> Spec {
             };
             Spec { family, size: px(12.), line_height: px(16.), weight: FontWeight::MEDIUM, features: &[] }
         }
-        Set::Classic | Set::Sans => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
-        Set::Lucida => Spec { family: humanist_mono(), size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Apex | Set::Humanist => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
 
@@ -273,7 +236,7 @@ fn mono_as_set() -> Spec {
 /// names each set in.
 pub fn families(s: Set) -> (String, String) {
     match s {
-        Set::Classic => ("Lucida Grande".into(), "Menlo".into()),
+        Set::Apex => (SANS.into(), "Menlo".into()),
         Set::System => {
             let mono = if SF_MONO.load(Ordering::Relaxed) {
                 "SF Mono"
@@ -284,8 +247,7 @@ pub fn families(s: Set) -> (String, String) {
             };
             (".SystemUIFont".into(), mono.into())
         }
-        Set::Lucida => ("Lucida Grande".into(), humanist_mono().into()),
-        Set::Sans => (SANS.into(), "Menlo".into()),
+        Set::Humanist => ("Lucida Grande".into(), "Menlo".into()),
     }
 }
 
@@ -294,7 +256,7 @@ pub fn families(s: Set) -> (String, String) {
 /// installed; else the text's own.
 pub fn prose(s: Set) -> String {
     match s {
-        Set::Classic | Set::Lucida | Set::Sans if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
+        Set::Apex | Set::Humanist if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
         _ => families(s).0,
     }
 }
@@ -303,8 +265,8 @@ pub fn prose(s: Set) -> String {
 pub fn ui() -> &'static str {
     match current() {
         Set::System => ".AppleSystemUIFont",
-        Set::Classic | Set::Lucida => "Lucida Grande",
-        Set::Sans => SANS,
+        Set::Apex => SANS,
+        Set::Humanist => "Lucida Grande",
     }
 }
 
@@ -317,7 +279,6 @@ pub struct Face {
     pub weight: u16,
     pub italic: bool,
 }
-
 
 macro_rules! face {
     ($file:literal, $weight:literal, $italic:literal) => {
@@ -351,16 +312,9 @@ pub fn install(cx: &mut App) {
         .filter_map(|e| std::fs::read(e.path()).ok())
         .map(std::borrow::Cow::Owned)
         .collect();
-    // Lucida Grande Mono W1G: Humanist's mono, and whether Humanist is
-    // offered at all
-    let names = cx.text_system().all_font_names();
-    if let Some(name) = names.iter().find(|n| n.as_str() == "Lucida Grande Mono W1G") {
-        let _ = LUCIDA_MONO.set(name.clone());
-    }
-    if names.iter().any(|n| n.as_str() == LUCIDA_BRIGHT) {
+    if cx.text_system().all_font_names().iter().any(|n| n.as_str() == LUCIDA_BRIGHT) {
         BRIGHT.store(true, Ordering::Relaxed);
     }
-    INSTALLED.store(true, Ordering::Relaxed);
     if !terminal.is_empty() && cx.text_system().add_fonts(terminal).is_ok() {
         SF_MONO.store(true, Ordering::Relaxed);
     } else if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNSMono.ttf") {
@@ -410,15 +364,14 @@ pub fn page_css() -> String {
     }
     let (sans, mono, sans_features, mono_features) = match current() {
         Set::System => ("-apple-system, BlinkMacSystemFont, sans-serif", "ui-monospace, \"SF Mono\", Menlo, monospace", "\"ss06\", \"tnum\"", "\"zero\""),
-        Set::Classic => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
-        Set::Lucida => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "\"Lucida Grande Mono W1G\", Menlo, monospace", "normal", "normal"),
-        Set::Sans => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Marks\", Menlo, monospace", "normal", "normal"),
+        Set::Humanist => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
+        Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Marks\", Menlo, monospace", "normal", "normal"),
     };
-    // the prose: Lucida Bright (Lucida Grande where it is not; the same
-    // x-height and widths), else the text's
+    // the prose: Lucida Bright (the text's where it is not; the same
+    // x-height)
     let (prose, prose_features) = match current() {
-        Set::Classic | Set::Lucida => ("\"Lucida Bright\", \"Lucida Grande\", \"Lucida Sans Unicode\", serif", "normal"),
-        Set::Sans => ("\"Lucida Bright\", \"Apex Sans\", serif", "normal"),
+        Set::Humanist => ("\"Lucida Bright\", \"Lucida Grande\", \"Lucida Sans Unicode\", serif", "normal"),
+        Set::Apex => ("\"Lucida Bright\", \"Apex Sans\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
     css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
@@ -431,9 +384,15 @@ mod tests {
 
     #[test]
     fn the_default_set_is_apex() {
-        assert_eq!(ALL[DEFAULT_SET as usize], Set::Classic);
-        assert_eq!(Set::Classic.title(), "Apex");
-        assert_eq!(current(), Set::Classic, "until one is chosen");
+        assert_eq!(ALL[DEFAULT_SET as usize], Set::Apex);
+        assert_eq!(Set::Apex.title(), "Apex");
+        assert_eq!(current(), Set::Apex, "until one is chosen");
+    }
+
+    #[test]
+    fn a_set_keeps_the_word_it_is_saved_by() {
+        let words: Vec<_> = ALL.iter().map(|s| (s.title(), s.word())).collect();
+        assert_eq!(words, [("Apex", "classic"), ("System", "system"), ("Humanist", "lucida")]);
     }
 
     #[test]
@@ -451,8 +410,7 @@ mod tests {
 
     #[test]
     fn apex_sans_comes_with_apex() {
-        assert_eq!(families(Set::Sans).0, SANS);
-        assert!(Set::Sans.available());
+        assert_eq!(families(Set::Apex).0, SANS);
         let faces: Vec<_> = FACES.iter().filter(|f| f.family == SANS).map(|f| (f.weight, f.italic)).collect();
         assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)]);
         // its square dots, which `build.py` keeps as a stylistic set
@@ -481,12 +439,12 @@ mod tests {
 
     #[test]
     fn prose_is_lucida_bright_or_the_texts() {
-        // Lucida Bright not looked for (no `install` here): Lucida Grande
+        // Lucida Bright not looked for (no `install` here): the text's
         for s in ALL {
             assert_eq!(prose(s), families(s).0, "{}", s.title());
         }
-        // a page's: Lucida Bright first, Lucida Grande where it is not
+        // a page's: Lucida Bright first, Apex Sans where it is not
         let css = page_css();
-        assert!(css.contains("--apex-prose:\"Lucida Bright\", \"Lucida Grande\""), "{css}");
+        assert!(css.contains("--apex-prose:\"Lucida Bright\", \"Apex Sans\""), "{css}");
     }
 }

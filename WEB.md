@@ -270,7 +270,7 @@ forward, reload) is WebKit's, untouched. A web window's handle shows
 the live colour, as a terminal's does, and breathes towards pale while
 the page loads (WebKit's page-load events, drawn on the pointer timer).
 `apex md` pages are styled as the editor is: acme's papers and inks,
-Lucida Grande for text and Menlo for code, code blocks on a grey
+the font set's text and mono, code blocks on a grey
 ground (inline code only in the fixed-width face), headings unruled.
 Front matter (a `---` or `+++` block at the top) is left out of the
 page; the line markers still count its lines, so following dot stays
