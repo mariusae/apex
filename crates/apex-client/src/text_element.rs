@@ -2547,8 +2547,8 @@ fn paint_figure(window: &mut Window, f: &Figure, at: Point<Pixels>, cx: &mut App
 }
 
 /// The face a document's running text is set in: the font set's prose
-/// (`fonts::prose`: Lucida Bright where it is installed, else the
-/// text's own), at the text's size, its lines a little further apart.
+/// (`fonts::prose`: Apex Serif, unless another set says another), at
+/// the text's size, its lines a little further apart.
 fn prose_spec() -> FontSpec {
     let spec = crate::fonts::text();
     let family = crate::fonts::prose(crate::fonts::current());

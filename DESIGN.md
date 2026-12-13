@@ -4856,8 +4856,8 @@ All of it markdown and the containers above, nothing of its own
   numbers.
 - **A table's cells are set at their columns** by moving the glyphs
   of a row shaped once; widths are kept with the model, by version.
-- **Prose is in the reading face** (the font set's serif, Lucida
-  Bright where there is one) at the text's size, lines 1.15 apart; a
+- **Prose is in the reading face** (the font set's serif, Apex
+  Serif) at the text's size, lines 1.15 apart; a
   prompt in the interface's sans. Headings 1.5, 1.3 and 1.15 times the
   size, heavier; the lower three the text's size, bold.
 - **A link's pill is on its words**; what is plumbed is where it goes

@@ -7,7 +7,7 @@
   --apex-sel: #EEEE9E; --apex-dim: #6F6F60; --apex-tag-bg: #EAFFFF;
 }
 html, body { margin: 0; background: var(--apex-bg); color: var(--apex-fg); }
-/* running text in the set's prose (Lucida Bright, or the text's) */
+/* running text in the set's prose (Apex Serif, or the set's own) */
 body {
   font: 13px/1.5 var(--apex-prose, var(--apex-font, "Lucida Grande", "Lucida Sans Unicode", "Helvetica Neue", sans-serif));
   font-feature-settings: var(--apex-prose-features, var(--apex-font-features, normal));

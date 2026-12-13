@@ -2,12 +2,13 @@
 //! and tags are set in, what mono windows and terminals are, what the
 //! sidebar, sheets and menus are, and what pages from buffers
 //! (previews, apex diff) are -- their prose, what a preview or an agent's
-//! conversation reads in, a font of its own (`prose`): Lucida Bright in
-//! Apex and Humanist (the text's where it is not installed), the
-//! text's in System.
+//! conversation reads in, a font of its own (`prose`): Apex Serif in
+//! Apex, Lucida Bright in Humanist (Apex Serif where that is not
+//! installed), the text's in System.
 //!
-//! - Apex: Apex Sans, a face of apex's own -- the Go sans given open
-//!   widths (`exp/type`), bundled -- and Menlo.
+//! - Apex: Apex Sans and Apex Serif, faces of apex's own -- Go's sans
+//!   given open widths, and Go Mono's slab letters made a book face of
+//!   the same heights and stems (`exp/type`), bundled -- and Menlo.
 //! - System: SF Pro, with its high legibility set and tabular figures,
 //!   and SF Mono -- Terminal's own copy, which is the whole family, at
 //!   its Medium weight, since the Regular draws thin at 12.
@@ -145,7 +146,7 @@ const LEGIBLE: &[(&str, u32)] = &[("ss06", 1), ("tnum", 1)];
 static SF_MONO: AtomicBool = AtomicBool::new(false);
 /// The system's own copy of it, `.SF NS Mono`, was, where Terminal's is not.
 static SF_NS_MONO: AtomicBool = AtomicBool::new(false);
-/// Lucida Bright is installed (`install` looks): every set's prose but
+/// Lucida Bright is installed (`install` looks): Humanist's prose,
 /// System's, Lucida Grande's serif -- its x-height and widths the same, so
 /// at the same 13.
 const LUCIDA_BRIGHT: &str = "Lucida Bright";
@@ -154,6 +155,10 @@ static BRIGHT: AtomicBool = AtomicBool::new(false);
 /// Apex Sans, as it names itself: Lucida Grande's heights and weight (its
 /// authors' Go is what it is made from), so at the same 13/17.
 const SANS: &str = "Apex Sans";
+
+/// Apex Serif, what Apex's prose is in: Apex Sans's heights and stems, so
+/// at its size, and its points and figures.
+const SERIF: &str = "Apex Serif";
 
 /// The characters Apex Sans draws for the mono as well, the chevrons
 /// prompts are made of: they are a cell of Menlo's wide.
@@ -252,11 +257,12 @@ pub fn families(s: Set) -> (String, String) {
 }
 
 /// Set `s`'s prose: what a page's running text is set in (a preview's,
-/// an agent's conversation). Lucida Bright, but in System, where
-/// installed; else the text's own.
+/// an agent's conversation): Apex Serif; in Humanist Lucida Bright, where
+/// installed; in System the text's own.
 pub fn prose(s: Set) -> String {
     match s {
-        Set::Apex | Set::Humanist if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
+        Set::Humanist if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
+        Set::Apex | Set::Humanist => SERIF.into(),
         _ => families(s).0,
     }
 }
@@ -281,16 +287,20 @@ pub struct Face {
 }
 
 macro_rules! face {
-    ($file:literal, $weight:literal, $italic:literal) => {
-        Face { file: $file, bytes: include_bytes!(concat!("../assets/fonts/apex/", $file)), family: SANS, weight: $weight, italic: $italic }
+    ($file:literal, $family:expr, $weight:literal, $italic:literal) => {
+        Face { file: $file, bytes: include_bytes!(concat!("../assets/fonts/apex/", $file)), family: $family, weight: $weight, italic: $italic }
     };
 }
 
 pub const FACES: &[Face] = &[
-    face!("ApexSans-Regular.ttf", 400, false),
-    face!("ApexSans-Bold.ttf", 700, false),
-    face!("ApexSans-Italic.ttf", 400, true),
-    face!("ApexSans-BoldItalic.ttf", 700, true),
+    face!("ApexSans-Regular.ttf", SANS, 400, false),
+    face!("ApexSans-Bold.ttf", SANS, 700, false),
+    face!("ApexSans-Italic.ttf", SANS, 400, true),
+    face!("ApexSans-BoldItalic.ttf", SANS, 700, true),
+    face!("ApexSerif-Regular.ttf", SERIF, 400, false),
+    face!("ApexSerif-Bold.ttf", SERIF, 700, false),
+    face!("ApexSerif-Italic.ttf", SERIF, 400, true),
+    face!("ApexSerif-BoldItalic.ttf", SERIF, 700, true),
 ];
 
 /// The bundled faces to gpui, and SF Mono: Terminal's copy, the whole
@@ -367,11 +377,10 @@ pub fn page_css() -> String {
         Set::Humanist => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
         Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Marks\", Menlo, monospace", "normal", "normal"),
     };
-    // the prose: Lucida Bright (the text's where it is not; the same
-    // x-height)
+    // the prose: a serif of the text's heights
     let (prose, prose_features) = match current() {
-        Set::Humanist => ("\"Lucida Bright\", \"Lucida Grande\", \"Lucida Sans Unicode\", serif", "normal"),
-        Set::Apex => ("\"Lucida Bright\", \"Apex Sans\", serif", "normal"),
+        Set::Humanist => ("\"Lucida Bright\", \"Apex Serif\", serif", "normal"),
+        Set::Apex => ("\"Apex Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
     css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
@@ -409,12 +418,15 @@ mod tests {
     }
 
     #[test]
-    fn apex_sans_comes_with_apex() {
+    fn apexs_faces_come_with_apex() {
         assert_eq!(families(Set::Apex).0, SANS);
-        let faces: Vec<_> = FACES.iter().filter(|f| f.family == SANS).map(|f| (f.weight, f.italic)).collect();
-        assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)]);
-        // its square dots, which `build.py` keeps as a stylistic set
-        assert!(FACES.iter().filter(|f| f.family == SANS).all(|f| f.bytes.windows(4).any(|w| w == b"ss01")));
+        assert_eq!(prose(Set::Apex), SERIF);
+        for family in [SANS, SERIF] {
+            let faces: Vec<_> = FACES.iter().filter(|f| f.family == family).map(|f| (f.weight, f.italic)).collect();
+            assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)], "{family}");
+        }
+        // their square dots, which `build.py` keeps as a stylistic set
+        assert!(FACES.iter().all(|f| f.bytes.windows(4).any(|w| w == b"ss01")));
         let css = page_css();
         assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
     }
@@ -438,13 +450,11 @@ mod tests {
     }
 
     #[test]
-    fn prose_is_lucida_bright_or_the_texts() {
-        // Lucida Bright not looked for (no `install` here): the text's
-        for s in ALL {
-            assert_eq!(prose(s), families(s).0, "{}", s.title());
-        }
-        // a page's: Lucida Bright first, Apex Sans where it is not
+    fn prose_is_a_serif_but_in_system() {
+        // Lucida Bright not looked for (no `install` here)
+        assert_eq!(prose(Set::Humanist), SERIF);
+        assert_eq!(prose(Set::System), families(Set::System).0);
         let css = page_css();
-        assert!(css.contains("--apex-prose:\"Lucida Bright\", \"Apex Sans\""), "{css}");
+        assert!(css.contains("--apex-prose:\"Apex Serif\", serif"), "{css}");
     }
 }
