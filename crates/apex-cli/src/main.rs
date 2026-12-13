@@ -668,6 +668,18 @@ What is selected, looked for and copied is the diff's own text. The
 window is made the first time and written over after that, and it is
 scratch: nothing for Del to ask about. Tools have the same through the
 SDKs (Tool::diff in Rust, Diff in Go, diff in the bridge)." },
+    Cmd { name: "output", usage: "apex output [-C DIR] [LABEL...]", short: "put what is read from stdin in a directory's output window, under LABEL", flags: &[flag("C", "the directory whose output window it is (default the current one)")], run: output_cmd, long: "\
+Output reads stdin and puts it in the output window of DIR (the current
+directory's): the window a command run in apex prints to, which is on
+screen and kept, where an errors window is shown in passing. What is
+read is one run there, an entry of the window's outline, under a line
+that says LABEL -- as a command's output is under its command:
+
+    grep -n TODO *.rs | apex output todos
+
+With no LABEL the line says output. Lines that begin path:line are
+places: B3 on one goes there, and Next and Prev (⌥⌘] and ⌥⌘[) go
+through them. Nothing read is nothing written, and no window made." },
     Cmd { name: "md", usage: "apex md <MARKDOWN", short: "Markdown on stdin to HTML on stdout", flags: &[], run: md, long: "\
 Md converts Markdown on stdin to an HTML page on stdout: CommonMark
 with tables, footnotes, strikethrough and task lists, styled as GitHub
@@ -697,8 +709,8 @@ the user's shell.
 
 apex tool lsp attaches as the tool named lsp and runs language
 servers for the files open in it, one per workspace root: gopls,
-rust-analyzer, pyright, typescript-language-server, clangd and Lean's
-(lake serve) unless a setting lsp.LANG names another command. Any other language is the
+rust-analyzer, pyright, typescript-language-server, clangd, Lean's
+(lake serve) and Dafny's (dafny server) unless a setting lsp.LANG names another command. Any other language is the
 extensions of its files and its server, two settings:
 
 	apex set lsp.ocaml.ext 'ml mli'
@@ -1420,6 +1432,21 @@ fn preview_cmd(ctx: &Ctx, p: &Parsed) -> R {
     let mut c = tool(ctx)?;
     let text = format!("apex tool preview {}", apex_server::shell_quote(&file));
     c.propose(Proposal::Exec { ctx: ExecCtx::Top, text }, TIMEOUT)?;
+    Ok(())
+}
+
+/// `apex output`: stdin, as a run in a directory's output window.
+fn output_cmd(ctx: &Ctx, p: &Parsed) -> R {
+    let dir = match p.get("C") {
+        Some(d) => std::path::absolute(d).map_err(|e| format!("{d}: {e}"))?,
+        None => std::env::current_dir().map_err(|e| e.to_string())?,
+    };
+    let label = p.args.join(" ");
+    let label = if label.trim().is_empty() { "output" } else { label.trim() };
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let mut t = apex_tool::Tool::attach_to(&ctx.socket, &ctx.session, "output").map_err(|e| e.to_string())?;
+    t.output(Some(&dir.display().to_string()), label, &text).map_err(|e| e.to_string())?;
     Ok(())
 }
 

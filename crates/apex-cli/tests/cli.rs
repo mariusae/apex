@@ -1857,6 +1857,17 @@ fn the_session_has_a_current_directory() {
     let want = format!("{}/", dir.display());
     ok(&sock, &["cd", &dir.join("sub/..").display().to_string()]);
     assert_eq!(ok(&sock, &["cd"]).trim(), want);
+    // apex output: what it reads is a run in the directory's output
+    // window, under its label; nothing read is nothing written
+    for (label, text) in [(vec!["todo", "list"], "a.rs:3: todo\n"), (vec![], "bare\n"), (vec!["none"], "")] {
+        let mut args = vec![format!("-socket={}", sock.display()), "-session=main".to_string(), "output".to_string(), "-C".to_string(), dir.display().to_string()];
+        args.extend(label.iter().map(|s| s.to_string()));
+        use std::io::Write;
+        let mut out = Command::new(env!("CARGO_BIN_EXE_apex")).args(&args).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        out.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        assert!(out.wait().unwrap().success());
+    }
+    assert_eq!(ok(&sock, &["text", "read", "output"]), "% todo list\na.rs:3: todo\n% output\nbare\n");
     let (success, _, err) = apex(&sock, &["cd", "/no/such/place"]);
     assert!(!success && err.contains("not a directory"), "{err}");
     assert_eq!(ok(&sock, &["cd"]).trim(), want, "a refused cd leaves it");

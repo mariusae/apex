@@ -652,6 +652,10 @@ and an address field in place of the tag. <code>apex diff</code> reads a
 unified diff and shows it side by side, each line a link into its
 file:</p>
 <pre>git diff | apex diff</pre>
+<p><code>apex output</code> puts what it reads in the current directory's
+output window, as one run under the label given, so a script's results
+are kept on screen and gone through as a command's are:</p>
+<pre>grep -n TODO *.rs | apex output todos</pre>
 
 <p>A web window is not a browser. ⌘+, ⌘− and ⌘0 over a page zoom that
 page, and the zoom is remembered for its site. The arrow at the end of

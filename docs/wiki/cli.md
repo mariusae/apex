@@ -243,6 +243,7 @@ Sources: [crates/apex-cli/src/main.rs:127-146](crates/apex-cli/src/main.rs#L127-
 | `io [-watch] METHOD URL` | one request on the plane. A body is read from stdin for PUT, and for other non-GET/HEAD/DELETE/OPTIONS methods when stdin is not a terminal. A non-200 status prints the body and exits 1. `-watch` sends a `Watch: 1` header and prints each file version as it arrives. `CONNECT` becomes an nc-style tunnel, with a thread feeding stdin while the main loop prints the frames that come back |
 | `web open URL` / `web [-label L] <HTML` | `Proposal::open_url` or `open_html` in the first column, then prints the new window's name, `%ID` |
 | `preview FILE` | proposes `Exec Top "apex tool preview FILE"`, so the converter runs on the host as one of the session's commands |
+| `output [-C DIR] [LABEL...]` | reads stdin and calls `Tool::attach_to(..., "output").output(dir, label, text)`: a run in DIR's output window (the current directory's by default) under LABEL, or `output` when none is given |
 | `diff [-C DIR] [FILE]` | reads a unified diff from FILE or stdin and calls `apex_tool::Tool::attach_to(..., "diff").diff(...)` |
 | `md` | Markdown on stdin to an HTML page on stdout (`apex_tool_preview::markdown::markdown_page`); it never attaches |
 | `tool win\|lsp\|preview\|web\|agent\|bridge` | calls each tool crate's `run` in-process: `apex_tool_win`, `apex_tool_lsp`, `apex_tool_preview` (with a FILE, or `run_resident` as the resident tool), `apex_tool_web`, `apex_tool_agent::cmd`, `apex_tool_bridge` |
