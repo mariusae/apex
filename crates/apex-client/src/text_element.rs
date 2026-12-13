@@ -2302,6 +2302,7 @@ fn shape(
     info.colors = colors;
     info.bar = bar.map(|(p, _)| p);
     info.icons = icon_at;
+    crate::fonts::marks(&disp, &mut runs);
     // a line with tabs is wrapped once they are widened (`retab`)
     let mut shaped = window
         .text_system()
@@ -3014,6 +3015,7 @@ impl<'a> DocSet<'a> {
         let row = matches!(dl.block, Block::Row { .. } | Block::Entry { .. }) && !source && cell.is_none();
         let wrap = (!row).then_some(wrap);
         let text: SharedString = disp.text.into();
+        crate::fonts::marks(&text, &mut runs);
         let mut shaped = window
             .text_system()
             .shape_text(text.clone(), size, &runs, if disp.tabs.is_empty() { wrap } else { None }, None)

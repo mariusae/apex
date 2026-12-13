@@ -53,7 +53,9 @@ windows put away out of the tiling, which is the core's
   first cut to live with, and the only one it brings (`exp/type`: the Go
   sans, whose heights and weight are Lucida Grande's, given open widths in
   place of Arial's; a figure two spaces wide in either weight, so columns
-  of them and indents line up). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
+  of them and indents line up; and the chevrons prompts are made of, `❯`
+  and its like, which it draws in terminals and mono windows too, a cell
+  of Menlo's wide). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
   Settings) take the text a pixel bigger or smaller a step, the mono
   faces in proportion, line heights to whole pixels; ⌘0 back to the
   set's own size. Kept, as the set is. (Over a page at an address the

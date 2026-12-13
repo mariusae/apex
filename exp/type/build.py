@@ -12,6 +12,8 @@ A glyph is stretched across, and then its outline taken in (or let out,
 where it was narrowed) by what the stretch did to its strokes' weight
 (`stretch`): so a stem, a bowl and a diagonal all weigh what they did.
 The italics are the romans slanted, as Go's are, but for the `a`.
+
+And what Go has not: the chevrons prompts are made of (`chevron`).
 """
 
 import logging
@@ -21,7 +23,7 @@ import sys
 import unicodedata as ud
 
 from fontTools.ttLib import TTFont
-from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
 from fontTools.ttLib.tables.ttProgram import Program
 
 logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
@@ -67,6 +69,20 @@ LIKE.update({"ı": "i", "ĸ": "k", "ſ": "f", "ﬁ": None, "ﬂ": None})
 # What a bold letter is wider by, and what it takes back at each side.
 BOLD = 46
 BOLD_SIDE = 6
+
+
+# The prompts' chevrons, Go's own small ones (`›`) grown up: one stroke,
+# bent, its ends cut square across it. Higher than a small letter, and
+# heavier: a prompt is what the eye goes back up a terminal by. They are
+# on the line the signs are on (`>`, `-`), and a cell of the mono's wide
+# (Menlo's), so that one drawing serves text and terminal both.
+CELL = 1233  # of 2048
+AXIS = 289
+RISE, RUN = 318, 238  # the stroke's middle, from its bend to an end
+CHEVRONS = {  # what it weighs in either weight, and which way it looks
+    "❯": (118, 152, 1), "❮": (118, 152, -1),  # heavy angle quotation marks
+    "❱": (156, 182, 1), "❰": (156, 182, -1),  # the heavier
+}
 
 
 def base_of(ch):
@@ -278,6 +294,31 @@ def slanted(cs, dx):
     return [[(x + y * SLANT + dx, y, f) for x, y, f in c] for c in cs]
 
 
+def chevron(weight, way, u):
+    """A chevron's outline: its stroke's two edges, met at the bend."""
+    long = math.hypot(RISE, RUN)
+    nx, ny = RISE / long * weight / 2, RUN / long * weight / 2
+    tip = weight / 2 * long / RISE
+    c = [(-nx, RISE - ny), (nx, RISE + ny), (RUN + tip, 0), (nx, -RISE - ny), (-nx, -RISE + ny), (RUN - tip, 0)]
+    if way < 0:
+        c = [(-x, y) for x, y in reversed(c)]
+    lo, hi = min(x for x, _ in c), max(x for x, _ in c)
+    return [[(x * u + (CELL - (hi + lo) * u) / 2, (y + AXIS) * u, 1) for x, y in c]]
+
+
+def add(font, ch, cs):
+    """A glyph Go has not."""
+    g = f"uni{ord(ch):04X}"
+    font.setGlyphOrder(font.getGlyphOrder() + [g])
+    font["glyf"][g] = Glyph()
+    put(font["glyf"][g], cs)
+    font["glyf"][g].recalcBounds(font["glyf"])
+    font["hmtx"][g] = (CELL, font["glyf"][g].xMin)
+    for t in font["cmap"].tables:
+        if t.isUnicode():
+            t.cmap[ord(ch)] = g
+
+
 def name(font, style):
     t = font["name"]
     t.names = []
@@ -311,6 +352,13 @@ def write(src, style, new, out):
         if g not in new and glyf[g].numberOfContours > 0:
             glyf[g].program = Program()
             glyf[g].program.fromBytecode(b"")
+    bold = "Bold" in style
+    for ch, (w, b, way) in CHEVRONS.items():
+        cs = chevron(b if bold else w, way, font["head"].unitsPerEm / 1000)
+        add(font, ch, slanted(cs, -AXIS * font["head"].unitsPerEm / 1000 * SLANT) if "Italic" in style else cs)
+    # no taller than Menlo says it is: a chevron of ours on a line of its
+    # leaves that line's baseline where it was
+    font["hhea"].ascent = min(font["hhea"].ascent, 1900)
     for t in ("fpgm", "prep", "cvt ", "gasp"):
         if t in font:
             del font[t]

@@ -267,12 +267,13 @@ impl Mini {
             if text.trim().is_empty() {
                 continue;
             }
-            let runs: Vec<gpui::TextRun> = l
+            let mut runs: Vec<gpui::TextRun> = l
                 .runs
                 .iter()
                 .filter(|(s, _)| !s.is_empty())
                 .map(|(s, c)| gpui::TextRun { len: s.len(), font: fs.font.clone(), color: ink(*c), background_color: None, underline: None, strikethrough: None })
                 .collect();
+            crate::fonts::marks(&text, &mut runs);
             let lh = f32::from(fs.line_height);
             // the row's own scale: narrower further down a leaning card
             let k = t.across(w, l.y + lh / 2.);

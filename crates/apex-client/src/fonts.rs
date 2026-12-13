@@ -186,6 +186,41 @@ static BRIGHT: AtomicBool = AtomicBool::new(false);
 /// authors' Go is what it is made from), so at the same 13/17.
 const SANS: &str = "Apex Sans";
 
+/// The characters Apex Sans draws for the mono as well, the chevrons
+/// prompts are made of: they are a cell of Menlo's wide.
+const MARKS: [char; 4] = ['❮', '❯', '❰', '❱'];
+
+/// `runs` of `text` with `MARKS` in Apex Sans, whatever they are in, where
+/// that is the set: a font is asked for what it has before any fallback
+/// is, and Menlo has chevrons of its own.
+pub fn marks(text: &str, runs: &mut Vec<gpui::TextRun>) {
+    if current() == Set::Sans && text.contains(MARKS) {
+        *runs = marked(text, std::mem::take(runs));
+    }
+}
+
+fn marked(text: &str, runs: Vec<gpui::TextRun>) -> Vec<gpui::TextRun> {
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut at = 0;
+    for run in runs {
+        let end = at + run.len;
+        let mut from = at;
+        for (i, c) in text[at..end].match_indices(MARKS) {
+            let (a, b) = (at + i, at + i + c.len());
+            if a > from {
+                out.push(gpui::TextRun { len: a - from, ..run.clone() });
+            }
+            out.push(gpui::TextRun { len: b - a, font: gpui::Font { family: SANS.into(), ..run.font.clone() }, ..run.clone() });
+            from = b;
+        }
+        if end > from || run.len == 0 {
+            out.push(gpui::TextRun { len: end - from, ..run });
+        }
+        at = end;
+    }
+    out
+}
+
 /// Humanist's mono as it is here: Lucida Grande Mono, else Menlo.
 fn humanist_mono() -> &'static str {
     LUCIDA_MONO.get().map(String::as_str).unwrap_or("Menlo")
@@ -363,11 +398,21 @@ pub fn page_css() -> String {
             if f.italic { "italic" } else { "normal" }
         ));
     }
+    // Apex Sans as a page's mono has it: for `MARKS` alone, before Menlo
+    for f in FACES.iter().filter(|f| f.family == SANS) {
+        css.push_str(&format!(
+            "@font-face{{font-family:\"Apex Marks\";src:url(\"apexfile://localhost{}{}\");font-weight:{};font-style:{};unicode-range:U+276E-2771}}",
+            PAGE_PATH,
+            f.file,
+            f.weight,
+            if f.italic { "italic" } else { "normal" }
+        ));
+    }
     let (sans, mono, sans_features, mono_features) = match current() {
         Set::System => ("-apple-system, BlinkMacSystemFont, sans-serif", "ui-monospace, \"SF Mono\", Menlo, monospace", "\"ss06\", \"tnum\"", "\"zero\""),
         Set::Classic => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
         Set::Lucida => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "\"Lucida Grande Mono W1G\", Menlo, monospace", "normal", "normal"),
-        Set::Sans => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "Menlo, monospace", "normal", "normal"),
+        Set::Sans => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Marks\", Menlo, monospace", "normal", "normal"),
     };
     // the prose: Lucida Bright (Lucida Grande where it is not; the same
     // x-height and widths), else the text's
@@ -412,6 +457,24 @@ mod tests {
         assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)]);
         let css = page_css();
         assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
+    }
+
+    #[test]
+    fn a_prompts_chevron_is_apex_sans_in_a_line_of_the_mono() {
+        let run = |len| gpui::TextRun { len, font: gpui::font("Menlo"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        let text = "s/apex ❯ ls ❯❯";
+        let runs = marked(text, vec![run(2), run(text.len() - 2)]);
+        let mut at = 0;
+        let got: Vec<_> = runs
+            .iter()
+            .map(|r| {
+                at += r.len;
+                (&text[at - r.len..at], r.font.family.as_ref())
+            })
+            .collect();
+        assert_eq!(got, [("s/", "Menlo"), ("apex ", "Menlo"), ("❯", SANS), (" ls ", "Menlo"), ("❯", SANS), ("❯", SANS)]);
+        // the line with nothing in it keeps its run
+        assert_eq!(marked("", vec![run(0)]).len(), 1);
     }
 
     #[test]
