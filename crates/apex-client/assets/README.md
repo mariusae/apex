@@ -38,11 +38,13 @@
     BoldItalic (Xenon's italics in pages, as Manifold's are). SIL Open
     Font License 1.1 (`monaspace/LICENSE`).
 
-  - `apex/`: Apex Sans and Apex Serif, apex's own, regular, bold and
-    their italics, made by `exp/type/build.py` from the files in `go/`:
-    the one Go's sans in other widths, the other (`exp/type/serif.py`)
-    Go Mono's letters at widths of their own and with more contrast, its
-    italic Go's sans's with a pen's turns. Their dots are round; `ss01`
+  - `apex/`: Apex Sans, Apex Serif and Apex Mono, apex's own, regular,
+    bold and their italics, made by `exp/type/build.py` from the files in
+    `go/`: the first Go's sans in other widths, the second
+    (`exp/type/serif.py`) Go Mono's letters at widths of their own and
+    with more contrast, the third (`exp/type/mono.py`) Go Mono without its
+    serifs, in a narrower cell, with boxes and blocks of its own; the
+    serif's and the mono's italics have a pen's turns. Their dots are round; `ss01`
     has them square, as Go's are.
     Under Go's BSD licence (`apex/LICENSE`), as made from it.
     Not to be edited: change the tool and run it again,

@@ -31,7 +31,7 @@ cp target/rc-linux-amd64/bin/rc "$app/Contents/Resources/remote/linux-amd64/rc"
 # (crates/apex-client/src/help.rs looks for it here)
 mkdir -p "$app/Contents/Resources/guide"
 cp docs/userguide.html docs/index.html docs/*.png "$app/Contents/Resources/guide/"
-# the notice Apex Sans and Apex Serif are under, as made from the Go
+# the notice Apex Sans, Serif and Mono are under, as made from the Go
 # fonts: theirs is to go with any copy of them, built in ones too
 mkdir -p "$app/Contents/Resources/licenses"
 cp crates/apex-client/assets/fonts/apex/LICENSE "$app/Contents/Resources/licenses/apex-fonts.txt"

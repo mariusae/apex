@@ -1346,8 +1346,8 @@ cannot push the rest of the row along: an icon from a Nerd Font is a
 whole em wide where a cell is 0.6 of one, and a CJK ideograph is two
 cells and a spacer. apex carries the symbols font itself
 (`assets/SymbolsNerdFontMono-Regular.ttf`), registered with CoreText for
-its own process at launch and named as the fallback behind Menlo and
-Lucida Grande, so `exa --icons`, a powerline prompt and the rest draw
+its own process at launch and named as the fallback behind whatever font
+is asked for (behind Menlo, which is behind Apex Mono), so `exa --icons`, a powerline prompt and the rest draw
 their private-use glyphs whether or not the user has installed a patched
 font. Icons are drawn at their own size, overflowing into the cell after
 them as they do in other terminals -- which is why the programs that

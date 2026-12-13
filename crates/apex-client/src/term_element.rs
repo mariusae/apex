@@ -259,7 +259,6 @@ impl Element for TermElement {
                         }
                     }
                 }
-                crate::fonts::marks(&line, &mut runs);
                 row_text.push(line.clone());
                 rows.push(RowDraw { text: line.into(), runs, bgs, cols, inks, uls });
             }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Apex Sans and Apex Serif (`serif.py`), made from the Go fonts
-(Bigelow & Holmes, BSD).
+"""Apex Sans, Apex Serif (`serif.py`) and Apex Mono (`mono.py`), made from
+the Go fonts (Bigelow & Holmes, BSD).
 
     uv run --with fonttools build.py OUTDIR
 
@@ -79,8 +79,8 @@ BOLD_SIDE = 6
 # The prompts' chevrons, Go's own small ones (`›`) grown up: one stroke,
 # bent, its ends cut square across it. Higher than a small letter, and
 # heavier: a prompt is what the eye goes back up a terminal by. They are
-# on the line the signs are on (`>`, `-`), and a cell of the mono's wide
-# (Menlo's), so that one drawing serves text and terminal both.
+# on the line the signs are on (`>`, `-`), and a cell wide: Menlo's, here
+# and in the serif, and in the mono its own.
 CELL = 1233  # of 2048
 AXIS = 289
 RISE, RUN = 318, 238  # the stroke's middle, from its bend to an end
@@ -122,6 +122,11 @@ def put(g, cs):
     g.numberOfContours = len(cs)
     g.program = Program()
     g.program.fromBytecode(b"")
+
+
+def ink(c):
+    """Whether `c` is an outline of ink, and not of a hole in it."""
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(c, c[1:] + c[:1])) < 0
 
 
 def extent(cs):
@@ -367,7 +372,7 @@ def slanted(cs, dx):
     return [[(x + y * SLANT + dx, y, f) for x, y, f in c] for c in cs]
 
 
-def chevron(weight, way, u):
+def chevron(weight, way, u, cell):
     """A chevron's outline: its stroke's two edges, met at the bend."""
     long = math.hypot(RISE, RUN)
     nx, ny = RISE / long * weight / 2, RUN / long * weight / 2
@@ -376,17 +381,18 @@ def chevron(weight, way, u):
     if way < 0:
         c = [(-x, y) for x, y in reversed(c)]
     lo, hi = min(x for x, _ in c), max(x for x, _ in c)
-    return [[(x * u + (CELL - (hi + lo) * u) / 2, (y + AXIS) * u, 1) for x, y in c]]
+    return [[(x * u + (cell - (hi + lo) * u) / 2, (y + AXIS) * u, 1) for x, y in c]]
 
 
-def add(font, ch, cs):
-    """A glyph Go has not."""
-    g = f"uni{ord(ch):04X}"
-    font.setGlyphOrder(font.getGlyphOrder() + [g])
-    font["glyf"][g] = Glyph()
+def add(font, ch, cs, cell):
+    """A glyph Go has not, or has otherwise."""
+    g = font.getBestCmap().get(ord(ch)) or f"uni{ord(ch):04X}"
+    if g not in font.getGlyphOrder():
+        font.setGlyphOrder(font.getGlyphOrder() + [g])
+        font["glyf"][g] = Glyph()
     put(font["glyf"][g], cs)
     font["glyf"][g].recalcBounds(font["glyf"])
-    font["hmtx"][g] = (CELL, font["glyf"][g].xMin)
+    font["hmtx"][g] = (cell, font["glyf"][g].xMin)
     for t in font["cmap"].tables:
         if t.isUnicode():
             t.cmap[ord(ch)] = g
@@ -427,7 +433,7 @@ def rounded(cs, lean, u):
         xs, ys = [p[0] for p in up], [p[1] for p in up]
         left, right, foot, top = min(xs), max(xs), min(ys), max(ys)
         w, h, x = right - left, top - foot, (left + right) / 2
-        small = DOT[0] * u < w < DOT[1] * u
+        small = ink(c) and DOT[0] * u < w < DOT[1] * u
         upright = all(min(a - left, right - a) < 2 * u for a in xs)
         if small and len(c) == 4 and upright and abs(w - h) < 36 * u:
             y = (foot + top) / 2
@@ -455,7 +461,7 @@ def rounds(font, lean):
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx = font["glyf"], font["hmtx"]
     cmap, was = font.getBestCmap(), {}
-    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS}, key=font.getGlyphID):
+    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0}, key=font.getGlyphID):
         cs = contours(glyf[g]) if glyf[g].numberOfContours > 0 else []
         new = rounded(cs, lean, u)
         if new:
@@ -504,7 +510,7 @@ def name(font, family, style):
     o.fsSelection = (0x20 if bold else 0) | (0x01 if italic else 0) or 0x40
 
 
-def write(src, family, style, new, out):
+def write(src, family, style, new, out, cell=CELL, more={}):
     font = TTFont(os.path.join(GO, src), recalcBBoxes=True, recalcTimestamp=False)
     glyf, hmtx = font["glyf"], font["hmtx"]
     for g, (cs, adv) in new.items():
@@ -518,8 +524,10 @@ def write(src, family, style, new, out):
             glyf[g].program.fromBytecode(b"")
     bold = "Bold" in style
     for ch, (w, b, way) in CHEVRONS.items():
-        cs = chevron(b if bold else w, way, font["head"].unitsPerEm / 1000)
-        add(font, ch, slanted(cs, -AXIS * font["head"].unitsPerEm / 1000 * SLANT) if "Italic" in style else cs)
+        cs = chevron(b if bold else w, way, font["head"].unitsPerEm / 1000, cell)
+        add(font, ch, slanted(cs, -AXIS * font["head"].unitsPerEm / 1000 * SLANT) if "Italic" in style else cs, cell)
+    for ch, cs in more.items():  # in place of Go's, where it has one
+        add(font, ch, cs, cell)
     # no taller than Menlo says it is: a chevron of ours on a line of its
     # leaves that line's baseline where it was
     font["hhea"].ascent = min(font["hhea"].ascent, 1900)
@@ -563,6 +571,7 @@ def slant(R, I, new):
 
 
 def main(out):
+    import mono
     import serif
 
     os.makedirs(out, exist_ok=True)
@@ -576,6 +585,7 @@ def main(out):
         _, italic = refit(R, sans, own(R, I))
         print(write(it, sans.family, "Bold Italic" if bold else "Italic", slant(R, I, italic), out))
         serif.build(bold, up, it, R, I, new, italic, out)
+        mono.build(bold, out)
 
 
 if __name__ == "__main__":

@@ -46,24 +46,30 @@ windows put away out of the tiling, which is the core's
   agent's words in the prose) -- Apex Serif in Apex, Lucida Bright in
   Humanist (Apex Serif where it is not installed), the text's own in
   System: Apex
-  (Apex Sans 13/17, Menlo 12/16), System (SF Pro with its high
+  (Apex Sans 13/17, Apex Mono 13/16), System (SF Pro with its high
   legibility set and tabular figures, 14/20; Terminal's own SF Mono at
   Medium, 12/16, the Regular being thin) and Humanist (Lucida Grande
-  13/17, Menlo 12/16: what Apex was before). Apex Sans and
-  Apex Serif are apex's own, and all it brings (`exp/type`). The sans is
-  the Go sans (whose
+  13/17, Menlo 12/16: what Apex was before). Apex Sans,
+  Apex Serif and Apex Mono are apex's own, and all it brings
+  (`exp/type`). The sans is the Go sans (whose
   heights and weight are Lucida Grande's, given open widths in
   place of Arial's; a figure two spaces wide in either weight, so columns
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,
   which nothing in apex asks for yet; and the chevrons prompts are made
-  of, `❯` and its like, which it draws in terminals and mono windows too,
-  a cell of Menlo's wide). The serif has the sans's heights, stems,
+  of, `❯` and its like, which the three draw alike). The serif has the sans's heights, stems,
   points and signs, so the two sit on a line together: its letters are
   Go Mono's, let out of their cell to widths of their own, their thin
   strokes thinned (not to Lucida Bright's hairlines, which go at 13
   pixels); its italic is a cursive one, the sans's one-storey `a` and the
-  rest narrower, with a turn of the pen into and out of a stem. ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
+  rest narrower, with a turn of the pen into and out of a stem. The
+  mono is Go Mono without its serifs, at the text's own size -- its cell
+  at 13 is Menlo's at 12, so a line holds what it did -- and its italic
+  is a cursive too, the pen's turns in place of an `i`'s and an `l`'s
+  bars. It draws the box and block characters to the height of a
+  terminal's line, so that they join; what it has not, Menlo draws
+  (`fonts::behind`), then the symbols font. A page's code is at the mono's
+  size (`--apex-mono-size`). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
   Settings) take the text a pixel bigger or smaller a step, the mono
   faces in proportion, line heights to whole pixels; ⌘0 back to the
   set's own size. Kept, as the set is. (Over a page at an address the

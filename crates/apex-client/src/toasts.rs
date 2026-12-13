@@ -113,6 +113,7 @@ impl Acme {
     pub fn toasts_overlay(&mut self, l: &Layout, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.toasts.retain(|t| t.hovered || t.at.elapsed() < STAY);
         let t = crate::theme::theme();
+        let mono = crate::fonts::mono_as_set();
         let mut out = Vec::new();
         // one stack at the app's lower right, over whatever columns are
         // there, the newest at the bottom
@@ -188,9 +189,9 @@ impl Acme {
                 )
                 .child(
                     div()
-                        .font_family(crate::fonts::mono().family)
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .font_family(mono.family)
+                        .text_size(mono.size)
+                        .line_height(mono.line_height)
                         .text_color(rgb(t.panel_text))
                         .overflow_hidden()
                         .children(shown.lines().enumerate().map(|(n, l)| toast_line(w, i, n, l, cx)).collect::<Vec<_>>())

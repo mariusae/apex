@@ -8,7 +8,8 @@
 //!
 //! - Apex: Apex Sans and Apex Serif, faces of apex's own -- Go's sans
 //!   given open widths, and Go Mono's slab letters made a book face of
-//!   the same heights and stems (`exp/type`), bundled -- and Menlo.
+//!   the same heights and stems -- and Apex Mono, Go Mono without its
+//!   serifs (all `exp/type`), bundled.
 //! - System: SF Pro, with its high legibility set and tabular figures,
 //!   and SF Mono -- Terminal's own copy, which is the whole family, at
 //!   its Medium weight, since the Regular draws thin at 12.
@@ -160,39 +161,16 @@ const SANS: &str = "Apex Sans";
 /// at its size, and its points and figures.
 const SERIF: &str = "Apex Serif";
 
-/// The characters Apex Sans draws for the mono as well, the chevrons
-/// prompts are made of: they are a cell of Menlo's wide.
-const MARKS: [char; 4] = ['❮', '❯', '❰', '❱'];
+/// Apex Mono, what Apex's mono windows and terminals are in: Apex Sans's
+/// heights and stems in a cell that at 13 is Menlo's at 12, so the mono is
+/// as large as the text beside it and a line holds what it did.
+const MONO: &str = "Apex Mono";
 
-/// `runs` of `text` with `MARKS` in Apex Sans, whatever they are in, where
-/// that is the set: a font is asked for what it has before any fallback
-/// is, and Menlo has chevrons of its own.
-pub fn marks(text: &str, runs: &mut Vec<gpui::TextRun>) {
-    if current() == Set::Apex && text.contains(MARKS) {
-        *runs = marked(text, std::mem::take(runs));
-    }
-}
-
-fn marked(text: &str, runs: Vec<gpui::TextRun>) -> Vec<gpui::TextRun> {
-    let mut out = Vec::with_capacity(runs.len() + 2);
-    let mut at = 0;
-    for run in runs {
-        let end = at + run.len;
-        let mut from = at;
-        for (i, c) in text[at..end].match_indices(MARKS) {
-            let (a, b) = (at + i, at + i + c.len());
-            if a > from {
-                out.push(gpui::TextRun { len: a - from, ..run.clone() });
-            }
-            out.push(gpui::TextRun { len: b - a, font: gpui::Font { family: SANS.into(), ..run.font.clone() }, ..run.clone() });
-            from = b;
-        }
-        if end > from || run.len == 0 {
-            out.push(gpui::TextRun { len: end - from, ..run });
-        }
-        at = end;
-    }
-    out
+/// What `family` is to draw a character from that it has not, before the
+/// symbols font: Apex Mono has what Go Mono had and the boxes, Menlo a
+/// good deal more (a check mark, a command key).
+pub fn behind(family: &str) -> Option<&'static str> {
+    (family == MONO).then_some("Menlo")
 }
 
 /// What text windows and tags are set in.
@@ -221,7 +199,8 @@ pub fn mono() -> Spec {
     sized(mono_as_set(), f32::from(text_as_set().size))
 }
 
-fn mono_as_set() -> Spec {
+/// The mono before ⌘+ and ⌘−: what is drawn at one size (a toast).
+pub fn mono_as_set() -> Spec {
     match current() {
         Set::System => {
             let family = if SF_MONO.load(Ordering::Relaxed) {
@@ -233,7 +212,9 @@ fn mono_as_set() -> Spec {
             };
             Spec { family, size: px(12.), line_height: px(16.), weight: FontWeight::MEDIUM, features: &[] }
         }
-        Set::Apex | Set::Humanist => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        // (the text's size, where the others' is a pixel under)
+        Set::Apex => Spec { family: MONO, size: px(13.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Humanist => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
 
@@ -241,7 +222,7 @@ fn mono_as_set() -> Spec {
 /// names each set in.
 pub fn families(s: Set) -> (String, String) {
     match s {
-        Set::Apex => (SANS.into(), "Menlo".into()),
+        Set::Apex => (SANS.into(), MONO.into()),
         Set::System => {
             let mono = if SF_MONO.load(Ordering::Relaxed) {
                 "SF Mono"
@@ -301,6 +282,10 @@ pub const FACES: &[Face] = &[
     face!("ApexSerif-Bold.ttf", SERIF, 700, false),
     face!("ApexSerif-Italic.ttf", SERIF, 400, true),
     face!("ApexSerif-BoldItalic.ttf", SERIF, 700, true),
+    face!("ApexMono-Regular.ttf", MONO, 400, false),
+    face!("ApexMono-Bold.ttf", MONO, 700, false),
+    face!("ApexMono-Italic.ttf", MONO, 400, true),
+    face!("ApexMono-BoldItalic.ttf", MONO, 700, true),
 ];
 
 /// The bundled faces to gpui, and SF Mono: Terminal's copy, the whole
@@ -347,7 +332,8 @@ pub fn serve(path: &str) -> Option<(&'static [u8], &'static str)> {
 /// For pages: the bundled faces as `@font-face`s (a page loads only
 /// those it uses), and the set's families and features as variables --
 /// `--apex-font`, `--apex-mono`, `--apex-font-features`,
-/// `--apex-mono-features` -- which a page's stylesheet sets itself in;
+/// `--apex-mono-features` -- which a page's stylesheet sets itself in,
+/// and the mono's size, `--apex-mono-size`;
 /// and its prose's, for a page's running text (apex's Markdown):
 /// `--apex-prose`, `--apex-prose-features`.
 pub fn page_css() -> String {
@@ -362,20 +348,10 @@ pub fn page_css() -> String {
             if f.italic { "italic" } else { "normal" }
         ));
     }
-    // Apex Sans as a page's mono has it: for `MARKS` alone, before Menlo
-    for f in FACES.iter().filter(|f| f.family == SANS) {
-        css.push_str(&format!(
-            "@font-face{{font-family:\"Apex Marks\";src:url(\"apexfile://localhost{}{}\");font-weight:{};font-style:{};unicode-range:U+276E-2771}}",
-            PAGE_PATH,
-            f.file,
-            f.weight,
-            if f.italic { "italic" } else { "normal" }
-        ));
-    }
     let (sans, mono, sans_features, mono_features) = match current() {
         Set::System => ("-apple-system, BlinkMacSystemFont, sans-serif", "ui-monospace, \"SF Mono\", Menlo, monospace", "\"ss06\", \"tnum\"", "\"zero\""),
         Set::Humanist => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
-        Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Marks\", Menlo, monospace", "normal", "normal"),
+        Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Mono\", Menlo, monospace", "normal", "normal"),
     };
     // the prose: a serif of the text's heights
     let (prose, prose_features) = match current() {
@@ -383,7 +359,8 @@ pub fn page_css() -> String {
         Set::Apex => ("\"Apex Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
-    css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
+    let mono_size = f32::from(mono_as_set().size);
+    css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-mono-size:{mono_size}px;--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
     css
 }
 
@@ -420,8 +397,9 @@ mod tests {
     #[test]
     fn apexs_faces_come_with_apex() {
         assert_eq!(families(Set::Apex).0, SANS);
+        assert_eq!(families(Set::Apex).1, MONO);
         assert_eq!(prose(Set::Apex), SERIF);
-        for family in [SANS, SERIF] {
+        for family in [SANS, SERIF, MONO] {
             let faces: Vec<_> = FACES.iter().filter(|f| f.family == family).map(|f| (f.weight, f.italic)).collect();
             assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)], "{family}");
         }
@@ -432,21 +410,22 @@ mod tests {
     }
 
     #[test]
-    fn a_prompts_chevron_is_apex_sans_in_a_line_of_the_mono() {
-        let run = |len| gpui::TextRun { len, font: gpui::font("Menlo"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-        let text = "s/apex ❯ ls ❯❯";
-        let runs = marked(text, vec![run(2), run(text.len() - 2)]);
-        let mut at = 0;
-        let got: Vec<_> = runs
-            .iter()
-            .map(|r| {
-                at += r.len;
-                (&text[at - r.len..at], r.font.family.as_ref())
-            })
-            .collect();
-        assert_eq!(got, [("s/", "Menlo"), ("apex ", "Menlo"), ("❯", SANS), (" ls ", "Menlo"), ("❯", SANS), ("❯", SANS)]);
-        // the line with nothing in it keeps its run
-        assert_eq!(marked("", vec![run(0)]).len(), 1);
+    fn apexs_mono_is_the_texts_size_in_menlos_cell() {
+        let (text, mono) = (text_as_set(), mono_as_set());
+        assert_eq!((text.family, mono.family), (SANS, MONO));
+        assert_eq!(text.size, mono.size);
+        // a face's advance, of its `hmtx`'s first, in pixels at `size`
+        let advance = |bytes: &[u8], size: f32| {
+            let at = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+            let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+            let hmtx = (0..tables).map(|t| 12 + t * 16).find(|t| &bytes[*t..*t + 4] == b"hmtx").map(|t| at(t + 8)).unwrap();
+            u16::from_be_bytes([bytes[hmtx], bytes[hmtx + 1]]) as f32 / 2048. * size
+        };
+        for f in FACES.iter().filter(|f| f.family == MONO) {
+            let cell = advance(f.bytes, mono.size.into());
+            assert!((cell - 1233. / 2048. * 12.).abs() < 0.005, "{}: {cell}", f.file);
+        }
+        assert!(page_css().contains("--apex-mono-size:13px"));
     }
 
     #[test]

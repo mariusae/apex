@@ -38,7 +38,7 @@ a[href^="http:"]::before, a[href^="https:"]::before {
 /* a picture that links, and a footnote's mark: no chip */
 a:has(img), sup.footnote-reference a { background: none; padding: 0; }
 a:has(img)::before { content: none; }
-code, pre, kbd, samp, tt { font-family: var(--apex-mono, Menlo, "DejaVu Sans Mono", monospace); font-size: 12px; font-feature-settings: var(--apex-mono-features, normal); }
+code, pre, kbd, samp, tt { font-family: var(--apex-mono, Menlo, "DejaVu Sans Mono", monospace); font-size: var(--apex-mono-size, 12px); font-feature-settings: var(--apex-mono-features, normal); }
 pre { background: var(--apex-code-bg); padding: 10px 12px; border-radius: 4px; overflow: auto; line-height: 1.4; position: relative; }
 blockquote { margin-left: 0; padding: 0 1em; color: var(--apex-dim); border-left: 3px solid var(--apex-border); }
 ul, ol { padding-left: 1.8em; }
@@ -54,7 +54,7 @@ sup.footnote-reference a, .footnote-definition { font-size: 0.9em; }
 .apex-line { display: inline; }
 /* mathematics, as a document draws it: its TeX in the fixed face, and a
    displayed one a block on code's wash (nothing here sets it) */
-.math { font-family: var(--apex-mono, Menlo, "DejaVu Sans Mono", monospace); font-size: 12px; font-feature-settings: var(--apex-mono-features, normal); }
+.math { font-family: var(--apex-mono, Menlo, "DejaVu Sans Mono", monospace); font-size: var(--apex-mono-size, 12px); font-feature-settings: var(--apex-mono-features, normal); }
 .math-display { display: block; white-space: pre-wrap; background: var(--apex-code-bg); padding: 10px 12px; border-radius: 4px; margin: 0.9em 0; line-height: 1.4; }
 
 /* a mermaid diagram: drawn by the client in place of its source, on the
