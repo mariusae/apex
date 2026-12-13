@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Apex Sans, made from the Go fonts (Bigelow & Holmes, BSD).
+
+    uv run --with fonttools build.py OUTDIR
+
+Go's sans keeps Arial's advance widths, so that a page set in one holds
+in the other: its n and t are narrow, its E and S wide. This gives each
+letter a width and sidebearings of its own (`ROMAN`), open ones, and
+leaves its heights and the weight of its strokes as they are.
+
+A glyph is stretched across, and then its outline taken in (or let out,
+where it was narrowed) by what the stretch did to its strokes' weight
+(`stretch`): so a stem, a bowl and a diagonal all weigh what they did.
+The italics are the romans slanted, as Go's are, but for the `a`.
+"""
+
+import logging
+import math
+import os
+import sys
+import unicodedata as ud
+
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+from fontTools.ttLib.tables.ttProgram import Program
+
+logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
+FAMILY = "Apex Sans"
+VERSION = "0.100"
+SLANT = math.tan(math.radians(11))
+
+# The strokes' weight, down and across, per 1000 of the em, as measured.
+STROKE = {False: (96, 72), True: (144, 90)}
+
+# Beside a stem, a bowl, a diagonal.
+S, O, D = 92, 54, 10
+# A figure is two spaces, in either weight: columns of them line up, and
+# an indent of spaces falls on them.
+FIGURE, SPACE = 620, 310
+
+# Left side, width of the letter itself (None: as Go has it), right side.
+ROMAN = {
+    "a": (50, 476, 26), "b": (S, 478, O), "c": (O, 408, 46), "d": (O, 478, S), "e": (O, 440, 60),
+    "f": (36, 340, -18), "g": (O, 478, 88), "h": (S, 430, 88), "i": (87, None, 87), "j": (-66, 250, 87),
+    "k": (S, 458, 18), "l": (S, None, 26), "m": (S, 742, 88), "n": (S, 430, 88), "o": (O, 502, O),
+    "p": (S, 478, O), "q": (O, 478, S), "r": (S, 286, 16), "s": (72, 364, 68), "t": (30, 300, 34),
+    "u": (88, 430, S), "v": (D, 502, D), "w": (D, 754, D), "x": (28, 516, 28), "y": (D, 504, D), "z": (56, 446, 54),
+    "A": (D, 664, D), "B": (S, 484, 50), "C": (52, 580, 44), "D": (S, 592, 52), "E": (S, 432, 34),
+    "F": (S, 414, 18), "G": (52, 608, 84), "H": (S, 552, S), "I": (62, None, 62), "J": (30, None, 84),
+    "K": (S, 548, 8), "L": (S, 414, 18), "M": (S, 676, S), "N": (S, 570, S), "O": (52, 676, 52),
+    "P": (S, 468, 40), "Q": (52, 676, 52), "R": (S, 532, 10), "S": (54, 448, 50), "T": (14, 584, 14),
+    "U": (86, 546, 86), "V": (8, 652, 8), "W": (8, 872, 8), "X": (20, 620, 20), "Y": (6, 612, 6), "Z": (46, 540, 46),
+    "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (52, None, 52), "}": (52, None, 52),
+    # paths and flags are half of what apex shows: a slash with room, a
+    # hyphen that is not a minus and does not run into the next
+    "/": (44, 360, 44), "\\": (44, 360, 44), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
+}
+# Not a figure, but a figure wide.
+AS_FIGURE = "0123456789$+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
+AS_SPACE = ".,:;·|!"
+# The same letter in another script.
+LIKE = dict(zip("АВЕЅІЇЈКМНОРСТХаеорсухѕіјԁΑΒΕΖΗΙΚΜΝΟΡΤΥΧοЀЁѐёї", "ABESIIJKMHOPCTXaeopcyxsijdABEZHIKMNOPTYXoEEeei"))
+LIKE.update({"ı": "i", "ĸ": "k", "ſ": "f", "ﬁ": None, "ﬂ": None})
+# What a bold letter is wider by, and what it takes back at each side.
+BOLD = 46
+BOLD_SIDE = 6
+
+
+def base_of(ch):
+    """`ch` without its accents, where it is a letter with them."""
+    d = ud.normalize("NFD", ch)
+    return d[0] if len(d) > 1 and d[0].isalpha() else None
+
+
+def contours(g):
+    out, at = [], 0
+    for end in g.endPtsOfContours:
+        out.append([(x, y, f) for (x, y), f in zip(g.coordinates[at : end + 1], g.flags[at : end + 1])])
+        at = end + 1
+    return out
+
+
+def put(g, cs):
+    g.endPtsOfContours, pts, flags = [], [], []
+    for c in cs:
+        pts += [(round(x), round(y)) for x, y, _ in c]
+        flags += [f for _, _, f in c]
+        g.endPtsOfContours.append(len(pts) - 1)
+    g.coordinates, g.flags = GlyphCoordinates(pts), bytearray(flags)
+    g.numberOfContours = len(cs)
+    g.program = Program()
+    g.program.fromBytecode(b"")
+
+
+def extent(cs):
+    xs = [x for c in cs for x, _, _ in c]
+    return (min(xs), max(xs)) if xs else (0, 0)
+
+
+def stretch(cs, k, stroke):
+    """`cs` `k` times as wide, its strokes the weight they were.
+
+    Each side of the outline (a TrueType one has its ink on its right) is
+    moved in by half of what the stretch added to a stroke lying along
+    it: nothing for one that runs across, all of it for a stem, between
+    them for a diagonal. Its corners are where the moved sides meet."""
+    down, across = stroke
+    out = []
+    for c in cs:
+        p = [(x * k, y) for x, y, _ in c]
+        n = len(p)
+        sides = []  # each point's side on to the next: its inward normal, how far it moves
+        for i in range(n):
+            j = (i + 1) % n
+            while p[j] == p[i] and j != i:
+                j = (j + 1) % n
+            dx, dy = p[j][0] - p[i][0], p[j][1] - p[i][1]
+            l = math.hypot(dx, dy) or 1
+            nx, ny = dy / l, -dx / l
+            weight = across + (down - across) * abs(nx)
+            sides.append((nx, ny, weight * (math.hypot(k * nx, ny) - 1) / 2))
+        new = []
+        for i in range(n):
+            (ax, ay, a), (bx, by, b) = sides[i - 1], sides[i]
+            cross = ax * by - ay * bx
+            if abs(cross) < 0.15:  # a smooth join: along the normal
+                mx, my = ax + bx, ay + by
+                l = math.hypot(mx, my) or 1
+                dx, dy = mx / l * (a + b) / 2, my / l * (a + b) / 2
+            else:
+                dx, dy = (a * by - b * ay) / cross, (ax * b - bx * a) / cross
+            most = 3 * max(abs(a), abs(b))
+            l = math.hypot(dx, dy)
+            if l > most > 0:
+                dx, dy = dx * most / l, dy * most / l
+            new.append((p[i][0] + dx, p[i][1] + dy, c[i][2]))
+        out.append(new)
+    return out
+
+
+def fit(cs, width, stroke):
+    """`cs` stretched to be `width` wide, strokes and all."""
+    return stretch(cs, times(cs, width, stroke), stroke)
+
+
+def times(cs, width, stroke):
+    """How many times as wide `cs` is to be stretched to be `width` wide."""
+    lo, hi = extent(cs)
+    k = width / (hi - lo)
+    for _ in range(6):
+        a, b = extent(stretch(cs, k, stroke))
+        k *= width / (b - a)
+    return k
+
+
+def moved(cs, dx):
+    return [[(x + dx, y, f) for x, y, f in c] for c in cs]
+
+
+def design(ch, bold):
+    """`ch`'s sides and width, in the em's thousandths, if it has any."""
+    d = ROMAN.get(ch)
+    if d and bold:
+        l, w, r = d
+        if ch not in "/\\-­‐":
+            w = None if w is None else w + (BOLD + 10 if ch in "mMwW" else BOLD)
+            l, r = l - BOLD_SIDE, r - BOLD_SIDE
+        d = (l, w, r)
+    return d
+
+
+def roman(font, bold, shapes=None):
+    """The letters refitted: what each glyph was, and its outline and
+    advance now."""
+    em = font["head"].unitsPerEm
+    u = em / 1000
+    stroke = tuple(s * u for s in STROKE[bold])
+    cmap, glyf, hmtx = font.getBestCmap(), font["glyf"], font["hmtx"]
+    was = {g: contours(glyf[g]) if glyf[g].numberOfContours > 0 else [] for g in font.getGlyphOrder()}
+    was.update(shapes or {})
+    new = {}
+
+    def letter(g, d):
+        l, w, r = d
+        cs = was[g]
+        lo, hi = extent(cs)
+        cs = cs if w is None else fit(cs, w * u, stroke)
+        lo, hi = extent(cs)
+        return moved(cs, l * u - lo), (hi - lo) + (l + r) * u
+
+    def centred(g, adv):
+        lo, hi = extent(was[g])
+        # a wide one is let in, so as not to touch the next
+        most = (adv - 70) * u
+        cs = fit(was[g], most, stroke) if hi - lo > most else was[g]
+        lo, hi = extent(cs)
+        return moved(cs, (adv * u - (hi - lo)) / 2 - lo), adv * u
+
+    for c, g in cmap.items():
+        ch = chr(c)
+        if ch in "  ":
+            new[g] = ([], SPACE * u)
+        elif ch in AS_FIGURE:
+            new[g] = centred(g, FIGURE)
+        elif ch in AS_SPACE:
+            new[g] = centred(g, SPACE)
+        elif design(LIKE.get(ch) or ch, bold):
+            new[g] = letter(g, design(LIKE.get(ch) or ch, bold))
+
+    # an i without its dot is as wide as one with it
+    if 0x131 in cmap and cmap[0x131] in new:
+        cs, adv = new[cmap[0x131]]
+        new[cmap[0x131]] = (moved(cs, (new[cmap[ord("i")]][1] - adv) / 2), new[cmap[ord("i")]][1])
+
+    # an accented letter is its letter, the accent over the same place
+    for c, g in cmap.items():
+        ch = chr(c)
+        b = base_of(ch)
+        if g in new or not b or ord(b) not in cmap:
+            continue
+        bare = cmap.get(0x131) if b == "i" and was[g] and len(was[g]) >= 2 else cmap[ord(b)]
+        if b == "j":
+            continue
+        bg = bare if bare in new else cmap[ord(b)]
+        if bg not in new or not was[g]:
+            continue
+        blo, bhi = extent(was[bg])
+        nlo, nhi = extent(new[bg][0])
+        n = len(was[bg])
+
+        def same(a, z):
+            return len(a) == len(z) and all(abs(p[0] - q[0] - dx) <= 3 * u and abs(p[1] - q[1]) <= 3 * u for p, q in zip(a, z))
+
+        body, marks = [], []
+        for x in was[g]:
+            hit = None
+            for i, z in enumerate(was[bg]):
+                if len(z) == len(x):
+                    dx = x[0][0] - z[0][0]
+                    if same(x, z):
+                        hit = (i, dx)
+                        break
+            (body if hit else marks).append((x, hit))
+        if len(body) != n:
+            # its accent is one outline with it (a cedilla, an ogonek):
+            # stretched as the letter was, and put where it is
+            if ch.isalpha() and b.isascii():
+                k = times(was[bg], nhi - nlo, stroke)
+                cs = stretch(was[g], k, stroke)
+                at = extent(stretch(was[bg], k, stroke))[0]
+                new[g] = (moved(cs, nlo - at), new[cmap[ord(b)]][1])
+            continue
+        shift = body[0][1][1]
+        mlo, mhi = extent([m for m, _ in marks]) if marks else (0, 0)
+        mid = (mlo + mhi) / 2
+        off = (mid - shift - blo) / (bhi - blo) * (nhi - nlo) + nlo - mid
+        new[g] = (new[bg][0] + moved([m for m, _ in marks], off), new[bg][1])
+
+    # what is left of the letters: opened a little, in their own widths
+    for c, g in cmap.items():
+        ch = chr(c)
+        if g in new or not was[g] or not ch.isalpha() or c > 0x2000:
+            continue
+        side = (14 if ch.islower() else 8) * u
+        lo, hi = extent(was[g])
+        k = 1.04 if ch.islower() else 1.0
+        cs = fit(was[g], (hi - lo) * k, stroke)
+        a, b = extent(cs)
+        adv = hmtx[g][0] + (b - a) - (hi - lo) + 2 * side
+        new[g] = (moved(cs, lo + side - a), adv)
+    return was, new
+
+
+def slanted(cs, dx):
+    return [[(x + y * SLANT + dx, y, f) for x, y, f in c] for c in cs]
+
+
+def name(font, style):
+    t = font["name"]
+    t.names = []
+    bold, italic = "Bold" in style, "Italic" in style
+    full = FAMILY if style == "Regular" else f"{FAMILY} {style}"
+    ps = f"{FAMILY.replace(' ', '')}-{style.replace(' ', '')}"
+    for i, s in {
+        0: "Made from the Go fonts, Copyright (c) 2016 Bigelow & Holmes Inc. and The Go Authors. Changes Copyright (c) 2026 Marius Eriksen and the Apex contributors.",
+        1: FAMILY, 2: style, 3: f"{VERSION};{ps}", 4: full, 5: f"Version {VERSION}", 6: ps,
+        9: "Kris Holmes and Charles Bigelow (Go); refitted for Apex",
+        13: "Under the Go project's BSD license: see LICENSE beside the font.",
+    }.items():
+        t.setName(s, i, 3, 1, 0x409)
+        t.setName(s, i, 1, 0, 0)
+    font["head"].fontRevision = float(VERSION)
+    font["head"].macStyle = (1 if bold else 0) | (2 if italic else 0)
+    o = font["OS/2"]
+    o.usWeightClass = 700 if bold else 400
+    o.fsSelection = (0x20 if bold else 0) | (0x01 if italic else 0) or 0x40
+
+
+def write(src, style, new, out):
+    font = TTFont(os.path.join(GO, src), recalcBBoxes=True, recalcTimestamp=False)
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    for g, (cs, adv) in new.items():
+        if cs:
+            put(glyf[g], cs)
+            glyf[g].recalcBounds(glyf)
+        hmtx[g] = (round(adv), glyf[g].xMin if cs else 0)
+    for g in font.getGlyphOrder():  # no instructions: they were for the old widths
+        if g not in new and glyf[g].numberOfContours > 0:
+            glyf[g].program = Program()
+            glyf[g].program.fromBytecode(b"")
+    for t in ("fpgm", "prep", "cvt ", "gasp"):
+        if t in font:
+            del font[t]
+    advs = [a for a, _ in hmtx.metrics.values() if a]
+    font["OS/2"].xAvgCharWidth = round(sum(advs) / len(advs))
+    name(font, style)
+    path = os.path.join(out, f"{FAMILY.replace(' ', '')}-{style.replace(' ', '')}.ttf")
+    font.save(path)
+    return path
+
+
+def main(out):
+    os.makedirs(out, exist_ok=True)
+    for bold, up, it in ((False, "Go-Regular.ttf", "Go-Italic.ttf"), (True, "Go-Bold.ttf", "Go-Bold-Italic.ttf")):
+        R, I = TTFont(os.path.join(GO, up)), TTFont(os.path.join(GO, it))
+        was, new = roman(R, bold)
+        print(write(up, "Bold" if bold else "Regular", new, out), len(new), "refitted")
+        # the italic: its own a's stood up and refitted with the rest,
+        # then all of it slanted
+        shapes, rc, ic = {}, R.getBestCmap(), I.getBestCmap()
+        for c, g in rc.items():
+            ig = I["glyf"][ic[c]] if c in ic else None
+            if ig is None or ig.numberOfContours <= 0:
+                continue
+            cs = contours(ig)
+            if [len(x) for x in cs] != [len(x) for x in was[g]]:
+                shapes[g] = [[(x - y * SLANT, y, f) for x, y, f in k] for k in cs]
+        _, new = roman(R, bold, shapes)
+        mid = R["OS/2"].sxHeight / 2 if getattr(R["OS/2"], "sxHeight", 0) else 543
+        by = {v: ic[k] for k, v in rc.items() if k in ic}
+        ital = {}
+        for g, (cs, adv) in new.items():
+            if g in by:
+                ital[by[g]] = (slanted(cs, -mid * SLANT), adv)
+        print(write(it, "Bold Italic" if bold else "Italic", ital, out), len(ital), "refitted;", len(shapes), "its own")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "out")

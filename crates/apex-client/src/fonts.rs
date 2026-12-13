@@ -14,6 +14,8 @@
 //! - Humanist (what was Lucida): Lucida Grande and Bigelow & Holmes's
 //!   Lucida Grande Mono, its W1G cut -- offered only where that is
 //!   installed; not to be bundled.
+//! - Apex Sans: a face of apex's own, a first cut to live with -- the Go
+//!   sans given open widths (`exp/type`), bundled -- and Menlo.
 //!
 //! The bundled faces go to gpui at launch (`install`) and to pages by
 //! `@font-face` from `apexfile://localhost/.apex-font/FILE`, which the
@@ -31,9 +33,11 @@ pub enum Set {
     System,
     /// Humanist (`lucida`, its word as it was).
     Lucida,
+    /// Apex Sans, apex's own face.
+    Sans,
 }
 
-pub const ALL: [Set; 3] = [Set::Classic, Set::System, Set::Lucida];
+pub const ALL: [Set; 4] = [Set::Classic, Set::System, Set::Lucida, Set::Sans];
 
 /// The font set until one is chosen: Apex's (its place in `ALL`), and
 /// what one chosen before, and gone since, comes back as.
@@ -45,6 +49,7 @@ impl Set {
             Set::Classic => "Apex",
             Set::System => "System",
             Set::Lucida => "Humanist",
+            Set::Sans => SANS,
         }
     }
     fn word(self) -> &'static str {
@@ -52,6 +57,7 @@ impl Set {
             Set::Classic => "classic",
             Set::System => "system",
             Set::Lucida => "lucida",
+            Set::Sans => "sans",
         }
     }
     /// Whether it can be had here: Humanist only with Lucida Grande
@@ -170,11 +176,15 @@ static SF_NS_MONO: AtomicBool = AtomicBool::new(false);
 /// (`install` looks: its W1G cut, or another): the Lucida set's mono,
 /// else Menlo.
 static LUCIDA_MONO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-/// Lucida Bright is installed (`install` looks): Apex's and Humanist's
-/// prose, Lucida Grande's serif -- its x-height and widths the same, so
+/// Lucida Bright is installed (`install` looks): every set's prose but
+/// System's, Lucida Grande's serif -- its x-height and widths the same, so
 /// at the same 13.
 const LUCIDA_BRIGHT: &str = "Lucida Bright";
 static BRIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Apex Sans, as it names itself: Lucida Grande's heights and weight (its
+/// authors' Go is what it is made from), so at the same 13/17.
+const SANS: &str = "Apex Sans";
 
 /// Humanist's mono as it is here: Lucida Grande Mono, else Menlo.
 fn humanist_mono() -> &'static str {
@@ -192,6 +202,7 @@ fn text_as_set() -> Spec {
     match current() {
         Set::System => Spec { family: ".SystemUIFont", size: px(14.), line_height: px(20.), weight: FontWeight::NORMAL, features: LEGIBLE },
         Set::Classic | Set::Lucida => Spec { family: "Lucida Grande", size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Sans => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
 
@@ -218,7 +229,7 @@ fn mono_as_set() -> Spec {
             };
             Spec { family, size: px(12.), line_height: px(16.), weight: FontWeight::MEDIUM, features: &[] }
         }
-        Set::Classic => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Classic | Set::Sans => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
         Set::Lucida => Spec { family: humanist_mono(), size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
@@ -239,15 +250,16 @@ pub fn families(s: Set) -> (String, String) {
             (".SystemUIFont".into(), mono.into())
         }
         Set::Lucida => ("Lucida Grande".into(), humanist_mono().into()),
+        Set::Sans => (SANS.into(), "Menlo".into()),
     }
 }
 
 /// Set `s`'s prose: what a page's running text is set in (a preview's,
-/// an agent's conversation). Apex's and Humanist's Lucida Bright, where
+/// an agent's conversation). Lucida Bright, but in System, where
 /// installed; else the text's own.
 pub fn prose(s: Set) -> String {
     match s {
-        Set::Classic | Set::Lucida if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
+        Set::Classic | Set::Lucida | Set::Sans if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
         _ => families(s).0,
     }
 }
@@ -257,6 +269,7 @@ pub fn ui() -> &'static str {
     match current() {
         Set::System => ".AppleSystemUIFont",
         Set::Classic | Set::Lucida => "Lucida Grande",
+        Set::Sans => SANS,
     }
 }
 
@@ -271,9 +284,18 @@ pub struct Face {
 }
 
 
-/// None bundled now (the sets that had them, Go's and Geist's, are
-/// gone); the way a page has them stays, for a set that brings some.
-pub const FACES: &[Face] = &[];
+macro_rules! face {
+    ($file:literal, $weight:literal, $italic:literal) => {
+        Face { file: $file, bytes: include_bytes!(concat!("../assets/fonts/apex/", $file)), family: SANS, weight: $weight, italic: $italic }
+    };
+}
+
+pub const FACES: &[Face] = &[
+    face!("ApexSans-Regular.ttf", 400, false),
+    face!("ApexSans-Bold.ttf", 700, false),
+    face!("ApexSans-Italic.ttf", 400, true),
+    face!("ApexSans-BoldItalic.ttf", 700, true),
+];
 
 /// The bundled faces to gpui, and SF Mono: Terminal's copy, the whole
 /// family (not a font the system lets be named, nor one to bundle),
@@ -345,11 +367,13 @@ pub fn page_css() -> String {
         Set::System => ("-apple-system, BlinkMacSystemFont, sans-serif", "ui-monospace, \"SF Mono\", Menlo, monospace", "\"ss06\", \"tnum\"", "\"zero\""),
         Set::Classic => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
         Set::Lucida => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "\"Lucida Grande Mono W1G\", Menlo, monospace", "normal", "normal"),
+        Set::Sans => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "Menlo, monospace", "normal", "normal"),
     };
     // the prose: Lucida Bright (Lucida Grande where it is not; the same
     // x-height and widths), else the text's
     let (prose, prose_features) = match current() {
         Set::Classic | Set::Lucida => ("\"Lucida Bright\", \"Lucida Grande\", \"Lucida Sans Unicode\", serif", "normal"),
+        Set::Sans => ("\"Lucida Bright\", \"Apex Sans\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
     css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
@@ -378,6 +402,16 @@ mod tests {
         assert!(serve("/etc/passwd").is_none(), "only the bundled faces, nothing else by that path");
         let css = page_css();
         assert!(css.contains("--apex-mono:"));
+    }
+
+    #[test]
+    fn apex_sans_comes_with_apex() {
+        assert_eq!(families(Set::Sans).0, SANS);
+        assert!(Set::Sans.available());
+        let faces: Vec<_> = FACES.iter().filter(|f| f.family == SANS).map(|f| (f.weight, f.italic)).collect();
+        assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)]);
+        let css = page_css();
+        assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
     }
 
     #[test]

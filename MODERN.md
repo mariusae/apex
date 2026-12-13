@@ -49,7 +49,11 @@ windows put away out of the tiling, which is the core's
   high legibility set and tabular figures, 14/20; Terminal's own SF Mono
   at Medium, 12/16, the Regular being thin) and Humanist (what was
   Lucida: Lucida Grande with Lucida Grande Mono W1G, offered only where
-  that is installed). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
+  that is installed), and Apex Sans, 13/17 with Menlo: apex's own face, a
+  first cut to live with, and the only one it brings (`exp/type`: the Go
+  sans, whose heights and weight are Lucida Grande's, given open widths in
+  place of Arial's; a figure two spaces wide in either weight, so columns
+  of them and indents line up). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in
   Settings) take the text a pixel bigger or smaller a step, the mono
   faces in proportion, line heights to whole pixels; ⌘0 back to the
   set's own size. Kept, as the set is. (Over a page at an address the

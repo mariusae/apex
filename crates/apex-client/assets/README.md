@@ -24,8 +24,8 @@
   To update: fetch `https://cdn.jsdelivr.net/npm/mermaid@VERSION/dist/mermaid.min.js`,
   gzip it as above, and change the version and hash here.
 
-- `fonts/`: the faces View ▸ Font's bundled sets use (`fonts.rs`),
-  copied unchanged from Manifold's `Frameworks/`, which fetches them
+- `fonts/`: faces for Settings ▸ Fonts' sets (`fonts.rs`), but for
+  `apex/` copied unchanged from Manifold's `Frameworks/`, which fetches them
   (`scripts/fetch-fonts.sh` there):
   - `go/`: [Go](https://go.dev/blog/go-fonts) and Go Mono,
     golang/image v0.46.0 `font/gofont/ttfs`, regular, bold and their
@@ -38,7 +38,15 @@
     BoldItalic (Xenon's italics in pages, as Manifold's are). SIL Open
     Font License 1.1 (`monaspace/LICENSE`).
 
-  They go to gpui at launch and to pages from
+  - `apex/`: Apex Sans, apex's own: Go's sans in other widths, made by
+    `exp/type/build.py` from the files in `go/`, regular, bold and their
+    italics. Under Go's BSD licence (`apex/LICENSE`), as made from it.
+    Not to be edited: change the tool and run it again,
+    `uv run --with fonttools exp/type/build.py
+    crates/apex-client/assets/fonts/apex`.
+
+  Only `apex/` is built in now (`fonts::FACES`); `go/` is what it is made
+  from. What is built in goes to gpui at launch and to pages from
   `apexfile://localhost/.apex-font/FILE`, answered from the binary.
 
 - `icons/`: [Pierre Computer's icons](https://github.com/pierrecomputer/icons),
