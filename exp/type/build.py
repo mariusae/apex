@@ -30,6 +30,8 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
 from fontTools.ttLib.tables.ttProgram import Program
 
+import script
+
 logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -456,12 +458,13 @@ def rounded(cs, lean, u):
     return out if hit else None
 
 
-def rounds(font, lean):
-    """The font's dots made round, and the square ones kept as `SQUARE`."""
+def rounds(font, lean, more=()):
+    """The font's dots made round, and the square ones kept as `SQUARE`; of
+    glyphs no character has (`more`) too."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx = font["glyf"], font["hmtx"]
     cmap, was = font.getBestCmap(), {}
-    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0}, key=font.getGlyphID):
+    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0} | set(more), key=font.getGlyphID):
         cs = contours(glyf[g]) if glyf[g].numberOfContours > 0 else []
         new = rounded(cs, lean, u)
         if new:
@@ -477,12 +480,19 @@ def rounds(font, lean):
         glyf[sq].recalcBounds(glyf)
         hmtx[sq] = (hmtx[g][0], glyf[sq].xMin)
     subs = "\n".join(f"  sub {g} by {g}.{SQUARE};" for g in was)
+    # the other letters first: their dots are square too, where both are on
+    others = "\n".join(f"  sub {g.rsplit('.', 1)[0]} by {g};" for g in more)
+    others = others and f"""feature {script.SET} {{
+  featureNames {{ name "Written italic"; name 1 0 0 "Written italic"; }};
+{others}
+}} {script.SET};
+"""
     addOpenTypeFeaturesFromString(font, f"""
 languagesystem DFLT dflt;
 languagesystem latn dflt;
 languagesystem cyrl dflt;
 languagesystem grek dflt;
-feature {SQUARE} {{
+{others}feature {SQUARE} {{
   featureNames {{ name "Square dots"; name 1 0 0 "Square dots"; }};
 {subs}
 }} {SQUARE};
@@ -510,7 +520,7 @@ def name(font, family, style):
     o.fsSelection = (0x20 if bold else 0) | (0x01 if italic else 0) or 0x40
 
 
-def write(src, family, style, new, out, cell=CELL, more={}):
+def write(src, family, style, new, out, cell=CELL, more={}, others={}):
     font = TTFont(os.path.join(GO, src), recalcBBoxes=True, recalcTimestamp=False)
     glyf, hmtx = font["glyf"], font["hmtx"]
     for g, (cs, adv) in new.items():
@@ -537,7 +547,14 @@ def write(src, family, style, new, out, cell=CELL, more={}):
     advs = [a for a, _ in hmtx.metrics.values() if a]
     font["OS/2"].xAvgCharWidth = round(sum(advs) / len(advs))
     name(font, family, style)
-    rounds(font, SLANT if "Italic" in style else 0)
+    for g, cs in others.items():
+        o = f"{g}.{script.SET}"
+        font.setGlyphOrder(font.getGlyphOrder() + [o])
+        glyf[o] = Glyph()
+        put(glyf[o], cs)
+        glyf[o].recalcBounds(glyf)
+        hmtx[o] = (hmtx[g][0], glyf[o].xMin)
+    rounds(font, SLANT if "Italic" in style else 0, [f"{g}.{script.SET}" for g in others])
     path = os.path.join(out, f"{family.replace(' ', '')}-{style.replace(' ', '')}.ttf")
     font.save(path)
     return path

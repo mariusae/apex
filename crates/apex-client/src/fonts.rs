@@ -405,6 +405,10 @@ mod tests {
         }
         // their square dots, which `build.py` keeps as a stylistic set
         assert!(FACES.iter().all(|f| f.bytes.windows(4).any(|w| w == b"ss01")));
+        // and the mono's written italic, the second
+        for f in FACES {
+            assert_eq!(f.bytes.windows(4).any(|w| w == b"ss02"), f.family == MONO && f.italic, "{}", f.file);
+        }
         let css = page_css();
         assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
     }

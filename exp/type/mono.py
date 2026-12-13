@@ -18,6 +18,7 @@ import math
 import os
 
 import build as B
+import script
 from fontTools.ttLib import TTFont
 
 CELL = 1138  # of 2048
@@ -437,7 +438,37 @@ def hand(face, up, it, shapes):
     return drawn
 
 
+STEM = 420  # where an i's and a j's right side is its stem's
+CLEAR = 26  # between a ď and its comma
 SLIP = {"f": 10, "j": -24, "r": 8, "b": 4, "p": 4, "q": -4, "g": -4, "k": 8}
+
+
+def accented(face, roman, cmap, drawn):
+    """An italic's small letters, `drawn` upright, and those with accents,
+    by the roman's glyphs."""
+    u, out = face.u, {}
+    for c, g in cmap.items():
+        ch = chr(c)
+        b = B.LIKE.get(ch) or B.base_of(ch) or ch
+        b = {"ı": "i"}.get(b, B.LIKE.get(b) or b)
+        if b not in drawn or ch == "ſ":
+            continue
+        # its accents stay where they were, over a letter that is in the
+        # middle too; an i's go over its stem
+        marks = [k for k in roman[g][0] if min(p[1] for p in k) > 400 * u or max(p[1] for p in k) < -20 * u]
+        if b in "ij" and marks and min(p[1] for k in marks for p in k) > 0:
+            lo, hi = B.extent(marks)
+            stem_ = max(p[0] for k in drawn[b] for p in k if p[1] > STEM * u) - face.now[0] / 2
+            marks = B.moved(marks, stem_ - (lo + hi) / 2)
+        elif not marks and B.base_of(ch):
+            continue  # one outline with its accent: the roman's
+        body = drawn[b]
+        if ch in "ďľ":  # the comma beside the stem, and clear of it
+            edge = max(p[0] for k in body for p in k if p[1] > 600 * u)
+            short = max(0, edge + CLEAR * u - B.extent(marks)[0]) / 2
+            body, marks = B.moved(body, -short), B.moved(marks, short)
+        out[g] = (body + marks, CELL)
+    return out
 
 
 def build(bold, out):
@@ -453,24 +484,9 @@ def build(bold, out):
     # the italic: what is not a small letter is the roman's, slanted, and
     # what is not a letter's kin (an arrow, a box) the roman's
     cmap, ic = up.getBestCmap(), it.getBestCmap()
-    drawn = hand(face, up, it, shapes)
-    cursive = dict(roman)
-    for c, g in cmap.items():
-        ch = chr(c)
-        b = B.LIKE.get(ch) or B.base_of(ch) or ch
-        b = {"ı": "i"}.get(b, b)
-        if b not in HAND or ch == "ſ":
-            continue
-        # its accents stay where they were, over a letter that is in the
-        # middle too; an i's go over its stem
-        marks = [k for k in roman[g][0] if min(p[1] for p in k) > 540 * u or max(p[1] for p in k) < -20 * u]
-        if b in "ij" and marks and min(p[1] for k in marks for p in k) > 0:
-            lo, hi = B.extent(marks)
-            stem_ = max(p[0] for k in drawn[b] for p in k if p[1] > 500 * u) - face.now[0] / 2
-            marks = B.moved(marks, stem_ - (lo + hi) / 2)
-        elif not marks and B.base_of(ch):
-            continue  # one outline with its accent: the roman's
-        cursive[g] = (drawn[b] + marks, CELL)
+    cursive = {**roman, **accented(face, roman, cmap, hand(face, up, it, shapes))}
+    written = accented(face, roman, cmap, script.drawn(u, face.now, bold))
+    others = {g: cs for g, (cs, _) in B.slant(up, it, written).items()}
     slanted = B.slant(up, it, cursive)
     for c, g in cmap.items():
         if 0x2190 <= c < 0x2500 or 0x25A0 <= c < 0x2700 or chr(c) in "_‗¯‾":
@@ -478,4 +494,4 @@ def build(bold, out):
     for g in it.getGlyphOrder():  # (what has no character, in the cell too)
         if g not in slanted:
             slanted[g] = (B.contours(it["glyf"][g]) if it["glyf"][g].numberOfContours > 0 else [], CELL)
-    print(B.write(sources[1], "Apex Mono", "Bold Italic" if bold else "Italic", slanted, out, CELL, box))
+    print(B.write(sources[1], "Apex Mono", "Bold Italic" if bold else "Italic", slanted, out, CELL, box, others))
