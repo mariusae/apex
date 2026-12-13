@@ -323,6 +323,31 @@ fn hear_moves(window: &Window) {
 #[cfg(not(target_os = "macos"))]
 fn hear_moves(_window: &Window) {}
 
+/// Whether an app other than this one is the one in front, as the
+/// system has it: true once a switch to it is done, where a window of
+/// ours hears it has lost the keys as the switch begins.
+#[cfg(target_os = "macos")]
+pub fn another_app_in_front() -> bool {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    // SAFETY: the shared workspace and the app in front, read on the
+    // main thread; a null answer (none in front) is checked
+    unsafe {
+        let ws: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let front: *mut Object = msg_send![ws, frontmostApplication];
+        if front.is_null() {
+            return false;
+        }
+        let pid: i32 = msg_send![front, processIdentifier];
+        pid != std::process::id() as i32
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn another_app_in_front() -> bool {
+    true
+}
+
 /// ⌃⌘F: into the Mac's own full screen, as its green button, or out
 /// of it -- out of apex's first, when the window is in that.
 pub fn toggle_mac(acme: &mut crate::app::Acme, window: &mut Window) {

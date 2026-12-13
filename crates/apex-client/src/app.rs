@@ -976,6 +976,10 @@ pub struct Acme {
     /// window's frame before, to come back to.
     pub band: Option<crate::fullscreen::Band>,
     pub full_restore: Option<gpui::Bounds<Pixels>>,
+    /// Another app took the front with this window in apex's full
+    /// screen, which it is to leave (`theme::full_in_front`): left on
+    /// the timer, once that app is in front (`full_leave_tick`).
+    pub full_leave: bool,
     /// The strip (a column put away) whose slice is out, by the pointer on
     /// it, and when the pointer left it and its slice (`strips.rs`).
     pub strip_open: Option<ColumnId>,
@@ -2357,6 +2361,7 @@ impl Acme {
                                 }
                                 // apex's full screen: the menu bar only for the
                                 // pointer at the very top (`fullscreen`)
+                                acme.full_leave_tick(window, cx);
                                 crate::fullscreen::bars_tick(window, acme.band, acme.app_active);
                                 if acme.caret_tick(window) {
                                     cx.notify();
@@ -2542,6 +2547,7 @@ impl Acme {
             fullscreen: false,
             band: None,
             full_restore: None,
+            full_leave: false,
             show_at: HashMap::new(),
             held: HashMap::new(),
             dropped: false,
@@ -7841,8 +7847,9 @@ impl Acme {
         // windows: Settings, a second session) -- and stays there when
         // apex comes back. Going away leaves it; only the user puts it
         // in again.
+        // (not left here and now: `full_leave_tick` says why)
         if !active && crate::theme::full_in_front() && window.is_simple_fullscreen() && cx.active_window().is_none() {
-            crate::fullscreen::toggle(self, window);
+            self.full_leave = true;
         }
         // ⌘ or ⌥ let go while another window (or app) had the keys: as
         // they are now, and the pill with them
@@ -7854,6 +7861,37 @@ impl Acme {
         self.term_focus_now(under, active);
         // the carets go with the app: none while it is not in front
         self.settle(window);
+    }
+
+    /// The window out of apex's full screen, another app having taken
+    /// the front (`full_leave`) -- once that app is in front, and not as
+    /// this window is told it has lost the keys. Coming out, gpui gives
+    /// the window its style back and then makes it the key window and
+    /// brings it forward, as it must where the window is staying; told
+    /// to while the other app was still on its way to the front, that
+    /// could bring apex's window over the app switched to, which then
+    /// never showed. An app that is not in front cannot put a window
+    /// before the one that is, so it waits for that. One of apex's own
+    /// windows come to the front meanwhile (Settings, a second
+    /// session) is no leaving; apex itself back in front is: going away
+    /// leaves full screen, however briefly.
+    fn full_leave_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.full_leave {
+            return;
+        }
+        if !window.is_simple_fullscreen() || !crate::theme::full_in_front() {
+            self.full_leave = false;
+            return;
+        }
+        let back = window.is_window_active();
+        if !back && cx.active_window().is_some() {
+            self.full_leave = false;
+            return;
+        }
+        if back || crate::fullscreen::another_app_in_front() {
+            self.full_leave = false;
+            crate::fullscreen::toggle(self, window);
+        }
     }
 
     /// What the Edit menu (and its shortcuts, which arrive as actions
