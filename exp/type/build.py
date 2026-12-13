@@ -13,7 +13,9 @@ where it was narrowed) by what the stretch did to its strokes' weight
 (`stretch`): so a stem, a bowl and a diagonal all weigh what they did.
 The italics are the romans slanted, as Go's are, but for the `a`.
 
-And what Go has not: the chevrons prompts are made of (`chevron`).
+And what Go has not: the chevrons prompts are made of (`chevron`), and
+round dots (`rounded`): a point, a comma's head, an i's dot. Go's own
+square ones are in the font still, as stylistic set 1 (`ss01`).
 """
 
 import logging
@@ -22,6 +24,7 @@ import os
 import sys
 import unicodedata as ud
 
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
 from fontTools.ttLib.tables.ttProgram import Program
@@ -85,6 +88,14 @@ CHEVRONS = {  # what it weighs in either weight, and which way it looks
     "❯": (118, 152, 1), "❮": (118, 152, -1),  # heavy angle quotation marks
     "❱": (156, 182, 1), "❰": (156, 182, -1),  # the heavier
 }
+
+# A round dot across, to the side of the square it is for: as much ink (2
+# over the root of pi, 1.13), and a little for the corners it has not.
+ROUND = 1.15
+# A square is a dot, of a letter or a point, from this to this a side.
+DOT = (78, 165)
+NOT_DOTS = "#░▒▓▫\N{REPLACEMENT CHARACTER}"
+SQUARE = "ss01"
 
 
 def base_of(ch):
@@ -350,6 +361,97 @@ def add(font, ch, cs):
             t.cmap[ord(ch)] = g
 
 
+def arc(x, y, r, a, b):
+    """Round (x, y) clockwise from angle `a` to `b`, in degrees: the points
+    after the first, which is on the outline, as the last is."""
+    n = math.ceil((a - b) / 45)
+    step = math.radians((a - b) / n)
+    out = []
+    for i in range(n):
+        t = math.radians(a) - i * step
+        out.append((x + r / math.cos(step / 2) * math.cos(t - step / 2), y + r / math.cos(step / 2) * math.sin(t - step / 2), 0))
+        out.append((x + r * math.cos(t - step), y + r * math.sin(t - step), 1))
+    return out
+
+
+def comma(r, foot):
+    """A round head at the origin, and from its right side a tail that
+    narrows as it turns under, down to `foot`."""
+    line = -r / ROUND  # what the square head stood on
+    drop = line - foot
+    at = -math.degrees(math.acos(0.3))  # where the tail leaves the head, within
+    return [
+        (r, 0, 1), (r, line - drop * 0.72, 0), (-r * 0.62, foot, 1),
+        (-r * 0.62, line - drop * 0.76, 1), (r * 0.3, line - drop * 0.56, 0), (r * 0.3, r * math.sin(math.radians(at)), 1),
+    ] + arc(0, 0, r, at, -360)[:-1]
+
+
+def rounded(cs, lean, u):
+    """`cs` with its square dots round, and its commas' heads; None if it
+    has neither. `lean` is the italics' slant: their dots are round too,
+    not slanted, and are where the square was."""
+    out, hit = [], False
+    for c in cs:
+        up = [(x - y * lean, y, f) for x, y, f in c]
+        xs, ys = [p[0] for p in up], [p[1] for p in up]
+        left, right, foot, top = min(xs), max(xs), min(ys), max(ys)
+        w, h, x = right - left, top - foot, (left + right) / 2
+        small = DOT[0] * u < w < DOT[1] * u
+        upright = all(min(a - left, right - a) < 2 * u for a in xs)
+        if small and len(c) == 4 and upright and abs(w - h) < 36 * u:
+            y = (foot + top) / 2
+            out.append(arc(x + y * lean, y, (w + h) / 4 * ROUND, 0, -360))
+        elif small and len(c) == 10 and 1.9 * w < h < 2.6 * w:
+            # a comma, or one turned or mirrored: the head is the end
+            # that is flat, the other the tail's tip
+            flat = lambda y: [a for a, b, f in up if f & 1 and abs(b - y) < 2 * u]
+            low, high = flat(foot), flat(top)
+            down = max(low) - min(low) < 0.9 * w
+            tip = (low if down else high)[0]
+            sx, sy = 1 if tip < x else -1, 1 if down else -1
+            y = top - w / 2 if down else foot + w / 2
+            k = [(x + sx * a, y + sy * b, f) for a, b, f in comma(w / 2 * ROUND, w / 2 - h)]
+            out.append([(a + b * lean, b, f) for a, b, f in (k if sx == sy else k[::-1])])
+        else:
+            out.append(c)
+            continue
+        hit = True
+    return out if hit else None
+
+
+def rounds(font, lean):
+    """The font's dots made round, and the square ones kept as `SQUARE`."""
+    u = font["head"].unitsPerEm / 1000
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    cmap, was = font.getBestCmap(), {}
+    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS}, key=font.getGlyphID):
+        cs = contours(glyf[g]) if glyf[g].numberOfContours > 0 else []
+        new = rounded(cs, lean, u)
+        if new:
+            was[g] = cs
+            put(glyf[g], new)
+            glyf[g].recalcBounds(glyf)
+            hmtx[g] = (hmtx[g][0], glyf[g].xMin)
+    font.setGlyphOrder(font.getGlyphOrder() + [f"{g}.{SQUARE}" for g in was])
+    for g, cs in was.items():
+        sq = f"{g}.{SQUARE}"
+        glyf[sq] = Glyph()
+        put(glyf[sq], cs)
+        glyf[sq].recalcBounds(glyf)
+        hmtx[sq] = (hmtx[g][0], glyf[sq].xMin)
+    subs = "\n".join(f"  sub {g} by {g}.{SQUARE};" for g in was)
+    addOpenTypeFeaturesFromString(font, f"""
+languagesystem DFLT dflt;
+languagesystem latn dflt;
+languagesystem cyrl dflt;
+languagesystem grek dflt;
+feature {SQUARE} {{
+  featureNames {{ name "Square dots"; name 1 0 0 "Square dots"; }};
+{subs}
+}} {SQUARE};
+""")
+
+
 def name(font, style):
     t = font["name"]
     t.names = []
@@ -396,6 +498,7 @@ def write(src, style, new, out):
     advs = [a for a, _ in hmtx.metrics.values() if a]
     font["OS/2"].xAvgCharWidth = round(sum(advs) / len(advs))
     name(font, style)
+    rounds(font, SLANT if "Italic" in style else 0)
     path = os.path.join(out, f"{FAMILY.replace(' ', '')}-{style.replace(' ', '')}.ttf")
     font.save(path)
     return path

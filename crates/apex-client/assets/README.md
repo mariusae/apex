@@ -40,7 +40,8 @@
 
   - `apex/`: Apex Sans, apex's own: Go's sans in other widths, made by
     `exp/type/build.py` from the files in `go/`, regular, bold and their
-    italics. Under Go's BSD licence (`apex/LICENSE`), as made from it.
+    italics. Its dots are round; `ss01` has them square, as Go's are.
+    Under Go's BSD licence (`apex/LICENSE`), as made from it.
     Not to be edited: change the tool and run it again,
     `uv run --with fonttools exp/type/build.py
     crates/apex-client/assets/fonts/apex`.

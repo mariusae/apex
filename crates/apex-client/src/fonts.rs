@@ -455,6 +455,8 @@ mod tests {
         assert!(Set::Sans.available());
         let faces: Vec<_> = FACES.iter().filter(|f| f.family == SANS).map(|f| (f.weight, f.italic)).collect();
         assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)]);
+        // its square dots, which `build.py` keeps as a stylistic set
+        assert!(FACES.iter().filter(|f| f.family == SANS).all(|f| f.bytes.windows(4).any(|w| w == b"ss01")));
         let css = page_css();
         assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
     }
