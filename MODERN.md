@@ -66,10 +66,11 @@ windows put away out of the tiling, which is the core's
   mono is Go Mono without its serifs, at the text's own size -- its cell
   at 13 is Menlo's at 12, so a line holds what it did -- and its italic
   is a cursive too, the pen's turns in place of an `i`'s and an `l`'s
-  bars. A second italic is in it as stylistic set 2, `ss02`, for the
-  asking (nothing in apex asks yet): written rather than cut
-  (`exp/type/script.py`), each letter a stroke or two that hooks in and
-  curls off, its `e`, `k`, `v`, `w`, `x`, `y` and `z` a hand's. It draws the box and block characters to the height of a
+  bars. Stylistic set 2, `ss02`, has eight of the italic's letters
+  as a hand makes them, for the asking (nothing in apex asks yet): those
+  the italic leaves the roman's, `e f k v w x y z`
+  (`exp/type/script.py`), of the parts it has already, so a `v` is its
+  stem and flag and a `y` its `u` with a `j`'s tail. It draws the box and block characters to the height of a
   terminal's line, so that they join; what it has not, Menlo draws
   (`fonts::behind`), then the symbols font. A page's code is at the mono's
   size (`--apex-mono-size`). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in

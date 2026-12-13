@@ -483,7 +483,7 @@ def rounds(font, lean, more=()):
     # the other letters first: their dots are square too, where both are on
     others = "\n".join(f"  sub {g.rsplit('.', 1)[0]} by {g};" for g in more)
     others = others and f"""feature {script.SET} {{
-  featureNames {{ name "Written italic"; name 1 0 0 "Written italic"; }};
+  featureNames {{ name "{script.NAME}"; name 1 0 0 "{script.NAME}"; }};
 {others}
 }} {script.SET};
 """

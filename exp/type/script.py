@@ -1,80 +1,41 @@
-"""Apex Mono's other italic, stylistic set 2 (`ss02`): written, not cut.
+"""Apex Mono's cursive letters, stylistic set 2 (`ss02`).
 
-Where the italic's letters are the roman's with a turn of the pen for a
-head and a foot, these are the pen's whole way: each is a stroke or two,
-by its middle line (`WAYS`), that comes in by a hook and goes off by a
-curl; an e, a k and an x are the ones a hand makes, a v and a w are
-round, a y is a u with a tail, an f has one.
+The italic is the roman with a pen's way in and out of its stems. A few
+of its letters are still the roman's, leaning: those of slopes (k v w x
+y z), the e, and an f that stops short. This set has them as a hand
+makes them, and of what the italic has already: a v and a w are its
+stem and flag with a u's cup, a y is its u and an f its f with a j's
+tail, an e has a bowl for an eye and a k for an arm, an x and a z turn
+at their ends. Nothing else changes; the strokes are the face's weight
+and end cut as its own do.
 
-`stroke` gives a line its weight, the face's: what goes down is heavier
-than what goes across, as in the letters these are set among.
+What is new is drawn by its middle line (`WAYS`): `stroke` gives a line
+the face's weight, heavier down than across.
 """
 
 import math
 
-SET = "ss02"
+SET, NAME = "ss02", "Cursive letters"
 
 # The middle line of each stroke, upright, per 1000 of the em in a cell of
 # 556: a point to start from, then a point (a line to it) or three (a
-# curve's two handles and its end). The weight is of the strokes of a
-# letter that has many.
-
-
-def hook(x, top, out=92):
-    """In from the left, up and over into a stem at `x`."""
-    w = out * 0.42
-    return [(x - out, top - 50), ((x - out * 0.84, top - 20), (x - w - out * 0.26, top), (x - w, top)), ((x - w * 0.45, top), (x, top - 50), (x, top - 112))]
-
-
-def curl(x, out=108):
-    """Down a stem at `x`, round and off to the right."""
-    w = out * 0.42
-    return [(x, 134), ((x, 72), (x + w * 0.45, 22), (x + w, 22)), ((x + w + out * 0.28, 22), (x + out * 0.86, 42), (x + out, 74))]
-
-
-def tail(x, left):
-    """Down from a stem at `x` below the line, and back up at `left`."""
-    w = x - left
-    return [(x, -10), ((x, -108), (x - w * 0.2, -173), (x - w * 0.5, -173)), ((x - w * 0.78, -173), (x - w * 0.92, -152), (left, -118))]
-
-
-BOWL = [(400, 400), ((382, 470), (340, 508), (286, 508)), ((172, 508), (88, 384), (88, 214)), ((88, 88), (132, 22), (206, 22)), ((290, 22), (366, 110), (400, 250))]
-ARCH = [((184, 430), (258, 508), (326, 508)), ((386, 508), (402, 462), (402, 400))]
-ROUND = [((176, 424), (244, 508), (324, 508)), ((404, 508), (456, 424), (456, 296)), ((456, 136), (376, 22), (262, 22))]
-CUP = [((136, 62), (168, 22), (226, 22)), ((298, 22), (364, 116), (400, 250))]
-
+# curve's two handles and its end).
 WAYS = {
-    "a": [BOWL, [(400, 530), *curl(400)]],
-    "b": [hook(146, 747) + [(146, 150), ((146, 66), (186, 22), (262, 22)), ((376, 22), (456, 136), (456, 296)), ((456, 424), (404, 508), (324, 508)), ((244, 508), (176, 424), (146, 280))]],
-    "d": [BOWL, hook(400, 747) + curl(400)],
     "e": [[(98, 244), ((250, 250), (432, 296), (432, 410)), ((432, 472), (386, 508), (322, 508)), ((194, 508), (98, 384), (98, 222)), ((98, 92), (164, 22), (272, 22)), ((352, 22), (420, 56), (466, 112))]],
-    "f": [[(520, 694), ((504, 730), (470, 749), (426, 749)), ((350, 749), (316, 690), (316, 600)), *tail(316, 122)], [(156, 476), (458, 476)]],
-    "g": [BOWL, [(400, 530), *tail(400, 96)]],
-    "h": [hook(146, 747) + [(146, 0)], [(146, 260), *ARCH, *curl(402)]],
-    "i": [hook(250, 506, 130) + curl(250, 180)],
-    "j": [hook(316, 506, 130) + tail(316, 62)],
-    "k": [hook(146, 747) + [(146, 0)], [(146, 210), ((190, 400), (274, 508), (354, 508)), ((424, 508), (446, 460), (436, 412)), ((418, 324), (310, 276), (196, 268))], [(236, 268), ((330, 262), (352, 190), (370, 120)), ((386, 54), (408, 22), (442, 22)), ((474, 22), (500, 42), (516, 76))]],
-    "l": [hook(246, 747, 130) + curl(246, 186)],
-    "m": [hook(106, 506, 66) + [(106, 0)], [(106, 290), ((126, 430), (166, 508), (212, 508)), ((258, 508), (274, 468), (274, 410)), (274, 0)], [(274, 290), ((294, 430), (334, 508), (380, 508)), ((426, 508), (442, 468), (442, 410)), *curl(442, 82)]],
-    "n": [hook(146, 506) + [(146, 0)], [(146, 260), *ARCH, *curl(402)]],
-    "p": [hook(146, 506) + [(146, -193)], [(146, 280), *ROUND, ((206, 22), (166, 50), (146, 104))]],
-    "q": [BOWL, [(400, 530), (400, -70), ((400, -142), (418, -173), (448, -173)), ((480, -173), (506, -152), (520, -118))]],
-    "r": [hook(184, 506, 104) + [(184, 0)], [(184, 260), ((222, 420), (302, 508), (384, 508)), ((436, 508), (474, 486), (490, 440))]],
-    "t": [[(252, 662), *curl(252, 180)], [(104, 476), (424, 476)]],
-    "u": [hook(136, 506) + [(136, 160), *CUP], [(400, 530), *curl(400)]],
-    "v": [hook(150, 506, 100) + [((150, 330), (168, 190), (190, 92)), ((204, 30), (232, 22), (250, 22)), ((330, 22), (458, 250), (458, 412)), ((458, 466), (446, 496), (422, 520))]],
-    "w": [hook(106, 506, 74) + [(106, 150), ((106, 62), (130, 22), (168, 22)), ((222, 22), (262, 90), (282, 200))], [(282, 470), (282, 150), ((282, 62), (306, 22), (346, 22)), ((424, 22), (486, 200), (486, 396)), ((486, 456), (476, 494), (452, 520))]],
+    "k": [[(146, 771), (146, 0)], [(146, 210), ((190, 400), (274, 508), (354, 508)), ((424, 508), (446, 460), (436, 412)), ((418, 324), (310, 276), (196, 268))], [(176, 268), (250, 268), ((326, 266), (348, 200), (360, 136)), ((372, 72), (402, 22), (452, 22)), ((482, 22), (504, 38), (518, 66))]],
+    "v": [[(150, 530), (150, 22), ((290, 22), (458, 240), (458, 412)), ((458, 462), (450, 496), (432, 522))]],
+    "w": [[(106, 530), (106, 22), ((190, 22), (262, 96), (282, 210))], [(282, 470), (282, 22), ((390, 22), (486, 190), (486, 396)), ((486, 456), (476, 494), (452, 520))]],
     "x": [[(52, 448), ((70, 488), (100, 508), (138, 508)), ((214, 508), (242, 424), (276, 265)), ((310, 106), (338, 22), (410, 22)), ((448, 22), (482, 44), (502, 86))], [(498, 456), ((484, 490), (460, 508), (428, 508)), ((356, 508), (316, 400), (276, 265)), ((236, 130), (196, 22), (124, 22)), ((94, 22), (70, 40), (56, 76))]],
-    "y": [hook(136, 506) + [(136, 160), *CUP], [(400, 530), *tail(400, 90)]],
     "z": [[(80, 404), ((90, 466), (120, 496), (170, 496)), (446, 496)], [(446, 496), (92, 34)], [(92, 34), (370, 34), ((430, 34), (470, 64), (480, 126))]],
 }
-LIGHTER = {"m": 0.84, "w": 0.86, "k": 0.95, "x": 0.95, "e": 0.97}
-FLAT = (0, 530, -193)  # a stem's end, which is where the line is
-
-
-# The pen comes down and lifts where a curve begins and ends: this much of
-# its weight there, and all of it this far on.
-LIGHT, SOON = 0.7, 110
+INTO = {"k": 46, "v": 40, "w": 34}  # the italic's flags, on a first stroke
+LIGHTER = {"w": 0.86, "k": 0.95, "x": 0.95, "e": 0.97}
+FLAT = (0, 530, 771, -193)  # a stem's end, which is where the line is
+NEAR = 110  # how far along a line its side may meet it again, in steps
+FAR = 40  # how far a side is led on to its corner
+LINE = 12  # a step this long is a line, not a curve's
+JOIN = 70  # a tail is its stem down to here
+TAIL = 262, 290  # an f's, across (and the bold's): a j's is wider than its place here
 
 
 def stroke(way, down, across):
@@ -103,65 +64,97 @@ def stroke(way, down, across):
             v = step[0] - at[0], step[1] - at[1]
             dots += [(*at, *v), (*step, *v)]
             at = step
-    long = [0.0]
-    for a, b in zip(dots, dots[1:]):
-        long.append(long[-1] + math.dist(a[:2], b[:2]))
-    ends = [isinstance(way[1][0], tuple), isinstance(way[-1][0], tuple)]
-    sides = ([], [])
-    for (x, y, dx, dy), on in zip(dots, long):
+    # where the line has a corner the pen goes round it
+    round_ = []
+    for a, b in zip(dots, dots[1:] + dots[-1:]):
+        round_.append(a)
+        bend = turn(math.atan2(a[3], a[2]), math.atan2(b[3], b[2]))
+        if a[:2] == b[:2] and abs(bend) > 0.2:
+            n = int(abs(bend) / 0.08) + 1
+            way = math.atan2(a[3], a[2])
+            round_ += [(a[0], a[1], math.cos(way + bend * k / n), math.sin(way + bend * k / n)) for k in range(1, n)]
+    dots = round_
+    wide = []
+    for x, y, dx, dy in dots:
         l = math.hypot(dx, dy)
-        nx, ny = -dy / l, dx / l  # to its left
-        w = (across + (down - across) * nx * nx) / 2
-        for end, far in zip(ends, (on, long[-1] - on)):
-            if end and far < SOON:
-                w *= LIGHT + (1 - LIGHT) * math.sin(far / SOON * math.pi / 2)
-        for side, k in zip(sides, (1, -1)):
-            p = x + nx * w * k, y + ny * w * k
-            if not side or math.dist(p, side[-1]) > 0.5:
-                side.append(p)
-    left, right = (curved(untied(s)) for s in sides)
+        wide.append((across + (down - across) * (dy / l) ** 2) / 2)
+    sides = []
+    for k in (1, -1):
+        side, cuts, cut = [], set(), False
+        for i, (x, y, dx, dy) in enumerate(dots):
+            l = math.hypot(dx, dy)
+            p = x - dy / l * wide[i] * k, y + dx / l * wide[i] * k
+            # inside a bend tighter than the pen is wide a side is within
+            # the line a little way on, or back: there it has a corner,
+            # where what comes to it and what leaves it meet
+            if any(within(p, dots[j], dots[j + 1], wide[j], wide[j + 1]) for j in range(max(0, i - NEAR), min(len(dots) - 1, i + NEAR))):
+                cut = True
+                continue
+            if side and math.dist(p, side[-1]) <= 0.5:
+                continue
+            if cut and len(side) > 1:
+                cuts.add(len(side))
+            side.append(p)
+            cut = False
+        sides.append(met(side, cuts))
+    left, right = (curved(s) for s in sides)
     return left + right[::-1]
 
 
-def untied(line):
-    """A side without the loops it makes inside a bend that is tighter than
-    the pen is wide: there it has a corner."""
-    i, out = 0, []
-    while i < len(line) - 1:
-        out.append(line[i])
-        (ax, ay), (bx, by) = line[i], line[i + 1]
-        for j in range(min(len(line) - 2, i + 110), i + 1, -1):
-            (cx, cy), (dx, dy) = line[j], line[j + 1]
-            d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)
-            if abs(d) < 1e-9:
-                continue
-            t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d
-            s = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d
-            if 0 <= t <= 1 and 0 <= s <= 1:
-                out.append((ax + t * (bx - ax), ay + t * (by - ay)))
-                i = j
-                break
-        i += 1
-    return out + [line[-1]]
+def met(side, cuts):
+    """A side whose two parts at a cut are led on to where they meet."""
+    out = []
+    for i, p in enumerate(side):
+        if i in cuts and i + 1 < len(side) and i + 1 not in cuts:
+            (ax, ay), (bx, by), q = side[i - 2], side[i - 1], side[i + 1]
+            ux, uy, vx, vy = bx - ax, by - ay, p[0] - q[0], p[1] - q[1]
+            d = ux * vy - uy * vx
+            if abs(d) > 1e-9:
+                t = ((p[0] - bx) * vy - (p[1] - by) * vx) / d
+                m = bx + ux * t, by + uy * t
+                if t >= 0 and math.dist(m, side[i - 1]) < FAR and math.dist(m, p) < FAR:
+                    out.append(m)
+        out.append(p)
+    return out
+
+
+def within(p, a, b, wa, wb):
+    """Is `p` in the line's weight between `a` and `b` of it?"""
+    vx, vy = b[0] - a[0], b[1] - a[1]
+    l = vx * vx + vy * vy
+    if not l:
+        return False
+    t = ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l
+    if not 0 <= t <= 1:
+        return False
+    return math.dist(p, (a[0] + vx * t, a[1] + vy * t)) < wa + (wb - wa) * t - 1
+
+
+def turn(a, b):
+    return (b - a + math.pi) % (2 * math.pi) - math.pi
 
 
 def curved(line):
     """A side's many points as a few, with the handles of the curves
     between them."""
     way = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in zip(line, line[1:])]
-    turn = lambda a, b: (b - a + math.pi) % (2 * math.pi) - math.pi
     # which way it goes at a point: between its two sides there, but at a
     # corner
     corner = [abs(turn(a, b)) > 0.3 for a, b in zip(way, way[1:])]
     out = [(*line[0], 1)]
     i = 0
+    far = [math.dist(a, b) for a, b in zip(line, line[1:])]
     while i < len(way):
         j, bent = i, 0
+        if far[i] > LINE:  # a line, and not the start of a curve
+            out.append((*line[i + 1], 1))
+            i += 1
+            continue
         # on while it bends one way, by no more than an eighth of a turn,
         # and at no corner
         while j + 1 < len(way):
             b = turn(way[j], way[j + 1])
-            if corner[j] or b * bent < -1e-4 or abs(bent + b) > math.pi / 4:
+            if corner[j] or far[j + 1] > LINE or b * bent < -1e-4 or abs(bent + b) > math.pi / 4:
                 break
             bent += b
             j += 1
@@ -178,8 +171,9 @@ def curved(line):
     return out
 
 
-def drawn(u, now, bold):
-    """The letters, upright, by what they are."""
+def drawn(u, now, bold, part, pen):
+    """The letters, upright, by what they are. `part` is a letter of the
+    italic's, with or without its way in and out; `pen` puts those on."""
     down, across = (w / u for w in now)
     lower = (across - 68) / 2  # a heavier line's middle is further in
 
@@ -197,5 +191,19 @@ def drawn(u, now, bold):
             last = len(way) - 1
             line = [tuple(put(q, False) for q in p) if isinstance(p[0], tuple) else put(p, i in (0, last)) for i, p in enumerate(way)]
             cs.append([(x * u, y * u, f) for x, y, f in stroke(line, down * k, across * k)])
+        if ch in INTO:
+            cs[:1] = pen(ch, cs[:1], into=INTO[ch], on=0)
         out[ch] = cs
+
+    # a j's stem and tail, under a stem of the italic's
+    def tailed(cs, wide=None):
+        tail = part("j", into=0, wide=wide)
+        flat = lambda y, f: f & 1 and abs(y) < 8 * u
+        foot = max(x for c in cs for x, y, f in c if flat(y, f))
+        # (the stem ends above where the tail's turns from it)
+        cs = [[(x, JOIN * u if flat(y, f) else y, f) for x, y, f in c] for c in cs]
+        return cs + [[(x + foot - max(p[0] for c in tail for p in c), y, f) for x, y, f in c] for c in tail]
+
+    out["y"] = tailed(part("u", on=0))
+    out["f"] = tailed(part("f", foot=False), TAIL[bold])
     return out

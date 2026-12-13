@@ -359,9 +359,10 @@ HAND = {
 TOP = {**dict.fromkeys("ijmnpruvwy", 530), **dict.fromkeys("bdhkl", 771)}
 
 
-def penned(ch, cs, u, now):
-    """`ch`'s outline led into and out of, in a hand's way."""
-    _, into, on = HAND[ch]
+def penned(ch, cs, u, now, into=None, on=None, foot=True):
+    """`ch`'s outline led into and out of, in a hand's way: by `into` and
+    `on`, if not its own, and an f to its `foot`."""
+    into, on = (HAND[ch][i + 1] if v is None else v for i, v in enumerate((into, on)))
     t = now[1] / u
     out = []
     for c in cs:
@@ -396,7 +397,7 @@ def penned(ch, cs, u, now):
                 new += [(L + (R - L) * 0.3, -12 * u, 0), (L, 30 * u, 0)] + ([] if close else [(L, 136 * u, 1)])
             elif last is not None and i == (last + 1) % n:
                 continue
-            elif ch == "f" and y < 8 * u and f & 1:
+            elif ch == "f" and foot and y < 8 * u and f & 1:
                 new.append((x, -193 * u, f))
             else:
                 new.append((x, y, f))
@@ -412,7 +413,8 @@ def stem(ch, u, bold):
 
 
 def hand(face, up, it, shapes):
-    """The italic's small letters, upright, by the roman's glyphs."""
+    """The italic's small letters, upright, by the roman's glyphs; and what
+    makes one, which other letters are made of too."""
     u, cell = face.u, face.cell
     cmap, own = up.getBestCmap(), B.own(up, it)
     thick = WAS[face.bold][1]
@@ -425,17 +427,18 @@ def hand(face, up, it, shapes):
     # its bar is the pen's now
     edge = max(p[0] for p in body) - WAS[face.bold][0] * u
     base["j"] = [[(max(x, edge) if y > 400 * u else x, y, f) for x, y, f in body]]
-    drawn = {}
-    for ch, (wide, into, on) in HAND.items():
-        cs = base[ch]
-        if wide is None:
-            made = face.weigh(cs, 1)
-        else:
-            made = face.weigh(cs, face.fit(cs, (wide + (10 if face.bold else 0)) * u))
-        made = penned(ch, made, u, face.now)
-        lo, hi = B.extent(made)
-        drawn[ch] = B.moved(made, (cell / 2 + SLIP.get(ch, 0)) * u - (lo + hi) / 2)
-    return drawn
+    def part(ch, wide=None, **how):
+        cs, wide = base[ch], wide or HAND[ch][0]
+        made = face.weigh(cs, 1 if wide is None else face.fit(cs, (wide + (10 if face.bold else 0)) * u))
+        return penned(ch, made, u, face.now, **how)
+
+    return {ch: middled(face, ch, part(ch)) for ch in HAND}, part
+
+
+def middled(face, ch, cs, by=None):
+    """A letter in the middle of its cell, or where `by` is in its."""
+    lo, hi = B.extent(by or cs)
+    return B.moved(cs, (face.cell / 2 + SLIP.get(ch, 0)) * face.u - (lo + hi) / 2)
 
 
 STEM = 420  # where an i's and a j's right side is its stem's
@@ -484,8 +487,12 @@ def build(bold, out):
     # the italic: what is not a small letter is the roman's, slanted, and
     # what is not a letter's kin (an arrow, a box) the roman's
     cmap, ic = up.getBestCmap(), it.getBestCmap()
-    cursive = {**roman, **accented(face, roman, cmap, hand(face, up, it, shapes))}
-    written = accented(face, roman, cmap, script.drawn(u, face.now, bold))
+    drawn, part = hand(face, up, it, shapes)
+    cursive = {**roman, **accented(face, roman, cmap, drawn)}
+    # the other letters: where the italic's are, by what of them is its
+    other = script.drawn(u, face.now, bold, part, lambda ch, cs, **how: penned(ch, cs, u, face.now, **how))
+    other = {ch: middled(face, ch, cs, cs[:1] if ch in "fy" else None) for ch, cs in other.items()}
+    written = accented(face, roman, cmap, other)
     others = {g: cs for g, (cs, _) in B.slant(up, it, written).items()}
     slanted = B.slant(up, it, cursive)
     for c, g in cmap.items():
