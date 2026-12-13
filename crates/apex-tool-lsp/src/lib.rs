@@ -69,6 +69,7 @@ const BUILTIN: &[(&str, &[&str], &str, &[&str])] = &[
     ("python", &["py", "pyi"], "pyright-langserver --stdio", &["pyproject.toml", "setup.py", "requirements.txt"]),
     ("typescript", &["ts", "tsx", "js", "jsx"], "typescript-language-server --stdio", &["package.json"]),
     ("lean", &["lean"], "lake serve --", &["lean-toolchain", "lakefile.toml", "lakefile.lean"]),
+    ("dafny", &["dfy"], "dafny server", &["dfyconfig.toml"]),
     ("c", &["c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx"], "clangd", &["compile_commands.json", "Makefile"]),
 ];
 
