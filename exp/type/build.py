@@ -61,7 +61,9 @@ ROMAN = {
     "/": (44, 360, 44), "\\": (44, 360, 44), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
 }
 # Not a figure, but a figure wide.
-AS_FIGURE = "0123456789$+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
+AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
+# An underscore's drop from the baseline, and how far over the next it is.
+DROP, JOIN = 96, 6
 AS_SPACE = ".,:;·|!"
 # The same letter in another script.
 LIKE = dict(zip("АВЕЅІЇЈКМНОРСТХаеорсухѕіјԁΑΒΕΖΗΙΚΜΝΟΡΤΥΧοЀЁѐёї", "ABESIIJKMHOPCTXaeopcyxsijdABEZHIKMNOPTYXoEEeei"))
@@ -157,6 +159,29 @@ def stretch(cs, k, stroke):
     return out
 
 
+def closed(star):
+    """An asterisk without the hole in its middle: each ray run on to the
+    centre, and the ground between them there filled. (At a text's size
+    the hole is less than a pixel, and only greys it.)"""
+    far = lambda p, c: math.hypot(p[0] - c[0], p[1] - c[1])
+    pts = [p for c in star for p in c]
+    mid = [sum(p[i] for p in pts) / len(pts) for i in (0, 1)]
+    out, hub = [], []
+    most = max(far(p, mid) for p in pts)
+    for c in star:
+        tip = [far(p, mid) > most / 2 for p in c]
+        n = len(c)
+        # round from where the ray's end begins: its end, then its root
+        at = next(i for i in range(n) if tip[i] and not tip[i - 1])
+        c, tip = c[at:] + c[:at], tip[at:] + tip[:at]
+        end = [p for p, t in zip(c, tip) if t]
+        root = [p for p, t in zip(c, tip) if not t]
+        hub += [root[0], root[-1]]
+        out.append(end + [root[0], (*mid, 1), root[-1]])
+    hub.sort(key=lambda p: -math.atan2(p[1] - mid[1], p[0] - mid[0]))
+    return out + [hub]
+
+
 def fit(cs, width, stroke):
     """`cs` stretched to be `width` wide, strokes and all."""
     return stretch(cs, times(cs, width, stroke), stroke)
@@ -197,6 +222,7 @@ def roman(font, bold, shapes=None):
     cmap, glyf, hmtx = font.getBestCmap(), font["glyf"], font["hmtx"]
     was = {g: contours(glyf[g]) if glyf[g].numberOfContours > 0 else [] for g in font.getGlyphOrder()}
     was.update(shapes or {})
+    was[cmap[ord("*")]] = closed(was[cmap[ord("*")]])
     new = {}
 
     def letter(g, d):
@@ -219,6 +245,11 @@ def roman(font, bold, shapes=None):
         ch = chr(c)
         if ch in "  ":
             new[g] = ([], SPACE * u)
+        elif ch == "_":
+            # under the letters, not at their feet, and one line with the
+            # next (a little over it: edges that only meet show a seam)
+            ends = {0: -JOIN * u, hmtx[g][0]: hmtx[g][0] + JOIN * u}
+            new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], hmtx[g][0])
         elif ch in AS_FIGURE:
             new[g] = centred(g, FIGURE)
         elif ch in AS_SPACE:
