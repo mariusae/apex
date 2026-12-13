@@ -16,6 +16,10 @@
 //! - Humanist: Lucida Grande and Menlo, what Apex was before it had a
 //!   face of its own.
 //!
+//! Apex Mono's italics have a second way with eight of their letters,
+//! cursive (the face's stylistic set 2): Settings ▸ Fonts has the switch
+//! (`cursive`), off at first.
+//!
 //! A set keeps the word it is saved by when what is in it changes: who
 //! chose Apex has Apex.
 //!
@@ -76,12 +80,51 @@ pub fn set(s: Set) {
     let _ = std::fs::write(p, format!("{}\n", s.word()));
 }
 
+/// Settings ▸ Fonts: Apex Mono's italics with their cursive letters (off
+/// at first: the plain ones are the face's own). Kept in the `cursive`
+/// state file.
+static CURSIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn cursive() -> bool {
+    CURSIVE.load(Ordering::Relaxed)
+}
+
+pub fn set_cursive(on: bool) {
+    CURSIVE.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("cursive");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
+/// The mono's features in set `s`: Apex Mono's cursive letters, its
+/// `ss02`, where they are asked for (`exp/type/script.py`); no other
+/// mono has them.
+pub fn mono_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
+    if s == Set::Apex && cursive {
+        &[("ss02", 1)]
+    } else {
+        &[]
+    }
+}
+
+/// Features as a page's `font-feature-settings` has them.
+fn features_css(features: &[(&str, u32)]) -> String {
+    if features.is_empty() {
+        return "normal".into();
+    }
+    features.iter().map(|(tag, v)| format!("\"{tag}\" {v}")).collect::<Vec<_>>().join(", ")
+}
+
 /// The choice of last time, and the size.
 pub fn load() {
     let word = std::fs::read_to_string(crate::shell::state_file().with_file_name("fonts")).unwrap_or_default();
     if let Some(i) = ALL.iter().position(|s| s.word() == word.trim()) {
         SET.store(i as u8, Ordering::Relaxed);
     }
+    let cursive = std::fs::read_to_string(crate::shell::state_file().with_file_name("cursive")).map(|s| s.trim() == "on").unwrap_or(false);
+    CURSIVE.store(cursive, Ordering::Relaxed);
     let step = std::fs::read_to_string(crate::shell::state_file().with_file_name("fontsize")).unwrap_or_default();
     STEP.store(step.trim().parse::<i8>().unwrap_or(0).clamp(MIN_STEP, MAX_STEP), Ordering::Relaxed);
 }
@@ -213,7 +256,7 @@ pub fn mono_as_set() -> Spec {
             Spec { family, size: px(12.), line_height: px(16.), weight: FontWeight::MEDIUM, features: &[] }
         }
         // (the text's size, where the others' is a pixel under)
-        Set::Apex => Spec { family: MONO, size: px(13.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Apex => Spec { family: MONO, size: px(13.), line_height: px(16.), weight: FontWeight::NORMAL, features: mono_features(Set::Apex, cursive()) },
         Set::Humanist => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
     }
 }
@@ -359,6 +402,9 @@ pub fn page_css() -> String {
         Set::Apex => ("\"Apex Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
+    // (the mono's cursive letters, where the set has them and they are on)
+    let asked = self::mono_features(current(), cursive());
+    let mono_features = if asked.is_empty() { mono_features.to_string() } else { features_css(asked) };
     let mono_size = f32::from(mono_as_set().size);
     css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-mono-size:{mono_size}px;--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
     css
@@ -430,6 +476,20 @@ mod tests {
             assert!((cell - 1233. / 2048. * 12.).abs() < 0.005, "{}: {cell}", f.file);
         }
         assert!(page_css().contains("--apex-mono-size:13px"));
+    }
+
+    #[test]
+    fn the_cursive_letters_are_apex_monos_second_set() {
+        assert!(!cursive(), "off until asked for");
+        assert!(mono_as_set().features.is_empty());
+        assert!(page_css().contains("--apex-mono-features:normal;"));
+        assert_eq!(mono_features(Set::Apex, true), [("ss02", 1)]);
+        assert_eq!(features_css(mono_features(Set::Apex, true)), "\"ss02\" 1");
+        // no other mono has them
+        for s in [Set::System, Set::Humanist] {
+            assert!(mono_features(s, true).is_empty());
+        }
+        assert_eq!(features_css(&[]), "normal");
     }
 
     #[test]

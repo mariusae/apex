@@ -47,6 +47,13 @@ pub fn set_fonts(s: crate::fonts::Set, cx: &mut App) {
     apply_theme(cx);
 }
 
+/// Settings ▸ Fonts ▸ the mono's cursive italics, toggled: kept, and
+/// everything set again, as a change of fonts is.
+pub fn toggle_cursive(cx: &mut App) {
+    crate::fonts::set_cursive(!crate::fonts::cursive());
+    apply_theme(cx);
+}
+
 /// ⌘+, ⌘− and ⌘0: the text a step bigger or smaller, or its own size
 /// again; every window laid out anew.
 pub fn resize_fonts(by: i8, cx: &mut App) {

@@ -67,7 +67,9 @@ windows put away out of the tiling, which is the core's
   at 13 is Menlo's at 12, so a line holds what it did -- and its italic
   is a cursive too, the pen's turns in place of an `i`'s and an `l`'s
   bars. Stylistic set 2, `ss02`, has eight of the italic's letters
-  as a hand makes them, for the asking (nothing in apex asks yet): those
+  as a hand makes them, for the asking (Settings ▸ Fonts, "Cursive
+  italics in Apex Mono"; off at first, kept in the `cursive` state file;
+  to gpui as the mono's feature, to pages in `--apex-mono-features`): those
   the italic leaves the roman's, `e f k v w x y z`
   (`exp/type/script.py`), of the parts it has already, so a `v` is its
   stem and flag and a `y` its `u` with a `j`'s tail. It draws the box and block characters to the height of a
