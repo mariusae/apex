@@ -63,8 +63,12 @@ windows put away out of the tiling, which is the core's
   of, `❯` and its like, which the three draw alike; the signs a
   program is read by drawn to be told apart at a text's size, in the
   three alike -- a grave that stands alone long and leaning, no accent
-  and no quote, a caret and a tilde the size of signs, a brace with
-  more nib and hook than a parenthesis has, and the sans's `+ < > =` as
+  and no quote, a caret and a tilde the size of signs, a brace that
+  is a wave (each half curls round from its hook, comes in, and goes
+  out to the point: Intel One Mono's idea, in a drawing of the faces'
+  own), with room on the side its point is on, so it is no parenthesis
+  and does not run into one; a bracket with longer feet in the room it
+  had, so it is no parenthesis either; and the sans's `+ < > =` as
   large as Lucida Grande's in their room; a colon between two figures
   (a time's, `19:03:47`) raised to the middle of their height, where a
   colon's own place is a small letter's and a tenth of the em low --

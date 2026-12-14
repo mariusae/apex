@@ -34,6 +34,8 @@ NOW = {False: (93, 68), True: (134, 84)}
 OPEN, OPENED = "aes", 76
 # A sign's strokes are lighter by what the stems are, by whether bold.
 LESS = {False: 4, True: 0}
+# How wide a brace is in the cell, in either weight (`build.brace`).
+BRACE = {False: 420, True: 446}
 # How long a serif is at the most, and the lines it stands on.
 LONG = 200
 LINES = (0, 530, 723, 771, -193)
@@ -537,9 +539,9 @@ def build(bold, out):
     u = up["head"].unitsPerEm / 1000
     face = Mono(up, bold)
     shapes = cut(up, u, WAS[bold][1])
-    # the signs a program is read by: Go Mono's caret and braces are large
-    # already
-    shapes.update(B.signs(up, u, 70 * u, bold, "`~"))
+    # the signs a program is read by: Go Mono's caret and brackets are
+    # large already; its brace is the wave the others' is, in its cell
+    shapes.update(B.signs(up, u, 70 * u, bold, "`~{}", braced=BRACE))
     roman = face.letters(shapes, WIDTH, OFF)
     # a star among a program's signs is one of them (`a * b`, `**`,
     # `/* */`), not a mark over a word as a text's is: on the line the

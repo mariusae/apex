@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.118"
+VERSION = "0.119"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -75,7 +75,7 @@ ROMAN = {
     "P": (S, 442, 18), "Q": (52, 676, 50), "R": (S, 529, 10), "S": (49, 440, 50), "T": (9, 615, 8),
     "U": (87, 519, 87), "V": (11, 632, 11), "W": (1, 853, 1), "X": (17, 592, 17), "Y": (10, 602, 11), "Z": (46, 511, 47),
     "'": (54, None, 54), '"': (54, None, 54),
-    "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (36, None, 48), "}": (48, None, 36),
+    "(": (72, None, 44), ")": (44, None, 72), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
     # paths and flags are half of what apex shows: a slash with room
     # (Lucida Grande's), a hyphen that is not a minus and does not run
     # into the next
@@ -103,12 +103,24 @@ TICK = (790, 520, 215, 1.3)
 CARET = ({False: 530, True: 566}, 741, 290, 1.06)
 # A tilde's wave is as high again, and it is as wide in either weight.
 WAVE, WAVED = 1.3, {False: 530, True: 556}
-# A brace is told from a parenthesis by its nib and its hooks: how much
-# longer each is.
-NIB, HOOK = 40, 16
+# A brace is told from a parenthesis, and from a bracket, by being a
+# wave, as Intel One Mono's is (the drawing is not its): from its hook
+# each half curls round, comes in to a bulge, and goes out to the point,
+# where the two meet thin. How wide it is in either weight; how far from
+# the point the curl is and the bulge, of that width; how far its hook's
+# end is over its top; how far short of the middle a half comes to the
+# point from; how much of its weight a half has there, and from how far;
+# and its weight along the line to its weight down it. A bold one is
+# wider, and has less than a bold stem's weight: with all of it its
+# curls close.
+BRACE, BRACE_WEIGHT = {False: 340, True: 384}, {False: 1, True: 0.84}
+CURL, BULGE, LIFT, NIB, TAPER, ACROSS = 0.31, 0.70, 8, 0.10, (0.38, 150), 0.87
+# A bracket is told from a parenthesis by its feet: how much longer they
+# are (in the room it had: Lucida Grande's width still).
+FOOT = 40
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (20, None, 20), "|": (148, None, 149),
-    "(": (60, None, 36), ")": (36, None, 60), "[": (88, None, 44), "]": (44, None, 88), "{": (22, None, 30), "}": (30, None, 22),
+    "(": (60, None, 36), ")": (36, None, 60), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
     "&": (36, 619, 42),
 }
 # And its bold's, where that is not the regular's made bold by rule.
@@ -121,7 +133,7 @@ BOLDS = {
     "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
     "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
-    "(": (60, None, 42), ")": (42, None, 60), "[": (96, None, 42), "]": (42, None, 96), "{": (32, None, 42), "}": (42, None, 32),
+    "(": (60, None, 42), ")": (42, None, 60), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
 }
 # An underscore's drop from the baseline, and how far over the next it is.
 DROP, JOIN = 96, 6
@@ -297,10 +309,27 @@ def taller(cs, k, weight):
     return [[(x, y + mid, f) for y, x, f in reversed(c)] for c in stretch(side, k, (weight, weight))]
 
 
-def signs(font, u, weight, bold, which="`^~{}", upright=None):
+def brace(foot, top, wide, down, across):
+    """A left brace `wide` wide from `foot` to `top`, its point at 0: its
+    upper half a pen's stroke from the hook's end to the point, and the
+    lower the same, turned over."""
+    mid = (top + foot) / 2
+    high = top - across / 2 - mid
+    y = lambda f: top - across / 2 - f * high
+    way = [
+        (wide, y(0) + LIFT),
+        ((0.58 * wide, y(0) + LIFT * 0.3), (CURL * wide, y(0.05)), (CURL * wide, y(0.24))),
+        ((CURL * wide, y(0.44)), (BULGE * wide, y(0.50)), (BULGE * wide, y(0.74))),
+        ((BULGE * wide, y(0.88)), (0.44 * wide, y(1 - NIB)), (0, mid)),
+    ]
+    upper = script.stroke(way, down, across, (None, TAPER))
+    return [upper, [(x, 2 * mid - y, f) for x, y, f in upper][::-1]]
+
+
+def signs(font, u, weight, bold, which="`^~{}[]", upright=None, braced=BRACE):
     """The signs of `which` drawn anew, by `font`'s glyphs (see `TICK`
     and what follows it); those of `upright` as high again as they are to
-    be made this wide."""
+    be made this wide. A brace is `braced` wide."""
     cmap, glyf = font.getBestCmap(), font["glyf"]
     was = lambda ch: contours(glyf[cmap[ord(ch)]])
     out = {}
@@ -324,13 +353,19 @@ def signs(font, u, weight, bold, which="`^~{}", upright=None):
         out[cmap[ord("^")]] = [[(0, foot, 1), (w / 2, top, 1), (w, foot, 1), (w - leg, foot, 1), (w / 2, inner, 1), (leg, foot, 1)]]
     if "~" in which:
         out[cmap[ord("~")]] = taller(was("~"), WAVE, weight)
-    for ch, way in (("{", 1), ("}", -1)):
+    if "{" in which:
+        ys = [y / u for c in was("{") for _, y, _ in c]
+        down = stem(was("H"), FIGURES_HIGH * u / 4) / u * BRACE_WEIGHT[bold]
+        wide = braced[bold]
+        cs = brace(min(ys), max(ys), wide, down, down * ACROSS)
+        out[cmap[ord("{")]] = [[(x * u, y * u, f) for x, y, f in c] for c in cs]
+        out[cmap[ord("}")]] = [[((wide - x) * u, y * u, f) for x, y, f in c][::-1] for c in cs]
+    for ch, way in (("[", 1), ("]", -1)):
         if ch in which:
-            (c,) = was(ch)
-            xs = [x * way for x, _, _ in c]
-            lo, hi = min(xs), max(xs)
-            at = lambda x: -NIB * u if x * way <= lo + 35 * u else HOOK * u if x * way >= hi - 30 * u else 0
-            out[cmap[ord(ch)]] = [[(x + way * at(x), y, f) for x, y, f in c]]
+            cs = was(ch)
+            xs = sorted({round(x * way) for c in cs for x, _, _ in c})
+            edge = next(x for x in xs if x > xs[0] + 20 * u)  # the stem's far side
+            out[cmap[ord(ch)]] = [[(x + way * FOOT * u if x * way > edge + 10 * u else x, y, f) for x, y, f in c] for c in cs]
     for ch, wide in (upright or {}).items():
         cs = was(ch)
         lo, hi = extent(cs)
