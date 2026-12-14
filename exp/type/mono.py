@@ -35,7 +35,7 @@ OPEN, OPENED = "aes", 76
 # A sign's strokes are lighter by what the stems are, by whether bold.
 LESS = {False: 4, True: 0}
 # How wide a brace is in the cell, in either weight (`build.brace`).
-BRACE = {False: 420, True: 446}
+BRACE = {False: 445, True: 471}
 # How long a serif is at the most, and the lines it stands on.
 LONG = 200
 LINES = (0, 530, 723, 771, -193)

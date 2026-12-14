@@ -65,7 +65,8 @@ windows put away out of the tiling, which is the core's
   three alike -- a grave that stands alone long and leaning, no accent
   and no quote, a caret and a tilde the size of signs, a brace that
   is a wave (each half curls round from its hook, comes in, and goes
-  out to the point: Intel One Mono's idea, in a drawing of the faces'
+  out to the point, which goes out past the curls, or they are all of
+  it: Intel One Mono's idea, in a drawing of the faces'
   own), with room on the side its point is on, so it is no parenthesis
   and does not run into one; a bracket with longer feet in the room it
   had, so it is no parenthesis either; and the sans's `+ < > =` as
@@ -77,7 +78,15 @@ windows put away out of the tiling, which is the core's
   after a letter and the rest are left as it is; and the x of `0x1F`
   raised the same way, by the same rule, and a little smaller than a
   letter, with room over it and under, so a number in sixteens says
-  so before its digits do (not `10x10`'s, nor a word's); its italic a
+  so before its digits do (not `10x10`'s, nor a word's); two signs side
+  by side nearer, by the same `calt`, in the sans and the serif: each
+  has Lucida Grande's room, which is a text's, and in it `->` and `>=`
+  and `||` are two signs each, so beside another a sign is a glyph
+  with that side less (but a hyphen beside a hyphen, a flag's), and
+  what encloses nothing is further apart the same way, `()` and `[]`
+  and `{}`, where it was an oval and feet that met (the mono's are in
+  their cells); a grave around a word with a quote's room, not a
+  figure's; its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
   and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`

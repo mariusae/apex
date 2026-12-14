@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.120"
+VERSION = "0.121"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -75,6 +75,9 @@ ROMAN = {
     "P": (S, 442, 18), "Q": (52, 676, 50), "R": (S, 529, 10), "S": (49, 440, 50), "T": (9, 615, 8),
     "U": (87, 519, 87), "V": (11, 632, 11), "W": (1, 853, 1), "X": (17, 592, 17), "Y": (10, 602, 11), "Z": (46, 511, 47),
     "'": (54, None, 54), '"': (54, None, 54),
+    # a grave that stands alone is around a word, as a quote is: with a
+    # figure's room it stood off from what it is around
+    "`": (90, None, 90),
     "(": (72, None, 44), ")": (44, None, 72), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
     # paths and flags are half of what apex shows: a slash with room
     # (Lucida Grande's), a hyphen that is not a minus and does not run
@@ -85,9 +88,9 @@ ROMAN = {
 AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
 # The sans's own, where the serif (which has the sans's points in its own
 # room) keeps the above: Lucida Grande's again. Its signs have more room
-# than a figure, and so have a grave that stands alone and a caret; a
-# hyphen is longer, and what encloses is closer.
-SIGNS, SIGN, STANDING = "+=<>×÷−±¬≈≠≤≥≡", 795, "`^"
+# than a figure, and so has a caret; a hyphen is longer, and what
+# encloses is closer.
+SIGNS, SIGN, STANDING = "+=<>×÷−±¬≈≠≤≥≡", 795, "^"
 # And drawn as large as its are in that room, the upright ones as high
 # again as they are made wide.
 SIGNED, UPRIGHT = 578, "+<>×"
@@ -110,14 +113,15 @@ WAVE, WAVED = 1.3, {False: 530, True: 556}
 # the point the curl is and the bulge, of that width; how far its hook's
 # end is over its top; how far short of the middle a half comes to the
 # point from; how much of its weight a half has there, and from how far;
-# and its weight along the line to its weight down it. A wave is twice
+# its weight along the line to its weight down it; and how far the point
+# goes out past all that, or the curls are all of it. A wave is twice
 # a parenthesis's length of stroke in a little more room, and at a
 # stem's weight is a bold sign among light ones: it has three quarters
 # of it (Go's brace had seven eighths), which is half as much ink again
 # as a parenthesis has, as Intel One Mono's has. A bold one is wider,
 # and lighter by as much again, or its curls close.
-BRACE, BRACE_WEIGHT = {False: 340, True: 384}, {False: 0.76, True: 0.66}
-CURL, BULGE, LIFT, NIB, TAPER, ACROSS = 0.31, 0.70, 8, 0.10, (0.38, 150), 0.87
+BRACE, BRACE_WEIGHT = {False: 365, True: 409}, {False: 0.76, True: 0.66}
+CURL, BULGE, LIFT, NIB, TAPER, ACROSS, REACH = 0.31, 0.70, 8, 0.10, (0.38, 150), 0.87, 25
 # A bracket is told from a parenthesis by its feet: how much longer they
 # are (in the room it had: Lucida Grande's width still).
 FOOT = 40
@@ -190,6 +194,17 @@ HEX_X, HEX, WORD = "x.hex", "0123456789abcdefABCDEF", "0123456789abcdefghijklmno
 # back half of what the scaling took of them: all of it, and a small
 # letter is a bold one among the figures, its serifs run together.
 HEX_HIGH, HEX_KEPT = 440, 0.5
+# Two signs side by side are one, `->` and `>=` and `||`, and each has
+# Lucida Grande's room, which is a text's: there they are two. Beside
+# another, a sign has no more than this at that side (these have; those
+# are only beside), as a glyph of its own with that side less, the
+# other, or both. A hyphen beside a hyphen is as it was: a flag's two
+# are two. A bar keeps more: two strokes that near are one stroke.
+NEAR, NEARED, BESIDE, NEARS = {"|": 70}, "+=<>-|!~^", "*&%/:", ("left", "right", "both")
+NEAR.update({ch: 55 for ch in NEARED if ch not in NEAR})
+# And what encloses nothing is this far apart, or `()` is an oval and
+# the feet of `[]` meet.
+APART, ENCLOSING, APARTS = 110, ("()", "[]", "{}"), "apart"
 
 
 def base_of(ch):
@@ -319,11 +334,12 @@ def brace(foot, top, wide, down, across):
     mid = (top + foot) / 2
     high = top - across / 2 - mid
     y = lambda f: top - across / 2 - f * high
+    x = lambda f: REACH + f * (wide - REACH)
     way = [
         (wide, y(0) + LIFT),
-        ((0.58 * wide, y(0) + LIFT * 0.3), (CURL * wide, y(0.05)), (CURL * wide, y(0.24))),
-        ((CURL * wide, y(0.44)), (BULGE * wide, y(0.50)), (BULGE * wide, y(0.74))),
-        ((BULGE * wide, y(0.88)), (0.44 * wide, y(1 - NIB)), (0, mid)),
+        ((x(0.58), y(0) + LIFT * 0.3), (x(CURL), y(0.05)), (x(CURL), y(0.24))),
+        ((x(CURL), y(0.44)), (x(BULGE), y(0.50)), (x(BULGE), y(0.74))),
+        ((x(BULGE), y(0.88)), (x(0.44), y(1 - NIB)), (0, mid)),
     ]
     upper = script.stroke(way, down, across, (None, TAPER))
     return [upper, [(x, 2 * mid - y, f) for x, y, f in upper][::-1]]
@@ -730,9 +746,71 @@ def smaller(cs, high, weight, kept=1):
     return at(k)
 
 
+def nearer(font, lean):
+    """The signs that are nearer a sign beside them, and what encloses
+    nothing, further apart, as glyphs of their own; and the lookups that
+    put them there. None in a cell: there each has its place."""
+    u = font["head"].unitsPerEm / 1000
+    glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
+    if hmtx[cmap[ord("i")]][0] == hmtx[cmap[ord("m")]][0]:
+        return ""
+    ys = [y for c in contours(glyf[cmap[ord("+")]]) for _, y, _ in c]
+    line = (min(ys) + max(ys)) / 2
+
+    def sides(g):
+        # (an italic's, where the signs are: on their line)
+        xs = [x - (y - line) * lean for c in contours(glyf[g]) for x, y, _ in c]
+        return min(xs), hmtx[g][0] - max(xs)
+
+    def made(g, as_, left, right):
+        """`g` with `left` less at its left side and `right` at its right."""
+        new = f"{g}.{as_}"
+        font.setGlyphOrder(font.getGlyphOrder() + [new])
+        glyf[new] = Glyph()
+        put(glyf[new], [[(x - left, y, f) for x, y, f in c] for c in contours(glyf[g])])
+        glyf[new].recalcBounds(glyf)
+        hmtx[new] = (hmtx[g][0] - left - right, glyf[new].xMin)
+        return new
+
+    signs = [cmap[ord(ch)] for ch in NEARED]
+    # (not for a unit or two: an italic's side is not measured so finely)
+    less = {cmap[ord(ch)]: [round(s - n * u) if s - n * u > 6 * u else 0 for s in sides(cmap[ord(ch)])] for ch, n in NEAR.items()}
+    left, right = ([g for g in signs if less[g][i]] for i in (0, 1))
+    both = [g for g in left if g in right]
+    lefts = [made(g, NEARS[0], less[g][0], 0) for g in left]
+    rights = [made(g, NEARS[1], 0, less[g][1]) for g in right]
+    boths = [made(g, NEARS[2], *less[g]) for g in both]
+    named = lambda gs: "[" + " ".join(gs) + "]"
+    beside = signs + [cmap[ord(ch)] for ch in BESIDE]
+    hyphen = cmap[ord("-")]
+    hyphens = [g for g in [hyphen] + lefts + rights + boths if g.split(".")[0] == hyphen]
+    turned = [f"{g}.{NEARS[1]}" for g in both]
+    out = f"""  lookup nearer_right {{
+    ignore sub {hyphen}' {hyphen};
+    sub {named(right)}' {named(beside)} by {named(rights)};
+  }} nearer_right;
+  lookup nearer_left {{
+    ignore sub {named(hyphens)} {named([g for g in hyphens if not g.endswith((NEARS[0], NEARS[2]))])}';
+    sub {named(beside + lefts + rights + boths)} {named(left)}' by {named(lefts)};
+    sub {named(beside + lefts + rights + boths)} {named(turned)}' by {named(boths)};
+  }} nearer_left;
+"""
+    apart = []
+    for a, b in ENCLOSING:
+        a, b = cmap[ord(a)], cmap[ord(b)]
+        more = round(APART * u - sides(a)[1] - sides(b)[0])
+        if more > 0:
+            a2, b2 = made(a, APARTS, 0, -(more // 2)), made(b, APARTS, more // 2 - more, 0)
+            apart += [f"    sub {a}' {b} by {a2};", f"    sub {a2} {b}' by {b2};"]
+    if apart:
+        out += "  lookup apart {\n" + "\n".join(apart) + "\n  } apart;\n"
+    return out
+
+
 def raised(font, lean):
     """The colon that goes between figures and the x of `0x`, as glyphs
-    of their own, and the feature that puts them there."""
+    of their own, and the feature that puts them there; and the signs
+    that are `nearer`."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
     named = lambda chars: " ".join(cmap[ord(ch)] for ch in chars)
@@ -767,7 +845,7 @@ feature calt {{
     ignore sub @word {zero} {x}' @sixteens;
     sub {zero} {x}' @sixteens by {HEX_X};
   }} sixteens;
-}} calt;
+{nearer(font, lean)}}} calt;
 """
 
 
@@ -778,7 +856,8 @@ def rounds(font, lean, more=(), first=""):
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx = font["glyf"], font["hmtx"]
     cmap, was = font.getBestCmap(), {}
-    also = {FIGURED_COLON} & set(font.getGlyphOrder())
+    # (a sign that is nearer the next has its dot still)
+    also = {g for g in font.getGlyphOrder() if g == FIGURED_COLON or g.rsplit(".", 1)[-1] in NEARS}
     for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0} | set(more) | also, key=font.getGlyphID):
         cs = contours(glyf[g]) if glyf[g].numberOfContours > 0 else []
         new = rounded(cs, lean, u)
