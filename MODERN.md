@@ -65,7 +65,12 @@ windows put away out of the tiling, which is the core's
   three alike -- a grave that stands alone long and leaning, no accent
   and no quote, a caret and a tilde the size of signs, a brace with
   more nib and hook than a parenthesis has, and the sans's `+ < > =` as
-  large as Lucida Grande's in their room; its italic a
+  large as Lucida Grande's in their room; a colon between two figures
+  (a time's, `19:03:47`) raised to the middle of their height, where a
+  colon's own place is a small letter's and a tenth of the em low --
+  the faces' `calt`, a glyph for a glyph, which apex asks them for --
+  but none of a place in a file's (`main.rs:12:5`), where the first is
+  after a letter and the rest are left as it is; its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
   and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`

@@ -100,25 +100,34 @@ pub fn set_cursive(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// The mono's features in set `s`: Apex Mono's cursive letters, its
-/// `ss02`, where they are asked for (`exp/type/script.py`); no other
-/// mono has them.
+/// What every Apex face is asked for: its `calt`, which is the colon
+/// between two figures raised to the middle of their height (a time's,
+/// `19:03:47`; `exp/type/build.py`'s `raised`). A glyph for a glyph, so
+/// nothing is joined, and where each character is is still known (what
+/// `text_element`'s `unjoined` turns `calt` off for).
+const FIGURED: &[(&str, u32)] = &[("calt", 1)];
+/// And with the cursive letters, a face's `ss02`.
+const FIGURED_CURSIVE: &[(&str, u32)] = &[("calt", 1), ("ss02", 1)];
+
+/// The mono's features in set `s`: Apex Mono's own (`FIGURED`), and its
+/// cursive letters, its `ss02`, where they are asked for
+/// (`exp/type/script.py`); no other mono has either.
 pub fn mono_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
-    if s == Set::Apex && cursive {
-        &[("ss02", 1)]
-    } else {
-        &[]
+    match (s == Set::Apex, cursive) {
+        (true, true) => FIGURED_CURSIVE,
+        (true, false) => FIGURED,
+        _ => &[],
     }
 }
 
-/// The prose's features in set `s`: Apex Serif's cursive letters, its
-/// `ss02`, where the prose is Apex Serif and they are asked for -- the
+/// The prose's features in set `s`: Apex Serif's own where the prose is
+/// Apex Serif, and its cursive letters where they are asked for -- the
 /// mono's switch is its too.
 pub fn prose_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
-    if cursive && prose(s) == SERIF {
-        &[("ss02", 1)]
-    } else {
-        &[]
+    match (prose(s) == SERIF, cursive) {
+        (true, true) => FIGURED_CURSIVE,
+        (true, false) => FIGURED,
+        _ => &[],
     }
 }
 
@@ -240,7 +249,7 @@ fn text_as_set() -> Spec {
     match current() {
         Set::System => Spec { family: ".SystemUIFont", size: px(14.), line_height: px(20.), weight: FontWeight::NORMAL, features: LEGIBLE },
         Set::Humanist => Spec { family: "Lucida Grande", size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
-        Set::Apex => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
+        Set::Apex => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: FIGURED },
     }
 }
 
@@ -407,7 +416,9 @@ pub fn page_css() -> String {
     let (sans, mono, sans_features, mono_features) = match current() {
         Set::System => ("-apple-system, BlinkMacSystemFont, sans-serif", "ui-monospace, \"SF Mono\", Menlo, monospace", "\"ss06\", \"tnum\"", "\"zero\""),
         Set::Humanist => ("\"Lucida Grande\", \"Lucida Sans Unicode\", sans-serif", "Menlo, monospace", "normal", "normal"),
-        Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Mono\", Menlo, monospace", "normal", "normal"),
+        // (said, not left to a page's own: one that turns ligatures off
+        // turns `calt` off with them)
+        Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Mono\", Menlo, monospace", "\"calt\" 1", "\"calt\" 1"),
     };
     // the prose: a serif of the text's heights
     let (prose, prose_features) = match current() {
@@ -415,8 +426,8 @@ pub fn page_css() -> String {
         Set::Apex => ("\"Apex Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
-    // (the cursive letters, the mono's and the serif's, where the set has
-    // them and they are on)
+    // (the Apex faces' own, and the cursive letters, the mono's and the
+    // serif's, where the set has them and they are on)
     let asked = self::mono_features(current(), cursive());
     let mono_features = if asked.is_empty() { mono_features.to_string() } else { features_css(asked) };
     let asked = self::prose_features(current(), cursive());
@@ -498,20 +509,35 @@ mod tests {
     #[test]
     fn the_cursive_letters_are_apex_monos_second_set() {
         assert!(!cursive(), "off until asked for");
-        assert!(mono_as_set().features.is_empty());
-        assert!(page_css().contains("--apex-mono-features:normal;"));
-        assert_eq!(mono_features(Set::Apex, true), [("ss02", 1)]);
-        assert_eq!(features_css(mono_features(Set::Apex, true)), "\"ss02\" 1");
+        assert_eq!(mono_as_set().features, [("calt", 1)]);
+        assert!(page_css().contains("--apex-mono-features:\"calt\" 1;"));
+        assert_eq!(mono_features(Set::Apex, true), [("calt", 1), ("ss02", 1)]);
+        assert_eq!(features_css(mono_features(Set::Apex, true)), "\"calt\" 1, \"ss02\" 1");
         // no other mono has them
         for s in [Set::System, Set::Humanist] {
             assert!(mono_features(s, true).is_empty());
         }
         assert_eq!(features_css(&[]), "normal");
         // the serif's are asked for with them, where it is the prose
-        assert!(prose_features(Set::Apex, false).is_empty());
-        assert_eq!(prose_features(Set::Apex, true), [("ss02", 1)]);
+        assert_eq!(prose_features(Set::Apex, false), [("calt", 1)]);
+        assert_eq!(prose_features(Set::Apex, true), [("calt", 1), ("ss02", 1)]);
         assert!(prose_features(Set::System, true).is_empty());
-        assert!(page_css().contains("--apex-prose-features:normal}"));
+        assert!(page_css().contains("--apex-prose-features:\"calt\" 1}"));
+    }
+
+    #[test]
+    fn a_colon_between_figures_is_raised_in_every_apex_face() {
+        // each face has the rule (its `calt`) and the glyph it puts there,
+        // and each is asked for it: the text, the mono, the prose, a page
+        for f in FACES {
+            assert!(f.bytes.windows(4).any(|w| w == b"calt"), "{}", f.file);
+        }
+        assert_eq!(text_as_set().features, [("calt", 1)]);
+        assert!(page_css().contains("--apex-font-features:\"calt\" 1;"));
+        // no other set's faces are ours to say it of
+        for s in [Set::System, Set::Humanist] {
+            assert!(mono_features(s, false).is_empty());
+        }
     }
 
     #[test]

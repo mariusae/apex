@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.114"
+VERSION = "0.115"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -156,6 +156,14 @@ DOT = (78, 165)
 ROUNDS = 190
 NOT_DOTS = "#░▒▓▫\N{REPLACEMENT CHARACTER}"
 SQUARE = "ss01"
+
+# A colon between two figures (a time's, 19:03:47) is in the middle of
+# the figures' height, not of a small letter's, where it sits a tenth of
+# the em low: another glyph, put in its place by the font where the
+# text is (`calt`, which joins nothing: a glyph for a glyph). A place in
+# a file is no time -- `main.rs:12:5` -- and none of its colons is
+# raised: one that follows figures after a colon left low is left low.
+FIGURED_COLON, FIGURES_HIGH, CHAIN = "colon.fig", 723, 10
 
 
 def base_of(ch):
@@ -642,13 +650,39 @@ def rounded(cs, lean, u):
     return out if hit else None
 
 
-def rounds(font, lean, more=()):
+def raised(font, lean):
+    """The colon that goes between figures, as a glyph of its own, and
+    the feature that puts it there."""
+    u = font["head"].unitsPerEm / 1000
+    glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
+    colon = cmap[ord(":")]
+    cs = contours(glyf[colon])
+    ys = [y for c in cs for _, y, _ in c]
+    up = FIGURES_HIGH * u / 2 - (min(ys) + max(ys)) / 2
+    font.setGlyphOrder(font.getGlyphOrder() + [FIGURED_COLON])
+    glyf[FIGURED_COLON] = Glyph()
+    put(glyf[FIGURED_COLON], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
+    glyf[FIGURED_COLON].recalcBounds(glyf)
+    hmtx[FIGURED_COLON] = (hmtx[colon][0], glyf[FIGURED_COLON].xMin)
+    figures = " ".join(cmap[ord(d)] for d in "0123456789")
+    low = "\n".join(f"  ignore sub {colon} {' '.join(['@figure'] * n)} {colon}' @figure;" for n in range(1, CHAIN + 1))
+    return f"""@figure = [{figures}];
+feature calt {{
+{low}
+  sub @figure {colon}' @figure by {FIGURED_COLON};
+}} calt;
+"""
+
+
+def rounds(font, lean, more=(), first=""):
     """The font's dots made round, and the square ones kept as `SQUARE`; of
-    glyphs no character has (`more`) too."""
+    glyphs no character has (`more`) too. `first`: a feature that comes
+    before these, whose glyphs have dots as well."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx = font["glyf"], font["hmtx"]
     cmap, was = font.getBestCmap(), {}
-    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0} | set(more), key=font.getGlyphID):
+    also = {FIGURED_COLON} & set(font.getGlyphOrder())
+    for g in sorted({g for c, g in cmap.items() if chr(c) not in NOT_DOTS and not 0x2500 <= c < 0x25A0} | set(more) | also, key=font.getGlyphID):
         cs = contours(glyf[g]) if glyf[g].numberOfContours > 0 else []
         new = rounded(cs, lean, u)
         if new:
@@ -676,7 +710,7 @@ languagesystem DFLT dflt;
 languagesystem latn dflt;
 languagesystem cyrl dflt;
 languagesystem grek dflt;
-{others}feature {SQUARE} {{
+{first}{others}feature {SQUARE} {{
   featureNames {{ name "Square dots"; name 1 0 0 "Square dots"; }};
 {subs}
 }} {SQUARE};
@@ -740,7 +774,8 @@ def write(src, family, style, new, out, cell=CELL, more={}, others={}):
         put(glyf[o], cs)
         glyf[o].recalcBounds(glyf)
         hmtx[o] = (round(adv), glyf[o].xMin)
-    rounds(font, SLANT if "Italic" in style else 0, [f"{g}.{script.SET}" for g in others])
+    lean = SLANT if "Italic" in style else 0
+    rounds(font, lean, [f"{g}.{script.SET}" for g in others], raised(font, lean))
     path = os.path.join(out, f"{family.replace(' ', '')}-{style.replace(' ', '')}.ttf")
     font.save(path)
     return path

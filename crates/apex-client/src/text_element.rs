@@ -553,7 +553,8 @@ pub fn font_for(mono: bool) -> FontSpec {
 /// are named: gpui's `disable_ligatures` turns off `calt` alone.
 ///
 /// Then the set's own (`more`), which may turn one of those back on where
-/// it substitutes glyph for glyph and joins nothing (Monaspace's `calt`).
+/// it substitutes glyph for glyph and joins nothing (Monaspace's `calt`;
+/// the Apex faces', a colon raised between figures: `fonts::FIGURED`).
 fn unjoined(f: Font, more: &[(&str, u32)]) -> Font {
     let mut features: Vec<(String, u32)> = UNJOINED.iter().map(|t| (t.to_string(), 0)).collect();
     // and a zero with a slash through it, where the face has one (SF
@@ -5191,12 +5192,17 @@ mod ligature_tests {
     fn text_fonts_join_no_letters_into_one_glyph() {
         // with liga, clig and calt off CoreText gives each of ff, fi, fl,
         // ffi and ffl a glyph a letter in Lucida Grande (and Menlo), so a
-        // click or the cursor can land between any two of them
+        // click or the cursor can land between any two of them. An Apex
+        // face's calt is on: it puts one glyph where one was (a colon
+        // between figures, raised), and joins nothing
         for mono in [false, true] {
             let f = font_for(mono).font;
             let off: Vec<(String, u32)> = f.features.tag_value_list().to_vec();
+            let ours = f.family.starts_with("Apex ");
             for tag in ["liga", "clig", "calt"] {
-                assert!(off.contains(&(tag.to_string(), 0)), "{tag} off in {} ({off:?})", f.family);
+                let want = (tag == "calt" && ours) as u32;
+                assert!(off.contains(&(tag.to_string(), want)), "{tag} {want} in {} ({off:?})", f.family);
+                assert_eq!(off.iter().filter(|(t, _)| t == tag).count(), 1, "{tag} said once in {}", f.family);
             }
         }
     }
