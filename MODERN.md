@@ -53,8 +53,9 @@ windows put away out of the tiling, which is the core's
   Apex Serif and Apex Mono are apex's own, and all it brings
   (`exp/type`). The sans is the Go sans (whose
   heights and weight are Lucida Grande's, given open widths in
-  place of Arial's, its small letters, figures, points and spaces set as
-  wide as Lucida Grande's, so a line is as long and the text as large; its bold's stems a little over Go's stem and a half,
+  place of Arial's, its letters, figures, points, signs and spaces set as
+  wide as Lucida Grande's in either weight (but an `I` and a `J`, which
+  are Go's own), so a line is as long and the text as large; its bold's stems a little over Go's stem and a half,
   as Lucida Grande's were made for a screen of many pixels; a figure two spaces wide, so columns
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,

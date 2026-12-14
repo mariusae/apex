@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.112"
+VERSION = "0.113"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -50,11 +50,12 @@ MORE = {False: 0, True: 6}
 S, O, D = 92, 54, 10
 L, N = 96, 91
 # A figure is two spaces: columns of them line up, and an indent of spaces
-# falls on them. A point is a space of the regular's, in either weight.
+# falls on them. A point is a space of the regular's; a bold one, whose
+# dot is no wider by much, has less.
 # By whether bold: what Lucida Grande has, as the small letters' sides and
 # widths below are its own -- a line is as long in the one as in the
 # other, and the text as large.
-FIGURE, POINT = {False: 632, True: 660}, 316
+FIGURE, POINT = {False: 632, True: 660}, {False: 316, True: 256}
 # What a figure was wide (Go's, as first fitted): it is as much wider as
 # its room is.
 FIGURED = 620
@@ -62,15 +63,17 @@ FIGURED = 620
 # Left side, width of the letter itself (None: as Go has it), right side.
 ROMAN = {
     "a": (50, 478, 24), "b": (L, 478, O), "c": (O, 410, 48), "d": (O, 478, L), "e": (O, 440, 63),
-    "f": (39, 340, -11), "g": (O, 478, N), "h": (L, 434, N), "i": (92, None, 91), "j": (-52, 250, 91),
-    "k": (L, 466, 22), "l": (L, None, 22), "m": (L, 746, N), "n": (L, 434, N), "o": (O, 506, O),
+    "f": (39, 340, -11), "g": (O, 478, N), "h": (L, 434, N), "i": (92, None, 91), "j": (-37, 250, 91),
+    "k": (L, 466, 22), "l": (L, None, 13), "m": (L, 746, N), "n": (L, 434, N), "o": (O, 506, O),
     "p": (L, 478, O), "q": (O, 478, L), "r": (L, 290, 20), "s": (74, 364, 72), "t": (34, 301, 39),
-    "u": (N, 434, L), "v": (D, 502, D), "w": (D, 754, D), "x": (36, 520, 36), "y": (D, 504, D), "z": (60, 450, 60),
-    "A": (D, 664, D), "B": (S, 484, 50), "C": (52, 580, 44), "D": (S, 592, 52), "E": (S, 432, 34),
-    "F": (S, 414, 18), "G": (52, 608, 84), "H": (S, 552, S), "I": (62, None, 62), "J": (30, None, 84),
-    "K": (S, 548, 8), "L": (S, 414, 18), "M": (S, 676, S), "N": (S, 570, S), "O": (52, 676, 52),
-    "P": (S, 468, 40), "Q": (52, 676, 52), "R": (S, 532, 10), "S": (54, 448, 50), "T": (14, 584, 14),
-    "U": (86, 546, 86), "V": (8, 652, 8), "W": (8, 872, 8), "X": (20, 620, 20), "Y": (6, 612, 6), "Z": (46, 540, 46),
+    "u": (N, 434, L), "v": (D, 502, D), "w": (D, 754, D), "x": (43, 525, 45), "y": (D, 504, D), "z": (60, 450, 60),
+    # the capitals too, but an I and a J, which are Go's own (an I with
+    # bars)
+    "A": (D, 668, D), "B": (S, 440, 42), "C": (52, 585, 56), "D": (S, 605, 52), "E": (S, 425, 24),
+    "F": (S, 404, 39), "G": (52, 585, 86), "H": (S, 550, S), "I": (62, None, 62), "J": (30, None, 84),
+    "K": (S, 542, 18), "L": (S, 428, 12), "M": (S, 676, S), "N": (S, 554, S), "O": (52, 676, 50),
+    "P": (S, 442, 18), "Q": (52, 676, 50), "R": (S, 529, 10), "S": (49, 440, 50), "T": (9, 615, 8),
+    "U": (87, 519, 87), "V": (11, 632, 11), "W": (1, 853, 1), "X": (17, 592, 17), "Y": (10, 602, 11), "Z": (46, 511, 47),
     "'": (54, None, 54), '"': (54, None, 54),
     "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (52, None, 52), "}": (52, None, 52),
     # paths and flags are half of what apex shows: a slash with room
@@ -80,6 +83,28 @@ ROMAN = {
 }
 # Not a figure, but a figure wide.
 AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
+# The sans's own, where the serif (which has the sans's points in its own
+# room) keeps the above: Lucida Grande's again. Its signs have more room
+# than a figure, and so have a grave that stands alone and a caret; a
+# hyphen is longer, and what encloses is closer.
+SIGNS, SIGN, STANDING = "+=<>×÷−±¬≈≠≤≥≡", 795, "`^"
+LUCIDA = {
+    "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (20, None, 20), "|": (148, None, 149),
+    "(": (60, None, 36), ")": (36, None, 60), "[": (88, None, 44), "]": (44, None, 88), "{": (30, None, 30), "}": (30, None, 30),
+    "&": (36, 619, 42),
+}
+# And its bold's, where that is not the regular's made bold by rule.
+BOLDS = {
+    "-": (96, 446, 97), "­": (96, 446, 97), "‐": (96, 446, 97), "/": (102, 360, 103), "\\": (102, 360, 103), "|": (136, None, 136),
+    "a": (40, 515, 33), "c": (42, 444, 46), "e": (42, 485, 59), "f": (32, 400, -21), "k": (90, 520, 22), "m": (90, 795, 84),
+    "o": (42, 554, 42), "r": (90, 342, 22), "s": (76, 421, 68), "t": (37, 330, 39), "v": (18, 556, 20), "w": (36, 792, 34),
+    "x": (33, 527, 30), "y": (15, 556, 12), "z": (60, 477, 54),
+    "A": (11, 713, 12), "B": (90, 498, 42), "C": (45, 626, 41), "D": (90, 658, 45), "E": (90, 475, 36), "F": (90, 455, 29),
+    "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
+    "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
+    "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
+    "(": (60, None, 42), ")": (42, None, 60), "[": (96, None, 42), "]": (42, None, 96), "{": (42, None, 42), "}": (42, None, 42),
+}
 # An underscore's drop from the baseline, and how far over the next it is.
 DROP, JOIN = 96, 6
 AS_SPACE = ".,:;·|!"
@@ -238,8 +263,20 @@ class Sans:
         self.more = MORE[bold] * u
         # a figure's room, a space's, a point's: its own, or as asked
         # (the serif's are not these)
+        self.own = not figure
         self.figure = figure or FIGURE[bold]
-        self.space, self.point = self.figure / 2, self.figure / 2 if figure else POINT
+        self.space, self.point = self.figure / 2, self.figure / 2 if figure else POINT[bold]
+
+    def room(self, ch):
+        """How wide the room is that `ch` is put in the middle of, if it
+        is put in one."""
+        if self.own and ch in SIGNS:
+            return SIGN
+        if self.own and ch in STANDING:
+            return self.figure
+        if self.own and ch in LUCIDA:
+            return None
+        return self.figure if ch in AS_FIGURE else self.point if ch in AS_SPACE else None
 
     def stretch(self, cs, k, ch=""):
         down, across = self.stroke
@@ -255,7 +292,7 @@ class Sans:
         return [(stretch([c], k, self.stroke) if dot(c) else offset([c], k, taken))[0] for c in cs]
 
     def design(self, ch):
-        return design(ch, self.bold)
+        return design(ch, self.bold, self.own)
 
     def rest(self, ch, cs, adv):
         """A letter not in the table: how many times as wide it is to be,
@@ -282,9 +319,12 @@ def moved(cs, dx):
     return [[(x + dx, y, f) for x, y, f in c] for c in cs]
 
 
-def design(ch, bold):
-    """`ch`'s sides and width, in the em's thousandths, if it has any."""
-    d = ROMAN.get(ch)
+def design(ch, bold, own=True):
+    """`ch`'s sides and width, in the em's thousandths, if it has any:
+    the sans's `own`, or as the serif takes them."""
+    if own and bold and ch in BOLDS:
+        return BOLDS[ch]
+    d = own and LUCIDA.get(ch) or ROMAN.get(ch)
     if d and bold:
         l, w, r = d
         if ch not in "/\\-­‐":
@@ -327,10 +367,8 @@ def refit(font, face, shapes=None):
             # next (a little over it: edges that only meet show a seam)
             ends = {0: -JOIN * u, hmtx[g][0]: hmtx[g][0] + JOIN * u}
             new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], hmtx[g][0])
-        elif ch in AS_FIGURE:
-            new[g] = centred(g, face.figure, face.figure / FIGURED if ch.isdigit() else 1)
-        elif ch in AS_SPACE:
-            new[g] = centred(g, face.point)
+        elif face.room(ch):
+            new[g] = centred(g, face.room(ch), face.figure / FIGURED if ch.isdigit() else 1)
         elif face.design(LIKE.get(ch) or ch):
             new[g] = letter(g, face.design(LIKE.get(ch) or ch), LIKE.get(ch) or ch)
 
