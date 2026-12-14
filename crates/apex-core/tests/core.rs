@@ -1466,8 +1466,18 @@ fn the_first_look_in_a_tag_has_the_word_looked_for() {
     set_tag(&mut node, &mut log, "Look/foo Del");
     node.make_look_live(&mut log, w).unwrap();
     assert_eq!(tag_text(&node), "Look/foo/ Del");
+    // emptied, the Look stays as it is written, and the rest of the tag;
+    // an empty one, and a tag with none, are left be
+    assert!(node.clear_look_arg(&mut log, w).unwrap());
+    assert_eq!(tag_text(&node), "Look// Del");
+    assert_eq!(node.look_arg(w), la(0, 5, 5, "", true, true));
+    assert!(!node.clear_look_arg(&mut log, w).unwrap());
+    set_tag(&mut node, &mut log, "Put Look foo Del");
+    assert!(node.clear_look_arg(&mut log, w).unwrap());
+    assert_eq!(tag_text(&node), "Put Look  Del");
     // run, Look/word and Look/two words/ are Look word, Look two words
     set_tag(&mut node, &mut log, "Put Snarf");
+    assert!(!node.clear_look_arg(&mut log, w).unwrap());
     assert_eq!(Node::resolve("Look/beta"), Handler::Leader);
     node.select(&mut log, ViewId::Body(w), 0, 0).unwrap();
     node.exec(&mut log, ExecCtx::Window(w), "Look/beta").unwrap();

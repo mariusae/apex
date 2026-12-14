@@ -2448,6 +2448,17 @@ impl Node {
         self.edit_op(log, tag, from, to - from, &format!("/{arg}/"), group)
     }
 
+    /// The first `Look`'s argument in window `w`'s tag emptied (`Look//`
+    /// left, or a bare `Look `), to type the next in. False where it was
+    /// empty already, or the tag has no `Look`.
+    pub fn clear_look_arg(&mut self, log: &mut Log, w: WindowId) -> Result<bool> {
+        let Some(a) = self.look_arg(w).filter(|a| a.end > a.start) else { return Ok(false) };
+        let tag = self.state.window(w)?.showing().tag;
+        let group = self.new_group();
+        self.edit_op(log, tag, a.start, a.end - a.start, "", group)?;
+        Ok(true)
+    }
+
     /// The first `Look` in window `w`'s tag made `Look/arg/`, its argument
     /// kept: looked for as it is typed from now on, spaces and all.
     pub fn make_look_live(&mut self, log: &mut Log, w: WindowId) -> Result<()> {

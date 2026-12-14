@@ -736,6 +736,10 @@ pub struct Acme {
     trackpad: Trackpad,
     chord_at: Option<ChordAt>,
     pub looking: Option<crate::look::Live>,
+    /// The window a look was just ended in by Escape (`look_done`), until
+    /// a click or any other key: Escape again there empties the Look's
+    /// argument (`look_clear`).
+    pub look_ended: Option<WindowId>,
     /// The terminal window ⌘G last asked its host to look in, until the
     /// answer comes (`term_found`): nothing found there, the key beeps.
     pub(crate) look_key: Option<WindowId>,
@@ -2440,6 +2444,7 @@ impl Acme {
             trackpad: Trackpad::Idle,
             chord_at: None,
             looking: None,
+            look_ended: None,
             look_key: None,
             look_cache: Default::default(),
             look_ticks: Default::default(),
@@ -4811,6 +4816,7 @@ impl Acme {
         // and any look as you type over (typing in the argument again
         // begins another, from where the selection is then)
         self.looking = None;
+        self.look_ended = None;
         // a click in acme's part of the window takes the keyboard back
         // from any page that had it, and from the window itself when a
         // view that had it went and left it there: not only while pages
@@ -7374,6 +7380,10 @@ impl Acme {
         // typing: the caret solid while it goes on
         self.caret_since = std::time::Instant::now();
         self.caret_on = true;
+        // a look ended by Escape is emptied by the next Escape only
+        if e.keystroke.key != "escape" {
+            self.look_ended = None;
+        }
         // ctrl-tab: the walk through the sessions, while control is held
         // (`switcher`); the keys are its own until control is let go
         {
@@ -7559,6 +7569,11 @@ impl Acme {
         // acme's rowtype has it, and no caret says otherwise
         let term = s.term.zip(s.window).map(|(t, w)| Target::Term(w, t));
         let Some(target) = term.or(s.text(!Self::body_keeps(&e.keystroke)).map(Target::View)) else { return };
+        // (an escape that is a terminal's is its program's, and no second
+        // one of a look's)
+        if matches!(target, Target::Term(..)) {
+            self.look_ended = None;
+        }
         // a window held while a drop goes to the host: its keys thrown
         // away, Escape stopping the drop (`drops`)
         if let Some(h) = target.window().and_then(|w| self.held.get(&w)) {
@@ -7596,6 +7611,18 @@ impl Acme {
                 // scrolling does not
                 if !matches!(ks.key.as_str(), "up" | "down" | "left" | "right" | "pageup" | "pagedown") {
                     self.node.activecol = self.column_of_view(v);
+                }
+                // escape again, a look just ended in this window (the keys in
+                // its text now, or in its tag still: a page's, a terminal's):
+                // its argument emptied, and the places it marked gone
+                if ks.key == "escape" && !(m.platform || m.control || m.alt || m.shift) {
+                    if let Some(w) = self.look_ended.take().filter(|w| v.window() == Some(*w)) {
+                        if self.look_clear(w) {
+                            self.completion_follow(cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
                 }
                 // escape in a look as you type: done looking, and editing
                 // where it found

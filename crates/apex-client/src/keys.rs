@@ -175,6 +175,7 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-f"], Word("Look")),
     key(&["cmd-g"], Does::Act(Act::FindNext)),
     key(&["cmd-shift-g"], Does::Act(Act::FindPrevious)),
+    key(&["escape"], Heard("In a Look: done looking, the caret where it found; again, what was looked for emptied")),
     // how it is seen
     key(&["cmd-e"], Word("View")),
     key(&["cmd-enter"], WordOr("View", "Send")),
@@ -293,6 +294,7 @@ pub fn keycap(keys: &str) -> String {
     out.push_str(&match name {
         "ctrl" | "alt" | "shift" | "cmd" => String::new(),
         "enter" => "↩".into(),
+        "escape" => "esc".into(),
         "tab" => "Tab".into(),
         "up" => "↑".into(),
         "down" => "↓".into(),
@@ -379,7 +381,7 @@ mod tests {
 
     #[test]
     fn a_key_is_written_as_the_documents_write_it() {
-        assert_eq!(["cmd-s", "cmd-shift-p", "cmd-alt-n", "ctrl-cmd-s", "cmd-enter", "cmd--", "cmd-shift-\\", "ctrl-tab", "ctrl-alt", "cmd-up", "cmd-<"].map(keycap), ["⌘S", "⌘⇧P", "⌥⌘N", "⌃⌘S", "⌘↩", "⌘-", "⌘⇧\\", "⌃Tab", "⌃⌥", "⌘↑", "⌘<"]);
+        assert_eq!(["cmd-s", "cmd-shift-p", "cmd-alt-n", "ctrl-cmd-s", "cmd-enter", "cmd--", "cmd-shift-\\", "ctrl-tab", "ctrl-alt", "cmd-up", "cmd-<", "escape"].map(keycap), ["⌘S", "⌘⇧P", "⌥⌘N", "⌃⌘S", "⌘↩", "⌘-", "⌘⇧\\", "⌃Tab", "⌃⌥", "⌘↑", "⌘<", "esc"]);
     }
 
     #[test]

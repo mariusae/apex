@@ -20,6 +20,9 @@
 //! ends the look as Escape in the argument does, the selection a caret
 //! at its end: what a look found is not cut by the key that says the
 //! looking is over. (Any other selection Escape cuts, as acme's does.)
+//! Escape once more, with no click or key between, empties the argument
+//! (`Look//` is left): the search is cleared, as a find bar's is, and
+//! its marks with it.
 //!
 //! A page and a terminal have no buffer to look in: a page is looked in
 //! by its view, as the browser finds (its places marked there), and a
@@ -195,6 +198,7 @@ impl Acme {
     /// following it into the text, to edit where the look found.
     pub fn look_done(&mut self, w: WindowId) {
         self.looking = None;
+        self.look_ended = Some(w);
         // a page's or a terminal's: what was found stays as it is
         if self.elsewhere(w).is_some() {
             self.after();
@@ -206,6 +210,27 @@ impl Acme {
         self.node.warp = Some(apex_core::tiling::Warp::Sel(v));
         self.show_at.insert(v, (q1, 1));
         self.after();
+    }
+
+    /// Escape again, a look just ended in `w` (`look_ended`): its Look's
+    /// argument emptied, `Look//` left to type the next in, and with the
+    /// word gone the places it marked, in the text and down the
+    /// scrollbar; a page's, a PDF's, with them. The selection and the
+    /// pointer stay where the look left them. False where there was no
+    /// argument to empty, and the key is whatever else it is.
+    pub fn look_clear(&mut self, w: WindowId) -> bool {
+        if !self.node.clear_look_arg(&mut self.log, w).unwrap_or(false) {
+            return false;
+        }
+        match self.elsewhere(w) {
+            Some(Elsewhere::Page) => self.webs.find_typed(self.node.shown(w), ""),
+            Some(Elsewhere::Pdf) => {
+                self.pdfs.find_typed(self.node.shown(w), "");
+            }
+            _ => {}
+        }
+        self.after();
+        true
     }
 
     /// `arg` looked for in the body window `w` shows from `from` (forwards from its
