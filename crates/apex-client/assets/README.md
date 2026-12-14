@@ -50,7 +50,8 @@
     serif's have a pen's turns. Their dots are round; `ss01`
     has them square, as Go's are. A colon between two figures is
     raised to the middle of their height (`calt`: `19:03`, but not
-    `main.rs:12:5`), and so is the x of `0x1F` (not `10x10`'s). The mono's italics are plain; `ss02`
+    `main.rs:12:5`), and so is the x of `0x1F`, a smaller one (not
+    `10x10`'s). The mono's italics are plain; `ss02`
     has them as a hand writes them, a pen's turns on their stems and
     cursive forms of `e f k v w x y z` (`exp/type/script.py`); the
     serif's italics have those eight as their `ss02` too.

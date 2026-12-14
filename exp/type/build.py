@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.117"
+VERSION = "0.118"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -169,6 +169,12 @@ FIGURED_COLON, FIGURES_HIGH, CHAIN = "colon.fig", 723, 10
 # there: after a 0 that begins a number, before a digit of sixteen --
 # not `10x10`, `a0x1`, `2.0x`.
 HEX_X, HEX, WORD = "x.hex", "0123456789abcdefABCDEF", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_."
+# A letter as high as a small one is, raised, has its head at the
+# figures' and reads as hung from it: this x is smaller (of a small
+# letter's 530), with room over it and under. Its strokes are given
+# back half of what the scaling took of them: all of it, and a small
+# letter is a bold one among the figures, its serifs run together.
+HEX_HIGH, HEX_KEPT = 440, 0.5
 
 
 def base_of(ch):
@@ -655,21 +661,60 @@ def rounded(cs, lean, u):
     return out if hit else None
 
 
+def stem(cs, y):
+    """How wide the first of `cs`'s ink is along the line at `y`: an H's
+    stem, between its foot and its bar."""
+    xs = []
+    for c in cs:
+        for (x0, y0, _), (x1, y1, _) in zip(c, c[1:] + c[:1]):
+            if (y0 > y) != (y1 > y):
+                xs.append(x0 + (y - y0) / (y1 - y0) * (x1 - x0))
+    xs.sort()
+    return xs[1] - xs[0]
+
+
+def smaller(cs, high, weight, kept=1):
+    """`cs` made `high` high about its middle, its strokes given back
+    `kept` of the weight that took of them: scaled, and each side of it
+    then moved out by half of that."""
+    xs, ys = [x for c in cs for x, _, _ in c], [y for c in cs for _, y, _ in c]
+    mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+
+    def at(k):
+        scaled = [[(mx + (x - mx) * k, my + (y - my) * k, f) for x, y, f in c] for c in cs]
+        return offset(scaled, 1, lambda *side: -weight * (1 - k) / 2 * kept)
+
+    lo, hi = 0.3, 1.0
+    for _ in range(30):
+        k = (lo + hi) / 2
+        ys = [y for c in at(k) for _, y, _ in c]
+        lo, hi = (lo, k) if max(ys) - min(ys) > high else (k, hi)
+    return at(k)
+
+
 def raised(font, lean):
     """The colon that goes between figures and the x of `0x`, as glyphs
     of their own, and the feature that puts them there."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
     named = lambda chars: " ".join(cmap[ord(ch)] for ch in chars)
-    for ch, new in ((":", FIGURED_COLON), ("x", HEX_X)):
-        cs = contours(glyf[cmap[ord(ch)]])
+    cell = hmtx[cmap[ord("i")]][0] == hmtx[cmap[ord("m")]][0]
+    weight = stem(contours(glyf[cmap[ord("H")]]), FIGURES_HIGH * u / 4)
+    for ch, new, high in ((":", FIGURED_COLON, None), ("x", HEX_X, HEX_HIGH)):
+        cs, adv = contours(glyf[cmap[ord(ch)]]), hmtx[cmap[ord(ch)]][0]
+        if high:
+            # (as far from its neighbours as the letter is, but in a cell)
+            wide = lambda cs: max(x for c in cs for x, _, _ in c) - min(x for c in cs for x, _, _ in c)
+            was, cs = wide(cs), smaller(cs, high * u, weight, HEX_KEPT)
+            less = 0 if cell else was - wide(cs)
+            cs, adv = [[(x - less / 2, y, f) for x, y, f in c] for c in cs], adv - less
         ys = [y for c in cs for _, y, _ in c]
         up = FIGURES_HIGH * u / 2 - (min(ys) + max(ys)) / 2
         font.setGlyphOrder(font.getGlyphOrder() + [new])
         glyf[new] = Glyph()
         put(glyf[new], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
         glyf[new].recalcBounds(glyf)
-        hmtx[new] = (hmtx[cmap[ord(ch)]][0], glyf[new].xMin)
+        hmtx[new] = (round(adv), glyf[new].xMin)
     colon, x, zero = (cmap[ord(ch)] for ch in ":x0")
     low = "\n".join(f"    ignore sub {colon} {' '.join(['@figure'] * n)} {colon}' @figure;" for n in range(1, CHAIN + 1))
     return f"""@figure = [{named("0123456789")}];

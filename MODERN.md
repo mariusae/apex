@@ -71,7 +71,8 @@ windows put away out of the tiling, which is the core's
   the faces' `calt`, a glyph for a glyph, which apex asks them for --
   but none of a place in a file's (`main.rs:12:5`), where the first is
   after a letter and the rest are left as it is; and the x of `0x1F`
-  raised the same way, by the same rule, so a number in sixteens says
+  raised the same way, by the same rule, and a little smaller than a
+  letter, with room over it and under, so a number in sixteens says
   so before its digits do (not `10x10`'s, nor a word's); its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
