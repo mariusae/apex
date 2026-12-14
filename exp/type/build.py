@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.113"
+VERSION = "0.114"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -75,7 +75,7 @@ ROMAN = {
     "P": (S, 442, 18), "Q": (52, 676, 50), "R": (S, 529, 10), "S": (49, 440, 50), "T": (9, 615, 8),
     "U": (87, 519, 87), "V": (11, 632, 11), "W": (1, 853, 1), "X": (17, 592, 17), "Y": (10, 602, 11), "Z": (46, 511, 47),
     "'": (54, None, 54), '"': (54, None, 54),
-    "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (52, None, 52), "}": (52, None, 52),
+    "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (36, None, 48), "}": (48, None, 36),
     # paths and flags are half of what apex shows: a slash with room
     # (Lucida Grande's), a hyphen that is not a minus and does not run
     # into the next
@@ -88,9 +88,27 @@ AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
 # than a figure, and so have a grave that stands alone and a caret; a
 # hyphen is longer, and what encloses is closer.
 SIGNS, SIGN, STANDING = "+=<>×÷−±¬≈≠≤≥≡", 795, "`^"
+# And drawn as large as its are in that room, the upright ones as high
+# again as they are made wide.
+SIGNED, UPRIGHT = 578, "+<>×"
+
+# The signs a program is read by, where Go's are a text's: drawn to be
+# told apart at a text's size, each from what it is taken for.
+# A grave that stands alone is no accent. It is told from a quote by its
+# lean and its length: its top and its foot, how far its foot is to the
+# right of its top, and its top's weight to the accent's.
+TICK = (790, 520, 215, 1.3)
+# A caret is a sign, not a circumflex: how wide it is in either weight,
+# its top and its foot, and its stroke's weight to the circumflex's.
+CARET = ({False: 530, True: 566}, 741, 290, 1.06)
+# A tilde's wave is as high again, and it is as wide in either weight.
+WAVE, WAVED = 1.3, {False: 530, True: 556}
+# A brace is told from a parenthesis by its nib and its hooks: how much
+# longer each is.
+NIB, HOOK = 40, 16
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (20, None, 20), "|": (148, None, 149),
-    "(": (60, None, 36), ")": (36, None, 60), "[": (88, None, 44), "]": (44, None, 88), "{": (30, None, 30), "}": (30, None, 30),
+    "(": (60, None, 36), ")": (36, None, 60), "[": (88, None, 44), "]": (44, None, 88), "{": (22, None, 30), "}": (30, None, 22),
     "&": (36, 619, 42),
 }
 # And its bold's, where that is not the regular's made bold by rule.
@@ -103,7 +121,7 @@ BOLDS = {
     "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
     "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
-    "(": (60, None, 42), ")": (42, None, 60), "[": (96, None, 42), "]": (42, None, 96), "{": (42, None, 42), "}": (42, None, 42),
+    "(": (60, None, 42), ")": (42, None, 60), "[": (96, None, 42), "]": (42, None, 96), "{": (32, None, 42), "}": (42, None, 32),
 }
 # An underscore's drop from the baseline, and how far over the next it is.
 DROP, JOIN = 96, 6
@@ -251,6 +269,61 @@ def closed(star):
     return out + [hub]
 
 
+def taller(cs, k, weight):
+    """`cs` `k` times as high about its middle, its strokes the weight
+    they were: `stretch`, on its side."""
+    ys = [y for c in cs for _, y, _ in c]
+    mid = (min(ys) + max(ys)) / 2
+    side = [[(y - mid, x, f) for x, y, f in reversed(c)] for c in cs]
+    return [[(x, y + mid, f) for y, x, f in reversed(c)] for c in stretch(side, k, (weight, weight))]
+
+
+def signs(font, u, weight, bold, which="`^~{}", upright=None):
+    """The signs of `which` drawn anew, by `font`'s glyphs (see `TICK`
+    and what follows it); those of `upright` as high again as they are to
+    be made this wide."""
+    cmap, glyf = font.getBestCmap(), font["glyf"]
+    was = lambda ch: contours(glyf[cmap[ord(ch)]])
+    out = {}
+    if "`" in which:
+        (c,) = was("`")
+        top, foot, lean, more = TICK
+        high = max(y for _, y, _ in c)
+        t = sorted(x for x, y, _ in c if y == high)
+        b = sorted(x for x, y, _ in c if y != high)
+        wt, wb = (t[-1] - t[0]) * more, b[-1] - b[0]
+        out[cmap[ord("`")]] = [[(lean * u + wb, foot * u, 1), (lean * u, foot * u, 1), (0, top * u, 1), (wt, top * u, 1)]]
+    if "^" in which:
+        (c,) = was("^")
+        wide, top, foot, more = CARET
+        ys = [y for _, y, _ in c]
+        feet = sorted({x for x, y, _ in c if y == min(ys)})
+        t = (feet[1] - feet[0]) * math.cos(math.atan2((feet[-1] - feet[0]) / 2, max(ys) - min(ys))) * more
+        w, top, foot = wide[bold] * u, top * u, foot * u
+        a = math.atan2(w / 2, top - foot)
+        leg, inner = t / math.cos(a), top - t / math.sin(a)
+        out[cmap[ord("^")]] = [[(0, foot, 1), (w / 2, top, 1), (w, foot, 1), (w - leg, foot, 1), (w / 2, inner, 1), (leg, foot, 1)]]
+    if "~" in which:
+        out[cmap[ord("~")]] = taller(was("~"), WAVE, weight)
+    for ch, way in (("{", 1), ("}", -1)):
+        if ch in which:
+            (c,) = was(ch)
+            xs = [x * way for x, _, _ in c]
+            lo, hi = min(xs), max(xs)
+            at = lambda x: -NIB * u if x * way <= lo + 35 * u else HOOK * u if x * way >= hi - 30 * u else 0
+            out[cmap[ord(ch)]] = [[(x + way * at(x), y, f) for x, y, f in c]]
+    for ch, wide in (upright or {}).items():
+        cs = was(ch)
+        lo, hi = extent(cs)
+        high = lambda cs: max(y for c in cs for _, y, _ in c) - min(y for c in cs for _, y, _ in c)
+        to = high(cs) * wide * u / (hi - lo)
+        k = to / high(cs)
+        for _ in range(6):
+            k *= to / high(taller(cs, k, weight))
+        out[cmap[ord(ch)]] = taller(cs, k, weight)
+    return out
+
+
 class Sans:
     """How a face is made of the one it is from: what `refit` asks. The
     serif is another (`serif.py`)."""
@@ -272,11 +345,16 @@ class Sans:
         is put in one."""
         if self.own and ch in SIGNS:
             return SIGN
-        if self.own and ch in STANDING:
+        if ch in STANDING:
             return self.figure
         if self.own and ch in LUCIDA:
             return None
         return self.figure if ch in AS_FIGURE else self.point if ch in AS_SPACE else None
+
+    def wide(self, ch):
+        """How wide `ch` itself is made in its room, where that is not
+        as wide as it was."""
+        return WAVED[self.bold] if ch == "~" else SIGNED if self.own and ch in SIGNS else None
 
     def stretch(self, cs, k, ch=""):
         down, across = self.stroke
@@ -340,6 +418,7 @@ def refit(font, face, shapes=None):
     u = face.u
     cmap, glyf, hmtx = font.getBestCmap(), font["glyf"], font["hmtx"]
     was = {g: contours(glyf[g]) if glyf[g].numberOfContours > 0 else [] for g in font.getGlyphOrder()}
+    was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}))
     was.update(shapes or {})
     was[cmap[ord("*")]] = closed(was[cmap[ord("*")]])
     new = {}
@@ -350,11 +429,14 @@ def refit(font, face, shapes=None):
         lo, hi = extent(cs)
         return moved(cs, l * u - lo), (hi - lo) + (l + r) * u
 
-    def centred(g, adv, k=1):
+    def centred(g, adv, k=1, to=None):
         lo, hi = extent(was[g])
         # a wide one is let in, so as not to touch the next
         most = (adv - 70) * u
-        cs = face.fit(was[g], min(most, (hi - lo) * k)) if hi - lo > most or k != 1 else face.stretch(was[g], 1)
+        if to:
+            cs = face.fit(was[g], min(most, to * u))
+        else:
+            cs = face.fit(was[g], min(most, (hi - lo) * k)) if hi - lo > most or k != 1 else face.stretch(was[g], 1)
         lo, hi = extent(cs)
         return moved(cs, (adv * u - (hi - lo)) / 2 - lo), adv * u
 
@@ -368,7 +450,7 @@ def refit(font, face, shapes=None):
             ends = {0: -JOIN * u, hmtx[g][0]: hmtx[g][0] + JOIN * u}
             new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], hmtx[g][0])
         elif face.room(ch):
-            new[g] = centred(g, face.room(ch), face.figure / FIGURED if ch.isdigit() else 1)
+            new[g] = centred(g, face.room(ch), face.figure / FIGURED if ch.isdigit() else 1, face.wide(ch))
         elif face.design(LIKE.get(ch) or ch):
             new[g] = letter(g, face.design(LIKE.get(ch) or ch), LIKE.get(ch) or ch)
 

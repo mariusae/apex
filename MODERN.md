@@ -60,7 +60,12 @@ windows put away out of the tiling, which is the core's
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,
   which nothing in apex asks for yet; and the chevrons prompts are made
-  of, `❯` and its like, which the three draw alike; its italic a
+  of, `❯` and its like, which the three draw alike; the signs a
+  program is read by drawn to be told apart at a text's size, in the
+  three alike -- a grave that stands alone long and leaning, no accent
+  and no quote, a caret and a tilde the size of signs, a brace with
+  more nib and hook than a parenthesis has, and the sans's `+ < > =` as
+  large as Lucida Grande's in their room; its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
   and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`

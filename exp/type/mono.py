@@ -516,6 +516,9 @@ def build(bold, out):
     u = up["head"].unitsPerEm / 1000
     face = Mono(up, bold)
     shapes = cut(up, u, WAS[bold][1])
+    # the signs a program is read by: Go Mono's caret and braces are large
+    # already
+    shapes.update(B.signs(up, u, 70 * u, bold, "`~"))
     roman = face.letters(shapes, WIDTH, OFF)
     box = boxes()
     print(B.write(sources[0], "Apex Mono", "Bold" if bold else "Regular", roman, out, CELL, box))
