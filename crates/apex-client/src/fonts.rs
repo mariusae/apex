@@ -197,8 +197,8 @@ static SF_NS_MONO: AtomicBool = AtomicBool::new(false);
 const LUCIDA_BRIGHT: &str = "Lucida Bright";
 static BRIGHT: AtomicBool = AtomicBool::new(false);
 
-/// Apex Sans, as it names itself: Lucida Grande's heights and weight (its
-/// authors' Go is what it is made from), so at the same 13/17.
+/// Apex Sans, as it names itself: Lucida Grande's heights, weight and set
+/// width (its authors' Go is what it is made from), so at the same 13/17.
 const SANS: &str = "Apex Sans";
 
 /// Apex Serif, what Apex's prose is in: Apex Sans's heights and stems, so

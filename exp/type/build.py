@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.110"
+VERSION = "0.111"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -45,28 +45,38 @@ STROKE = {False: (96, 72), True: (144, 90)}
 # a screen of many pixels shows as less. (Lucida Grande's got 4% for it.)
 MORE = {False: 0, True: 6}
 
-# Beside a stem, a bowl, a diagonal.
+# Beside a capital's stem, a bowl, a diagonal; a small letter's stem, and
+# the stem an arch comes down to.
 S, O, D = 92, 54, 10
-# A figure is two spaces, in either weight: columns of them line up, and
-# an indent of spaces falls on them.
-FIGURE, SPACE = 620, 310
+L, N = 96, 91
+# A figure is two spaces: columns of them line up, and an indent of spaces
+# falls on them. A point is a space of the regular's, in either weight.
+# By whether bold: what Lucida Grande has, as the small letters' sides and
+# widths below are its own -- a line is as long in the one as in the
+# other, and the text as large.
+FIGURE, POINT = {False: 632, True: 660}, 316
+# What a figure was wide (Go's, as first fitted): it is as much wider as
+# its room is.
+FIGURED = 620
 
 # Left side, width of the letter itself (None: as Go has it), right side.
 ROMAN = {
-    "a": (50, 476, 26), "b": (S, 478, O), "c": (O, 408, 46), "d": (O, 478, S), "e": (O, 440, 60),
-    "f": (36, 340, -18), "g": (O, 478, 88), "h": (S, 430, 88), "i": (87, None, 87), "j": (-66, 250, 87),
-    "k": (S, 458, 18), "l": (S, None, 26), "m": (S, 742, 88), "n": (S, 430, 88), "o": (O, 502, O),
-    "p": (S, 478, O), "q": (O, 478, S), "r": (S, 286, 16), "s": (72, 364, 68), "t": (30, 300, 34),
-    "u": (88, 430, S), "v": (D, 502, D), "w": (D, 754, D), "x": (28, 516, 28), "y": (D, 504, D), "z": (56, 446, 54),
+    "a": (50, 478, 24), "b": (L, 478, O), "c": (O, 410, 48), "d": (O, 478, L), "e": (O, 440, 63),
+    "f": (39, 340, -11), "g": (O, 478, N), "h": (L, 434, N), "i": (92, None, 91), "j": (-52, 250, 91),
+    "k": (L, 466, 22), "l": (L, None, 22), "m": (L, 746, N), "n": (L, 434, N), "o": (O, 506, O),
+    "p": (L, 478, O), "q": (O, 478, L), "r": (L, 290, 20), "s": (74, 364, 72), "t": (34, 301, 39),
+    "u": (N, 434, L), "v": (D, 502, D), "w": (D, 754, D), "x": (36, 520, 36), "y": (D, 504, D), "z": (60, 450, 60),
     "A": (D, 664, D), "B": (S, 484, 50), "C": (52, 580, 44), "D": (S, 592, 52), "E": (S, 432, 34),
     "F": (S, 414, 18), "G": (52, 608, 84), "H": (S, 552, S), "I": (62, None, 62), "J": (30, None, 84),
     "K": (S, 548, 8), "L": (S, 414, 18), "M": (S, 676, S), "N": (S, 570, S), "O": (52, 676, 52),
     "P": (S, 468, 40), "Q": (52, 676, 52), "R": (S, 532, 10), "S": (54, 448, 50), "T": (14, 584, 14),
     "U": (86, 546, 86), "V": (8, 652, 8), "W": (8, 872, 8), "X": (20, 620, 20), "Y": (6, 612, 6), "Z": (46, 540, 46),
+    "'": (54, None, 54), '"': (54, None, 54),
     "(": (72, None, 44), ")": (44, None, 72), "[": (84, None, 56), "]": (56, None, 84), "{": (52, None, 52), "}": (52, None, 52),
-    # paths and flags are half of what apex shows: a slash with room, a
-    # hyphen that is not a minus and does not run into the next
-    "/": (44, 360, 44), "\\": (44, 360, 44), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
+    # paths and flags are half of what apex shows: a slash with room
+    # (Lucida Grande's), a hyphen that is not a minus and does not run
+    # into the next
+    "/": (82, 360, 82), "\\": (82, 360, 82), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
 }
 # Not a figure, but a figure wide.
 AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
@@ -222,10 +232,14 @@ class Sans:
 
     family = "Apex Sans"
 
-    def __init__(self, bold, u):
+    def __init__(self, bold, u, figure=None):
         self.bold, self.u = bold, u
         self.stroke = tuple(s * u for s in STROKE[bold])
         self.more = MORE[bold] * u
+        # a figure's room, a space's, a point's: its own, or as asked
+        # (the serif's are not these)
+        self.figure = figure or FIGURE[bold]
+        self.space, self.point = self.figure / 2, self.figure / 2 if figure else POINT
 
     def stretch(self, cs, k, ch=""):
         down, across = self.stroke
@@ -296,27 +310,27 @@ def refit(font, face, shapes=None):
         lo, hi = extent(cs)
         return moved(cs, l * u - lo), (hi - lo) + (l + r) * u
 
-    def centred(g, adv):
+    def centred(g, adv, k=1):
         lo, hi = extent(was[g])
         # a wide one is let in, so as not to touch the next
         most = (adv - 70) * u
-        cs = face.fit(was[g], most) if hi - lo > most else face.stretch(was[g], 1)
+        cs = face.fit(was[g], min(most, (hi - lo) * k)) if hi - lo > most or k != 1 else face.stretch(was[g], 1)
         lo, hi = extent(cs)
         return moved(cs, (adv * u - (hi - lo)) / 2 - lo), adv * u
 
     for c, g in cmap.items():
         ch = chr(c)
         if ch in "  ":
-            new[g] = ([], SPACE * u)
+            new[g] = ([], face.space * u)
         elif ch == "_":
             # under the letters, not at their feet, and one line with the
             # next (a little over it: edges that only meet show a seam)
             ends = {0: -JOIN * u, hmtx[g][0]: hmtx[g][0] + JOIN * u}
             new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], hmtx[g][0])
         elif ch in AS_FIGURE:
-            new[g] = centred(g, FIGURE)
+            new[g] = centred(g, face.figure, face.figure / FIGURED if ch.isdigit() else 1)
         elif ch in AS_SPACE:
-            new[g] = centred(g, SPACE)
+            new[g] = centred(g, face.point)
         elif face.design(LIKE.get(ch) or ch):
             new[g] = letter(g, face.design(LIKE.get(ch) or ch), LIKE.get(ch) or ch)
 
@@ -629,6 +643,13 @@ def main(out):
         if sans.more:
             heavier(R, sans, was, italic)
         print(write(it, sans.family, "Bold Italic" if bold else "Italic", slant(R, I, italic), out))
+        # the serif's points are the sans's, in its own room
+        sans = Sans(bold, R["head"].unitsPerEm / 1000, serif.FIGURE)
+        was, new = refit(R, sans)
+        was, italic = refit(R, sans, own(R, I))
+        if sans.more:
+            heavier(R, sans, was, new)
+            heavier(R, sans, was, italic)
         serif.build(bold, up, it, R, I, new, italic, out)
         mono.build(bold, out)
 

@@ -49,6 +49,8 @@ ROMAN = {
     "U": (32, 704, 32), "V": (16, 696, 16), "W": (16, 980, 16), "X": (28, 676, 28), "Y": (16, 664, 16), "Z": (46, 536, 44),
 }
 BOLDER = 30  # what a bold letter is wider by
+# A figure's room, and so a space's and a point's: in either weight.
+FIGURE = 620
 # The rest keep a cell's width, but for those two letters wide, and more.
 WIDE = {**dict.fromkeys("мфωФ", 1.3), **dict.fromkeys("жшщюыЖШЩЮЫ", 1.45), **dict.fromkeys("æœ", 1.45), **dict.fromkeys("ÆŒ", 1.6)}
 
@@ -110,7 +112,7 @@ class Serif(B.Sans):
     family = "Apex Serif"
 
     def __init__(self, bold, u):
-        super().__init__(bold, u)
+        super().__init__(bold, u, FIGURE)
         self.was = [w * u for w in WAS[bold]]
         self.now = [w * u for w in NOW[bold]]
         self.trim = TRIM[bold] * u
