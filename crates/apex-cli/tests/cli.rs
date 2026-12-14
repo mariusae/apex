@@ -2370,6 +2370,14 @@ fn a_scratch_view_is_written_again_by_its_id_and_new_is_always_new() {
     // and new at the same path is another window
     let other = show("# Three\n");
     assert_ne!(other, first);
+    // which is what the flag's usage says, and the help: neither says
+    // that a window at PATH is used again (as -scratch once did)
+    for args in [&["new", "-h"][..], &["help", "new"][..]] {
+        let (_, out, err) = apex(&sock, args);
+        let said = format!("{out}{err}");
+        assert!(said.contains("apex text write %ID"), "{args:?}: {said}");
+        assert!(!said.contains("PATH's again") && !said.contains("replaces what is shown, and\nit stays"), "{args:?}: {said}");
+    }
     ok(&sock, &["win", "del", &other]);
     assert_eq!(ok(&sock, &["text", "read", &format!("%{}%preview", w.0)]), "# Two\n");
     assert_eq!(ok(&sock, &["win", "list", "-names"]).lines().collect::<Vec<_>>(), vec![format!("%{}\tfile\t+\t{path}\t\t\t%{}\t%{}%preview", w.0, w.0, w.0)]);

@@ -246,7 +246,7 @@ With -stdio, attach instead copies bytes between the daemon's socket and
 its own stdin and stdout, starting the daemon if none answers. That is
 what runs on a host: `ssh host apex -session=NAME attach -stdio` is the
 whole remote story." },
-    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [-type=TYPE] [-set KEY=VALUE]... [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty: PATH's again when it is open, what it shows replaced"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path"), flag("type", "what kind of text it holds, as a file's suffix says (md, html, diff): -set type=TYPE"), flag("set", "KEY=VALUE said of the window (apex win set); may be given more than once")], run: new, long: "\
+    Cmd { name: "new", usage: "apex new [-diagnostic | -scratch [-view]] [-label=LABEL] [-type=TYPE] [-set KEY=VALUE]... [PATH]", short: "a new window, with stdin in it", flags: &[switch("diagnostic", "a diagnostic window: scratch, made stashed, what is new in it said in a toast"), switch("scratch", "a scratch window, never dirty, and always a new one: what it shows is changed by the %ID printed (apex text write %ID)"), switch("view", "with -scratch: shown as its View (a .md drawn as a document), not as its source"), flag("label", "the window's label, beside its path"), flag("type", "what kind of text it holds, as a file's suffix says (md, html, diff): -set type=TYPE"), flag("set", "KEY=VALUE said of the window (apex win set); may be given more than once")], run: new, long: "\
 New makes a new, empty window in the session and prints its name,
 %ID, which is what any command takes for a window. When
 stdin is not a terminal, its content goes into the window:
@@ -282,10 +282,10 @@ is a window at the directory it is about, with words beside it for
 what it is, and no file's name made up. -set KEY=VALUE (as often as
 needed) says anything else of the window, to find it again by (apex
 win list -where KEY=VALUE) or for a rule to ask (apex plumb rule add
--says); see apex help win. The name printed, %ID, is what to keep.
-The same command again at the same PATH replaces what is shown, and
-it stays a View. For a script or an agent to show the user something
-to read:
+-says); see apex help win. The name printed, %ID, is what to keep:
+apex text write %ID replaces what is shown, and it stays a View. The
+same command again at the same PATH is another window. For a script
+or an agent to show the user something to read:
 
 	printf '# Plan\\n\\n1. one\\n2. two\\n' | apex new -scratch -view plan.md" },
     Cmd { name: "open", usage: "apex open FILE...", short: "open files", flags: &[], run: open, long: "\
