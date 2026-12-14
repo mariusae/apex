@@ -10,8 +10,12 @@ fills a cell stays, the bars of an i, an l, an I and a 1.
 Its cell is narrower (`CELL`): at the text's 13 it is Menlo's at 12, so
 the mono is the size of the text beside it and a line holds what it did.
 
-The italic is a hand's, not the roman slanted: one storey to its a, an f
-that descends, and for a foot or a head a turn of the pen (`Cursive`).
+The italic is the roman slanted, but for what a hand makes otherwise and
+a plain face keeps: one storey to its a, an f that descends, and a turn
+of the pen on what a cell has room beside (i j l r). Its stems end cut
+flat, as the roman's do (`PLAIN`). With a pen's way into and out of every
+stem, and narrower for it, the small letters are the face's second set,
+with the cursive ones (`HAND`, `script.py`).
 """
 
 import math
@@ -25,6 +29,11 @@ CELL = 1138  # of 2048
 # The strokes' weight, down and across: Go Mono's, and here.
 WAS = {False: (97, 60), True: (142, 84)}
 NOW = {False: (93, 68), True: (134, 84)}
+# A bold's letters of three strokes across, one over the other: lighter
+# across, for the room between them.
+OPEN, OPENED = "aes", 76
+# A sign's strokes are lighter by what the stems are, by whether bold.
+LESS = {False: 4, True: 0}
 # How long a serif is at the most, and the lines it stands on.
 LONG = 200
 LINES = (0, 530, 723, 771, -193)
@@ -34,7 +43,9 @@ BARRED = "iIl1σΩ\N{OHM SIGN}"  # (the Greeks stand on feet, not serifs)
 # was), and how far off its middle it is put.
 WIDER = 0.955
 MOST = 500
-WIDTH = {"m": 486, "w": 520, "M": 474, "W": 532, "A": 520, "V": 520, "v": 480, "y": 480, "x": 470, "X": 510, "Y": 510, "r": 330, "@": 500}
+WIDTH = {"m": 486, "w": 520, "M": 474, "W": 532, "A": 520, "V": 520, "v": 480, "y": 480, "x": 470, "X": 510, "Y": 510, "r": 330, "@": 500, "0": 466}
+# The signs of sums are one width, with room between two of them.
+SUMS, SUM = "+-=<>~^*±×÷−≠≤≥≈≡¬", 472
 OFF = {"r": 22, "b": 6, "p": 6, "h": 2, "d": -6, "q": -6, "g": -6, "E": 8, "F": 14, "L": 12, "P": 8, "B": 6, "R": 8, "K": 10, "k": 8, "D": 4, "C": -2, "c": -2, "f": 4, "J": -14, "j": -18}
 
 
@@ -144,10 +155,18 @@ class Mono:
         self.now = [w * self.u for w in NOW[bold]]
         self.cell = CELL / self.u
 
-    def weigh(self, cs, k):
-        """`cs` `k` times as wide, its strokes what they are to weigh."""
+    def of(self, ch):
+        """What weighs the letter `ch`."""
+        if self.bold and ch and ch in OPEN:
+            return lambda cs, k: self.weigh(cs, k, OPENED * self.u)
+        return self.weigh
+
+    def weigh(self, cs, k, lighter=None):
+        """`cs` `k` times as wide, its strokes what they are to weigh
+        (`lighter`: across)."""
         u = self.u
         (down, across), (down2, across2) = self.was, self.now
+        across2 = lighter or across2
 
         def taken(i, p, nx, ny, l, on):
             weight = across + (down - across) * abs(nx)
@@ -172,8 +191,16 @@ class Mono:
             k *= width / (b - a)
         return k
 
-    def plain(self, cs, k):
-        return B.stretch(cs, k, [w * self.u for w in (78, 70)])
+    def plain(self, cs, k, less=0):
+        """A sign `k` times as wide, its strokes what they were but for
+        `less`; a point of it is as it was."""
+        u = self.u
+        down, across = 78 * u, 70 * u
+
+        def taken(i, p, nx, ny, l, on):
+            return ((across + (down - across) * abs(nx)) * (math.hypot(k * nx, ny) - 1) + less) / 2
+
+        return B.offset([c for c in cs if not small(c, u)], k, taken) + B.stretch([c for c in cs if small(c, u)], k, (down, across))
 
     def letters(self, shapes, width, off):
         """Every glyph in its cell, by its name."""
@@ -195,7 +222,9 @@ class Mono:
                 new[g] = ([[(-B.JOIN * u if x < (lo + hi) / 2 else CELL + B.JOIN * u, y - B.DROP * u, f) for x, y, f in c] for c in cs], CELL)
                 continue
             letter = ch.isalpha() or ch.isdigit() or ch in "@&"
-            weigh = self.weigh if letter else self.plain
+            # (a sign that is drawn of strokes: not a shape, an arrow)
+            less = LESS[self.bold] * u if ch and (ord(ch) < 0x2190 or 0x2200 <= ord(ch) < 0x2300) else 0
+            weigh = self.of(b) if letter else lambda cs, k, less=less: self.plain(cs, k, less)
             # an accented one by its letter: the same cut, the same place
             bare_ = shapes.get(cmap.get(ord(b)), cs) if len(b) == 1 and b != ch else cs
             if b == "i" and len(bare_) > 1 and len(cs) == 1:
@@ -205,7 +234,7 @@ class Mono:
             w = (hi - lo) / u
             to = width.get(b)
             if to is None:
-                to = min(w * WIDER, MOST) if letter else min(w, cell - 60)
+                to = min(w * WIDER, MOST) if letter else min(w, SUM if ch in SUMS else cell - 60)
             k = self.fit(body, to * u, weigh)
             at = B.extent(weigh(body, k))
             # its middle where it was of the cell, for a sign; a letter's
@@ -347,8 +376,12 @@ def boxes():
     return out
 
 
-# The italic's small letters, how wide without what the pen adds: how far
-# it comes in by at the top, and goes on by at the foot.
+# The italic's own small letters: how wide without what the pen adds, how
+# far it comes in by at the top and goes on by at the foot, and what the
+# bold's is wider by. The rest are the roman's.
+PLAIN = {"a": (428, 0, 0, 40), "f": (466, 0, 0, 24)}
+SAME = "ijlr"  # as the second set has them
+# The second set's, in the same way: led into and out of.
 HAND = {
     "a": (404, 0, 62), "b": (410, 46, 0), "c": (390, 0, 0), "d": (404, 46, 62), "e": (410, 0, 0), "f": (380, 0, 0),
     "g": (410, 0, 0), "h": (366, 46, 62), "i": (None, 150, 150), "j": (300, 130, 0), "k": (410, 46, 0), "l": (None, 150, 150),
@@ -427,18 +460,21 @@ def hand(face, up, it, shapes):
     # its bar is the pen's now
     edge = max(p[0] for p in body) - WAS[face.bold][0] * u
     base["j"] = [[(max(x, edge) if y > 400 * u else x, y, f) for x, y, f in body]]
-    def part(ch, wide=None, **how):
+    def part(ch, wide=None, more=10, **how):
         cs, wide = base[ch], wide or HAND[ch][0]
-        made = face.weigh(cs, 1 if wide is None else face.fit(cs, (wide + (10 if face.bold else 0)) * u))
+        weigh = face.of(ch)
+        made = weigh(cs, 1 if wide is None else face.fit(cs, (wide + (more if face.bold else 0)) * u, weigh))
         return penned(ch, made, u, face.now, **how)
 
-    return {ch: middled(face, ch, part(ch)) for ch in HAND}, part
+    led = {ch: middled(face, ch, part(ch)) for ch in HAND}
+    plain = {ch: middled(face, ch, part(ch, wide, more, into=into, on=on), slip=OFF.get(ch, 0)) for ch, (wide, into, on, more) in PLAIN.items()}
+    return {**plain, **{ch: led[ch] for ch in SAME}}, led, part
 
 
-def middled(face, ch, cs, by=None):
+def middled(face, ch, cs, by=None, slip=None):
     """A letter in the middle of its cell, or where `by` is in its."""
     lo, hi = B.extent(by or cs)
-    return B.moved(cs, (face.cell / 2 + SLIP.get(ch, 0)) * face.u - (lo + hi) / 2)
+    return B.moved(cs, (face.cell / 2 + (SLIP.get(ch, 0) if slip is None else slip)) * face.u - (lo + hi) / 2)
 
 
 STEM = 420  # where an i's and a j's right side is its stem's
@@ -487,11 +523,13 @@ def build(bold, out):
     # the italic: what is not a small letter is the roman's, slanted, and
     # what is not a letter's kin (an arrow, a box) the roman's
     cmap, ic = up.getBestCmap(), it.getBestCmap()
-    drawn, part = hand(face, up, it, shapes)
+    drawn, led, part = hand(face, up, it, shapes)
     cursive = {**roman, **accented(face, roman, cmap, drawn)}
-    # the other letters: where the italic's are, by what of them is its
+    # the second set: the letters led into and out of, and the cursive
+    # ones, where the italic's are, by what of them is its
     other = script.drawn(u, face.now, bold, part, lambda ch, cs, **how: penned(ch, cs, u, face.now, **how))
     other = {ch: middled(face, ch, cs, cs[:1] if ch in "fy" else None) for ch, cs in other.items()}
+    other = {**{ch: cs for ch, cs in led.items() if ch not in SAME}, **other}
     written = accented(face, roman, cmap, other)
     others = {g: cs for g, (cs, _) in B.slant(up, it, written).items()}
     slanted = B.slant(up, it, cursive)

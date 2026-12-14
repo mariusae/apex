@@ -53,26 +53,30 @@ windows put away out of the tiling, which is the core's
   Apex Serif and Apex Mono are apex's own, and all it brings
   (`exp/type`). The sans is the Go sans (whose
   heights and weight are Lucida Grande's, given open widths in
-  place of Arial's; a figure two spaces wide in either weight, so columns
+  place of Arial's; its bold's stems a little over Go's stem and a half,
+  as Lucida Grande's were made for a screen of many pixels; a figure two spaces wide in either weight, so columns
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,
   which nothing in apex asks for yet; and the chevrons prompts are made
   of, `❯` and its like, which the three draw alike). The serif has the sans's heights, stems,
   points and signs, so the two sit on a line together: its letters are
-  Go Mono's, let out of their cell to widths of their own, their thin
-  strokes thinned (not to Lucida Bright's hairlines, which go at 13
-  pixels); its italic is a cursive one, the sans's one-storey `a` and the
+  Go Mono's, let out of their cell to widths of their own and apart as
+  the sans's are, their thin strokes Go Mono's (a screen's contrast: a
+  book's hairlines go at 13 pixels) and their serifs cut to half a stem
+  or so; its italic is a cursive one, the sans's one-storey `a` and the
   rest narrower, with a turn of the pen into and out of a stem. The
   mono is Go Mono without its serifs, at the text's own size -- its cell
   at 13 is Menlo's at 12, so a line holds what it did -- and its italic
-  is a cursive too, the pen's turns in place of an `i`'s and an `l`'s
-  bars. Stylistic set 2, `ss02`, has eight of the italic's letters
-  as a hand makes them, for the asking (Settings ▸ Fonts, "Cursive
+  is the roman leaning, its stems cut flat, but for a one-storey `a`, an
+  `f` that descends, and the pen's turns in place of an `i`'s and an
+  `l`'s bars. Stylistic set 2, `ss02`, is the italic as a hand writes
+  it, for the asking (Settings ▸ Fonts, "Cursive
   italics in Apex Mono"; off at first, kept in the `cursive` state file;
-  to gpui as the mono's feature, to pages in `--apex-mono-features`): those
-  the italic leaves the roman's, `e f k v w x y z`
-  (`exp/type/script.py`), of the parts it has already, so a `v` is its
-  stem and flag and a `y` its `u` with a `j`'s tail. It draws the box and block characters to the height of a
+  to gpui as the mono's feature, to pages in `--apex-mono-features`): its
+  small letters narrower, with a turn of the pen into and out of a stem,
+  and those that would still be the roman's, `e f k v w x y z`
+  (`exp/type/script.py`), made of the same parts, so a `v` is a
+  stem and flag and a `y` a `u` with a `j`'s tail. It draws the box and block characters to the height of a
   terminal's line, so that they join; what it has not, Menlo draws
   (`fonts::behind`), then the symbols font. A page's code is at the mono's
   size (`--apex-mono-size`). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in

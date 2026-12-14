@@ -36,11 +36,14 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.100"
+VERSION = "0.110"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
 STROKE = {False: (96, 72), True: (144, 90)}
+# What a stem is heavier by than Go's: its bold is a stem and a half, which
+# a screen of many pixels shows as less. (Lucida Grande's got 4% for it.)
+MORE = {False: 0, True: 6}
 
 # Beside a stem, a bowl, a diagonal.
 S, O, D = 92, 54, 10
@@ -74,7 +77,7 @@ AS_SPACE = ".,:;·|!"
 LIKE = dict(zip("АВЕЅІЇЈКМНОРСТХаеорсухѕіјԁΑΒΕΖΗΙΚΜΝΟΡΤΥΧοЀЁѐёї", "ABESIIJKMHOPCTXaeopcyxsijdABEZHIKMNOPTYXoEEeei"))
 LIKE.update({"ı": "i", "ĸ": "k", "ſ": "f", "ﬁ": None, "ﬂ": None})
 # What a bold letter is wider by, and what it takes back at each side.
-BOLD = 46
+BOLD = 50
 BOLD_SIDE = 6
 
 
@@ -94,8 +97,10 @@ CHEVRONS = {  # what it weighs in either weight, and which way it looks
 # A round dot across, to the side of the square it is for: as much ink (2
 # over the root of pi, 1.13), and a little for the corners it has not.
 ROUND = 1.15
-# A square is a dot, of a letter or a point, from this to this a side.
+# A square is a dot, of a letter or a point, from this to this a side: to
+# `ROUNDS`, where it is to be made round (a bold mono's point is wide).
 DOT = (78, 165)
+ROUNDS = 190
 NOT_DOTS = "#░▒▓▫\N{REPLACEMENT CHARACTER}"
 SQUARE = "ss01"
 
@@ -220,9 +225,16 @@ class Sans:
     def __init__(self, bold, u):
         self.bold, self.u = bold, u
         self.stroke = tuple(s * u for s in STROKE[bold])
+        self.more = MORE[bold] * u
 
     def stretch(self, cs, k, ch=""):
-        return stretch(cs, k, self.stroke)
+        down, across = self.stroke
+
+        def taken(i, p, nx, ny, l, on):
+            weight = across + (down - across) * abs(nx)
+            return (weight * (math.hypot(k * nx, ny) - 1) - self.more * abs(nx)) / 2
+
+        return offset(cs, k, taken) if self.more else stretch(cs, k, self.stroke)
 
     def design(self, ch):
         return design(ch, self.bold)
@@ -370,6 +382,14 @@ def refit(font, face, shapes=None):
     return was, new
 
 
+def heavier(font, face, was, new):
+    """The signs that were not refitted, their strokes as much heavier as
+    the letters' are (`MORE`): each where it was."""
+    for c, g in font.getBestCmap().items():
+        if g not in new and was[g] and c < 0x2190:
+            new[g] = (face.stretch(was[g], 1), font["hmtx"][g][0])
+
+
 def slanted(cs, dx):
     return [[(x + y * SLANT + dx, y, f) for x, y, f in c] for c in cs]
 
@@ -435,12 +455,12 @@ def rounded(cs, lean, u):
         xs, ys = [p[0] for p in up], [p[1] for p in up]
         left, right, foot, top = min(xs), max(xs), min(ys), max(ys)
         w, h, x = right - left, top - foot, (left + right) / 2
-        small = ink(c) and DOT[0] * u < w < DOT[1] * u
+        small = ink(c) and DOT[0] * u < w < ROUNDS * u
         upright = all(min(a - left, right - a) < 2 * u for a in xs)
         if small and len(c) == 4 and upright and abs(w - h) < 36 * u:
             y = (foot + top) / 2
             out.append(arc(x + y * lean, y, (w + h) / 4 * ROUND, 0, -360))
-        elif small and len(c) == 10 and 1.9 * w < h < 2.6 * w:
+        elif small and 10 <= len(c) <= 15 and 1.9 * w < h < 2.6 * w:
             # a comma, or one turned or mirrored: the head is the end
             # that is flat, the other the tail's tip
             flat = lambda y: [a for a, b, f in up if f & 1 and abs(b - y) < 2 * u]
@@ -595,11 +615,15 @@ def main(out):
     for bold, up, it in ((False, "Go-Regular.ttf", "Go-Italic.ttf"), (True, "Go-Bold.ttf", "Go-Bold-Italic.ttf")):
         R, I = TTFont(os.path.join(GO, up)), TTFont(os.path.join(GO, it))
         sans = Sans(bold, R["head"].unitsPerEm / 1000)
-        _, new = refit(R, sans)
+        was, new = refit(R, sans)
+        if sans.more:
+            heavier(R, sans, was, new)
         print(write(up, sans.family, "Bold" if bold else "Regular", new, out))
         # the italic: its own a's stood up and refitted with the rest,
         # then all of it slanted
-        _, italic = refit(R, sans, own(R, I))
+        was, italic = refit(R, sans, own(R, I))
+        if sans.more:
+            heavier(R, sans, was, italic)
         print(write(it, sans.family, "Bold Italic" if bold else "Italic", slant(R, I, italic), out))
         serif.build(bold, up, it, R, I, new, italic, out)
         mono.build(bold, out)

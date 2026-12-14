@@ -1,13 +1,13 @@
 """Apex Mono's cursive letters, stylistic set 2 (`ss02`).
 
-The italic is the roman with a pen's way in and out of its stems. A few
-of its letters are still the roman's, leaning: those of slopes (k v w x
-y z), the e, and an f that stops short. This set has them as a hand
-makes them, and of what the italic has already: a v and a w are its
-stem and flag with a u's cup, a y is its u and an f its f with a j's
-tail, an e has a bowl for an eye and a k for an arm, an x and a z turn
-at their ends. Nothing else changes; the strokes are the face's weight
-and end cut as its own do.
+The italic is plain: the roman leaning, but for a few letters. This set
+is the italic as a hand writes it. Its small letters are narrower, with
+a pen's way in and out of their stems (`mono.HAND`). And those that would
+still be the roman's are made as a hand makes them, of the same parts:
+a v and a w are a stem and flag with a u's cup, a y is a u and an f an
+f with a j's tail, an e has a bowl for an eye and a k for an arm, an x
+and a z turn at their ends. The strokes are the face's weight and end
+cut as its own do.
 
 What is new is drawn by its middle line (`WAYS`): `stroke` gives a line
 the face's weight, heavier down than across.

@@ -3,10 +3,12 @@
 Run by `build.py`, with Apex Sans, whose heights and stems it has.
 
 The roman is Go Mono's letters, which have the serifs, at widths of
-their own (`ROMAN`) in place of a cell's, and with the contrast of a
-book face: what runs across is thinner than what runs down, and so is a
-diagonal that goes up (`Serif.stretch`). A serif joins its stem by a
-small curve (`bracketed`).
+their own (`ROMAN`) in place of a cell's. What runs across is thinner
+than what runs down, and so is a diagonal that goes up (`Serif.stretch`),
+by what Go Mono has them: a screen's contrast, not a book's, whose thin
+strokes a small size loses. A serif is short, half its stem or so
+(`trimmed`), and joins it by a small curve (`bracketed`); the letters
+stand apart by more than their serifs take.
 
 The points, the signs and the figures' width are the sans's.
 """
@@ -22,26 +24,29 @@ from fontTools.ttLib import TTFont
 # across in Go Mono, and here. Its light ones (a diagonal that goes up,
 # an N's stems) are under `LIGHT` of the others; what they are here.
 WAS = {False: (97, 60), True: (142, 84)}
-NOW = {False: (97, 46), True: (148, 62)}
+NOW = {False: (97, 62), True: (148, 86)}
 STRAIGHT = "vwxyzkAVWXYZKMN"
 LIGHT, THIN = 0.75, {False: 60, True: 90}
 # A serif: how far it stands out from its stem on the left and the
 # right, and the curve it joins it by.
 LEFT, RIGHT, CURVE = 58, 50, 22
+# What every serif is then shorter by, by whether bold.
+TRIM = {False: 8, True: 4}
 
-# Left side, width with the serifs, right side.
-A, O = 22, 50
+# Left side, width with the serifs untrimmed, right side: beside a serif's
+# end, a bowl, a slope's (which has the room under it), a capital's serif.
+A, O, V, C = 40, 54, 18, 38
 ROMAN = {
-    "a": (48, 492, 12), "b": (A, 528, O), "c": (O, 436, 38), "d": (O, 532, A), "e": (O, 468, 44),
-    "f": (A, None, -18), "g": (O, 526, A), "h": (A, 552, A), "i": (A, None, A), "j": (-62, 318, 64),
-    "k": (A, 560, 8), "l": (A, None, A), "m": (A, 868, A), "n": (A, 552, A), "o": (O, 494, O),
-    "p": (A, 534, O), "q": (O, 534, A), "r": (A, 400, 12), "s": (58, 396, 48), "t": (14, 344, 18),
-    "u": (A, 552, A), "v": (7, 556, 7), "w": (7, 836, 7), "x": (A, 556, A), "y": (7, 556, 7), "z": (46, 440, 44),
-    "A": (8, 710, 8), "B": (24, 570, 52), "C": (48, 588, 46), "D": (24, 670, 54), "E": (24, 560, 42),
-    "F": (24, 524, 36), "G": (48, 650, 28), "H": (24, 726, 24), "I": (24, None, 24), "J": (36, 430, 20),
-    "K": (24, 692, 8), "L": (24, 538, 32), "M": (22, 868, 22), "N": (24, 740, 20), "O": (48, 686, 48),
-    "P": (24, 548, 46), "Q": (48, 686, 48), "R": (24, 654, 6), "S": (56, 448, 50), "T": (28, 616, 28),
-    "U": (20, 704, 20), "V": (6, 696, 6), "W": (6, 980, 6), "X": (18, 676, 18), "Y": (6, 664, 6), "Z": (44, 536, 42),
+    "a": (52, 492, 24), "b": (A, 528, O), "c": (O, 436, 44), "d": (O, 532, A), "e": (O, 468, 50),
+    "f": (A, None, -12), "g": (O, 526, A), "h": (A, 552, A), "i": (A, None, A), "j": (-56, 318, 74),
+    "k": (A, 560, 20), "l": (A, None, A), "m": (A, 868, A), "n": (A, 552, A), "o": (O, 494, O),
+    "p": (A, 534, O), "q": (O, 534, A), "r": (A, 400, 22), "s": (62, 396, 52), "t": (22, 344, 26),
+    "u": (A, 552, A), "v": (V, 556, V), "w": (V, 836, V), "x": (30, 556, 30), "y": (V, 556, V), "z": (50, 440, 48),
+    "A": (V, 710, V), "B": (C, 570, 54), "C": (50, 588, 48), "D": (C, 670, 56), "E": (C, 560, 46),
+    "F": (C, 524, 40), "G": (50, 650, 38), "H": (C, 726, C), "I": (C, None, C), "J": (40, 430, 34),
+    "K": (C, 692, 18), "L": (C, 538, 36), "M": (36, 868, 36), "N": (C, 740, 32), "O": (50, 686, 50),
+    "P": (C, 548, 48), "Q": (50, 686, 50), "R": (C, 654, 16), "S": (58, 448, 52), "T": (32, 616, 32),
+    "U": (32, 704, 32), "V": (16, 696, 16), "W": (16, 980, 16), "X": (28, 676, 28), "Y": (16, 664, 16), "Z": (46, 536, 44),
 }
 BOLDER = 30  # what a bold letter is wider by
 # The rest keep a cell's width, but for those two letters wide, and more.
@@ -108,12 +113,21 @@ class Serif(B.Sans):
         super().__init__(bold, u)
         self.was = [w * u for w in WAS[bold]]
         self.now = [w * u for w in NOW[bold]]
+        self.trim = TRIM[bold] * u
 
     def design(self, ch):
         d = ROMAN.get(ch)
         if d and self.bold and d[1]:
-            d = (d[0] - 2, d[1] + BOLDER * (1.5 if ch in "mMW" else 0 if ch == "w" else 1), d[2] - 2)
+            d = (d[0] - 4, d[1] + BOLDER * (1.5 if ch in "mMW" else 0 if ch == "w" else 1), d[2] - 4)
         return d
+
+    def times(self, cs, width, ch=""):
+        # (a width is the letter's with its serifs as they were)
+        trim, self.trim = self.trim, 0
+        try:
+            return super().times(cs, width, ch)
+        finally:
+            self.trim = trim
 
     def rest(self, ch, cs, adv):
         def side(x):  # a serif's or a stem's, or a round one's
@@ -191,8 +205,29 @@ class Serif(B.Sans):
             lo, hi = 90 * u, 440 * u
             return y + (-d if y <= lo else d if y >= hi else d * (2 * (y - lo) / (hi - lo) - 1))
 
-        cs = [[(x, level(y), f) for x, y, f in c] for c in cs] + dots
+        cs = trimmed([[(x, level(y), f) for x, y, f in c] for c in cs], u, self.now[1], self.trim) + dots
         return armed(cs, self.bold, u) if ch and ch in "kK" else cs
+
+
+def trimmed(cs, u, thick, by):
+    """`cs` with its serifs shorter by `by`: a serif's end is as high as
+    the serif is `thick`, on a line, and a little way out from its stem."""
+    out = []
+    for c in cs:
+        n, new = len(c), list(c)
+        for i in range(n if by else 0):
+            p, a, b, q = c[i - 1], c[i], c[(i + 1) % n], c[(i + 2) % n]
+            out_a, out_b = a[0] - p[0], b[0] - q[0]
+            if (
+                p[2] & a[2] & b[2] & q[2] & 1 and abs(a[0] - b[0]) < 2 * u and 0.6 * thick < abs(a[1] - b[1]) < 1.5 * thick
+                and abs(p[1] - a[1]) < 3 * u and abs(q[1] - b[1]) < 3 * u and out_a * out_b > 0
+                and 30 * u < min(abs(out_a), abs(out_b)) < 85 * u
+                and any(abs(y - v * u) < 8 * u for y in (a[1], b[1]) for v in (0, 530, 771, 723, -193))
+            ):
+                dx = -math.copysign(by, out_a)
+                new[i], new[(i + 1) % n] = (a[0] + dx, a[1], a[2]), (b[0] + dx, b[1], b[2])
+        out.append(new)
+    return out
 
 
 def bracketed(cs, u, thick):
@@ -306,11 +341,11 @@ def recut(font, bold, u):
 # and led into and out of with a turn of the pen where the roman has a
 # serif (`Cursive.pen`). Sides and width are of the letter without them.
 ITALIC = {
-    "a": (56, 428, 90), "b": (86, 432, 52), "c": (56, 366, 40), "d": (56, 432, 90), "e": (56, 396, 50),
-    "f": (50, 330, -20), "g": (56, 430, 76), "h": (86, 396, 90), "i": (90, None, 90), "j": (-64, 254, 84),
-    "k": (86, 416, 20), "l": (90, None, 12), "m": (86, 690, 90), "n": (86, 396, 90), "o": (56, 452, 56),
-    "p": (86, 432, 52), "q": (56, 432, 80), "r": (86, 280, 16), "s": (52, 340, 52), "t": (44, 276, 16),
-    "u": (84, 396, 90), "v": (46, 440, 22), "w": (46, 680, 22), "x": (40, 460, 32), "y": (46, 446, 22), "z": (52, 400, 50),
+    "a": (60, 428, 100), "b": (96, 432, 56), "c": (60, 366, 46), "d": (60, 432, 100), "e": (60, 396, 56),
+    "f": (56, 330, -14), "g": (60, 430, 86), "h": (96, 396, 100), "i": (100, None, 100), "j": (-58, 254, 94),
+    "k": (96, 416, 28), "l": (100, None, 22), "m": (96, 690, 100), "n": (96, 396, 100), "o": (60, 452, 60),
+    "p": (96, 432, 56), "q": (60, 432, 90), "r": (96, 280, 24), "s": (56, 340, 56), "t": (52, 276, 24),
+    "u": (94, 396, 100), "v": (54, 440, 30), "w": (54, 680, 30), "x": (48, 460, 40), "y": (54, 446, 30), "z": (56, 400, 54),
 }
 INTO = {**dict.fromkeys("ijmnpruvwxy", 530), **dict.fromkeys("bhkl", 771), "d": 771}
 OUT = "adhimnu"
@@ -320,7 +355,8 @@ class Cursive(Serif):
     def __init__(self, bold, u):
         super().__init__(bold, u)
         self.was = [w * u for w in B.STROKE[bold]]
-        self.now = [w * u for w in ((92, 44) if not bold else (142, 60))]
+        self.now = [w * u for w in ((94, 58) if not bold else (144, 80))]
+        self.trim = 0
 
     def design(self, ch):
         d = ITALIC.get(ch)

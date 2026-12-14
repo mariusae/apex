@@ -7,7 +7,7 @@
 //! installed), the text's in System.
 //!
 //! - Apex: Apex Sans and Apex Serif, faces of apex's own -- Go's sans
-//!   given open widths, and Go Mono's slab letters made a book face of
+//!   given open widths, and Go Mono's slab letters made a text face of
 //!   the same heights and stems -- and Apex Mono, Go Mono without its
 //!   serifs (all `exp/type`), bundled.
 //! - System: SF Pro, with its high legibility set and tabular figures,
@@ -16,9 +16,10 @@
 //! - Humanist: Lucida Grande and Menlo, what Apex was before it had a
 //!   face of its own.
 //!
-//! Apex Mono's italics have a second way with eight of their letters,
-//! cursive (the face's stylistic set 2): Settings ▸ Fonts has the switch
-//! (`cursive`), off at first.
+//! Apex Mono's italics are plain, the roman leaning but for a few
+//! letters. They have a second way, a hand's, with a pen's turns on their
+//! stems and cursive letters (the face's stylistic set 2): Settings ▸
+//! Fonts has the switch (`cursive`), off at first.
 //!
 //! A set keeps the word it is saved by when what is in it changes: who
 //! chose Apex has Apex.
