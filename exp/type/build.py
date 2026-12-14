@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.116"
+VERSION = "0.117"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -164,6 +164,11 @@ SQUARE = "ss01"
 # a file is no time -- `main.rs:12:5` -- and none of its colons is
 # raised: one that follows figures after a colon left low is left low.
 FIGURED_COLON, FIGURES_HIGH, CHAIN = "colon.fig", 723, 10
+# And the x that says a number is in sixteens, `0x1F`: raised the same
+# way, it is no digit of the number's and no letter of a word's. Only
+# there: after a 0 that begins a number, before a digit of sixteen --
+# not `10x10`, `a0x1`, `2.0x`.
+HEX_X, HEX, WORD = "x.hex", "0123456789abcdefABCDEF", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_."
 
 
 def base_of(ch):
@@ -651,25 +656,34 @@ def rounded(cs, lean, u):
 
 
 def raised(font, lean):
-    """The colon that goes between figures, as a glyph of its own, and
-    the feature that puts it there."""
+    """The colon that goes between figures and the x of `0x`, as glyphs
+    of their own, and the feature that puts them there."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
-    colon = cmap[ord(":")]
-    cs = contours(glyf[colon])
-    ys = [y for c in cs for _, y, _ in c]
-    up = FIGURES_HIGH * u / 2 - (min(ys) + max(ys)) / 2
-    font.setGlyphOrder(font.getGlyphOrder() + [FIGURED_COLON])
-    glyf[FIGURED_COLON] = Glyph()
-    put(glyf[FIGURED_COLON], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
-    glyf[FIGURED_COLON].recalcBounds(glyf)
-    hmtx[FIGURED_COLON] = (hmtx[colon][0], glyf[FIGURED_COLON].xMin)
-    figures = " ".join(cmap[ord(d)] for d in "0123456789")
-    low = "\n".join(f"  ignore sub {colon} {' '.join(['@figure'] * n)} {colon}' @figure;" for n in range(1, CHAIN + 1))
-    return f"""@figure = [{figures}];
+    named = lambda chars: " ".join(cmap[ord(ch)] for ch in chars)
+    for ch, new in ((":", FIGURED_COLON), ("x", HEX_X)):
+        cs = contours(glyf[cmap[ord(ch)]])
+        ys = [y for c in cs for _, y, _ in c]
+        up = FIGURES_HIGH * u / 2 - (min(ys) + max(ys)) / 2
+        font.setGlyphOrder(font.getGlyphOrder() + [new])
+        glyf[new] = Glyph()
+        put(glyf[new], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
+        glyf[new].recalcBounds(glyf)
+        hmtx[new] = (hmtx[cmap[ord(ch)]][0], glyf[new].xMin)
+    colon, x, zero = (cmap[ord(ch)] for ch in ":x0")
+    low = "\n".join(f"    ignore sub {colon} {' '.join(['@figure'] * n)} {colon}' @figure;" for n in range(1, CHAIN + 1))
+    return f"""@figure = [{named("0123456789")}];
+@sixteens = [{named(HEX)}];
+@word = [{named(WORD)}];
 feature calt {{
+  lookup figured {{
 {low}
-  sub @figure {colon}' @figure by {FIGURED_COLON};
+    sub @figure {colon}' @figure by {FIGURED_COLON};
+  }} figured;
+  lookup sixteens {{
+    ignore sub @word {zero} {x}' @sixteens;
+    sub {zero} {x}' @sixteens by {HEX_X};
+  }} sixteens;
 }} calt;
 """
 

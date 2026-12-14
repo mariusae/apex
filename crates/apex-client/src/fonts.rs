@@ -102,7 +102,8 @@ pub fn set_cursive(on: bool) {
 
 /// What every Apex face is asked for: its `calt`, which is the colon
 /// between two figures raised to the middle of their height (a time's,
-/// `19:03:47`; `exp/type/build.py`'s `raised`). A glyph for a glyph, so
+/// `19:03:47`; `exp/type/build.py`'s `raised`), and the x of `0x1F`
+/// with it. A glyph for a glyph, so
 /// nothing is joined, and where each character is is still known (what
 /// `text_element`'s `unjoined` turns `calt` off for).
 const FIGURED: &[(&str, u32)] = &[("calt", 1)];
