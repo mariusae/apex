@@ -50,6 +50,7 @@ pub enum Act {
     Windows,
     GotoAll,
     Outline,
+    Tag,
     Commands,
     NextNotification,
     NewSession,
@@ -79,6 +80,7 @@ impl Act {
             Act::Windows => "The windows' menu: this session's windows, those closed lately, the other sessions",
             Act::GotoAll => "Go to a window of any session, by name",
             Act::Outline => "The window's outline, by its scrollbar, to filter and go to; again, away with it",
+            Act::Tag => "The keys in the window's tag, at its end, and the pointer there",
             Act::Commands => "Run a command in the window, by name",
             Act::NextNotification => "Go to the next window that wants you",
             Act::NewSession => "Open a session, or make one",
@@ -109,6 +111,7 @@ impl Act {
             Act::Windows => Box::new(s::Windows),
             Act::GotoAll => Box::new(s::GotoAll),
             Act::Outline => Box::new(s::WholeOutline),
+            Act::Tag => Box::new(s::FocusTag),
             Act::Commands => Box::new(s::Commands),
             Act::NextNotification => Box::new(s::NextNotification),
             Act::NewSession => Box::new(s::NewSession),
@@ -182,12 +185,15 @@ pub const KEYS: &[Key] = &[
     key(&["cmd-0"], Does::Act(Act::ActualSize)),
     // (apex's own under one key, close by: it is the one used; the
     // Mac's key is the Mac's)
-    key(&["cmd-l"], Does::Act(Act::FullScreen)),
+    key(&["cmd-;"], Does::Act(Act::FullScreen)),
     key(&["cmd-ctrl-f"], Does::Act(Act::MacFullScreen)),
     // going
     key(&["cmd-shift-a"], Does::Act(Act::Windows)),
     key(&["cmd-shift-o"], Does::Act(Act::GotoAll)),
     key(&["cmd-k"], Does::Act(Act::Outline)),
+    // (a browser's key for where an address is typed: a window's tag is
+    // where its name is, and where a word is typed to be run)
+    key(&["cmd-l"], Does::Act(Act::Tag)),
     key(&["cmd-p"], Does::Act(Act::Commands)),
     key(&["cmd-["], Word("Back")),
     key(&["cmd-]"], Word("Fwd")),
@@ -337,6 +343,10 @@ mod tests {
         let of = |word: &'static str| KEYS.iter().find(|k| k.does == Word(word)).map(|k| keycap(k.keys[0])).unwrap_or_default();
         assert_eq!([of("Put"), of("Get"), of("Del"), of("Snarf"), of("Look"), of("Stash"), of("Reopen"), of("View"), of("Back")], ["⌘S", "⌘R", "⌘W", "⌘C", "⌘F", "⌘M", "⌘⇧T", "⌘E", "⌘["]);
         assert_eq!(of("Addr"), "⌘⇧C");
+        // and those of two doings that are no words: the tag's, which
+        // was full screen's, and full screen's now
+        let by = |act: Act| KEYS.iter().find(|k| k.does == Does::Act(act)).map(|k| keycap(k.keys[0])).unwrap_or_default();
+        assert_eq!([by(Act::Tag), by(Act::FullScreen), by(Act::MacFullScreen)], ["⌘L", "⌘;", "⌃⌘F"]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Apex's own full screen (⌘L, View ▸ Enter Full Screen): the window
+//! Apex's own full screen (⌘;, View ▸ Enter Full Screen): the window
 //! over the whole of its screen where it is, the menu bar and the Dock
 //! hidden until the pointer goes to them -- gpui's simple full screen,
 //! borderless, in no Space of its own -- and the title bar up in the
@@ -277,7 +277,7 @@ fn dock() -> (DockSide, f64) {
     }
 }
 
-/// ⌘L: into apex's full screen, the window's frame kept to come back
+/// ⌘;: into apex's full screen, the window's frame kept to come back
 /// to (`restore`), or out of it; out of the Mac's own, from its green
 /// button, too.
 pub fn toggle(acme: &mut crate::app::Acme, window: &mut Window) {

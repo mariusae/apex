@@ -222,6 +222,7 @@ impl Render for Acme {
                 .on_action(cx.listener(|this, _: &shell::GotoAll, _, cx| this.open_finder(cx)))
                 .on_action(cx.listener(|this, _: &shell::Windows, _, cx| this.open_windows_menu(cx)))
                 .on_action(cx.listener(|this, _: &shell::WholeOutline, window, cx| this.outline_recall(window, cx)))
+                .on_action(cx.listener(|this, _: &shell::FocusTag, window, cx| this.tag_focus(window, cx)))
                 .on_action(cx.listener(|this, _: &shell::NextNotification, window, cx| this.next_notification(window, cx)))
                 .on_action(cx.listener(|this, _: &shell::FindNext, window, cx| this.find_next(false, window, cx)))
                 .on_action(cx.listener(|this, _: &shell::FindPrevious, window, cx| this.find_next(true, window, cx)))
@@ -281,7 +282,7 @@ impl Render for Acme {
                 }))
                 .on_modifiers_changed(cx.listener(Self::modifiers_changed))
                 .on_scroll(cx.listener(Self::scroll_wheel));
-            // the Mac's full screen (the green button) or apex's own (⌘L),
+            // the Mac's full screen (the green button) or apex's own (⌘;),
             // which takes the menu bar's band, round a notch where there is one
             self.fullscreen = window.is_fullscreen() || window.is_simple_fullscreen();
             self.band = if window.is_simple_fullscreen() { fullscreen::band(window) } else { None };

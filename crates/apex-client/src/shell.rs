@@ -26,7 +26,7 @@ use crate::list::{List, Move, Which, ROWS};
 actions!(
     apex,
     [
-        Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, WholeOutline, Commands, NextNotification, FindNext, FindPrevious,
+        Quit, HideApp, About, InstallCli, Settings, Profile, OpenPath, NewSession, RenameSession, CloseSession, EndSession, Reconnect, GotoAll, Windows, WholeOutline, FocusTag, Commands, NextNotification, FindNext, FindPrevious,
         SelectAll, ToggleSidebar, ShowOverview, FontBigger, FontSmaller, FontActual, ToggleFullScreen, ToggleMacFullScreen, Minimize, Zoom, Guide, Keys, Logs, Note
     ]
 );
@@ -278,6 +278,7 @@ pub fn menus() -> Vec<Menu> {
                 act("Windows…", Act::Windows),
                 act("All Sessions' Windows…", Act::GotoAll),
                 act("Outline…", Act::Outline),
+                act("The Window's Tag", Act::Tag),
                 sep(),
                 word("Back", "Back"),
                 word("Forward", "Fwd"),

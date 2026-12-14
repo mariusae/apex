@@ -256,6 +256,22 @@ impl Acme {
         cx.notify();
     }
 
+    /// ⌘L: the keys in the tag of the subject's window, the caret at its
+    /// end (where a word is typed to be run: a tag ends in a space), and
+    /// the pointer on it. Nothing of the tag is changed. With no window,
+    /// a beep.
+    pub fn tag_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tag = self.subject(window, cx).window.and_then(|w| Some((w, self.node.state.window(w).ok()?.showing().tag)));
+        let Some((w, end)) = tag.and_then(|(w, tag)| Some((w, self.node.state.buffer(tag).ok()?.text.to_string().chars().count()))) else {
+            crate::attention::beep();
+            return;
+        };
+        let _ = self.node.select(&mut self.log, ViewId::Tag(w), end, end);
+        self.node.warp = Some(apex_core::tiling::Warp::Sel(ViewId::Tag(w)));
+        self.after();
+        cx.notify();
+    }
+
     /// ⌘G (or ⌘⇧G, `reverse`): the Look's argument looked for again in
     /// the subject's window, past the selection (or before it).
     /// With none, the selection is looked for, and is the argument then.
