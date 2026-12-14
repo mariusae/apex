@@ -4,7 +4,7 @@
 //! of windows with their tags, a text with a selection and B2's and B3's
 //! sweeps, a terminal printing in its sixteen, the keys' window ringed),
 //! the fonts, each named in its own two faces, and whether Apex Mono's
-//! italics are cursive, with a line of them, the text's size, and the
+//! and Apex Serif's italics are cursive, with a line of each, the text's size, and the
 //! switches that were the View menu's. The session's setup, its profile,
 //! is ⌘⇧, still: a file, not a setting of the app's.
 
@@ -60,7 +60,7 @@ fn open_now(cx: &mut App) {
 }
 
 const WIDTH: f32 = 780.;
-const HEIGHT: f32 = 680.;
+const HEIGHT: f32 = 700.;
 /// The labels' column, right-aligned, as a Mac form's.
 const LABEL_W: f32 = 120.;
 /// A theme's card.
@@ -259,26 +259,39 @@ impl Settings {
             );
         }
         let note = "Text and the interface in the first; the prose of previews and agents in the second; terminals and mono windows in the third.";
-        // Apex Mono's italics: their cursive letters, and a line in them
-        // as they are now
-        let features: Vec<(String, u32)> = fonts::mono_features(fonts::Set::Apex, fonts::cursive()).iter().map(|(tag, v)| (tag.to_string(), *v)).collect();
+        // Apex Mono's italics and Apex Serif's: their cursive letters, and
+        // a line in each as they are now
+        let features = |f: &[(&str, u32)]| gpui::FontFeatures(std::sync::Arc::new(f.iter().map(|(tag, v)| (tag.to_string(), *v)).collect::<Vec<(String, u32)>>()));
         let cursive = div()
             .w(px(420.))
             .pt(px(2.))
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .child(self.check("cursive", "Cursive italics in Apex Mono", fonts::cursive(), cx, |cx| crate::shell::toggle_cursive(cx)))
+            .flex_col()
+            .gap(px(4.))
+            .child(self.check("cursive", "Cursive italics in Apex Mono and Apex Serif", fonts::cursive(), cx, |cx| crate::shell::toggle_cursive(cx)))
             .child(
                 div()
-                    .flex_1()
-                    .font_family(SharedString::from(fonts::families(fonts::Set::Apex).1))
-                    .font_features(gpui::FontFeatures(std::sync::Arc::new(features)))
+                    .pl(px(24.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(16.))
                     .italic()
-                    .text_size(px(12.))
                     .text_color(rgb(t.panel_dim))
-                    .child("// five waxy keys, of size"),
+                    .child(
+                        div()
+                            .font_family(SharedString::from(fonts::families(fonts::Set::Apex).1))
+                            .font_features(features(fonts::mono_features(fonts::Set::Apex, fonts::cursive())))
+                            .text_size(px(12.))
+                            .child("// five waxy keys"),
+                    )
+                    .child(
+                        div()
+                            .font_family(SharedString::from(fonts::prose(fonts::Set::Apex)))
+                            .font_features(features(fonts::prose_features(fonts::Set::Apex, fonts::cursive())))
+                            .text_size(px(13.))
+                            .child("every fox keeps a lazy view"),
+                    ),
             );
         div()
             .flex()

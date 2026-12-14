@@ -47,7 +47,7 @@ pub fn set_fonts(s: crate::fonts::Set, cx: &mut App) {
     apply_theme(cx);
 }
 
-/// Settings ▸ Fonts ▸ the mono's cursive italics, toggled: kept, and
+/// Settings ▸ Fonts ▸ the mono's and the serif's cursive italics, toggled: kept, and
 /// everything set again, as a change of fonts is.
 pub fn toggle_cursive(cx: &mut App) {
     crate::fonts::set_cursive(!crate::fonts::cursive());

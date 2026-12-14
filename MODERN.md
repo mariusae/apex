@@ -59,25 +59,34 @@ windows put away out of the tiling, which is the core's
   of them and indents line up; its dots round, a point's, a comma's head,
   an i's, with Go's square ones kept as its stylistic set 1, `ss01`,
   which nothing in apex asks for yet; and the chevrons prompts are made
-  of, `❯` and its like, which the three draw alike). The serif has the sans's heights, stems,
+  of, `❯` and its like, which the three draw alike; its italic a
+  cursive one, as its authors make a humanist sans's -- no narrower,
+  and with no strokes in or out, but its arches leaving their stems low
+  and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`
+  and that turned about to its `b p`, an `f` that goes under the line,
+  the rest the roman's leaning: `exp/type/italic.py`). The serif has the sans's heights, stems,
   points and signs, so the two sit on a line together: its letters are
   Go Mono's, let out of their cell to widths of their own and apart as
   the sans's are, their thin strokes Go Mono's (a screen's contrast: a
   book's hairlines go at 13 pixels) and their serifs cut to half a stem
   or so; its italic is a cursive one, the sans's one-storey `a` and the
-  rest narrower, with a turn of the pen into and out of a stem. The
+  rest narrower, with a turn of the pen into and out of a stem, and has
+  the mono's cursive letters as its own second set (below). The
   mono is Go Mono without its serifs, at the text's own size -- its cell
   at 13 is Menlo's at 12, so a line holds what it did -- and its italic
   is the roman leaning, its stems cut flat, but for a one-storey `a`, an
   `f` that descends, and the pen's turns in place of an `i`'s and an
   `l`'s bars. Stylistic set 2, `ss02`, is the italic as a hand writes
   it, for the asking (Settings ▸ Fonts, "Cursive
-  italics in Apex Mono"; off at first, kept in the `cursive` state file;
-  to gpui as the mono's feature, to pages in `--apex-mono-features`): its
+  italics in Apex Mono and Apex Serif", the one switch for both; off at
+  first, kept in the `cursive` state file; to gpui as the mono's feature
+  and the prose's, to pages in `--apex-mono-features` and
+  `--apex-prose-features`): its
   small letters narrower, with a turn of the pen into and out of a stem,
   and those that would still be the roman's, `e f k v w x y z`
   (`exp/type/script.py`), made of the same parts, so a `v` is a
-  stem and flag and a `y` a `u` with a `j`'s tail. It draws the box and block characters to the height of a
+  stem and flag and a `y` a `u` with a `j`'s tail; the serif's `ss02` is
+  those eight, at its own widths and in its own weights. It draws the box and block characters to the height of a
   terminal's line, so that they join; what it has not, Menlo draws
   (`fonts::behind`), then the symbols font. A page's code is at the mono's
   size (`--apex-mono-size`). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in

@@ -38,8 +38,10 @@ JOIN = 70  # a tail is its stem down to here
 TAIL = 262, 290  # an f's, across (and the bold's): a j's is wider than its place here
 
 
-def stroke(way, down, across):
-    """The outline of a line with a pen's weight along it."""
+def stroke(way, down, across, thin=None):
+    """The outline of a line with a pen's weight along it. `thin`: at its
+    start and at its end, how much of that weight it has there and how far
+    from there it has it all (a stroke that leaves a stem, or joins one)."""
     if len(way) == 2 and way[0][0] != way[1][0] and way[0][1] != way[1][1]:
         # a z's slope, between its bars: from the end of the one to the end
         # of the other, cut level
@@ -78,6 +80,17 @@ def stroke(way, down, across):
     for x, y, dx, dy in dots:
         l = math.hypot(dx, dy)
         wide.append((across + (down - across) * (dy / l) ** 2) / 2)
+    if thin:
+        far = [0.0]
+        for a, b in zip(dots, dots[1:]):
+            far.append(far[-1] + math.dist(a[:2], b[:2]))
+        for at, end in zip((far, [far[-1] - f for f in far]), thin):
+            if end:
+                least, reach = end
+                for i, f in enumerate(at):
+                    if f < reach:
+                        t = f / reach
+                        wide[i] *= least + (1 - least) * t * t * (3 - 2 * t)
     sides = []
     for k in (1, -1):
         side, cuts, cut = [], set(), False
@@ -171,26 +184,37 @@ def curved(line):
     return out
 
 
-def drawn(u, now, bold, part, pen):
+def drawn(u, now, bold, part, pen, wide=None, tail=None, light=1):
     """The letters, upright, by what they are. `part` is a letter of the
-    italic's, with or without its way in and out; `pen` puts those on."""
+    italic's, with or without its way in and out; `pen` puts those on.
+    `wide`: how wide each is to be, where not as it is here in a cell;
+    `tail`: how wide the j is that an f's tail is; `light`: how much of
+    their weight the drawn ones have, where they turn in less room."""
     down, across = (w / u for w in now)
     lower = (across - 68) / 2  # a heavier line's middle is further in
 
-    def put(p, end):
-        x, y = p
-        if not (end and y in FLAT):
-            y += lower * (-1 if y >= 470 else 1 if y <= 60 else 1 - 2 * (y - 60) / 410)
-        return (278 + (x - 278) * (0.96 if bold else 1), y)
+    def made(ch, by):
+        def put(p, end):
+            x, y = p
+            if not (end and y in FLAT):
+                y += lower * (-1 if y >= 470 else 1 if y <= 60 else 1 - 2 * (y - 60) / 410)
+            return (278 + (x - 278) * by, y)
 
-    out = {}
-    for ch, ways in WAYS.items():
-        k = LIGHTER.get(ch, 1) * (0.94 if bold and ch in LIGHTER else 1)
+        k = LIGHTER.get(ch, 1) * (0.94 if bold and ch in LIGHTER else 1) * light
         cs = []
-        for way in ways:
+        for way in WAYS[ch]:
             last = len(way) - 1
             line = [tuple(put(q, False) for q in p) if isinstance(p[0], tuple) else put(p, i in (0, last)) for i, p in enumerate(way)]
             cs.append([(x * u, y * u, f) for x, y, f in stroke(line, down * k, across * k)])
+        return cs
+
+    out = {}
+    for ch in WAYS:
+        by = 0.96 if bold else 1
+        for _ in range(4 if wide and ch in wide else 0):
+            xs = [p[0] for c in made(ch, by) for p in c]
+            by *= 1 + (wide[ch] * u - (max(xs) - min(xs))) / ((max(xs) - min(xs)) - down * u)
+        cs = made(ch, by)
         if ch in INTO:
             cs[:1] = pen(ch, cs[:1], into=INTO[ch], on=0)
         out[ch] = cs
@@ -205,5 +229,5 @@ def drawn(u, now, bold, part, pen):
         return cs + [[(x + foot - max(p[0] for c in tail for p in c), y, f) for x, y, f in c] for c in tail]
 
     out["y"] = tailed(part("u", on=0))
-    out["f"] = tailed(part("f", foot=False), TAIL[bold])
+    out["f"] = tailed(part("f", foot=False), tail or TAIL[bold])
     return out

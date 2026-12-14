@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.111"
+VERSION = "0.112"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -408,6 +408,32 @@ def heavier(font, face, was, new):
             new[g] = (face.stretch(was[g], 1), font["hmtx"][g][0])
 
 
+def kin(font, new, letters):
+    """`letters` (each an outline and its advance) by the glyphs they are
+    drawn for: a letter's own, and those that are it with an accent, or
+    are it in another script, of `new` (what `refit` made). An accent
+    stays over the same place of its letter; a letter that is one outline
+    with its accent (an ogonek) is not here."""
+    cmap, out = font.getBestCmap(), {}
+    for c, g in cmap.items():
+        ch = chr(c)
+        b = LIKE.get(ch) or base_of(ch) or ch
+        b = {"ı": "i"}.get(b, LIKE.get(b) or b)
+        if g not in new or b not in letters or ord(b) not in cmap or ch == "ſ":
+            continue
+        was, (body, adv) = new[cmap[ord(b)]][0], letters[b]
+        cs = new[g][0]
+        if cs[: len(was)] != was:
+            continue
+        marks = cs[len(was) :]
+        if marks:
+            (a, z), (lo, hi), (ma, mz) = extent(was), extent(body), extent(marks)
+            mid = (ma + mz) / 2
+            marks = moved(marks, (mid - a) / (z - a) * (hi - lo) + lo - mid)
+        out[g] = (body + marks, max(adv, new[g][1]) if ch in "ďľť" else adv)
+    return out
+
+
 def slanted(cs, dx):
     return [[(x + y * SLANT + dx, y, f) for x, y, f in c] for c in cs]
 
@@ -586,12 +612,14 @@ def write(src, family, style, new, out, cell=CELL, more={}, others={}):
     font["OS/2"].xAvgCharWidth = round(sum(advs) / len(advs))
     name(font, family, style)
     for g, cs in others.items():
+        # (as wide as the letter it is for, if it does not say)
+        cs, adv = cs if isinstance(cs, tuple) else (cs, hmtx[g][0])
         o = f"{g}.{script.SET}"
         font.setGlyphOrder(font.getGlyphOrder() + [o])
         glyf[o] = Glyph()
         put(glyf[o], cs)
         glyf[o].recalcBounds(glyf)
-        hmtx[o] = (hmtx[g][0], glyf[o].xMin)
+        hmtx[o] = (round(adv), glyf[o].xMin)
     rounds(font, SLANT if "Italic" in style else 0, [f"{g}.{script.SET}" for g in others])
     path = os.path.join(out, f"{family.replace(' ', '')}-{style.replace(' ', '')}.ttf")
     font.save(path)
@@ -626,6 +654,7 @@ def slant(R, I, new):
 
 
 def main(out):
+    import italic as cursive
     import mono
     import serif
 
@@ -637,12 +666,12 @@ def main(out):
         if sans.more:
             heavier(R, sans, was, new)
         print(write(up, sans.family, "Bold" if bold else "Regular", new, out))
-        # the italic: its own a's stood up and refitted with the rest,
-        # then all of it slanted
+        # the italic: the roman's letters but those a hand makes
+        # otherwise (`italic.py`), then all of it slanted
         was, italic = refit(R, sans, own(R, I))
         if sans.more:
             heavier(R, sans, was, italic)
-        print(write(it, sans.family, "Bold Italic" if bold else "Italic", slant(R, I, italic), out))
+        print(write(it, sans.family, "Bold Italic" if bold else "Italic", slant(R, I, cursive.drawn(R, italic, bold)), out))
         # the serif's points are the sans's, in its own room
         sans = Sans(bold, R["head"].unitsPerEm / 1000, serif.FIGURE)
         was, new = refit(R, sans)

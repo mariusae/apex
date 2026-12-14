@@ -18,6 +18,7 @@ import os
 import statistics
 
 import build as B
+import script
 from fontTools.ttLib import TTFont
 
 # The strokes' weight, per 1000 of the em, by whether bold: down and
@@ -351,6 +352,16 @@ ITALIC = {
 }
 INTO = {**dict.fromkeys("ijmnpruvwxy", 530), **dict.fromkeys("bhkl", 771), "d": 771}
 OUT = "adhimnu"
+# The second set, the cursive letters the mono has (`script.py`), at this
+# italic's widths and in its weights: a stem's left side (its flag is
+# beyond that), the width without the flag, the right side. A y is the
+# u and an f the f, each with a j's tail, where those are.
+SCRIPT = {"e": (60, 396, 56), "k": (96, 416, 28), "v": (96, 392, 46), "w": (96, 610, 46), "x": (44, 466, 38), "z": (52, 416, 50)}
+# What a bold one is wider by, where the pen turns in little room, and how
+# much of its weight it has then.
+ROOM, EASED = {"k": 16, "x": 30, "z": 24}, 0.92
+TAIL = 236, 262  # the j an f's tail is, across (and the bold's)
+Y = 14  # what a y is narrower than its u by: it does not go on
 
 
 class Cursive(Serif):
@@ -366,17 +377,18 @@ class Cursive(Serif):
             d = (d[0] - 6, d[1] + BOLDER * (1.5 if ch in "mw" else 1), d[2] - 6)
         return d
 
-    def pen(self, ch, cs):
-        """`ch`'s outline with its strokes led into and out of."""
+    def pen(self, ch, cs, enter=True, leave=True, foot=True):
+        """`ch`'s outline with its strokes led into and out of: if it is
+        to be (`enter`, `leave`), and an f down to its `foot`."""
         u = self.u
         out = []
         for c in cs:
             n = len(c)
-            top = INTO.get(ch)
+            top = INTO.get(ch) if enter else None
             # the stroke the pen comes down on first, the one it leaves by
             first = [i for i in range(n) if top and c[i][2] & c[(i + 1) % n][2] & 1 and abs(c[i][1] - top * u) < 8 * u and abs(c[(i + 1) % n][1] - top * u) < 8 * u and c[(i + 1) % n][0] > c[i][0]]
             first = min(first, key=lambda i: c[i][0], default=None)
-            last = [i for i in range(n) if ch in OUT and c[i][2] & c[(i + 1) % n][2] & 1 and abs(c[i][1]) < 8 * u and abs(c[(i + 1) % n][1]) < 8 * u and c[(i + 1) % n][0] < c[i][0]]
+            last = [i for i in range(n) if leave and ch in OUT and c[i][2] & c[(i + 1) % n][2] & 1 and abs(c[i][1]) < 8 * u and abs(c[(i + 1) % n][1]) < 8 * u and c[(i + 1) % n][0] < c[i][0]]
             last = max(last, key=lambda i: c[i][0], default=None)
             new = []
             for i, (x, y, f) in enumerate(c):
@@ -404,12 +416,35 @@ class Cursive(Serif):
                     new += [(L + (R - L) * 0.25, -12 * u, 0), (L, 34 * u, 0)] + ([] if close else [(L, 140 * u, 1)])
                 elif last is not None and i == (last + 1) % n:
                     continue
-                elif ch == "f" and y < 8 * u and f & 1:
+                elif ch == "f" and foot and y < 8 * u and f & 1:
                     new.append((x, -193 * u, f))
                 else:
                     new.append((x, y, f))
             out.append(new)
         return out
+
+
+def written(face, font, was, new, hand):
+    """The second set's letters, upright, each with its advance: by the
+    italic's own (`new` as refitted, `hand` as penned)."""
+    u, bold, cmap = face.u, face.bold, font.getBestCmap()
+
+    def part(ch, wide=None, into=None, on=None, foot=True):
+        g = cmap[ord(ch)]
+        cs = face.fit(was[g], (wide + (BOLDER if bold else 0)) * u, ch) if wide else new[g][0]
+        if ch == "j":  # its stem and tail, without the dot
+            cs = [max(cs, key=len)]
+        return face.pen(ch, cs, enter=into != 0, leave=on != 0, foot=foot)
+
+    fit = {ch: (l - (6 if bold else 0), w + (BOLDER * (1.5 if ch == "w" else 1) + ROOM.get(ch, 0) if bold else 0), r - (6 if bold else 0)) for ch, (l, w, r) in SCRIPT.items()}
+    drawn = script.drawn(u, face.now, bold, part, lambda ch, cs, **how: face.pen(ch, cs), {ch: w for ch, (_, w, _) in fit.items()}, TAIL[bold], EASED if bold else 1)
+    out = {}
+    for ch, (l, w, r) in fit.items():
+        cs = drawn[ch]
+        out[ch] = (B.moved(cs, (l + w) * u - B.extent(cs)[1]), (l + w + r) * u)
+    out["y"] = (drawn["y"], new[cmap[ord("u")]][1] - Y * u)
+    out["f"] = (drawn["f"], new[cmap[ord("f")]][1])
+    return out
 
 
 def build(bold, up, it, R, I, sans, italic, out):
@@ -432,7 +467,7 @@ def build(bold, up, it, R, I, sans, italic, out):
 
     # the italic: its capitals and figures the roman's, slanted
     face = Cursive(bold, u)
-    _, new = B.refit(R, face, B.own(R, I))
+    was, new = B.refit(R, face, B.own(R, I))
     hand = {}
     for c, g in rc.items():
         ch = B.LIKE.get(chr(c)) or B.base_of(chr(c)) or chr(c)
@@ -440,4 +475,7 @@ def build(bold, up, it, R, I, sans, italic, out):
         if g in new and ch in ITALIC:
             cs, adv = new[g]
             hand[g] = (face.pen(ch, cs), adv)
-    print(B.write(it, Serif.family, "Bold Italic" if bold else "Italic", B.slant(R, I, {**italic, **letters, **hand}), out))
+    whole = {**italic, **letters, **hand}
+    # the second set: the cursive letters, for the asking
+    others = B.slant(R, I, B.kin(R, whole, written(face, R, was, new, hand)))
+    print(B.write(it, Serif.family, "Bold Italic" if bold else "Italic", B.slant(R, I, whole), out, others=others))

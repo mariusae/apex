@@ -2552,7 +2552,10 @@ fn paint_figure(window: &mut Window, f: &Figure, at: Point<Pixels>, cx: &mut App
 fn prose_spec() -> FontSpec {
     let spec = crate::fonts::text();
     let family = crate::fonts::prose(crate::fonts::current());
-    let f = Font { weight: crate::fonts::weight(spec.weight), ..unjoined(with_symbols(font(SharedString::from(family))), spec.features) };
+    // (Apex Serif's cursive letters, where they are asked for)
+    let cursive = crate::fonts::prose_features(crate::fonts::current(), crate::fonts::cursive());
+    let features = if cursive.is_empty() { spec.features } else { cursive };
+    let f = Font { weight: crate::fonts::weight(spec.weight), ..unjoined(with_symbols(font(SharedString::from(family))), features) };
     FontSpec { font: f, size: spec.size, line_height: px((f32::from(spec.line_height) * 1.15).round()), tabstop: TABSTOP }
 }
 
@@ -2590,6 +2593,8 @@ impl<'a> DocSet<'a> {
             f.font.family.hash(&mut h);
             f32::from(f.size).to_bits().hash(&mut h);
         }
+        // (the serif's cursive letters are not as wide as its plain ones)
+        crate::fonts::cursive().hash(&mut h);
         let faces = h.finish();
         f32::from(room).to_bits().hash(&mut h);
         let cell = tab_width(window, &mono) / mono.tabstop.max(1) as f32;

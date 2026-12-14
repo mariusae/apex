@@ -18,8 +18,9 @@
 //!
 //! Apex Mono's italics are plain, the roman leaning but for a few
 //! letters. They have a second way, a hand's, with a pen's turns on their
-//! stems and cursive letters (the face's stylistic set 2): Settings ▸
-//! Fonts has the switch (`cursive`), off at first.
+//! stems and cursive letters (the face's stylistic set 2); Apex Serif's
+//! italics have the same cursive letters as their second set. Settings ▸
+//! Fonts has the one switch for both (`cursive`), off at first.
 //!
 //! A set keeps the word it is saved by when what is in it changes: who
 //! chose Apex has Apex.
@@ -104,6 +105,17 @@ pub fn set_cursive(on: bool) {
 /// mono has them.
 pub fn mono_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
     if s == Set::Apex && cursive {
+        &[("ss02", 1)]
+    } else {
+        &[]
+    }
+}
+
+/// The prose's features in set `s`: Apex Serif's cursive letters, its
+/// `ss02`, where the prose is Apex Serif and they are asked for -- the
+/// mono's switch is its too.
+pub fn prose_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
+    if cursive && prose(s) == SERIF {
         &[("ss02", 1)]
     } else {
         &[]
@@ -403,9 +415,12 @@ pub fn page_css() -> String {
         Set::Apex => ("\"Apex Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
-    // (the mono's cursive letters, where the set has them and they are on)
+    // (the cursive letters, the mono's and the serif's, where the set has
+    // them and they are on)
     let asked = self::mono_features(current(), cursive());
     let mono_features = if asked.is_empty() { mono_features.to_string() } else { features_css(asked) };
+    let asked = self::prose_features(current(), cursive());
+    let prose_features = if asked.is_empty() { prose_features.to_string() } else { features_css(asked) };
     let mono_size = f32::from(mono_as_set().size);
     css.push_str(&format!(":root{{--apex-font:{sans};--apex-mono:{mono};--apex-font-features:{sans_features};--apex-mono-features:{mono_features};--apex-mono-size:{mono_size}px;--apex-prose:{prose};--apex-prose-features:{prose_features}}}"));
     css
@@ -452,9 +467,10 @@ mod tests {
         }
         // their square dots, which `build.py` keeps as a stylistic set
         assert!(FACES.iter().all(|f| f.bytes.windows(4).any(|w| w == b"ss01")));
-        // and the mono's italics' cursive letters, the second
+        // and the cursive letters of the mono's italics and the serif's,
+        // the second
         for f in FACES {
-            assert_eq!(f.bytes.windows(4).any(|w| w == b"ss02"), f.family == MONO && f.italic, "{}", f.file);
+            assert_eq!(f.bytes.windows(4).any(|w| w == b"ss02"), f.family != SANS && f.italic, "{}", f.file);
         }
         let css = page_css();
         assert!(css.contains("@font-face{font-family:\"Apex Sans\";src:url(\"apexfile://localhost/.apex-font/ApexSans-Regular.ttf\")"), "{css}");
@@ -491,6 +507,11 @@ mod tests {
             assert!(mono_features(s, true).is_empty());
         }
         assert_eq!(features_css(&[]), "normal");
+        // the serif's are asked for with them, where it is the prose
+        assert!(prose_features(Set::Apex, false).is_empty());
+        assert_eq!(prose_features(Set::Apex, true), [("ss02", 1)]);
+        assert!(prose_features(Set::System, true).is_empty());
+        assert!(page_css().contains("--apex-prose-features:normal}"));
     }
 
     #[test]

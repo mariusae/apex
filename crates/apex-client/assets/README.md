@@ -44,10 +44,13 @@
     (`exp/type/serif.py`) Go Mono's letters at widths of their own, their
     serifs shorter, the third (`exp/type/mono.py`) Go Mono without its
     serifs, in a narrower cell, with boxes and blocks of its own; the
-    serif's italics have a pen's turns. Their dots are round; `ss01`
+    sans's italics are cursive (`exp/type/italic.py`: arches that
+    leave their stems low, one bowl to `a d g q`), and the
+    serif's have a pen's turns. Their dots are round; `ss01`
     has them square, as Go's are. The mono's italics are plain; `ss02`
     has them as a hand writes them, a pen's turns on their stems and
-    cursive forms of `e f k v w x y z` (`exp/type/script.py`).
+    cursive forms of `e f k v w x y z` (`exp/type/script.py`); the
+    serif's italics have those eight as their `ss02` too.
     Under Go's BSD licence (`apex/LICENSE`), as made from it.
     Not to be edited: change the tool and run it again,
     `uv run --with fonttools exp/type/build.py
