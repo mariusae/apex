@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.119"
+VERSION = "0.120"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -110,10 +110,13 @@ WAVE, WAVED = 1.3, {False: 530, True: 556}
 # the point the curl is and the bulge, of that width; how far its hook's
 # end is over its top; how far short of the middle a half comes to the
 # point from; how much of its weight a half has there, and from how far;
-# and its weight along the line to its weight down it. A bold one is
-# wider, and has less than a bold stem's weight: with all of it its
-# curls close.
-BRACE, BRACE_WEIGHT = {False: 340, True: 384}, {False: 1, True: 0.84}
+# and its weight along the line to its weight down it. A wave is twice
+# a parenthesis's length of stroke in a little more room, and at a
+# stem's weight is a bold sign among light ones: it has three quarters
+# of it (Go's brace had seven eighths), which is half as much ink again
+# as a parenthesis has, as Intel One Mono's has. A bold one is wider,
+# and lighter by as much again, or its curls close.
+BRACE, BRACE_WEIGHT = {False: 340, True: 384}, {False: 0.76, True: 0.66}
 CURL, BULGE, LIFT, NIB, TAPER, ACROSS = 0.31, 0.70, 8, 0.10, (0.38, 150), 0.87
 # A bracket is told from a parenthesis by its feet: how much longer they
 # are (in the room it had: Lucida Grande's width still).
