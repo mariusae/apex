@@ -1,8 +1,9 @@
 """Apex Mono's cursive letters, stylistic set 2 (`ss02`).
 
 The italic is plain: the roman leaning, but for a few letters. This set
-is the italic as a hand writes it. Its small letters are narrower, with
-a pen's way in and out of their stems (`mono.HAND`). And those that would
+is the italic as a hand writes it. Its small letters have a pen's way
+in and out of their stems, and are as wide as the roman's for all that
+(`mono.HAND`). And those that would
 still be the roman's are made as a hand makes them, of the same parts:
 a v and a w are a stem and flag with a u's cup, a y is a u and an f an
 f with a j's tail, an e has a bowl for an eye and a k for an arm, an x
@@ -28,7 +29,7 @@ WAYS = {
     "x": [[(52, 448), ((70, 488), (100, 508), (138, 508)), ((214, 508), (242, 424), (276, 265)), ((310, 106), (338, 22), (410, 22)), ((448, 22), (482, 44), (502, 86))], [(498, 456), ((484, 490), (460, 508), (428, 508)), ((356, 508), (316, 400), (276, 265)), ((236, 130), (196, 22), (124, 22)), ((94, 22), (70, 40), (56, 76))]],
     "z": [[(80, 404), ((90, 466), (120, 496), (170, 496)), (446, 496)], [(446, 496), (92, 34)], [(92, 34), (370, 34), ((430, 34), (470, 64), (480, 126))]],
 }
-INTO = {"k": 46, "v": 40, "w": 34}  # the italic's flags, on a first stroke
+INTO = {"k": 36, "v": 36, "w": 30}  # the italic's flags, on a first stroke
 LIGHTER = {"w": 0.86, "k": 0.95, "x": 0.95, "e": 0.97}
 FLAT = (0, 530, 771, -193)  # a stem's end, which is where the line is
 NEAR = 110  # how far along a line its side may meet it again, in steps
@@ -184,12 +185,14 @@ def curved(line):
     return out
 
 
-def drawn(u, now, bold, part, pen, wide=None, tail=None, light=1):
+def drawn(u, now, bold, part, pen, wide=None, tail=None, light=1, ways=None):
     """The letters, upright, by what they are. `part` is a letter of the
     italic's, with or without its way in and out; `pen` puts those on.
     `wide`: how wide each is to be, where not as it is here in a cell;
     `tail`: how wide the j is that an f's tail is; `light`: how much of
-    their weight the drawn ones have, where they turn in less room."""
+    their weight the drawn ones have, where they turn in less room;
+    `ways`: a face's own middle lines, where they are not `WAYS`."""
+    ways = {**WAYS, **(ways or {})}
     down, across = (w / u for w in now)
     lower = (across - 68) / 2  # a heavier line's middle is further in
 
@@ -202,14 +205,14 @@ def drawn(u, now, bold, part, pen, wide=None, tail=None, light=1):
 
         k = LIGHTER.get(ch, 1) * (0.94 if bold and ch in LIGHTER else 1) * light
         cs = []
-        for way in WAYS[ch]:
+        for way in ways[ch]:
             last = len(way) - 1
             line = [tuple(put(q, False) for q in p) if isinstance(p[0], tuple) else put(p, i in (0, last)) for i, p in enumerate(way)]
             cs.append([(x * u, y * u, f) for x, y, f in stroke(line, down * k, across * k)])
         return cs
 
     out = {}
-    for ch in WAYS:
+    for ch in ways:
         by = 0.96 if bold else 1
         for _ in range(4 if wide and ch in wide else 0):
             xs = [p[0] for c in made(ch, by) for p in c]

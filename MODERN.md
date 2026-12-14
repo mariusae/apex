@@ -88,11 +88,14 @@ windows put away out of the tiling, which is the core's
   first, kept in the `cursive` state file; to gpui as the mono's feature
   and the prose's, to pages in `--apex-mono-features` and
   `--apex-prose-features`): its
-  small letters narrower, with a turn of the pen into and out of a stem,
+  small letters as wide as the roman's (as its authors' own mono italic
+  is: narrower ones stand apart in their cells), with a short turn of
+  the pen into and out of a stem,
   and those that would still be the roman's, `e f k v w x y z`
   (`exp/type/script.py`), made of the same parts, so a `v` is a
   stem and flag and a `y` a `u` with a `j`'s tail; the serif's `ss02` is
-  those eight, at its own widths and in its own weights. It draws the box and block characters to the height of a
+  those eight, at its own widths and in its own weights, its `x` two
+  strokes that turn where the mono's is one and a plain one across it. It draws the box and block characters to the height of a
   terminal's line, so that they join; what it has not, Menlo draws
   (`fonts::behind`), then the symbols font. A page's code is at the mono's
   size (`--apex-mono-size`). ⌘+ and ⌘− (View ▸ Bigger, Smaller, and in

@@ -14,8 +14,8 @@ The italic is the roman slanted, but for what a hand makes otherwise and
 a plain face keeps: one storey to its a, an f that descends, and a turn
 of the pen on what a cell has room beside (i j l r). Its stems end cut
 flat, as the roman's do (`PLAIN`). With a pen's way into and out of every
-stem, and narrower for it, the small letters are the face's second set,
-with the cursive ones (`HAND`, `script.py`).
+stem, a short one, the small letters are the face's second set, with
+the cursive ones (`HAND`, `script.py`).
 """
 
 import math
@@ -381,13 +381,34 @@ def boxes():
 # bold's is wider by. The rest are the roman's.
 PLAIN = {"a": (428, 0, 0, 40), "f": (466, 0, 0, 24)}
 SAME = "ijlr"  # as the second set has them
-# The second set's, in the same way: led into and out of.
+# The second set's, in the same way: led into and out of. A letter is as
+# wide as the roman's, or near it, as its authors' own mono italic is
+# (Lucida Grande Mono's are the roman's widths to a hundredth), and the
+# pen's turns are short: a narrow letter with long ones stands alone in
+# its cell, its stems further from the next letter's than from each
+# other, and a line of them does not hold together.
 HAND = {
-    "a": (404, 0, 62), "b": (410, 46, 0), "c": (390, 0, 0), "d": (404, 46, 62), "e": (410, 0, 0), "f": (380, 0, 0),
-    "g": (410, 0, 0), "h": (366, 46, 62), "i": (None, 150, 150), "j": (300, 130, 0), "k": (410, 46, 0), "l": (None, 150, 150),
-    "m": (440, 34, 40), "n": (366, 50, 62), "o": (426, 0, 0), "p": (410, 50, 0), "q": (410, 0, 0), "r": (318, 96, 0),
-    "s": (380, 0, 0), "t": (380, 0, 0), "u": (370, 50, 62), "v": (440, 40, 0), "w": (486, 34, 0), "x": (430, 0, 0),
+    "a": (424, 0, 48), "b": (428, 36, 0), "c": (446, 0, 0), "d": (424, 40, 48), "e": (410, 0, 0), "f": (380, 0, 0),
+    "g": (432, 0, 0), "h": (392, 36, 48), "i": (None, 150, 150), "j": (300, 130, 0), "k": (410, 46, 0), "l": (None, 150, 150),
+    "m": (462, 20, 26), "n": (392, 36, 48), "o": (462, 0, 0), "p": (428, 38, 0), "q": (432, 0, 0), "r": (318, 96, 0),
+    "s": (420, 0, 0), "t": (424, 0, 0), "u": (392, 38, 48), "v": (440, 40, 0), "w": (486, 34, 0), "x": (430, 0, 0),
     "y": (440, 40, 0), "z": (410, 0, 0),
+}
+# And the drawn ones' (`script.WAYS`), without a flag: an x and a z no
+# wider than the roman's, a v and a w no narrower. The bold's are wider by
+# `DRAWN_MORE`, and all of them lighter by `EASED` where they are more
+# ink than the roman's letter by much (two strokes that cross, a loop).
+DRAWN = {"e": 452, "k": 430, "v": 434, "w": 484, "x": 470, "z": 448}
+DRAWN_MORE, EASED = {"e": 34}, {False: 0.96, True: 0.94}
+# What a bold round one is wider by, as the roman's are (the rest: 10).
+ROUNDER = dict.fromkeys("cogqt", 26)
+# In a cell an x is one stroke of the pen, turned at its ends, and a
+# plain one across it (two that turn are half as much ink again as the
+# roman's x, and a dark place in a line); a k's loop is higher, so as
+# to be open at a text's size.
+WAYS = {
+    "x": [[(52, 448), ((70, 488), (100, 508), (138, 508)), ((214, 508), (242, 424), (276, 265)), ((310, 106), (338, 22), (410, 22)), ((448, 22), (482, 44), (502, 86))], [(486, 530), (66, 0)]],
+    "k": [[(146, 771), (146, 0)], [(146, 190), ((190, 390), (274, 508), (354, 508)), ((424, 508), (446, 456), (436, 400)), ((418, 304), (310, 250), (196, 242))], [(176, 242), (250, 242), ((326, 240), (348, 186), (360, 130)), ((372, 70), (402, 22), (452, 22)), ((482, 22), (504, 38), (518, 66))]],
 }
 TOP = {**dict.fromkeys("ijmnpruvwy", 530), **dict.fromkeys("bdhkl", 771)}
 
@@ -466,7 +487,7 @@ def hand(face, up, it, shapes):
         made = weigh(cs, 1 if wide is None else face.fit(cs, (wide + (more if face.bold else 0)) * u, weigh))
         return penned(ch, made, u, face.now, **how)
 
-    led = {ch: middled(face, ch, part(ch)) for ch in HAND}
+    led = {ch: middled(face, ch, part(ch, more=ROUNDER.get(ch, 10))) for ch in HAND}
     plain = {ch: middled(face, ch, part(ch, wide, more, into=into, on=on), slip=OFF.get(ch, 0)) for ch, (wide, into, on, more) in PLAIN.items()}
     return {**plain, **{ch: led[ch] for ch in SAME}}, led, part
 
@@ -530,7 +551,8 @@ def build(bold, out):
     cursive = {**roman, **accented(face, roman, cmap, drawn)}
     # the second set: the letters led into and out of, and the cursive
     # ones, where the italic's are, by what of them is its
-    other = script.drawn(u, face.now, bold, part, lambda ch, cs, **how: penned(ch, cs, u, face.now, **how))
+    wide = {ch: w + (DRAWN_MORE.get(ch, 8) if bold else 0) for ch, w in DRAWN.items()}
+    other = script.drawn(u, face.now, bold, part, lambda ch, cs, **how: penned(ch, cs, u, face.now, **how), wide, light=EASED[bold], ways=WAYS)
     other = {ch: middled(face, ch, cs, cs[:1] if ch in "fy" else None) for ch, cs in other.items()}
     other = {**{ch: cs for ch, cs in led.items() if ch not in SAME}, **other}
     written = accented(face, roman, cmap, other)
