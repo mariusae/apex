@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.121"
+VERSION = "0.122"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -76,8 +76,10 @@ ROMAN = {
     "U": (87, 519, 87), "V": (11, 632, 11), "W": (1, 853, 1), "X": (17, 592, 17), "Y": (10, 602, 11), "Z": (46, 511, 47),
     "'": (54, None, 54), '"': (54, None, 54),
     # a grave that stands alone is around a word, as a quote is: with a
-    # figure's room it stood off from what it is around
-    "`": (90, None, 90),
+    # figure's room it stood off from what it is around. It leans, its
+    # foot to the right, so the one after a word is further from it at
+    # the letters' height than the one before, and has less at its left
+    "`": (40, None, 90),
     "(": (72, None, 44), ")": (44, None, 72), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
     # paths and flags are half of what apex shows: a slash with room
     # (Lucida Grande's), a hyphen that is not a minus and does not run
@@ -197,10 +199,10 @@ HEX_HIGH, HEX_KEPT = 440, 0.5
 # Two signs side by side are one, `->` and `>=` and `||`, and each has
 # Lucida Grande's room, which is a text's: there they are two. Beside
 # another, a sign has no more than this at that side (these have; those
-# are only beside), as a glyph of its own with that side less, the
-# other, or both. A hyphen beside a hyphen is as it was: a flag's two
+# are only beside, and what encloses is: the ! of `cfg!(`, a closure's
+# bars), as a glyph of its own with that side less, the other, or both. A hyphen beside a hyphen is as it was: a flag's two
 # are two. A bar keeps more: two strokes that near are one stroke.
-NEAR, NEARED, BESIDE, NEARS = {"|": 70}, "+=<>-|!~^", "*&%/:", ("left", "right", "both")
+NEAR, NEARED, BESIDE, NEARS = {"|": 70}, "+=<>-|!~^", "*&%/:()[]{}", ("left", "right", "both")
 NEAR.update({ch: 55 for ch in NEARED if ch not in NEAR})
 # And what encloses nothing is this far apart, or `()` is an oval and
 # the feet of `[]` meet.

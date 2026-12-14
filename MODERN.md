@@ -81,12 +81,14 @@ windows put away out of the tiling, which is the core's
   so before its digits do (not `10x10`'s, nor a word's); two signs side
   by side nearer, by the same `calt`, in the sans and the serif: each
   has Lucida Grande's room, which is a text's, and in it `->` and `>=`
-  and `||` are two signs each, so beside another a sign is a glyph
+  and `||` are two signs each, so beside another, or beside what
+  encloses (the `!` of `cfg!(`, a closure's bars), a sign is a glyph
   with that side less (but a hyphen beside a hyphen, a flag's), and
   what encloses nothing is further apart the same way, `()` and `[]`
   and `{}`, where it was an oval and feet that met (the mono's are in
   their cells); a grave around a word with a quote's room, not a
-  figure's; its italic a
+  figure's, and less of it at its left, which its lean takes from the
+  word before it; its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
   and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`
