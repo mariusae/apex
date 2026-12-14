@@ -541,6 +541,13 @@ def build(bold, out):
     # already
     shapes.update(B.signs(up, u, 70 * u, bold, "`~"))
     roman = face.letters(shapes, WIDTH, OFF)
+    # a star among a program's signs is one of them (`a * b`, `**`,
+    # `/* */`), not a mark over a word as a text's is: on the line the
+    # plus and the minus are on, where Go Mono's rides a pixel over it
+    middle = lambda g: (min(y for c in roman[g][0] for _, y, _ in c) + max(y for c in roman[g][0] for _, y, _ in c)) / 2
+    star, plus = (up.getBestCmap()[ord(ch)] for ch in "*+")
+    down = middle(star) - middle(plus)
+    roman[star] = ([[(x, y - down, f) for x, y, f in c] for c in roman[star][0]], roman[star][1])
     box = boxes()
     print(B.write(sources[0], "Apex Mono", "Bold" if bold else "Regular", roman, out, CELL, box))
 

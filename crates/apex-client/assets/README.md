@@ -43,7 +43,8 @@
     `go/`: the first Go's sans in other widths, the second
     (`exp/type/serif.py`) Go Mono's letters at widths of their own, their
     serifs shorter, the third (`exp/type/mono.py`) Go Mono without its
-    serifs, in a narrower cell, with boxes and blocks of its own; the
+    serifs, in a narrower cell, with boxes and blocks of its own, its
+    asterisk on the line its plus is on; the
     sans's italics are cursive (`exp/type/italic.py`: arches that
     leave their stems low, one bowl to `a d g q`), and the
     serif's have a pen's turns. Their dots are round; `ss01`
