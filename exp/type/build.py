@@ -234,7 +234,11 @@ class Sans:
             weight = across + (down - across) * abs(nx)
             return (weight * (math.hypot(k * nx, ny) - 1) - self.more * abs(nx)) / 2
 
-        return offset(cs, k, taken) if self.more else stretch(cs, k, self.stroke)
+        if not self.more:
+            return stretch(cs, k, self.stroke)
+        # (a dot is no stroke: it is the dot it was)
+        dot = lambda c: len(c) == 4 and all(max(p[i] for p in c) - min(p[i] for p in c) < DOT[1] * self.u for i in (0, 1))
+        return [(stretch([c], k, self.stroke) if dot(c) else offset([c], k, taken))[0] for c in cs]
 
     def design(self, ch):
         return design(ch, self.bold)
