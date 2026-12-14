@@ -69,7 +69,11 @@ windows put away out of the tiling, which is the core's
   it: Intel One Mono's idea, in a drawing of the faces'
   own), with room on the side its point is on, so it is no parenthesis
   and does not run into one; a bracket with longer feet in the room it
-  had, so it is no parenthesis either; and the sans's `+ < > =` as
+  had, so it is no parenthesis either; a parenthesis that is a pen's
+  stroke, bowed further, heavy in the middle and thin at its ends, so
+  it is no stem beside an l's or a bar's, where Lucida Grande's, a
+  shallow bow of a stem's weight from end to end, was one more of
+  them (the mono's is Go's, which bows as far); and the sans's `+ < > =` as
   large as Lucida Grande's in their room; a colon between two figures
   (a time's, `19:03:47`) raised to the middle of their height, where a
   colon's own place is a small letter's and a tenth of the em low --

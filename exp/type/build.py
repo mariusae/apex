@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.122"
+VERSION = "0.123"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -80,7 +80,7 @@ ROMAN = {
     # foot to the right, so the one after a word is further from it at
     # the letters' height than the one before, and has less at its left
     "`": (40, None, 90),
-    "(": (72, None, 44), ")": (44, None, 72), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
+    "(": (62, None, 44), ")": (44, None, 62), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
     # paths and flags are half of what apex shows: a slash with room
     # (Lucida Grande's), a hyphen that is not a minus and does not run
     # into the next
@@ -127,9 +127,17 @@ CURL, BULGE, LIFT, NIB, TAPER, ACROSS, REACH = 0.31, 0.70, 8, 0.10, (0.38, 150),
 # A bracket is told from a parenthesis by its feet: how much longer they
 # are (in the room it had: Lucida Grande's width still).
 FOOT = 40
+# A parenthesis is told from a stem beside it, an l's or a bar's. Lucida
+# Grande's is a text's: a shallow bow of a stem's weight from end to
+# end, which among stems is one more, a little bent. It is a pen's
+# stroke: how far it bows in either weight; its weight in the middle to
+# a stem's (a bold one's is no more than its stem: more, and it is a
+# crescent); how much of that it has at its ends, and from how far; and
+# how much of its height it is near upright for.
+PAREN = ({False: 180, True: 190}, {False: 1.12, True: 0.94}, 0.45, 330, 0.42)
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (20, None, 20), "|": (148, None, 149),
-    "(": (60, None, 36), ")": (36, None, 60), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
+    "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
     "&": (36, 619, 42),
 }
 # And its bold's, where that is not the regular's made bold by rule.
@@ -142,7 +150,7 @@ BOLDS = {
     "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
     "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
-    "(": (60, None, 42), ")": (42, None, 60), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
+    "(": (50, None, 42), ")": (42, None, 50), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
 }
 # An underscore's drop from the baseline, and how far over the next it is.
 DROP, JOIN = 96, 6
@@ -347,7 +355,23 @@ def brace(foot, top, wide, down, across):
     return [upper, [(x, 2 * mid - y, f) for x, y, f in upper][::-1]]
 
 
-def signs(font, u, weight, bold, which="`^~{}[]", upright=None, braced=BRACE):
+def paren(foot, top, bow, down, tip, far, upright):
+    """A left parenthesis from `foot` to `top`, its middle at 0: a pen's
+    stroke `down` heavy there and `tip` of it at its ends."""
+    mid, half = (top + foot) / 2, (top - foot) / 2
+    turn = bow * (1 - upright * 0.9)
+    way = [
+        (bow, top),
+        ((turn, top - half * 0.30), (0, mid + half * upright), (0, mid)),
+        ((0, mid - half * upright), (turn, foot + half * 0.30), (bow, foot)),
+    ]
+    c = script.stroke(way, down, down * 0.8, ((tip, far), (tip, far)))
+    # (its ends are cut across the stroke, and so go a little over)
+    over = (max(y for _, y, _ in c) - min(y for _, y, _ in c)) / (top - foot)
+    return [[(x, mid + (y - mid) / over, f) for x, y, f in c]]
+
+
+def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE):
     """The signs of `which` drawn anew, by `font`'s glyphs (see `TICK`
     and what follows it); those of `upright` as high again as they are to
     be made this wide. A brace is `braced` wide."""
@@ -381,6 +405,13 @@ def signs(font, u, weight, bold, which="`^~{}[]", upright=None, braced=BRACE):
         cs = brace(min(ys), max(ys), wide, down, down * ACROSS)
         out[cmap[ord("{")]] = [[(x * u, y * u, f) for x, y, f in c] for c in cs]
         out[cmap[ord("}")]] = [[((wide - x) * u, y * u, f) for x, y, f in c][::-1] for c in cs]
+    if "(" in which:
+        ys = [y / u for c in was("(") for _, y, _ in c]
+        bow, heavy, tip, far, straight = PAREN
+        cs = paren(min(ys), max(ys), bow[bold], stem(was("H"), FIGURES_HIGH * u / 4) / u * heavy[bold], tip, far, straight)
+        wide = max(x for c in cs for x, _, _ in c)
+        out[cmap[ord("(")]] = [[(x * u, y * u, f) for x, y, f in c] for c in cs]
+        out[cmap[ord(")")]] = [[((wide - x) * u, y * u, f) for x, y, f in c][::-1] for c in cs]
     for ch, way in (("[", 1), ("]", -1)):
         if ch in which:
             cs = was(ch)
