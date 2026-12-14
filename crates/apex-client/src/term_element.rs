@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use apex_core::{Cell, TermId, ViewId, WindowId};
-use apex_server::term::{FLAG_BOLD, FLAG_UNDERLINE, FLAG_WRAP};
+use apex_server::term::{FLAG_BOLD, FLAG_ITALIC, FLAG_UNDERLINE, FLAG_WRAP};
 
 use crate::app::Acme;
 use crate::text_element::{font_for, rgb, FontSpec, LANE, MARGIN};
@@ -144,8 +144,7 @@ impl Element for TermElement {
     ) -> Option<Prepaint> {
         let fontspec = font_for(true);
         let font = fontspec.font.clone();
-        let bold_font = gpui::Font { weight: crate::fonts::weight(gpui::FontWeight::BOLD), ..fontspec.font.clone() };
-        let bold_weight = bold_font.weight;
+        let bold_weight = crate::fonts::weight(gpui::FontWeight::BOLD);
         let run = move |len: usize, color: Hsla| TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
         let cell_w = window.text_system().shape_line("M".into(), fontspec.size, &[run(1, gpui::black())], None).width;
         let lh = fontspec.line_height;
@@ -239,7 +238,7 @@ impl Element for TermElement {
                     let len = line.len() - start;
                     cols.resize(line.len(), x as u16);
                     inks.push(fgc);
-                    let bold = flags & FLAG_BOLD != 0;
+                    let (bold, italic) = (flags & FLAG_BOLD != 0, flags & FLAG_ITALIC != 0);
                     // underlined text, and OSC 8 links (B3 on one plumbs it)
                     let ul = flags & FLAG_UNDERLINE != 0 || link != 0;
                     if ul {
@@ -249,12 +248,10 @@ impl Element for TermElement {
                         }
                     }
                     match runs.last_mut() {
-                        Some(r) if r.color == fgc && (r.font.weight == bold_weight) == bold => r.len += len,
+                        Some(r) if r.color == fgc && (r.font.weight == bold_weight) == bold && (r.font.style == gpui::FontStyle::Italic) == italic => r.len += len,
                         _ => {
                             let mut r = run(len, fgc);
-                            if bold {
-                                r.font = bold_font.clone();
-                            }
+                            r.font = face(r.font, flags);
                             runs.push(r);
                         }
                     }
@@ -405,5 +402,35 @@ impl Element for TermElement {
             });
             crate::lane::paint_lane(window, bounds, crate::lane::Lane { ground: th.body_bg, s0, s1, used: used || pp.lane, aimed: pp.lane, ticks: &[], here: pp.here, marks: stops.as_deref(), chosen: pp.chosen });
         });
+    }
+}
+
+/// A cell's face: the mono's, in its bold and its italic as the cell's
+/// flags say (SGR 1 and 3), either or both.
+fn face(mut font: gpui::Font, flags: u8) -> gpui::Font {
+    if flags & FLAG_BOLD != 0 {
+        font.weight = crate::fonts::weight(gpui::FontWeight::BOLD);
+    }
+    if flags & FLAG_ITALIC != 0 {
+        font.style = gpui::FontStyle::Italic;
+    }
+    font
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cells_flags_are_its_face() {
+        let mono = gpui::font("Apex Mono");
+        let plain = face(mono.clone(), FLAG_UNDERLINE | FLAG_WRAP);
+        assert_eq!(plain, mono, "an underline is drawn, not a face");
+        let italic = face(mono.clone(), FLAG_ITALIC);
+        assert_eq!((italic.style, italic.weight), (gpui::FontStyle::Italic, mono.weight));
+        let both = face(mono.clone(), FLAG_BOLD | FLAG_ITALIC);
+        assert_eq!((both.style, both.weight), (gpui::FontStyle::Italic, gpui::FontWeight::BOLD));
+        // (its features go with it: the cursive letters are the italic's)
+        assert_eq!(both.features, mono.features);
     }
 }

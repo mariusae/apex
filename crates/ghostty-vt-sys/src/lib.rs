@@ -309,8 +309,9 @@ mod tests {
     #[test]
     fn colours_and_attributes_come_as_the_shard_carries_them() {
         let mut t = Terminal::new(20, 2, 100).unwrap();
-        // bold, one of the sixteen; then an exact colour; then plain
-        t.write(b"\x1b[1;31mA\x1b[0m\x1b[38;2;10;20;30mB\x1b[0mC");
+        // bold, one of the sixteen; then an exact colour; then plain; then
+        // italic, and bold with it
+        t.write(b"\x1b[1;31mA\x1b[0m\x1b[38;2;10;20;30mB\x1b[0mC\x1b[3mD\x1b[1mE\x1b[0m");
         let s = t.screen();
         let c = |x: usize| s.cells[x];
         assert_eq!(c(0).flags & 1, 1, "bold");
@@ -318,6 +319,7 @@ mod tests {
         assert_eq!(c(1).fg, 0xff0a_141e, "an exact colour is exact");
         assert_eq!(c(2).fg, 0, "the default ink");
         assert_eq!(c(2).flags, 0);
+        assert_eq!((c(3).flags, c(4).flags), (2, 3), "italic, and bold italic");
     }
 
     #[test]
