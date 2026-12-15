@@ -28,6 +28,7 @@ pub mod proto;
 pub mod providers;
 pub mod remote;
 pub mod resume;
+pub mod settle;
 pub mod shellmarks;
 pub mod term;
 pub mod term_loop;
@@ -67,6 +68,8 @@ pub enum ServerEvent {
     Edit(Box<EditRun>),
     /// A watched directory reported this path.
     File(PathBuf),
+    /// A file that changed, read once it was whole (`follow`).
+    Settled(Box<settle::Settled>),
     /// Time to look again without being told (`Server::rescan`).
     Rescan,
 }
@@ -314,8 +317,12 @@ pub struct Server {
     /// it: when it was changed, and how long it was. A file with none
     /// has not been looked at since it was read.
     stamps: HashMap<PathBuf, Option<(Option<std::time::SystemTime>, u64)>>,
-    /// Subscribed files that changed, for the host to report.
-    changed: BTreeSet<PathBuf>,
+    /// Subscribed files that changed, and what they are now, for the
+    /// host to report.
+    changed: Vec<(PathBuf, apex_blob::wire::Said)>,
+    /// The files that changed and are waited for to be whole, each on a
+    /// thread of its own, which stops when its entry here goes (`follow`).
+    following: HashMap<PathBuf, std::sync::Arc<()>>,
     /// Dumps `Load` read, for the daemon to make sessions of.
     loads: Vec<apex_core::dump::Dump>,
     /// The windows whose status asks for the user (done, blocked,
@@ -423,7 +430,8 @@ impl Server {
             plumb_starts: Vec::new(),
             subscribed: BTreeSet::new(),
             stamps: HashMap::new(),
-            changed: BTreeSet::new(),
+            changed: Vec::new(),
+            following: HashMap::new(),
             loads: Vec::new(),
             asking: None,
         };
@@ -1238,13 +1246,8 @@ impl Server {
             h.set_colors(&colors);
         }
         match ev {
-            ServerEvent::File(path) => {
-                let named = self.watches.as_named(&path);
-                if self.subscribed.contains(&named) {
-                    self.changed.insert(named);
-                }
-                props.extend(self.file_changed(view, &path));
-            }
+            ServerEvent::File(path) => props.extend(self.file_changed(view, &path)),
+            ServerEvent::Settled(s) => props.extend(self.settled(view, *s)),
             ServerEvent::Rescan => props.extend(self.rescan(view)),
             ServerEvent::Term(id, ev) => {
                 let Some(h) = self.terms.get_mut(&id) else { return props };
@@ -1505,9 +1508,9 @@ impl Server {
         self.sync_watches(view);
     }
 
-    /// Subscribed files that changed since the last call.
-    pub fn take_changed(&mut self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.changed).into_iter().collect()
+    /// Subscribed files that changed since the last call, as they are now.
+    pub fn take_changed(&mut self) -> Vec<(PathBuf, apex_blob::wire::Said)> {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn sync_watches(&mut self, view: &Node) {
@@ -1543,6 +1546,8 @@ impl Server {
         let mut files: Vec<PathBuf> = view.state.buffers.values().filter(|b| b.kind == WinKind::File && !b.scratch && b.name.starts_with('/')).map(|b| PathBuf::from(&b.name)).collect();
         files.extend(self.subscribed.iter().cloned());
         self.stamps.retain(|p, _| files.contains(p));
+        // (one no one shows any more is waited for no longer)
+        self.following.retain(|p, _| files.contains(p));
         for p in files {
             let now = std::fs::metadata(&p).ok().map(|m| (m.modified().ok(), m.len()));
             // one not looked at before is looked at as one that moved:
@@ -1550,9 +1555,6 @@ impl Server {
             // for, and what happened to it between that and now, before
             // any watch of its directory had started, nothing else tells
             if self.stamps.insert(p.clone(), now) != Some(now) {
-                if self.subscribed.contains(&p) {
-                    self.changed.insert(p.clone());
-                }
                 props.extend(self.path_changed(view, &p));
             }
         }
@@ -1579,17 +1581,89 @@ impl Server {
         props
     }
 
+    /// The file window on `path`, if one is open: its buffer.
+    fn buffer_on<'a>(view: &'a Node, path: &Path) -> Option<&'a apex_core::buffer::Buffer> {
+        let name = path.to_string_lossy();
+        view.state.buffers.values().find(|b| b.name == name && b.kind == WinKind::File && !b.scratch)
+    }
+
+    /// A text is read now; a file's bytes, and a file subscribed to,
+    /// once it is whole (`follow`).
     fn path_changed(&mut self, view: &Node, path: &Path) -> Vec<Proposal> {
-        let name = path.to_string_lossy().to_string();
-        let Some(buf) = view.state.buffers.values().find(|b| b.name == name && b.kind == WinKind::File && !b.scratch) else { return Vec::new() };
-        let was_here = buf.bytes.is_some() || self.known().seen.contains(path) || self.watches.written.contains_key(path);
-        let read = match self.read_as(buf, path) {
+        let buf = Self::buffer_on(view, path);
+        let held = buf.and_then(|b| b.bytes.as_ref());
+        if held.is_some() || self.subscribed.contains(path) {
+            self.follow(path, held.and_then(|b| apex_blob::Hash::parse(&b.id)));
+        }
+        match buf {
+            Some(buf) if buf.bytes.is_none() => {
+                let read = self.read_as(buf, path);
+                self.path_read(buf, path, read)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `path` changed: read on a thread once it is whole
+    /// (`settle::settle`), which says so (`ServerEvent::Settled`). One
+    /// waited for already is waited for by the same.
+    fn follow(&mut self, path: &Path, held: Option<apex_blob::Hash>) {
+        if self.following.contains_key(path) {
+            return;
+        }
+        let here = std::sync::Arc::new(());
+        let wanted = std::sync::Arc::downgrade(&here);
+        self.following.insert(path.to_path_buf(), here);
+        let (tx, store, path) = (self.tx.clone(), self.blobs.clone(), path.to_path_buf());
+        std::thread::spawn(move || {
+            if let Some(s) = settle::settle(&store, &path, held, &|| wanted.strong_count() > 0) {
+                let _ = tx.unbounded_send(ServerEvent::Settled(Box::new(s)));
+            }
+        });
+    }
+
+    /// A file that changed is whole, and this is what it is: said to
+    /// those subscribed, and its buffer's if it has one of bytes. One
+    /// changed again since it was read is waited for again, and what was
+    /// read let go.
+    fn settled(&mut self, view: &Node, s: settle::Settled) -> Vec<Proposal> {
+        self.following.remove(&s.path);
+        if settle::stamp(&s.path) != s.stamp {
+            let again = self.path_changed(view, &s.path);
+            if !s.restless {
+                return again;
+            }
+        }
+        let read = match &s.said {
+            apex_blob::wire::Said::Version { id, manifest } => Ok(Read::Bytes(apex_core::buffer::Bytes { id: id.hex(), len: manifest.len() })),
+            apex_blob::wire::Said::Gone(_) if s.stamp.is_none() => Err(std::io::ErrorKind::NotFound.into()),
+            apex_blob::wire::Said::Gone(why) => Err(std::io::Error::other(why.clone())),
+        };
+        if self.subscribed.contains(&s.path) {
+            self.changed.push((s.path.clone(), s.said));
+        }
+        let Some(buf) = Self::buffer_on(view, &s.path).filter(|b| b.bytes.is_some()) else { return Vec::new() };
+        match read {
+            // never finished: what is held stays, as it does when the
+            // file is gone, and is stale; `Get` takes it as it is
+            Ok(read) if !s.whole => {
+                let id = read.id().to_string();
+                if buf.disk_hash.as_deref() == Some(id.as_str()) { Vec::new() } else { vec![Proposal::Disk { buffer: buf.id, hash: Some(id) }] }
+            }
+            read => self.path_read(buf, &s.path, read),
+        }
+    }
+
+    /// The file at `path`, which changed, read as `buf` holds one.
+    fn path_read(&mut self, buf: &apex_core::buffer::Buffer, path: &Path, read: std::io::Result<Read>) -> Vec<Proposal> {
+        let read = match read {
             Ok(read) => read,
             // was there, now gone (deleted, renamed away): what is held
             // stays, a clean buffer's too, and the buffer is stale as a
             // dirty one is whose file changed, so `Get` shows and `Put`
             // asks first. A name that never had a file is only new.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let was_here = buf.bytes.is_some() || self.known().seen.contains(path) || self.watches.written.contains_key(path);
                 if !was_here || buf.disk_hash.is_none() {
                     return Vec::new();
                 }

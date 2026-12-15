@@ -217,12 +217,31 @@ pub trait Host: Send + Sync {
     fn write(&self, path: &str, id: Hash) -> Result<(), String>;
 }
 
-/// Version `id` whole, by its id alone: its manifest as `store` has it
-/// or the host sends it, then `fetch`.
-pub fn fetch_id(host: &dyn Host, store: &Store, id: Hash, base: Option<Hash>, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+/// The longest version another is asked for as a patch from before
+/// anything is known of it (`fetch_id`): longer, and the host reading
+/// both takes longer than asking which chunks are new.
+const PATCH_FIRST: usize = 128 << 20;
+
+/// Version `id` whole, by its id alone: as a patch from `base`, where
+/// that is whole here -- a file followed as it changes, each version in
+/// one round trip and as little as is new in it -- else its manifest as
+/// `store` has it or the host sends it, then `fetch`.
+pub fn fetch_id(host: &dyn Host, store: &Store, id: Hash, mut base: Option<Hash>, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
     let m = match store.manifest(&id) {
         Some(m) => m,
         None => {
+            if let Some((b, old)) = base.filter(|b| *b != id).and_then(|b| Some((b, store.read(&b)?))).filter(|(_, old)| old.len() <= PATCH_FIRST) {
+                // (what it makes is held to its name: a patch that made
+                // anything else is as none)
+                let new = host.patch(b, id).and_then(|p| patch::apply(&old, &p, patch::MOST).ok());
+                if let Some(new) = new {
+                    if store.add(&new).map_err(|e| e.to_string())?.0 == id {
+                        return Ok(new);
+                    }
+                }
+                // (and not asked for again)
+                base = None;
+            }
             let mut got = None;
             host.get(&[id], &mut |h, b| {
                 if h == id {
@@ -547,11 +566,20 @@ impl Host for HereHost {
             let mut last: Option<Result<Hash, String>> = have.map(Ok);
             let mut seen = None;
             let mut first = true;
-            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            let wanted = || !stopped.load(std::sync::atomic::Ordering::Relaxed);
+            while wanted() {
+                let now = crate::settle::stamp(&path);
                 if first || now != seen {
-                    (first, seen) = (false, now);
-                    let said = version(&store, &path);
+                    // (what it is now, at once; a change, once whole)
+                    let said = if first {
+                        seen = now;
+                        version(&store, &path)
+                    } else {
+                        let Some(s) = crate::settle::settle(&store, &path, None, &wanted) else { return };
+                        seen = s.stamp;
+                        s.said
+                    };
+                    first = false;
                     let id = match &said {
                         Said::Version { id, .. } => Ok(*id),
                         Said::Gone(why) => Err(why.clone()),
@@ -634,6 +662,80 @@ mod tests {
         assert_eq!(Ask::of("GET", &format!("patch?from={h}&to={h}"), &[]), Ok(Ask::Patch { from: h, to: h }));
         assert_eq!(Ask::of("POST", "get", &[]), Ok(Ask::Get));
         assert!(Ask::of("DELETE", "get", &[]).is_err());
+    }
+
+    /// A host that counts what it is asked, and the bytes it sends.
+    struct Counted(HereHost, std::sync::Mutex<(Vec<&'static str>, usize)>);
+
+    impl Counted {
+        fn note(&self, what: &'static str, n: usize) {
+            let mut c = self.1.lock().unwrap();
+            c.0.push(what);
+            c.1 += n;
+        }
+    }
+
+    impl Host for Counted {
+        fn version(&self, path: &str) -> Said {
+            self.note("version", 0);
+            self.0.version(path)
+        }
+        fn watch(&self, path: &str, have: Option<Hash>) -> Watch {
+            self.0.watch(path, have)
+        }
+        fn get(&self, hs: &[Hash], got: &mut dyn FnMut(Hash, Vec<u8>)) -> Result<(), String> {
+            let mut n = 0;
+            let r = self.0.get(hs, &mut |h, b| {
+                n += b.len();
+                got(h, b)
+            });
+            self.note("get", n);
+            r
+        }
+        fn missing(&self, hs: &[Hash]) -> Result<Vec<Hash>, String> {
+            self.0.missing(hs)
+        }
+        fn put(&self, chunks: &[(Hash, &[u8])]) -> Result<(), String> {
+            self.0.put(chunks)
+        }
+        fn patch(&self, from: Hash, to: Hash) -> Option<Vec<u8>> {
+            let p = self.0.patch(from, to);
+            self.note("patch", p.as_ref().map_or(0, Vec::len));
+            p
+        }
+        fn put_patch(&self, from: Hash, to: Hash, patch: &[u8]) -> Result<(), String> {
+            self.0.put_patch(from, to, patch)
+        }
+        fn write(&self, path: &str, id: Hash) -> Result<(), String> {
+            self.0.write(path, id)
+        }
+    }
+
+    #[test]
+    fn a_version_after_one_held_comes_in_one_asking_as_what_is_new() {
+        let (dir, app, here) = pair("follow");
+        let one = noise(4 << 20, 11);
+        let mut two = one.clone();
+        two.splice(2_000_000..2_000_100, noise(900, 12));
+        let (a, b) = (here.0.add(&one).unwrap().0, here.0.add(&two).unwrap().0);
+        let host = Counted(here, Default::default());
+        let asked = || std::mem::take(&mut *host.1.lock().unwrap());
+        // nothing held: its manifest, and its chunks
+        assert_eq!(fetch_id(&host, &app, a, None, &mut |_, _| {}).unwrap(), one);
+        assert_eq!(asked().0, ["get", "get"]);
+        // the next: only what is new of it
+        assert_eq!(fetch_id(&host, &app, b, Some(a), &mut |_, _| {}).unwrap(), two);
+        let (what, sent) = asked();
+        assert!(what == ["patch"] && sent < 5_000, "{what:?}: {sent} bytes");
+        // and back (Undo): here already, and nothing asked
+        assert_eq!(fetch_id(&host, &app, a, Some(b), &mut |_, _| {}).unwrap(), one);
+        assert!(asked().0.is_empty());
+        // one the host cannot patch from: as with nothing held
+        let mine = app.add(b"only here").unwrap().0;
+        let three = host.0 .0.add(&noise(100_000, 13)).unwrap().0;
+        assert_eq!(fetch_id(&host, &app, three, Some(mine), &mut |_, _| {}).unwrap(), noise(100_000, 13));
+        assert_eq!(asked().0, ["patch", "get", "get"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An app's store and a host's, the host reached by its answers.

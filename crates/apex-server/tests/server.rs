@@ -2449,6 +2449,21 @@ fn a_directory_lists_its_names_in_columns_to_fit_its_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What comes of `path`, a file of bytes, having changed: it is read on
+/// a thread once it is whole, and only then is anything proposed.
+fn changed(server: &mut Server, log: &mut Log, node: &Node, rx: &mut futures::channel::mpsc::UnboundedReceiver<ServerEvent>, path: &std::path::Path) -> Vec<Proposal> {
+    assert!(server.pump(log, node, ServerEvent::File(path.to_path_buf())).is_empty(), "read where everyone waits");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        match rx.try_recv() {
+            Ok(ev @ ServerEvent::Settled(_)) => return server.pump(log, node, ev),
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    panic!("{}: never settled", path.display());
+}
+
 /// A file that is not text opens as itself: a PDF, an image, an SVG,
 /// anything with a NUL in it. Its buffer holds its bytes, a version in
 /// the host's store (`Buffer::bytes`), not the file as U+FFFD; a change
@@ -2457,7 +2472,7 @@ fn a_directory_lists_its_names_in_columns_to_fit_its_window() {
 /// another encoding is text still.
 #[test]
 fn a_file_that_is_not_text_opens_as_itself() {
-    let (mut log, mut node, col, mut server, _rx) = session();
+    let (mut log, mut node, col, mut server, mut rx) = session();
     let dir = tempdir("media");
     std::fs::write(dir.join("paper.pdf"), b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n").unwrap();
     std::fs::write(dir.join("logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
@@ -2555,15 +2570,28 @@ fn a_file_that_is_not_text_opens_as_itself() {
     // our own write is no change; another's, the buffer follows when it
     // is clean, and is flagged stale when it is not
     let file = dir.join("paper.pdf");
-    assert!(server.pump(&mut log, &node, ServerEvent::File(file.clone())).is_empty());
-    std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n").unwrap();
-    let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
+    assert!(changed(&mut server, &mut log, &node, &mut rx, &file).is_empty());
+    std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n%%EOF\n").unwrap();
+    let props = changed(&mut server, &mut log, &node, &mut rx, &file);
     perform(&mut node, &mut log, props);
     let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
     assert!(!dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
+    // one that never came to its end (what wrote it died): what is held
+    // stays, and is stale; whole after all, it is followed
+    let half = b"%PDF-1.7\nrewritten on the ho".to_vec();
+    std::fs::write(&file, &half).unwrap();
+    let (id, manifest) = server.blobs.add(&half).unwrap();
+    let said = apex_server::settle::Settled { path: file.clone(), stamp: apex_server::settle::stamp(&file), said: apex_blob::wire::Said::Version { id, manifest }, whole: false, restless: false };
+    let props = server.pump(&mut log, &node, ServerEvent::Settled(Box::new(said)));
+    perform(&mut node, &mut log, props);
+    assert!(node.state.buffer(b).unwrap().stale() && !dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
+    std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n%%EOF\n").unwrap();
+    let props = changed(&mut server, &mut log, &node, &mut rx, &file);
+    perform(&mut node, &mut log, props);
+    assert!(!node.state.buffer(b).unwrap().stale() && node.bytes_of(pdf).unwrap().id == on_disk);
     node.set_bytes(&mut log, b, now.clone()).unwrap();
-    std::fs::write(&file, b"%PDF-1.7\nand again\n").unwrap();
-    let props = server.pump(&mut log, &node, ServerEvent::File(file.clone()));
+    std::fs::write(&file, b"%PDF-1.7\nand again\n%%EOF\n").unwrap();
+    let props = changed(&mut server, &mut log, &node, &mut rx, &file);
     perform(&mut node, &mut log, props);
     assert!(node.state.buffer(b).unwrap().stale() && node.bytes_of(pdf) == Some(&now));
     // what the change here was made from is kept, the disk's moved on

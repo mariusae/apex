@@ -460,8 +460,8 @@ impl Daemon {
                         let changed = s.server.take_changed();
                         let clips = s.server.take_clips();
                         d.after(&name, props);
-                        for p in changed {
-                            d.file_changed(sid, &p);
+                        for (p, said) in changed {
+                            d.file_changed(sid, &p, &said);
                         }
                         // OSC 52: every UI on the session gets the text
                         let uis: Vec<u64> = d.conns.iter().filter(|(_, c)| c.session == Some(sid) && c.kind == AttachmentKind::Ui).map(|(id, _)| *id).collect();
@@ -1953,25 +1953,17 @@ impl Daemon {
         self.send(id, ServerMsg::Io { stream, frame: IoFrame::End });
     }
 
-    /// A subscribed file changed: every watch stream on it, in every
-    /// connection of the session, carries the file again.
-    fn file_changed(&mut self, sid: u64, path: &Path) {
-        // those watching its bytes (`apex-blob:`): its version, read into
-        // the store on a thread, to each
-        let blob_watchers: Vec<(u64, u32)> = self
+    /// A subscribed file changed, and is `said` now: so to every watch
+    /// stream on it, in every connection of the session.
+    fn file_changed(&mut self, sid: u64, path: &Path, said: &apex_blob::wire::Said) {
+        let watchers: Vec<(u64, u32)> = self
             .conns
             .iter()
             .filter(|(_, c)| c.session == Some(sid))
             .flat_map(|(id, c)| c.streams.iter().filter(|(_, st)| matches!(st, IoStream::BlobWatch { path: p } if p == path)).map(|(sn, _)| (*id, *sn)))
             .collect();
-        if let (false, Some(store)) = (blob_watchers.is_empty(), self.blobs.clone()) {
-            let (tx, path) = (self.tx.clone(), path.to_path_buf());
-            thread::spawn(move || {
-                let said = crate::blobs::version(&store, &path).encode();
-                for (id, stream) in blob_watchers {
-                    let _ = tx.send(Event::Io(id, stream, IoUp::Data(said.clone())));
-                }
-            });
+        for (id, stream) in watchers {
+            self.io_up(id, stream, IoUp::Data(said.encode()));
         }
     }
 
