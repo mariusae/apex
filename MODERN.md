@@ -383,16 +383,32 @@ windows put away out of the tiling, which is the core's
   showed, a directory, a page with its address and name, a terminal
   with its directory, its label, its last command and how its program
   said it is brought back (below), win's transcript with its
-  directory. Not a scratch window or +Errors; and a face taken away is
+  directory. Any other window -- one of no name, a scratch window,
+  errors, output, a tool's, and a file closed with changes not saved --
+  is one whose text is nowhere else, and it is kept with its text: the
+  window as a session's dump has it (`dump::Kept`: its tag, its label,
+  its marks, its selection), in a file of its own beside the list
+  (`closed/`, the user's alone to read), for a day. Then it goes, text
+  and row; a file's row stays, as the file on disk. Only an empty window
+  nobody named is not remembered; and a face taken away is
   no window closed (a window closed is remembered as its own body,
-  whatever face it showed). Opened
+  whatever face it showed). Windows that go in a session while the app's
+  window shows another are noticed when it is shown again. Opened
   again (a row of the menu, or ⌘⇧T, File ▸ Reopen Closed Window, the
   command `Reopen`, for the last): the file at that line, the
   directory, the page; a terminal whose program said how it resumes
   is a new terminal there running that, as a restored one does (its
   row says "resumes"); any other terminal a new shell where it was
   ("new shell" -- its last command is never run again); a transcript,
-  Win there. What is open again is closed no longer.
+  Win there; a window kept, with its text, untitled and unsaved still
+  when it was. A file's unsaved text (its row says "unsaved") is put over
+  the file as it is now, so an Undo is the file, and a file another has
+  written since is stale, as ever, and merged at Put; with the file open
+  here again it is put in that window, one change to undo. A tool's
+  window starts its tool again when it said how and the tool is gone, as
+  a restored one does; else it is what it showed. What is open again is
+  closed no longer -- but for unsaved text, which a file open again has
+  not got.
 - **Palettes.** The picker (⌘T) and the lists that come with it in the
   middle of the window (⌘⇧O, ⌘O, ⌘P -- the command palette, which was
   ⌘⇧P) are drawn as the windows' menu is, one kind of thing with it: a

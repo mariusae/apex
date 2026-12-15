@@ -1552,8 +1552,8 @@ this one (detach, attach).
   kept in `recent-files` on this machine, noticed as windows go -- a
   file with the line it showed, a directory, a page, a terminal with
   how its program is resumed, win's transcript: `finder::Closed`, and
-  `Reopen` for what opening each again does; never a scratch window,
-  +Errors or a lens), ranked
+  `Reopen` for what opening each again does; any other window with its
+  text, which is nowhere else, kept for a day; never a lens), ranked
   as Zed ranks: nothing typed, the open windows alone, in layout order
   (the closed are there to be found by name, not scrolled
   through -- the sidebar's menu, ⌘⇧A, lists them, and ⌘⇧T opens the

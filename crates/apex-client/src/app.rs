@@ -1024,20 +1024,11 @@ pub struct Acme {
     /// Pages' outlines as the finder parsed them from their HTML, by buffer, with
     /// the version they were parsed at: a page not shown has no outline
     /// from the page itself.
-    /// The windows as of the last look, each as it would be remembered
-    /// were it closed (`finder::closed_of`), to notice closings; and what
-    /// told that state of the session from the next.
-    pub last_windows: std::collections::BTreeMap<WindowId, crate::finder::Closed>,
-    pub last_stamp: u64,
-    /// The replica those were seen in, by its attachment: one made anew
-    /// starts with no windows, and none of them was closed.
-    pub last_attachment: Option<AttachmentId>,
+    /// The windows as of the last look, to notice closings.
+    pub closings: crate::finder::Closings,
     /// The session's windows by when the keys were last in them, the
     /// latest first: the order the sidebar's menu lists them in.
     pub win_recent: Vec<WindowId>,
-    /// The session those windows were in: after a switch they are the
-    /// other session's, not closed ones of this.
-    pub last_windows_of: Option<SessionUrl>,
     /// A new window with the picker open and nothing attached yet: it
     /// closes if the picker is dismissed, and is not remembered.
     /// The tools menu while B4 is held.
@@ -2564,11 +2555,8 @@ impl Acme {
             page_cursor_now: false,
             page_keys: Vec::new(),
             finder: None,
-            last_windows: std::collections::BTreeMap::new(),
-            last_stamp: 0,
-            last_attachment: None,
+            closings: Default::default(),
             win_recent: Vec::new(),
-            last_windows_of: None,
             menu: None,
             menu_last: None,
             menu_opened: None,

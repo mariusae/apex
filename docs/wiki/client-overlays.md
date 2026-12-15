@@ -157,25 +157,26 @@ With a query, `Finder::rank` appends `Finder::typed(q)` to what was found: a `Pi
 
 ### Recently closed windows
 
-`track_closed` runs on every `sync`, so it does as little as it can: it sums the replica's applied sequence numbers into a stamp and returns when the stamp has not changed (only refreshing page titles, which the client alone knows). When the session has changed, it maps every window through `closed_of(node, w, title)` and compares the result with the last look. It resets its baseline whenever the window's session URL changes, so switching tabs does not count as closing.
+`track_closed` runs on every `sync`, so it does as little as it can: it sums the replica's applied sequence numbers into a stamp and returns when the stamp has not changed (only refreshing page titles, which the client alone knows). When the session has changed, `Closings::look` makes a `Seen` of every window and compares the result with the last look. A `Seen` is what `closed_of(node, w, title)` says, and what there is to keep of the window's text (`Keep`, no copy: the replica's rope). Switching tabs does not count as closing: the windows of the session left are held, by its URL and attachment, and compared when that session is shown again, so a window closed there meanwhile is noticed.
 
-`closed_of` says what would be remembered if the window closed now:
+What would be remembered if the window closed now:
 
 | Window | `Closed` | `Closed::reopen()` |
 |---|---|---|
-| A named file (not scratch) | `File { path, line }`, the line at the top of its view | `Reopen::File { path, line }` |
+| A named file (not scratch), as on disk | `File { path, line }`, the line at the top of its view | `Reopen::File { path, line }` |
 | A directory | `Dir { path }` | `Reopen::Dir` |
 | A page at an address | `Web { url, title }` | `Reopen::Web { url }` |
 | A terminal whose program said how to resume it (OSC 7577) | `Term { dir, label, last, resume: Some(..) }` | `Reopen::Resume { dir, cmd }` |
 | Any other terminal | `Term { dir, label, last, resume: None }` | `Reopen::Shell { dir }`; the last command is never run again |
 | A `win` transcript | `Win { dir }` | `Reopen::Win { dir }` |
-| A scratch window, +Errors, a tool's page | nothing | |
+| A file with changes not saved, a window of no name, a scratch window, errors, output, a tool's window or page | `Kept { id, at, kind, path, title, what, line }`, its text in a file of its own | `Reopen::Kept { id }` |
+| An empty window nobody named | nothing | |
 
 A face taken away is not a window closing: a lens is a face of its window, with no id, and `track_closed` sees windows. When ⌘W closes a window that shows a face, the window is what gets recorded, as its own body is (the terminal, not its conversation).
 
-A window that has gone is passed to `note_closed`, which keeps the 50 most recent per session, newest first, in `~/Library/Application Support/apex/recent-files`. Entries are de-duplicated by `Closed::key()`, which is what would be reopened (a file's line is ignored). Each line is `url<TAB>kind<TAB>fields…` with tabs and newlines escaped; a line whose second field is a path is read as a file from the older format. The list is per machine, not per replica. When a file, directory, page or resumed program appears that matches an entry, `forget_closed` drops the entry.
+A window that has gone is passed to `note_closed`, which keeps the 50 most recent per session, newest first, in `~/Library/Application Support/apex/recent-files`. Entries are de-duplicated by `Closed::key()`, which is what would be reopened (a file's line is ignored). Each line is `url<TAB>kind<TAB>fields…` with tabs and newlines escaped; a line whose second field is a path is read as a file from the older format. The list is per machine, not per replica. A `Kept` window's text is in `closed/ID.json` beside it (`dump::Kept`: the window and its buffer as a dump has them), mode 0600, `ID` the hash of it. Both are good for `KEPT_FOR`, a day: after it `Closed::by` turns a file's entry into a plain `File` and drops any other, and `sweep` removes the text. If another window still shows the buffer, nothing is kept. When a file, directory, page or resumed program appears that matches an entry, `forget_closed` drops the entry.
 
-`Acme::reopen(closed)` opens one again in the active column (or the last). Files, directories and pages go through `Proposal::Goto`, with `Pos::Line` for a file. Terminals send `ClientMsg::TermAgain { col, dir, resume }` and transcripts `ClientMsg::WinAgain { dir }`; in process, the client calls `Server::term_again` and `Server::win_again` directly. `term_again` makes a shell in the directory and, when `resume` is given and the session's `Resume.programs` still names the program, starts it exactly as a restored terminal does: `apex resume TICKET` typed at the first prompt (MODERN.md, "Programs resumed through a server restart"). The terminal's resume record reaches the client through `TermOp::Resume`, which the daemon appends to the term shard whenever the record changes. ⌘⇧T (`ReopenClosed`), File ▸ Reopen Closed Window and the command `Reopen` call `reopen_last`.
+`Acme::reopen(closed)` opens one again in the active column (or the last). Files, directories and pages go through `Proposal::Goto`, with `Pos::Line` for a file. Terminals send `ClientMsg::TermAgain { col, dir, resume }` and transcripts `ClientMsg::WinAgain { dir }`; in process, the client calls `Server::term_again` and `Server::win_again` directly. A `Kept` window goes as `ClientMsg::WindowAgain { col, window }`, for `Node::window_again` to make with the code that loads a dump. `term_again` makes a shell in the directory and, when `resume` is given and the session's `Resume.programs` still names the program, starts it exactly as a restored terminal does: `apex resume TICKET` typed at the first prompt (MODERN.md, "Programs resumed through a server restart"). The terminal's resume record reaches the client through `TermOp::Resume`, which the daemon appends to the term shard whenever the record changes. ⌘⇧T (`ReopenClosed`), File ▸ Reopen Closed Window and the command `Reopen` call `reopen_last`.
 
 ### The windows' menu
 

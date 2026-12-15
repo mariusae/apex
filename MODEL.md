@@ -273,15 +273,15 @@ empties in time. Then:
 
 *As built, a part of it:* there is now a list of what was lately
 closed (the windows' menu, ⌘⇧A; ⌘⇧T opens the last again;
-`finder::Closed`, MODERN.md). It remembers where a window was, not what
-was in it: a file comes back at the line it showed, from the disk; a
+`finder::Closed`, MODERN.md). It remembers where a window was, and what
+was in it only when that is nowhere else -- text not saved, a window of
+no name, errors, a tool's -- which it keeps for a day. A file comes back at the line it showed, from the disk; a
 directory and a page as they are now; a terminal as a new shell where
 it was -- its program resumed when the program said how (an agent's
 conversation), its last command never run again -- and a transcript as
-a new Win there. What was typed and not saved is not kept, a terminal's
-output is not, and nothing is put back where it stood. So Del still
-warns of a modified file, and the argument above stands: the shelf
-that would let the warning go has yet to hold the window itself.
+a new Win there. A terminal's output is not kept, and nothing is put
+back where it stood. Del still warns of a modified file: the text would
+be there for a day, and the warning could go.
 
 ### `+Recovered`
 

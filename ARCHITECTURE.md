@@ -462,7 +462,8 @@ to one place.
 
 **Session history kept per machine.** Recently closed windows (files,
 and since the sidebar's menu directories, pages, terminals and
-transcripts: `finder::Closed`) are kept on
+transcripts, and now every window, with its text for a day when that is
+nowhere else: `finder::Closed`) are kept on
 the machine (`finder.rs`, "the windows closed, per session, on this
 machine"), so a remote session's history depends
 on which machine you attach from. Put them in the session.

@@ -68,7 +68,7 @@
 //! session is walked for one. Only the rows in view are made.
 //! ⌘⇧T opens the last window closed again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -83,8 +83,10 @@ use crate::list::{List, Move, Which};
 use crate::pool::TabId;
 use crate::shell::BLINK;
 
-/// How many closed files a session remembers.
+/// How many closed windows a session remembers.
 const KEEP: usize = 50;
+/// How long what a closed window held, and no file does, is kept.
+const KEPT_FOR: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -616,9 +618,9 @@ pub fn score(query: &str, path: &str) -> Option<f64> {
 // ---- the windows closed, per session, on this machine ----------------------
 
 /// A window closed, as it is remembered: what it was, and what of it is
-/// needed to open it again. Never a scratch window or an errors window:
-/// nothing is lost with those. Nor a face, which is no window: one taken
-/// away is its window shown plain again.
+/// needed to open it again. Any window, but an empty one nobody named;
+/// and not a face, which is no window: one taken away is its window
+/// shown plain again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Closed {
     /// A file, and the line at the top of what it showed (1 the first; 0
@@ -633,6 +635,35 @@ pub enum Closed {
     Term { dir: String, label: Option<String>, last: Option<String>, resume: Option<apex_core::dump::DumpResume> },
     /// A shell's transcript (win's), and where it was.
     Win { dir: String },
+    /// A window whose text was nowhere else -- a file's not saved, one of
+    /// no name, a scratch window, errors, a tool's: the text is kept
+    /// (`keep`, under `id`) for `KEPT_FOR` from `at`.
+    Kept { id: String, at: u64, kind: WinKind, path: String, title: String, what: What, line: usize },
+}
+
+/// What a kept window was, for its row to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// A file's text, changed and not put: the file itself is at its path
+    /// when this is kept no longer.
+    File,
+    /// Text of no name.
+    Untitled,
+    /// A tool's, errors, a scratch window: called by a name of its own.
+    Scratch,
+}
+
+impl What {
+    fn name(self) -> &'static str {
+        match self {
+            What::File => "file",
+            What::Untitled => "untitled",
+            What::Scratch => "scratch",
+        }
+    }
+    fn parse(s: &str) -> Option<What> {
+        [What::File, What::Untitled, What::Scratch].into_iter().find(|w| w.name() == s)
+    }
 }
 
 /// What opening a closed window again does.
@@ -649,6 +680,8 @@ pub enum Reopen {
     Shell { dir: String },
     /// Win in `dir`.
     Win { dir: String },
+    /// The window with the text it had, as kept under `id`.
+    Kept { id: String },
 }
 
 impl Closed {
@@ -663,6 +696,7 @@ impl Closed {
             Closed::Term { dir, resume: Some(r), .. } if !r.argv.is_empty() => Reopen::Resume { dir: r.cwd.clone().unwrap_or_else(|| dir.clone()), cmd: r.argv.clone() },
             Closed::Term { dir, .. } => Reopen::Shell { dir: dir.clone() },
             Closed::Win { dir } => Reopen::Win { dir: dir.clone() },
+            Closed::Kept { id, .. } => Reopen::Kept { id: id.clone() },
         }
     }
 
@@ -679,7 +713,7 @@ impl Closed {
     /// a page's address, a terminal's directory.
     pub fn name(&self) -> &str {
         match self {
-            Closed::File { path, .. } | Closed::Dir { path } => path,
+            Closed::File { path, .. } | Closed::Dir { path } | Closed::Kept { path, .. } => path,
             Closed::Web { url, .. } => url,
             Closed::Term { dir, .. } | Closed::Win { dir } => dir,
         }
@@ -692,6 +726,7 @@ impl Closed {
             Closed::Web { title, .. } => title.clone(),
             Closed::Term { label, last, .. } => label.clone().or_else(|| last.clone()),
             Closed::Win { .. } => Some("win".to_string()),
+            Closed::Kept { what: What::Untitled | What::Scratch, title, .. } => Some(title.clone()),
             _ => None,
         }
     }
@@ -702,6 +737,7 @@ impl Closed {
             Closed::Dir { .. } => WinKind::Dir,
             Closed::Web { .. } => WinKind::Page,
             Closed::Term { .. } => WinKind::Term,
+            Closed::Kept { kind, .. } => *kind,
         }
     }
 
@@ -714,12 +750,19 @@ impl Closed {
             Closed::Web { .. } => Kind::Page,
             Closed::Term { .. } if matches!(self.reopen(), Reopen::Resume { .. }) => Kind::Agent,
             Closed::Term { .. } | Closed::Win { .. } => Kind::Term,
+            Closed::Kept { kind, .. } => crate::card::kind_as(*kind),
         }
     }
 
     /// What a terminal's row says opening it does, since it is not what
-    /// was closed: "resumes", or "new shell".
+    /// was closed: "resumes", or "new shell"; and what its name does not
+    /// say of text that was kept: that it is "unsaved", or "untitled".
     pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Closed::Kept { what: What::File, .. } => return Some("unsaved"),
+            Closed::Kept { what: What::Untitled, .. } => return Some("untitled"),
+            _ => {}
+        }
         match self.reopen() {
             Reopen::Resume { .. } => Some("resumes"),
             Reopen::Shell { .. } => Some("new shell"),
@@ -736,6 +779,7 @@ impl Closed {
             Closed::Web { url, title } => title.clone().unwrap_or_else(|| url.split_once("://").map_or(url.as_str(), |(_, rest)| rest).to_string()),
             Closed::Term { label, last, .. } => label.clone().or_else(|| last.clone()).unwrap_or_else(|| "Terminal".to_string()),
             Closed::Win { .. } => "win".to_string(),
+            Closed::Kept { title, .. } => title.clone(),
         }
     }
 
@@ -744,7 +788,9 @@ impl Closed {
     /// when inside it, `sidebar::shown`), a page's site.
     pub fn was(&self, cwd: &str) -> String {
         match self {
-            Closed::File { path, .. } | Closed::Dir { path } => {
+            // (a window that lives in a directory, and is no file there)
+            Closed::Kept { path, .. } if path.ends_with('/') => crate::sidebar::shown(path, cwd),
+            Closed::File { path, .. } | Closed::Dir { path } | Closed::Kept { path, .. } => {
                 let dir = crate::sidebar::split_name(path).1;
                 if dir.is_empty() { dir } else { crate::sidebar::shown(&format!("{dir}/"), cwd) }
             }
@@ -773,6 +819,7 @@ impl Closed {
                 out
             }
             Closed::Win { dir } => format!("win\t{}", esc(dir)),
+            Closed::Kept { id, at, kind, path, title, what, line } => format!("kept\t{}\t{at}\t{}\t{}\t{line}\t{}\t{}", esc(id), kind.name(), what.name(), esc(path), esc(title)),
         }
     }
 
@@ -790,8 +837,28 @@ impl Closed {
             "web" => Closed::Web { url: opt(1)?, title: opt(2) },
             "term" => Closed::Term { dir: opt(1)?, label: opt(2), last: opt(3), resume: (f.len() > 5).then(|| apex_core::dump::DumpResume { cwd: opt(4), argv: f[5..].to_vec() }) },
             "win" => Closed::Win { dir: opt(1)? },
+            "kept" => Closed::Kept {
+                // (a file's name in the store, and nothing else)
+                id: opt(1).filter(|id| id.bytes().all(|b| b.is_ascii_hexdigit()))?,
+                at: opt(2)?.parse().ok()?,
+                kind: WinKind::parse(&opt(3)?)?,
+                what: What::parse(&opt(4)?)?,
+                line: opt(5)?.parse().ok()?,
+                path: opt(6).unwrap_or_default(),
+                title: opt(7).unwrap_or_default(),
+            },
             _ => return None,
         })
+    }
+
+    /// What there is of it at `now`: itself; or, its text kept as long as
+    /// it is, the file it was of, as it is on disk, and nothing when it
+    /// was no file's.
+    fn by(self, now: u64) -> Option<Closed> {
+        match self {
+            Closed::Kept { at, what, path, line, .. } if at + KEPT_FOR <= now => (what == What::File).then_some(Closed::File { path, line }),
+            c => Some(c),
+        }
     }
 }
 
@@ -820,8 +887,8 @@ fn unesc(s: &str) -> String {
 
 /// Window `w` of `node`'s session as it would be remembered were it
 /// closed now (`title`: what a page calls itself, which the window
-/// showing it knows); none for what is not remembered -- a scratch or
-/// an errors window, a tool's page, a file with no name. It is the
+/// showing it knows), by where it was; none for one whose text is all
+/// there is of it, which is kept (`Seen`). It is the
 /// window that is remembered, by its own body: a face on it is its
 /// tool's to put back (a conversation by its agent resumed), and one
 /// taken away is no window closed.
@@ -841,8 +908,8 @@ pub fn closed_of(node: &Node, w: WindowId, title: Option<&str>) -> Option<Closed
             let buf = node.state.buffer(b).ok()?;
             match buf.kind {
                 // win's transcript: a scratch text named for a directory,
-                // with its shell's commands for an outline
-                WinKind::File if buf.scratch && path.ends_with('/') && (buf.outline.is_some() || win.label().is_some()) => Some(Closed::Win { dir: path }),
+                // win's own (`win-PID`)
+                WinKind::File if buf.scratch && path.ends_with('/') && node.owner_of(w).is_some_and(|o| o == "win" || o.starts_with("win-")) => Some(Closed::Win { dir: path }),
                 WinKind::File if !buf.scratch && path.starts_with('/') && !path.ends_with('/') => {
                     let origin = buf.views.get(&ViewId::Body(w)).map_or(0, |v| v.origin);
                     Some(Closed::File { path, line: buf.text.line_of(origin) + 1 })
@@ -854,23 +921,221 @@ pub fn closed_of(node: &Node, w: WindowId, title: Option<&str>) -> Option<Closed
     }
 }
 
+/// The session's windows as they were last looked at, to notice those
+/// that go. Only within one session: when the app's window has switched
+/// to another, the windows of the one left are not gone, and not this
+/// one's; they are held, and looked at again when it is back, for what
+/// went meanwhile.
+#[derive(Default)]
+pub struct Closings {
+    windows: BTreeMap<WindowId, Seen>,
+    /// The replica they were seen in: its session, its attachment -- one
+    /// made anew, the session attached to again, starts with no windows,
+    /// and none of them was closed -- and how far it had come.
+    of: Option<(SessionUrl, AttachmentId)>,
+    stamp: u64,
+    away: HashMap<(SessionUrl, AttachmentId), BTreeMap<WindowId, Seen>>,
+}
+
+/// What a look found.
+pub struct Found {
+    /// This is another replica than the last look's.
+    switched: bool,
+    /// The windows gone, as they were.
+    gone: Vec<Seen>,
+    /// What is open that was not.
+    came: Vec<Reopen>,
+}
+
+impl Closings {
+    /// `node`'s windows now, against the last look; `title` is what a
+    /// page calls itself. None when nothing in the session has changed.
+    pub fn look(&mut self, url: &SessionUrl, node: &Node, title: impl Fn(WindowId) -> Option<String>) -> Option<Found> {
+        let applied = &node.state.applied;
+        let stamp = applied.values().sum::<u64>() + applied.len() as u64;
+        let switched = self.of.as_ref().is_none_or(|(u, by)| u != url || *by != node.attachment);
+        if !switched && stamp == self.stamp {
+            // (a page's name is the app's to know, and comes when it does)
+            for (w, c) in self.windows.iter_mut() {
+                if let (Some(Closed::Web { title: was, .. }), Some(t)) = (&mut c.closed, title(*w)) {
+                    if was.as_deref() != Some(&t) {
+                        *was = Some(t);
+                    }
+                }
+            }
+            return None;
+        }
+        self.stamp = stamp;
+        let now: BTreeMap<WindowId, Seen> = node.state.windows.keys().map(|w| (*w, Seen::of(node, *w, title(*w).as_deref()))).collect();
+        if switched {
+            let at = (url.clone(), node.attachment);
+            let was = std::mem::take(&mut self.windows);
+            if let Some(of) = self.of.replace(at.clone()).filter(|_| !was.is_empty()) {
+                // (one replica of a session is enough to come back to)
+                self.away.retain(|(u, _), _| *u != of.0);
+                self.away.insert(of, was);
+            }
+            let Some(held) = self.away.remove(&at) else {
+                self.windows = now;
+                return Some(Found { switched, gone: Vec::new(), came: Vec::new() });
+            };
+            self.windows = held;
+        }
+        // open again: a file, a directory, a page, a program resumed (a
+        // shell in a directory is not the shell that was closed there)
+        let keys = |of: &BTreeMap<WindowId, Seen>| of.values().filter_map(|s| s.closed.as_ref()).map(Closed::key).collect::<Vec<Reopen>>();
+        let before = keys(&self.windows);
+        let came = keys(&now).into_iter().filter(|k| !matches!(k, Reopen::Shell { .. } | Reopen::Win { .. }) && !before.contains(k)).collect();
+        let was = std::mem::replace(&mut self.windows, now);
+        let gone = was.into_iter().filter(|(w, _)| !self.windows.contains_key(w)).map(|(_, c)| c).collect();
+        Some(Found { switched, gone, came })
+    }
+}
+
+/// A window as it was last seen: what it is remembered as, were it closed
+/// now, by where it was; and what there is to keep of it, when its text
+/// is nowhere else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub closed: Option<Closed>,
+    kept: Option<Keep>,
+}
+
+/// What there is to keep of a window, its text as the replica has it (no
+/// copy); and its row: where it was, what it is called, the line it
+/// showed.
+#[derive(Clone, Debug)]
+struct Keep {
+    window: apex_core::dump::Kept,
+    text: apex_core::text::Text,
+    buffer: BufferId,
+    path: String,
+    title: String,
+    what: What,
+    line: usize,
+}
+
+impl Seen {
+    /// Window `w` of `node`'s session (`title`: `closed_of`'s).
+    pub fn of(node: &Node, w: WindowId, title: Option<&str>) -> Seen {
+        let closed = closed_of(node, w, title);
+        // (a transcript is win's to make again, as a terminal is)
+        let kept = if matches!(closed, Some(Closed::Win { .. })) { None } else { Keep::of(node, w) };
+        Seen { closed, kept }
+    }
+
+    /// Remembered, window `w` having gone from `node`: its text kept, when
+    /// it went with it -- another window may show it still -- and can be.
+    fn note(&self, url: &SessionUrl, node: &Node) {
+        let gone = self.kept.as_ref().filter(|k| !node.state.buffers.contains_key(&k.buffer));
+        match gone.map(|k| k.keep(&closed_dir(), now())) {
+            Some(Ok(c)) => note_closed(url, &c),
+            said => {
+                if let Some(Err(e)) = said {
+                    eprintln!("apex-ui: the text of a window closed was not kept: {e}");
+                }
+                if let Some(c) = &self.closed {
+                    note_closed(url, c);
+                }
+            }
+        }
+    }
+}
+
+impl Keep {
+    fn of(node: &Node, w: WindowId) -> Option<Keep> {
+        let (window, text) = apex_core::dump::Kept::of(&node.state, w)?;
+        let buffer = node.pane(w)?.body_buffer()?;
+        let buf = node.state.buffer(buffer).ok()?;
+        let path = node.where_of(w);
+        let what = match window.file() {
+            Some(_) => What::File,
+            None if node.unnamed_of(w) => What::Untitled,
+            None => What::Scratch,
+        };
+        let label = node.label_of(w).filter(|l| !l.trim().is_empty());
+        // text of no name is told from other such text by how it starts
+        let start = || (0..buf.text.line_count().min(20)).map(|n| crate::card::one_line(&buf.text.line(n), crate::card::LINE)).find(|l| !l.is_empty());
+        let file = || Some(crate::sidebar::split_name(&path).0).filter(|n| !n.is_empty());
+        let title = match (what, buf.kind) {
+            (What::File, _) => file(),
+            (What::Untitled, _) => start().or(label),
+            (_, WinKind::Errors) => Some("Errors".into()),
+            (_, WinKind::Output) => Some("Output".into()),
+            _ => label.or_else(file).or_else(start),
+        };
+        let line = buf.text.line_of(buf.views.get(&ViewId::Body(w)).map_or(0, |v| v.origin)) + 1;
+        Some(Keep { window, text, buffer, path, title: title.unwrap_or_else(|| "untitled".into()), what, line })
+    }
+
+    /// Its text kept in `dir` as of `at`, under the hash of it all: closed
+    /// as two of the app's windows watch, it is kept once. The user's
+    /// alone to read, and whole or not at all.
+    fn keep(&self, dir: &std::path::Path, at: u64) -> Result<Closed, String> {
+        let kept = self.window.clone().with(&self.text);
+        // (a large text of a host not there to send the rest of it)
+        if !self.text.is_here() {
+            return Err("its host has not sent all of it".into());
+        }
+        let json = serde_json::to_vec(&kept).map_err(|e| e.to_string())?;
+        let id = apex_blob::Hash::of(&json).hex();
+        write_private(dir, &format!("{id}.json"), &json).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Closed::Kept { id, at, kind: self.window.buffer.kind, path: self.path.clone(), title: self.title.clone(), what: self.what, line: self.line })
+    }
+}
+
+impl PartialEq for Keep {
+    fn eq(&self, o: &Keep) -> bool {
+        self.buffer == o.buffer && self.window == o.window
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+
+/// `bytes` written as `name` in `dir`, which is the user's alone.
+fn write_private(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let tmp = dir.join(format!(".{name}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(bytes)?;
+    std::fs::rename(&tmp, dir.join(name))
+}
+
+/// What was kept in `dir` and is older than it is kept for, gone.
+fn sweep(dir: &std::path::Path) {
+    let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() >= KEPT_FOR));
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(old) {
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
+/// Where what is remembered of closed windows is, and what is kept of
+/// those whose text was nowhere else.
 fn closed_file() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
     PathBuf::from(home).join("Library/Application Support/apex/recent-files")
 }
 
-/// The store read: each session's key and what was closed in it, as the
-/// lines stand.
-fn read_closed(text: &str) -> Vec<(String, Closed)> {
-    text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(u, rest)| Some((u.to_string(), Closed::parse(rest)?))).collect()
+fn closed_dir() -> PathBuf {
+    closed_file().with_file_name("closed")
+}
+
+/// The store read at `now`: each session's key and what was closed in
+/// it, as the lines stand, less what has been kept as long as it is.
+fn read_closed(text: &str, now: u64) -> Vec<(String, Closed)> {
+    text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(u, rest)| Some((u.to_string(), Closed::parse(rest)?.by(now)?))).collect()
 }
 
 /// `c` closed in the session `key`, in a store that reads `text`: the
 /// store as it reads then -- `c` first of that session's, once (what
 /// would open the same thing gone from behind it), `KEEP` of them kept,
 /// the other sessions' as they were.
-fn noted(text: &str, key: &str, c: &Closed) -> String {
-    let all = read_closed(text);
+fn noted(text: &str, key: &str, c: &Closed, now: u64) -> String {
+    let all = read_closed(text, now);
     let mut ours: Vec<&Closed> = all.iter().filter(|(u, x)| u == key && x.key() != c.key()).map(|(_, x)| x).collect();
     ours.insert(0, c);
     ours.truncate(KEEP);
@@ -881,8 +1146,8 @@ fn noted(text: &str, key: &str, c: &Closed) -> String {
 /// What `open` -- what is open again, by `Closed::key` -- takes out of
 /// session `key`'s closed in a store that reads `text`: the store as it
 /// reads then, or none when nothing of it was there.
-fn forgotten(text: &str, key: &str, open: &[Reopen]) -> Option<String> {
-    let all = read_closed(text);
+fn forgotten(text: &str, key: &str, open: &[Reopen], now: u64) -> Option<String> {
+    let all = read_closed(text, now);
     let gone = |(u, x): &(String, Closed)| u == key && open.contains(&x.key());
     all.iter().any(gone).then(|| all.iter().filter(|e| !gone(e)).map(|(u, x)| format!("{u}\t{}\n", x.line())).collect())
 }
@@ -891,7 +1156,8 @@ fn forgotten(text: &str, key: &str, open: &[Reopen]) -> Option<String> {
 pub fn recently_closed(url: &SessionUrl) -> Vec<Closed> {
     let key = url.to_string();
     let text = std::fs::read_to_string(closed_file()).unwrap_or_default();
-    read_closed(&text).into_iter().filter(|(u, _)| *u == key).map(|(_, c)| c).collect()
+    sweep(&closed_dir());
+    read_closed(&text, now()).into_iter().filter(|(u, _)| *u == key).map(|(_, c)| c).collect()
 }
 
 fn write_closed(text: String) {
@@ -904,13 +1170,13 @@ fn write_closed(text: String) {
 /// A window closed: remembered, first, once.
 pub fn note_closed(url: &SessionUrl, c: &Closed) {
     let text = std::fs::read_to_string(closed_file()).unwrap_or_default();
-    write_closed(noted(&text, &url.to_string(), c));
+    write_closed(noted(&text, &url.to_string(), c, now()));
 }
 
 /// What is open again (`open`, by `Closed::key`) is no longer closed.
 pub fn forget_closed(url: &SessionUrl, open: &[Reopen]) {
     let text = std::fs::read_to_string(closed_file()).unwrap_or_default();
-    if let Some(text) = forgotten(&text, &url.to_string(), open) {
+    if let Some(text) = forgotten(&text, &url.to_string(), open, now()) {
         write_closed(text);
     }
 }
@@ -948,8 +1214,9 @@ fn session_entries(node: &Node, closed: Vec<Closed>, id: TabId, label: Option<St
     let open = out.len();
     for c in closed {
         // (a file, a directory or a page open now is not closed, whatever
-        // the store says; a terminal is never the one that was closed)
-        let again = !matches!(c, Closed::Term { .. } | Closed::Win { .. }) && out[..open].iter().any(|e| e.name == c.name() && e.kind == c.kind());
+        // the store says; a terminal is never the one that was closed,
+        // and a file open has not the text that was not saved)
+        let again = !matches!(c, Closed::Term { .. } | Closed::Win { .. } | Closed::Kept { .. }) && out[..open].iter().any(|e| e.name == c.name() && e.kind == c.kind());
         if !again {
             out.push(Entry { name: c.name().to_string(), label: c.label(), title: Some(c.title()), window: None, kind: c.kind(), tab: tab.clone(), closed: Some(c) });
         }
@@ -1291,11 +1558,8 @@ impl Acme {
     }
 
     /// Windows that went since the last look: each goes on the list, as
-    /// it was when last seen (`closed_of`) -- and what has come that the
-    /// list holds as closed comes off it. Only within one session: when
-    /// the window has switched to another, the windows of the one left
-    /// are not gone, and not this one's. Looked at only when the session
-    /// has changed: this runs every frame.
+    /// it was when last seen (`Closings`) -- and what has come that the
+    /// list holds as closed comes off it. This runs every frame.
     pub fn track_closed(&mut self) {
         // the window with the keys is the one used latest (the menu's order)
         if let Some(w) = self.key_window() {
@@ -1305,44 +1569,22 @@ impl Acme {
                 self.win_recent.truncate(64);
             }
         }
-        let applied = &self.node.state.applied;
-        let stamp = applied.values().sum::<u64>() + applied.len() as u64;
-        // (a replica made anew -- the session attached to again -- is no
-        // window closed either, though it starts with none)
-        let switched = self.last_windows_of.as_ref() != Some(&self.url) || self.last_attachment != Some(self.node.attachment);
-        if !switched && stamp == self.last_stamp {
-            // (a page's name is this window's to know, and comes when it does)
-            for (w, c) in self.last_windows.iter_mut() {
-                if let (Closed::Web { title, .. }, Some(t)) = (c, self.webs.title(FaceRef::body(*w))) {
-                    if title.as_deref() != Some(t) {
-                        *title = Some(t.to_string());
-                    }
-                }
-            }
+        // (a session on its way: what is here is not its windows)
+        if self.waiting.is_some() {
             return;
         }
-        self.last_stamp = stamp;
-        let now: BTreeMap<WindowId, Closed> = self.node.state.windows.keys().filter_map(|w| Some((*w, closed_of(&self.node, *w, self.webs.title(FaceRef::body(*w)))?))).collect();
-        if switched {
-            self.last_windows = now;
-            self.last_windows_of = Some(self.url.clone());
-            self.last_attachment = Some(self.node.attachment);
+        let webs = &self.webs;
+        let Some(found) = self.closings.look(&self.url, &self.node, |w| webs.title(FaceRef::body(w)).map(String::from)) else { return };
+        if found.switched {
             self.win_recent.clear();
-            return;
+            sweep(&closed_dir());
         }
-        for (w, c) in &self.last_windows {
-            if !now.contains_key(w) && self.node.state.windows.get(w).is_none() {
-                note_closed(&self.url, c);
-            }
+        for c in &found.gone {
+            c.note(&self.url, &self.node);
         }
-        // open again: a file, a directory, a page, a program resumed (a
-        // shell in a directory is not the shell that was closed there)
-        let before: Vec<Reopen> = self.last_windows.values().map(Closed::key).collect();
-        let came: Vec<Reopen> = now.values().map(Closed::key).filter(|k| !matches!(k, Reopen::Shell { .. } | Reopen::Win { .. }) && !before.contains(k)).collect();
-        if !came.is_empty() {
-            forget_closed(&self.url, &came);
+        if !found.came.is_empty() {
+            forget_closed(&self.url, &found.came);
         }
-        self.last_windows = now;
     }
 
     /// `c`, closed lately, opened again (`Closed::reopen`), in the column
@@ -1350,10 +1592,34 @@ impl Acme {
     /// at its address -- each a place gone to, as a closed file always
     /// was; a terminal a new one where it was, its program resumed when
     /// it said how (the daemon starts it as it does a restored
-    /// terminal's, `Server::term_again`); a transcript Win there. It is
-    /// closed no longer.
+    /// terminal's, `Server::term_again`); a transcript Win there; one
+    /// whose text was kept the window it was, with that text
+    /// (`Server::window_again`). It is closed no longer -- unless the
+    /// host is not there to make it again.
     pub fn reopen(&mut self, c: &Closed, cx: &mut Context<Self>) {
+        if self.refuses_input() {
+            return;
+        }
+        // (its text gone from under it: the file it was of, if any)
+        let kept = match c {
+            Closed::Kept { id, .. } => std::fs::read_to_string(closed_dir().join(format!("{id}.json"))).ok(),
+            _ => None,
+        };
+        let lost = match c {
+            Closed::Kept { at, .. } if kept.is_none() => Some(c.clone().by(at + KEPT_FOR)),
+            _ => None,
+        };
         forget_closed(&self.url, &[c.key()]);
+        let c = match &lost {
+            Some(None) => {
+                let _ = self.node.errors(&mut self.log, None, &format!("Reopen: what was kept of {} is gone\n", c.title()));
+                self.sync();
+                self.after();
+                return cx.notify();
+            }
+            Some(Some(file)) => file,
+            None => c,
+        };
         let l = &self.node.state.layout;
         let col = self.node.activecol.filter(|c| l.column(*c).is_some()).or_else(|| l.cols.last().map(|c| c.id));
         let go = |this: &mut Self, name: String, pos: Pos| {
@@ -1369,6 +1635,19 @@ impl Acme {
                 crate::app::Backend::Remote(link) => link.send(&apex_server::proto::ClientMsg::WinAgain { dir }),
                 crate::app::Backend::Local(server) => server.win_again(&self.node, &dir),
             },
+            Reopen::Kept { .. } => {
+                let col = col.or_else(|| self.node.new_column(&mut self.log, None).ok());
+                if let (Some(col), Some(window)) = (col, kept) {
+                    match &mut self.backend {
+                        crate::app::Backend::Remote(link) => link.send(&apex_server::proto::ClientMsg::WindowAgain { col, window }),
+                        crate::app::Backend::Local(server) => {
+                            if let Ok(p) = server.window_again(&self.node, col, &window) {
+                                apex_server::perform(&mut self.node, &mut self.log, vec![p]);
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.sync();
         self.after();
@@ -1938,19 +2217,123 @@ mod tests {
         // win's transcript: Win there
         apex_server::perform(&mut node, &mut log, vec![apex_server::Proposal::NewWindow { col, name: "/tmp/proj/".into(), label: Some("airy".into()), scratch: true, diagnostic: false }]);
         let win = *node.state.windows.keys().max().unwrap();
+        let (tool, _) = log.attach(AttachmentKind::Tool, "win-12");
+        node.catch_up(&log).unwrap();
+        node.set_owner(&mut log, win, Some(tool)).unwrap();
+        assert!(Seen::of(&node, win, None).kept.is_none());
         assert_eq!(closed_of(&node, win, None).map(|c| c.reopen()), Some(Reopen::Win { dir: "/tmp/proj/".into() }));
     }
 
     #[test]
-    fn a_scratch_window_and_an_errors_window_are_not_remembered_and_a_face_is_no_window() {
+    fn a_window_whose_text_is_nowhere_else_is_remembered_with_it_for_a_day() {
+        let dir = std::env::temp_dir().join(format!("apex-closed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let (mut log, mut node, col) = session();
-        let errors = node.new_window_as(&mut log, col, "/tmp/proj/+Errors", "make: error\n", &apex_core::node::Spec { kind: WinKind::Errors, ..Default::default() }).unwrap();
-        apex_server::perform(&mut node, &mut log, vec![apex_server::Proposal::NewWindow { col, name: "/tmp/proj/+notes".into(), label: None, scratch: true, diagnostic: false }]);
-        let scratch = *node.state.windows.keys().max().unwrap();
-        let unnamed = node.new_window(&mut log, col, "", "").unwrap();
-        for w in [errors, scratch, unnamed] {
-            assert_eq!(closed_of(&node, w, None), None);
+        // one of no name, called by how it starts; errors; a labelled
+        // scratch window; a file changed and not put, with its line
+        node.run_builtin(&mut log, ExecCtx::Column(col), "New").unwrap();
+        let untitled = *node.state.windows.keys().max().unwrap();
+        assert_eq!(Seen::of(&node, untitled, None), Seen { closed: None, kept: None }, "nothing in it, and no name");
+        node.insert(&mut log, ViewId::Body(untitled), "\n  buy milk\nand eggs\n").unwrap();
+        let errors = node.errors(&mut log, Some("/tmp/proj"), "make: error\n").unwrap();
+        let notes = node.new_window_as(&mut log, col, "/tmp/proj/", "noted\n", &apex_core::node::Spec::scratch(Some("mine".into()))).unwrap();
+        let file = node.new_window(&mut log, col, "/tmp/proj/a.rs", "one\ntwo\n").unwrap();
+        node.set_origin(&mut log, ViewId::Body(file), 4).unwrap();
+        let mut lines = String::new();
+        for (w, title, what, hint, was) in [(untitled, "buy milk", What::Untitled, Some("untitled"), None), (errors, "Errors", What::Scratch, None, Some("/tmp/proj/")), (notes, "mine", What::Scratch, None, Some("/tmp/proj/")), (file, "a.rs", What::File, Some("unsaved"), Some("/tmp/proj/"))] {
+            let c = Seen::of(&node, w, None).kept.unwrap_or_else(|| panic!("{title}")).keep(&dir, 1000).unwrap();
+            assert_eq!((c.title().as_str(), c.hint()), (title, hint));
+            if let Some(was) = was {
+                assert_eq!(c.was(""), crate::sidebar::shown(was, ""), "{title}");
+            }
+            let Closed::Kept { what: is, ref id, .. } = c else { panic!("{c:?}") };
+            assert_eq!(is, what);
+            // what is kept is the window, text and all, and the user's alone
+            let at = dir.join(format!("{id}.json"));
+            let k: apex_core::dump::Kept = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+            let b = node.state.buffer(node.state.window(w).unwrap().body_buffer().unwrap()).unwrap();
+            assert_eq!(k.buffer.text, Some(b.text.to_string()));
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&at).unwrap().permissions().mode() & 0o777, 0o600);
+            lines = noted(&lines, "here", &c, 1000);
+            assert_eq!(read_closed(&lines, 1000)[0].1, c, "as it went into the store");
         }
+        // closed, with the same seen twice: once
+        let c = Seen::of(&node, notes, None).kept.unwrap().keep(&dir, 1001).unwrap();
+        lines = noted(&lines, "here", &c, 1001);
+        assert_eq!(read_closed(&lines, 1001).len(), 4);
+        // a day on, the file is remembered, as it is on disk; the others
+        // are not
+        assert_eq!(read_closed(&lines, 1000 + KEPT_FOR - 1).len(), 4);
+        assert_eq!(read_closed(&lines, 1001 + KEPT_FOR), vec![("here".to_string(), Closed::File { path: "/tmp/proj/a.rs".into(), line: 2 })]);
+        // nor is their text there
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        sweep(&dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4, "not yet");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(KEPT_FOR + 1);
+        for e in std::fs::read_dir(&dir).unwrap().flatten().skip(1) {
+            std::fs::File::options().write(true).open(e.path()).unwrap().set_modified(old).unwrap();
+        }
+        sweep(&dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        // an id is a name in the store, and no path out of it
+        assert_eq!(Closed::parse("kept\t../../x\t1\tfile\tfile\t1\t/x\tx"), None);
+    }
+
+    #[test]
+    fn a_files_unsaved_text_is_listed_though_the_file_is_open_again() {
+        let (mut log, mut node, col) = session();
+        node.new_window(&mut log, col, "/tmp/proj/a.rs", "one\n").unwrap();
+        let kept = Closed::Kept { id: "ab".into(), at: 1, kind: WinKind::File, path: "/tmp/proj/a.rs".into(), title: "a.rs".into(), what: What::File, line: 1 };
+        let rows = session_entries(&node, vec![Closed::File { path: "/tmp/proj/a.rs".into(), line: 1 }, kept.clone()], TabId(1), None);
+        assert_eq!(rows.iter().filter_map(|e| e.closed.clone()).collect::<Vec<_>>(), vec![kept.clone()]);
+        assert_eq!(rows.last().unwrap().goes(TabId(1)), Goes::Reopen(kept));
+    }
+
+    #[test]
+    fn a_window_gone_is_noticed_once_and_one_gone_while_another_session_was_shown_too() {
+        let (mut log, mut node, col) = session();
+        let (here, other) = (SessionUrl::local("here"), SessionUrl::local("other"));
+        let a = node.new_window(&mut log, col, "/x/a.rs", "").unwrap();
+        let b = node.new_window_as(&mut log, col, "/x/+b", "only here\n", &apex_core::node::Spec::scratch(Some("b".into()))).unwrap();
+        let mut c = Closings::default();
+        let look = |c: &mut Closings, url: &SessionUrl, node: &Node| c.look(url, node, |_| None).map(|f| (f.gone.iter().map(|s| (s.closed.clone(), s.kept.as_ref().map(|k| k.title.clone()))).collect::<Vec<_>>(), f.came));
+        // the first look: nothing is gone, nor is it news
+        assert_eq!(look(&mut c, &here, &node), Some((vec![], vec![])));
+        assert_eq!(look(&mut c, &here, &node), None, "nothing changed");
+        node.delete_window(&mut log, a).unwrap();
+        assert_eq!(look(&mut c, &here, &node), Some((vec![(Some(Closed::File { path: "/x/a.rs".into(), line: 1 }), None)], vec![])));
+        assert_eq!(look(&mut c, &here, &node), None);
+        // another session shown, with windows of its own: none is gone;
+        // one closed here meanwhile is, once this is shown again
+        let (mut log2, mut node2, col2) = session();
+        node2.new_window(&mut log2, col2, "/y/c.rs", "").unwrap();
+        assert_eq!(look(&mut c, &other, &node2), Some((vec![], vec![])));
+        node.delete_window(&mut log, b).unwrap();
+        node.new_window(&mut log, col, "/x/a.rs", "").unwrap();
+        let came = Closed::File { path: "/x/a.rs".into(), line: 1 }.key();
+        assert_eq!(look(&mut c, &here, &node), Some((vec![(None, Some("b".into()))], vec![came])));
+        // the session attached to again, its windows not here yet: the
+        // replica is another, and nothing was closed
+        let mut log3 = Log::new();
+        log3.attach(AttachmentKind::Ui, "x");
+        let mut fresh = Node::new(log3.attach(AttachmentKind::Ui, "ui").0);
+        fresh.catch_up(&log3).unwrap();
+        assert_eq!(look(&mut c, &here, &fresh), Some((vec![], vec![])));
+        // a twin of a window that shows its text still took nothing away
+        let d = node2.new_window_as(&mut log2, col2, "/y/+d", "here twice\n", &apex_core::node::Spec::scratch(None)).unwrap();
+        let twin = node2.zerox(&mut log2, d).unwrap();
+        let kept = Seen::of(&node2, twin, None).kept.unwrap();
+        node2.delete_window(&mut log2, twin).unwrap();
+        assert!(node2.state.buffers.contains_key(&kept.buffer));
+        node2.delete_window(&mut log2, d).unwrap();
+        assert!(!node2.state.buffers.contains_key(&kept.buffer));
+    }
+
+    #[test]
+    fn a_face_is_no_window_closed() {
+        let (mut log, mut node, col) = session();
         // a face is no window, and one taken away is no window closed:
         // the window is remembered by its own body whatever it shows,
         // and closed (⌘W) it is that which is closed
@@ -1977,35 +2360,35 @@ mod tests {
         let file = |p: &str, line: usize| Closed::File { path: p.into(), line };
         let mut text = String::new();
         for c in [file("/x/a.rs", 3), Closed::Dir { path: "/x/".into() }, Closed::Web { url: "https://example.com/".into(), title: Some("Example\tDomain".into()) }, file("/x/b.rs", 1)] {
-            text = noted(&text, "here", &c);
+            text = noted(&text, "here", &c, 0);
         }
-        text = noted(&text, "there", &file("/y/c.rs", 9));
-        let of = |text: &str, key: &str| read_closed(text).into_iter().filter(|(u, _)| u == key).map(|(_, c)| c).collect::<Vec<_>>();
+        text = noted(&text, "there", &file("/y/c.rs", 9), 0);
+        let of = |text: &str, key: &str| read_closed(text, 0).into_iter().filter(|(u, _)| u == key).map(|(_, c)| c).collect::<Vec<_>>();
         // latest first, and what a field holds comes back as it went
         assert_eq!(of(&text, "here"), vec![file("/x/b.rs", 1), Closed::Web { url: "https://example.com/".into(), title: Some("Example\tDomain".into()) }, Closed::Dir { path: "/x/".into() }, file("/x/a.rs", 3)]);
         // closed again: once, first, at the line it showed this time
-        text = noted(&text, "here", &file("/x/a.rs", 40));
+        text = noted(&text, "here", &file("/x/a.rs", 40), 0);
         assert_eq!(of(&text, "here").iter().map(|c| c.name().to_string()).collect::<Vec<_>>(), ["/x/a.rs", "/x/b.rs", "https://example.com/", "/x/"]);
         assert_eq!(of(&text, "here")[0], file("/x/a.rs", 40));
         // a terminal by what would be opened: two shells in one place are
         // one; one that resumes is another, and each conversation its own
         let term = |resume: Option<apex_core::dump::DumpResume>, last: &str| Closed::Term { dir: "/x/".into(), label: Some("zsh".into()), last: Some(last.into()), resume };
         for c in [term(None, "ls"), term(Some(resumes(&["claude", "--resume", "a b"], Some("/x"))), "claude"), term(None, "make"), term(Some(resumes(&["claude", "--resume", "c"], None)), "claude")] {
-            text = noted(&text, "here", &c);
+            text = noted(&text, "here", &c, 0);
         }
         let terms: Vec<Closed> = of(&text, "here").into_iter().filter(|c| matches!(c, Closed::Term { .. })).collect();
         assert_eq!(terms, vec![term(Some(resumes(&["claude", "--resume", "c"], None)), "claude"), term(None, "make"), term(Some(resumes(&["claude", "--resume", "a b"], Some("/x"))), "claude")]);
         // the other session's are its own
         assert_eq!(of(&text, "there"), vec![file("/y/c.rs", 9)]);
         // open again: gone, whatever line it shows now; nothing else is
-        let after = forgotten(&text, "here", &[file("/x/a.rs", 7).key(), Closed::Web { url: "https://example.com/".into(), title: None }.key()]).unwrap();
+        let after = forgotten(&text, "here", &[file("/x/a.rs", 7).key(), Closed::Web { url: "https://example.com/".into(), title: None }.key()], 0).unwrap();
         assert_eq!(of(&after, "here").iter().filter(|c| !matches!(c, Closed::Term { .. })).map(|c| c.name().to_string()).collect::<Vec<_>>(), ["/x/b.rs", "/x/"]);
         assert_eq!(of(&after, "there"), vec![file("/y/c.rs", 9)]);
-        assert_eq!(forgotten(&after, "here", &[file("/x/a.rs", 0).key()]), None, "nothing of it there: nothing written");
+        assert_eq!(forgotten(&after, "here", &[file("/x/a.rs", 0).key()], 0), None, "nothing of it there: nothing written");
         // fifty kept, the oldest going
         let mut text = String::new();
         for i in 0..60 {
-            text = noted(&text, "here", &file(&format!("/x/{i}.rs"), 1));
+            text = noted(&text, "here", &file(&format!("/x/{i}.rs"), 1), 0);
         }
         let kept = of(&text, "here");
         assert_eq!((kept.len(), kept[0].name(), kept[49].name()), (KEEP, "/x/59.rs", "/x/10.rs"));

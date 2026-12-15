@@ -91,16 +91,21 @@ pub fn kind_of(node: &Node, w: FaceRef) -> Kind {
         // (a text with an outline of commands is a shell's transcript: win's)
         Body::Text(_) if last_run(node, w).is_some() => Kind::Term,
         Body::Text(_) if node.is_bytes(w) || node.is_picture(w) => Kind::Media,
-        Body::Text(_) => match node.kind_of(w) {
-            WinKind::Dir => Kind::Dir,
-            WinKind::Errors => Kind::Errors,
-            WinKind::Term => Kind::Term,
-            WinKind::Page => Kind::Page,
-            WinKind::File => Kind::Text,
-            WinKind::Media => Kind::Media,
-            // (a transcript of what was run, as win's is)
-            WinKind::Output => Kind::Term,
-        },
+        Body::Text(_) => kind_as(node.kind_of(w)),
+    }
+}
+
+/// What a text of kind `k` is, by its icon.
+pub fn kind_as(k: WinKind) -> Kind {
+    match k {
+        WinKind::Dir => Kind::Dir,
+        WinKind::Errors => Kind::Errors,
+        WinKind::Term => Kind::Term,
+        WinKind::Page => Kind::Page,
+        WinKind::File => Kind::Text,
+        WinKind::Media => Kind::Media,
+        // (a transcript of what was run, as win's is)
+        WinKind::Output => Kind::Term,
     }
 }
 

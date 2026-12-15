@@ -252,8 +252,8 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - **A press acts at once and cannot be taken back**: a process's ×, a
   host's ×, B2 on a command's dot (runs it again), a sidebar window's
   ×. Arm, then confirm. Small each. (A window closed so is now in the
-  sidebar's menu's Recently closed, and ⌘⇧T brings the last back: what
-  it showed, not what was typed and not saved.)
+  sidebar's menu's Recently closed, and ⌘⇧T brings the last back, with
+  what was typed and not saved, for a day.)
 - **The B4 menu opens with the last choice under the pointer**, so a
   bare click repeats it, whatever it was. (But never a word that
   destroys something: then it opens on its first item, or with the
