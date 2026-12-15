@@ -32,7 +32,7 @@ fn daemon() -> PathBuf {
 fn tools() -> PathBuf {
     let d = std::env::temp_dir().join(format!("apex-clip-tools-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&d);
-    for t in ["xclip", "wl-paste", "wl-copy", "xsel"] {
+    for t in ["apex", "xclip", "wl-paste", "wl-copy", "xsel"] {
         let _ = symlink(env!("CARGO_BIN_EXE_apex"), d.join(t));
     }
     d
@@ -137,4 +137,87 @@ fn what_a_program_copies_goes_to_the_mac() {
     let o = run(&sock, "wl-copy", &[], PNG);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), Heard::Image("image/png".into(), PNG.to_vec()));
+}
+
+/// `apex ARGS`, which must succeed: what it printed.
+fn apex(sock: &PathBuf, args: &[&str], stdin: &[u8]) -> String {
+    let o = run(sock, "apex", args, stdin);
+    assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o.stderr));
+    text(&o.stdout)
+}
+
+/// `apex ARGS`, which must not: what it said, having printed nothing.
+fn refused(sock: &PathBuf, args: &[&str], stdin: &[u8]) -> String {
+    let o = run(sock, "apex", args, stdin);
+    assert_ne!(o.status.code(), Some(0), "{args:?}");
+    assert_eq!(text(&o.stdout), "", "{args:?}");
+    text(&o.stderr)
+}
+
+#[test]
+fn apex_paste_has_what_the_users_paste_has() {
+    let sock = daemon();
+    let (key, _) = app(&sock);
+    apex(&sock, &["snarf"], b"the session's");
+    // nobody at a key: refused, and the snarf buffer is not given for it
+    let said = refused(&sock, &["paste"], b"");
+    assert!(said.contains("just after a key") && said.contains("apex paste -snarf"), "{said}");
+    assert_eq!(apex(&sock, &["paste", "-snarf"], b""), "the session's");
+    key.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(apex(&sock, &["paste"], b""), "from the mac", "as it is, no newline added");
+    assert_eq!(apex(&sock, &["paste", "-types"], b""), "image/png\ntext\n");
+    assert_eq!(run(&sock, "apex", &["paste", "-type=image/png"], b"").stdout, PNG);
+    let said = refused(&sock, &["paste", "-type=image/jpeg"], b"");
+    assert!(said.contains("no image/jpeg is copied; there is image/png and text"), "{said}");
+    // in a window: over its selection, then at its end; one undo each
+    let w = apex(&sock, &["new"], b"one two three\n");
+    let w = w.trim();
+    apex(&sock, &["sel", w, "4", "7"], b"");
+    apex(&sock, &["paste", w], b"");
+    assert_eq!(apex(&sock, &["text", "read", w], b""), "one from the mac three\n");
+    apex(&sock, &["paste", "-snarf", &format!("{w}:$")], b"");
+    assert_eq!(apex(&sock, &["text", "read", w], b""), "one from the mac three\nthe session's");
+    apex(&sock, &["exec", w, "Undo"], b"");
+    assert_eq!(apex(&sock, &["text", "read", w], b""), "one from the mac three\n");
+}
+
+#[test]
+fn apex_paste_where_no_app_is_says_so() {
+    let sock = daemon();
+    apex(&sock, &["snarf"], b"kept");
+    let said = refused(&sock, &["paste"], b"");
+    assert!(said.contains("no app is attached"), "{said}");
+    assert_eq!(apex(&sock, &["paste", "-snarf"], b""), "kept");
+}
+
+#[test]
+fn apex_snarf_copies_to_the_session_and_the_mac() {
+    let sock = daemon();
+    let (_, heard) = app(&sock);
+    let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
+    let w = apex(&sock, &["new"], b"one\ntwo\nthree\n");
+    let w = w.trim();
+    // nothing selected, nothing on stdin: what was there stays
+    apex(&sock, &["snarf"], b"first");
+    assert_eq!(next(), Heard::Text("first".into()));
+    assert!(refused(&sock, &["snarf"], b"").contains("nothing to snarf"));
+    apex(&sock, &["sel", w, "0", "0"], b"");
+    assert!(refused(&sock, &["snarf", w], b"").contains("nothing is selected"));
+    assert_eq!(apex(&sock, &["paste", "-snarf"], b""), "first");
+    // a selection; what a reference names, added
+    apex(&sock, &["sel", w, "0", "3"], b"");
+    apex(&sock, &["snarf", w], b"");
+    assert_eq!(next(), Heard::Text("one".into()));
+    apex(&sock, &["snarf", "-a", &format!("{w}:2")], b"");
+    assert_eq!(next(), Heard::Text("onetwo\n".into()));
+    // a reference, which reads back as what it names
+    apex(&sock, &["snarf", "-ref", &format!("{w}:2,3")], b"");
+    let Heard::Text(r) = next() else { panic!() };
+    assert_eq!(apex(&sock, &["text", "read", &r], b""), "two\nthree\n", "{r}");
+    // an image is the clipboard's alone
+    apex(&sock, &["snarf"], PNG);
+    assert_eq!(next(), Heard::Image("image/png".into(), PNG.to_vec()));
+    assert_eq!(apex(&sock, &["paste", "-snarf"], b""), r);
+    assert!(refused(&sock, &["snarf", "-a"], PNG).contains("not added to text"));
 }

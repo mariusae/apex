@@ -1353,6 +1353,16 @@ windows put away out of the tiling, which is the core's
   app answers on a paced stream of its own, so an image keeps no key
   waiting. What a program puts there (xclip -i, wl-copy) goes on the
   Mac's: text as OSC 52 does, the snarf buffer's too; an image as it is.
+  What a password manager marked as one (`org.nspasteboard.ConcealedType`)
+  is answered to no program.
+- **`apex snarf`, `apex paste`** (`apex-cli`'s `snarf.rs`): ⌘C and ⌘V
+  from a shell on any host. `snarf` copies stdin, a window's selection
+  or what a reference names (`-ref`: the reference; `-a`: added to what
+  is there), to the snarf buffer and the Mac's clipboard. `paste` prints
+  what ⌘V would paste, or pastes it in a window (`apex paste %12`,
+  `'%12:$'`), by the rule above: the clipboard of the app the last key
+  was typed in, just after it. It never gives the snarf buffer in its
+  place, which may be older: that is `-snarf`, for a script.
 - **Transfers in the sidebar** (`transfers.rs`, as Manifold's): each
   file on its way at the foot of the sidebar's card -- its name, where
   to, a bar, how much of how much, how fast and how long to go, an × to

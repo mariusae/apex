@@ -708,6 +708,8 @@ The CLI is the stable public API. Scripts never see the wire.
 ● apex text read <buf> [--addr A]    read a buffer or address range
 ● apex edit <buf> '<Edit program>'   run the Edit language (a proposal)
 ● apex sel <win> [q0 q1]             read/set a selection
+● apex snarf [<win>[:<addr>]]        copy stdin, a selection, a reference's text
+● apex paste [<win>[:<addr>]]        what ⌘V would paste, printed or put there
 ● apex show <win> [q | :line]        bring a place on screen, nothing else moved
 ● apex exec <win> '<command>'        as if B2
 ● apex events [--since N] [--shard S] stream entries as JSON lines
@@ -1427,12 +1429,12 @@ weight, italic ones in its italic, as `Cell::flags` says of each), and
 B3 on one plumbs the link
 rather than its text; B3 on a bare URL takes the whole of it (a file
 word would stop at `?`), less the punctuation closing a sentence. OSC
-52 (a program setting the clipboard: tmux, neovim, `apex snarf` from
-afar) goes into the snarf buffer as a `Snarf` proposal and, as
+52 (a program setting the clipboard: tmux, neovim) goes into the snarf buffer as a `Snarf` proposal and, as
 `ServerMsg::Clipboard`, onto the clipboard of every UI on the session.
 A tool's `snarf` (`Tool::snarf`, the bridge's `snarf {text}`) is the
 same: a `Snarf` proposal, which the daemon, seeing it come from no UI,
-also sends to the UIs as `ServerMsg::Clipboard`.
+also sends to the UIs as `ServerMsg::Clipboard`. `apex snarf` is such a
+tool's.
 Chords in a terminal: B1+B2 (or option while B1 is held) copies the
 sweep, B1+B3 (or command) types the clipboard into the shell, which
 the snarf buffer gets too. (The trackpad's -- option, command -- are

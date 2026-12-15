@@ -87,7 +87,7 @@ fn mime_types(there: &[String]) -> Vec<String> {
 }
 
 /// What a write is, by its first bytes, where nothing says (wl-copy).
-fn infer(bytes: &[u8]) -> &'static str {
+pub fn infer(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {

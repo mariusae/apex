@@ -20,6 +20,7 @@ use apex_server::remote::Remote;
 use apex_server::Proposal;
 
 mod clip;
+mod snarf;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -395,6 +396,48 @@ sets it to what the address means there. The window is not scrolled to
 it: see show. A terminal's selection is each client's and not the
 session's to read or set: sel prints where its text ends, and for a
 reference the offsets its address means, setting nothing." },
+    Cmd { name: "snarf", usage: "apex snarf [-a] < TEXT | apex snarf [-a] [-ref] WIN[:ADDR]", short: "copy: stdin, a window's selection, or what a reference names", flags: &[switch("a", "add to what is in the snarf buffer"), switch("ref", "a reference to it, not its text")], run: snarf::snarf, long: "\
+Snarf copies, as \u{2318}C does: into the session's snarf buffer and onto the
+clipboard of every app on the session, which is the user's Mac's
+wherever this runs. It copies stdin; or the selection of window WIN; or
+what a whole reference names (apex help windows):
+
+	make 2>&1 | apex snarf
+	apex snarf %12
+	apex snarf 'main.go:/func main/'
+	apex snarf '%7:$@'        the last command in a terminal, and its output
+
+With -ref it copies a reference to that, as Addr in a tag does, to paste
+where a place is meant. With -a it adds to what is in the snarf buffer:
+
+	apex snarf one.go:3,9 && apex snarf -a two.go:20,31
+
+A PNG or a JPEG on stdin goes on the clipboard, and the snarf buffer,
+which is text, stays as it is. Nothing on stdin copies nothing. A
+terminal's selection is its app's and not the session's: say which part." },
+    Cmd { name: "paste", usage: "apex paste [-snarf | -type=TYPE] [WIN[:ADDR]] | apex paste -types", short: "print what \u{2318}V would paste, or paste it in a window", flags: &[switch("snarf", "the session's snarf buffer, not the clipboard"), flag("type", "what to take: text (the default), image/png or image/jpeg"), switch("types", "list what there is to take")], run: snarf::paste, long: "\
+Paste prints what \u{2318}V would paste: the clipboard of the app the user is
+at, which is their Mac's, though the session and this are on another
+host. With WIN it is pasted there: over the window's selection, or over
+what an address means ($ is the end), one change to undo; in a
+terminal, as \u{2318}V pastes there.
+
+	apex paste | jq .
+	apex paste %12
+	apex paste '%12:$'
+	apex paste -types
+	apex paste -type=image/png > shot.png
+
+The clipboard is read just after a key in one of the session's
+terminals, as when this is typed there, from the app the key was typed
+in: a program does not read it behind the user's back. What a password
+manager marked as one is not read at all. Where it is refused, paste
+says so and prints nothing else: it never prints another thing in its
+place.
+
+With -snarf it is the session's own snarf buffer, always there to read,
+for a script or an agent: what was last snarfed in the session, which is
+not what was copied in another program since." },
     Cmd { name: "show", usage: "apex show WIN [Q | :LINE] | apex show REF", short: "bring a place in a window on screen", flags: &[], run: show, long: "\
 Show brings the text at character offset Q, or the start of line LINE,
 of window WIN into view, scrolling only if it is off screen; with a
