@@ -2574,6 +2574,14 @@ fn a_file_that_is_not_text_opens_as_itself() {
     std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n%%EOF\n").unwrap();
     let props = changed(&mut server, &mut log, &node, &mut rx, &file);
     perform(&mut node, &mut log, props);
+    // (and again: one step back to the PDF marked here, however often)
+    let steps = node.state.buffer(b).unwrap().undo.len();
+    let between = node.bytes_of(pdf).unwrap().id.clone();
+    std::fs::write(&file, b"%PDF-1.7\nrewritten again on the host\n%%EOF\n").unwrap();
+    let props = changed(&mut server, &mut log, &node, &mut rx, &file);
+    perform(&mut node, &mut log, props);
+    let buf = node.state.buffer(b).unwrap();
+    assert!(buf.undo.len() == steps && !buf.versions().contains(&between.as_str()) && buf.versions().contains(&now.id.as_str()));
     let on_disk = apex_blob::Manifest::of(&std::fs::read(&file).unwrap()).0.id().hex();
     assert!(!dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
     // one that never came to its end (what wrote it died): what is held
@@ -2585,7 +2593,7 @@ fn a_file_that_is_not_text_opens_as_itself() {
     let props = server.pump(&mut log, &node, ServerEvent::Settled(Box::new(said)));
     perform(&mut node, &mut log, props);
     assert!(node.state.buffer(b).unwrap().stale() && !dirty(&node, pdf) && node.bytes_of(pdf).unwrap().id == on_disk);
-    std::fs::write(&file, b"%PDF-1.7\nrewritten on the host\n%%EOF\n").unwrap();
+    std::fs::write(&file, b"%PDF-1.7\nrewritten again on the host\n%%EOF\n").unwrap();
     let props = changed(&mut server, &mut log, &node, &mut rx, &file);
     perform(&mut node, &mut log, props);
     assert!(!node.state.buffer(b).unwrap().stale() && node.bytes_of(pdf).unwrap().id == on_disk);

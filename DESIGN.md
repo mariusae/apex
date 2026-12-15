@@ -3156,7 +3156,13 @@ a text has, bytes have, by the same means:
 
 - **Dirty** is the version against the file's (`disk_hash` is the
   version's id for bytes: `disk_form_hash`); undone back to it, clean.
-- **Undo, Redo** go from version to version.
+- **Undo, Redo** go from version to version, of those made here. The
+  file changing on disk is nothing to undo (protocol 100;
+  `BufferOp::Follow`, `Buffer::follow`): a PDF built again all day is
+  no thousand steps back, nor a thousand PDFs held in the store. After
+  a change made here -- a mark put, which what builds the file writes
+  over -- it is one step, however often the file changes: Undo is the
+  PDF as it was marked. A Get is a step, as a text's is.
 - **Put** is the daemon's: the version, from its store, written as the
   file, asked about first as a text's write is (`files::at`,
   `may_write`).

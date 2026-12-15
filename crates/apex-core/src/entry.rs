@@ -129,9 +129,13 @@ pub enum BufferOp {
     /// Consecutive edits with the same `group` undo together.
     Edit { version: Version, q0: usize, nd: usize, text: String, group: GroupId },
     /// The buffer's bytes now `bytes` (of the text at `version`), a
-    /// version the host's store holds whole: Highlight in a PDF, Get,
-    /// the file changed on disk. Undone as an edit is.
+    /// version the host's store holds whole: Highlight in a PDF, Get.
+    /// Undone as an edit is.
     Bytes { version: Version, bytes: crate::buffer::Bytes, group: GroupId },
+    /// The buffer's bytes now `bytes`, the file's as it changed on disk
+    /// (`Buffer::follow`): nothing to undo, or after changes made here
+    /// one step, however often it changes.
+    Follow { version: Version, bytes: crate::buffer::Bytes, group: GroupId },
     /// A change made on the bytes held, not in them yet
     /// (`Buffer::made`): shown at once by whoever draws them, and made
     /// into a version when they are put.

@@ -135,7 +135,9 @@ pub enum Proposal {
     /// A buffer's file as it is now (`Read`), for the buffer to take,
     /// clean: unconditionally (`Get`), or only if the buffer is still at
     /// `version` (a watched file changed) -- one edited meanwhile is
-    /// only told of it (`Disk`), and is stale. One proposal, whatever a
+    /// only told of it (`Disk`), and is stale. Get is a step to undo; a
+    /// change on disk is one of a text, and of a file's bytes is none
+    /// (`Buffer::follow`). One proposal, whatever a
     /// file is: a text and a file's bytes differ in how the buffer
     /// takes them, not in what is asked.
     Reread { buffer: BufferId, version: Option<Version>, read: Read },
@@ -484,7 +486,13 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
                     }
                     // (the version it holds, with changes made on it: without them)
                     if b.bytes.as_ref() != Some(&bytes) || !b.made.is_empty() {
-                        node.set_bytes(log, buffer, bytes)?;
+                        // (a change on disk is followed; Get is a
+                        // step, what it let go of to be had back)
+                        if version.is_some() && !b.dirty() {
+                            node.follow_bytes(log, buffer, bytes)?;
+                        } else {
+                            node.set_bytes(log, buffer, bytes)?;
+                        }
                     }
                 }
             }

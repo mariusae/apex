@@ -483,6 +483,14 @@ impl Node {
         self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Bytes { version, bytes, group })).map(|_| ())
     }
 
+    /// Buffer `buffer`'s bytes now `bytes`, as its file changed on disk:
+    /// nothing to undo (`Buffer::follow`).
+    pub fn follow_bytes(&mut self, log: &mut Log, buffer: BufferId, bytes: crate::buffer::Bytes) -> Result<()> {
+        let version = self.state.buffer(buffer)?.version;
+        let group = self.new_group();
+        self.append(log, Shard::Buffer(buffer), Op::Buffer(BufferOp::Follow { version, bytes, group })).map(|_| ())
+    }
+
     /// `change` made on `buffer`'s bytes (`Buffer::made`): a step of
     /// its own, there at once.
     pub fn make(&mut self, log: &mut Log, buffer: BufferId, change: crate::buffer::Made) -> Result<()> {

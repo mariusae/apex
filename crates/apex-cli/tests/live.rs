@@ -26,6 +26,7 @@ fn pdf(n: usize, seed: u64) -> Vec<u8> {
 #[test]
 fn a_pdf_written_over_is_followed_whole_and_only_whole() {
     let sock = std::env::temp_dir().join(format!("apex-live-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock); // (one left by a test of the same pid)
     let p = sock.clone();
     std::thread::spawn(move || Daemon::run_with(&p, "main", None).unwrap());
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -94,5 +95,9 @@ fn a_pdf_written_over_is_followed_whole_and_only_whole() {
     let (held, after) = follow(&mut r, &three, writing);
     assert_eq!(held.len(), 2, "{held:?}");
     eprintln!("put in place whole: here {after:?} after it was");
+    // nobody here changed it: nothing to undo, and no version but the
+    // file's to be held for it
+    let b = r.node.state.buffers.values().find(|b| b.name.ends_with("paper.pdf")).expect("open");
+    assert!(b.undo.is_empty() && b.versions().iter().all(|v| *v == held[1]), "{:?}", b.versions());
     let _ = std::fs::remove_dir_all(&dir);
 }

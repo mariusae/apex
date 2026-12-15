@@ -67,6 +67,11 @@ pub struct Rec {
     /// longer has made on it: in it (baked) or let go (Get).
     #[serde(default)]
     pub unmade: Vec<Made>,
+    /// The bytes after are the file's as it changed on disk, which the
+    /// buffer followed (`Buffer::follow`): as it changes again, this
+    /// step goes on to what it is then.
+    #[serde(default)]
+    pub followed: bool,
 }
 
 impl Rec {
@@ -426,7 +431,7 @@ impl Buffer {
     /// edit is).
     pub fn make(&mut self, change: Made, group: GroupId) {
         self.made.push(change.clone());
-        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: None, made: Some(change), unmade: Vec::new() }, group);
+        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: None, made: Some(change), unmade: Vec::new(), followed: false }, group);
     }
 
     /// The group a version of the bytes with the changes made on them
@@ -441,7 +446,33 @@ impl Buffer {
     pub fn set_bytes(&mut self, bytes: Bytes, group: GroupId) {
         let was = self.bytes.replace(bytes.clone()).unwrap_or(Bytes { id: String::new(), len: 0 });
         let unmade = std::mem::take(&mut self.made);
-        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: Some((was, bytes)), made: None, unmade }, group);
+        self.record(Rec { q0: 0, deleted: String::new(), inserted: String::new(), bytes: Some((was, bytes)), made: None, unmade, followed: false }, group);
+    }
+
+    /// The bytes now `bytes`, the file's as it changed on disk. Nobody
+    /// here made that change, and it is nothing to undo: with no step
+    /// before it, it is none, and the version it was is let go of.
+    /// After changes made here it is one step, under `group`, however
+    /// often the file changes: Undo is back to what was made here,
+    /// which the file may no longer have, and not to each the file was.
+    pub fn follow(&mut self, bytes: Bytes, group: GroupId) {
+        if self.undo.is_empty() && self.made.is_empty() {
+            self.bytes = Some(bytes);
+            self.redo.clear();
+            self.version += 1;
+            return;
+        }
+        if let Some(Rec { bytes: Some((_, now)), followed: true, .. }) = self.undo.last_mut().and_then(|g| g.recs.last_mut()) {
+            *now = bytes.clone();
+            self.bytes = Some(bytes);
+            self.redo.clear();
+            self.version += 1;
+            return;
+        }
+        self.set_bytes(bytes, group);
+        if let Some(r) = self.undo.last_mut().and_then(|g| g.recs.last_mut()) {
+            r.followed = true;
+        }
     }
 
     fn record(&mut self, rec: Rec, group: GroupId) {
@@ -466,7 +497,7 @@ impl Buffer {
         self.text.replace(q0, nd, text);
         let ni = text.chars().count();
         self.adjust_views(q0, nd, ni);
-        Rec { q0, deleted, inserted: text.to_string(), bytes: None, made: None, unmade: Vec::new() }
+        Rec { q0, deleted, inserted: text.to_string(), bytes: None, made: None, unmade: Vec::new(), followed: false }
     }
 
     /// Mark `name` set to `q0..q1` by `by` at `at`, in place of the one
@@ -912,6 +943,70 @@ mod tests {
         assert!(b.made.is_empty());
         b.undo();
         assert!(b.bytes == Some(v("baked")) && b.made == [add("c")]);
+    }
+
+    /// A file followed as it changes on disk is nothing to undo, and
+    /// none of what it was is held; after a change made here it is one
+    /// step however often it changes, and Undo is that change.
+    #[test]
+    fn a_file_followed_is_no_step_and_after_a_change_here_one() {
+        let v = |id: &str| Bytes { id: id.into(), len: 3 };
+        let add = |q: &str| Made::Add(Annot { page: 1, quote: q.into(), note: String::new() });
+        // (as `Proposal::Reread` has it: taken, then clean)
+        let mut groups = 10;
+        let mut disk = |b: &mut Buffer, id: &str| {
+            groups += 1;
+            b.follow(v(id), GroupId(groups));
+            b.clean_version = b.version;
+            b.disk_hash = Some(id.into());
+            b.clean_hash = b.disk_hash.clone();
+        };
+        let named = |b: &Buffer| {
+            let mut ids: Vec<String> = b.versions().into_iter().map(str::to_string).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        let mut b = Buffer::new(BufferId(1), "/a.pdf", "", Some("0".into()));
+        b.bytes = Some(v("0"));
+        for i in 1..=5 {
+            disk(&mut b, &i.to_string());
+        }
+        assert!(b.version == 5 && !b.dirty() && b.undo.is_empty() && b.bytes == Some(v("5")));
+        assert_eq!(named(&b), ["5"]);
+        // marked, and put; then the file made anew, without the mark
+        b.make(add("a"), GroupId(1));
+        b.set_bytes(v("5a"), b.bake_group().unwrap());
+        b.clean_version = b.version;
+        b.disk_hash = Some("5a".into());
+        b.clean_hash = b.disk_hash.clone();
+        for i in 6..=9 {
+            disk(&mut b, &i.to_string());
+        }
+        assert!(b.undo.len() == 2 && b.bytes == Some(v("9")) && !b.dirty());
+        assert_eq!(named(&b), ["5", "5a", "9"]);
+        b.undo();
+        assert!(b.bytes == Some(v("5a")) && b.dirty(), "as it was marked here");
+        b.redo();
+        assert!(b.bytes == Some(v("9")) && !b.dirty());
+        // a change made here is a step of its own, and the file's after
+        // it another
+        b.make(add("b"), GroupId(2));
+        b.undo();
+        disk(&mut b, "10");
+        assert!(b.undo.len() == 2 && b.redo.is_empty());
+        b.make(add("c"), GroupId(3));
+        b.set_bytes(v("10c"), b.bake_group().unwrap());
+        disk(&mut b, "11");
+        disk(&mut b, "12");
+        assert_eq!((b.undo.len(), b.bytes.clone()), (4, Some(v("12"))));
+        b.undo();
+        assert_eq!(b.bytes, Some(v("10c")));
+        b.undo();
+        assert!(b.bytes == Some(v("10")) && b.made.is_empty());
+        b.undo();
+        b.undo();
+        assert!(b.bytes == Some(v("5")) && b.made.is_empty() && b.undo.is_empty());
     }
 
     #[test]

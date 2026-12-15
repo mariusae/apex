@@ -797,6 +797,13 @@ impl State {
                 }
                 b.set_bytes(bytes.clone(), *group);
             }
+            BufferOp::Follow { version, bytes, group } => {
+                let b = self.buffer_mut(id)?;
+                if b.version != *version {
+                    return Err(ApplyError::Version { shard: Shard::Buffer(id), expected: b.version, got: *version });
+                }
+                b.follow(bytes.clone(), *group);
+            }
             BufferOp::Made { version, change, group } => {
                 let b = self.buffer_mut(id)?;
                 if b.version != *version {
