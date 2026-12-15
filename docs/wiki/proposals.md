@@ -35,7 +35,7 @@ Sources: [crates/apex-server/src/lib.rs:1-8](crates/apex-server/src/lib.rs#L1-L8
 
 ## The `Proposal` enum
 
-`Proposal` is a serde enum in `apex-server/src/proposal.rs`. It travels as postcard inside `ClientMsg::Propose` and `ServerMsg::Propose`. Any change to it is a wire change, which needs a bump of `PROTOCOL` in `proto.rs` (currently 57) ([crates/apex-server/src/proto.rs:23](crates/apex-server/src/proto.rs#L23)). A comment in the enum splits the variants into two groups: those the server produces, and those intended for tools ("from tools (the control protocol)"). In practice both groups are open to anyone who can send `Propose`.
+`Proposal` is a serde enum in `apex-server/src/proposal.rs`. It travels as postcard inside `ClientMsg::Propose` and `ServerMsg::Propose`. Any change to it is a wire change, which needs a bump of `PROTOCOL` in `proto.rs` (currently 101) ([crates/apex-server/src/proto.rs:23](crates/apex-server/src/proto.rs#L23)). A comment in the enum splits the variants into two groups: those the server produces, and those intended for tools ("from tools (the control protocol)"). In practice both groups are open to anyone who can send `Propose`.
 
 ### Windows and pages
 
@@ -85,6 +85,8 @@ Sources: [crates/apex-server/src/lib.rs:1-8](crates/apex-server/src/lib.rs#L1-L8
 `Own` and `Live` each append one `WindowOp` to the window's shard. `Own` says a tool owns the window; `Live` says a tool's process is behind it. Each carries `by: Option<AttachmentId>`, and `None` clears the flag.
 
 `SetStatus { window, status: Option<WindowStatus> }` replaced the earlier `Working` flag (protocol 57). It says how the work behind a window stands, as OSC 7501 says a program's: the state (at work, done, blocked or failed), its kind, progress, message, the attachment `by` that said it and `since` when. `None` takes it away. It lowers to `Node::set_window_status`. Three senders use it:
+
+`Hits { hits: Current }` makes a list the session's current hit list (`Node::hits_in`). The daemon proposes it for a terminal, when a command that printed hits ends or B3 took one; for text the leader does it itself, as the run is written.
 
 - A tool, through `Tool::set_status`, which skips a status identical to the one the same attachment already holds, clamps progress to 100 and stamps `by` and `since` ([crates/apex-tool/src/lib.rs:977-993](crates/apex-tool/src/lib.rs#L977-L993)).
 - The server for a hosted terminal: `status_marks` proposes the most pressing record's status when it changes, with `SERVER` as `by` ([crates/apex-server/src/lib.rs:1975-2005](crates/apex-server/src/lib.rs#L1975-L2005)). `terms_status` drops a clear unless the status being cleared was the terminal's own, so a tool's status is the tool's to remove ([crates/apex-server/src/lib.rs:2007-2014](crates/apex-server/src/lib.rs#L2007-L2014)).

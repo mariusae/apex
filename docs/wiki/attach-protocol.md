@@ -23,7 +23,7 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 80) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 101) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals
@@ -142,7 +142,7 @@ Sources: [daemon.rs:128-141](crates/apex-server/src/daemon.rs#L128-L141), [daemo
 
 The `Term*` messages carry what a client cannot express as log entries: keystrokes, pastes and typed text (`TermKey`, `TermPaste`, `TermType`), size (`TermResize`), scrollback clearing, focus and the mouse wheel (`TermClear`, `TermFocus`, `TermScroll`), and reads of the terminal's history.
 
-`TermText` asks the server to snarf a range of a terminal; the answer comes back as a `Snarf` proposal. `TermRead` is answered with `TermLines`. `TermFind` (Look in a terminal) is answered with `TermFound`. `ClientConfig { term: TermColors }` tells the daemon the UI's ink, paper and 16 ANSI colours, so that programs asking with OSC 10, 11 or 4 learn the real background. Only a `Ui` connection's colours are taken. `TermColors::LIGHT` is what a session answers when no UI is attached.
+`TermText` asks the server to snarf a range of a terminal; the answer comes back as a `Snarf` proposal. `TermRead` is answered with `TermLines`. `TermFind` (Look in a terminal) is answered with `TermFound`. `TermHit { term, row }` says B3 took the hit on that history line: the daemon, which has the text, reads the rest of what its command printed into `Term::hits` and proposes it as the current hit list. `ClientConfig { term: TermColors }` tells the daemon the UI's ink, paper and 16 ANSI colours, so that programs asking with OSC 10, 11 or 4 learn the real background. Only a `Ui` connection's colours are taken. `TermColors::LIGHT` is what a session answers when no UI is attached.
 
 In the other direction, `Clipboard { text }` passes OSC 52 (and a tool's `Snarf`) to every UI on the session. The term shard itself is pinned and daemon-led: screen contents arrive as ordinary `Entries`. So do the program status records of OSC 7501: the terminal loop (`status_marks`, [lib.rs:1975](crates/apex-server/src/lib.rs#L1975)) turns a report into a `TermOp::Status` entry on the term shard ([lib.rs:1984](crates/apex-server/src/lib.rs#L1984)) and, when the most pressing record changes, a `Proposal::SetStatus` for the window ([lib.rs:1995](crates/apex-server/src/lib.rs#L1995)). There is no message of its own for them. See [Terminals](terminals.md) and [Program Status Protocol (OSC 7501)](program-status.md).
 

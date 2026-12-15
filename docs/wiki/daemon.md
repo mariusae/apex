@@ -216,6 +216,7 @@ Every message other than the session-level ones is handled by `in_session`. If t
 |---|---|
 | `TermKey`, `TermPaste`, `TermType`, `TermResize`, `TermClear`, `TermFocus`, `TermScroll` | Passed to the `Server`'s terminal hosts. Their output comes back as entries on the term shard (see [Terminals](terminals.md)). |
 | `TermText`, `TermFind`, `TermRead` | Selection text becomes a `Snarf` proposal. Find replies `TermFound`, and read replies `TermLines`. |
+| `TermHit` | The hits of the command that printed that line become the current hit list, by a `Hits` proposal. |
 | `OpenFile`, `EditFace` | `Server::open_file` becomes an `OpenWindow` proposal, or an `Errors` proposal on failure. For `EditFace { window, name }` (what `apex editor` sends) the file is not opened as a window: the `OpenWindow` is turned into `Proposal::Face { window, by, body: FaceBody::File { .. }, name: "editor" }`, a face on that window which is the sender's. |
 | `Plumb` | `plumb_start` begins a walk, then `drive` carries it out. |
 | `Ask`, `Answer` | A question about a window is routed to the window's owner with a 2 s `ASK_ANSWER` timeout. Answers are matched to a `tool_plumbs` or `asks` entry. |
