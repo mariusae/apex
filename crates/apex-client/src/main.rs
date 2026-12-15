@@ -1445,7 +1445,7 @@ fn open_window(cx: &mut App, target: Target, frame: Option<WindowBounds>) -> gpu
                         use futures::StreamExt;
                         while wake_rx.next().await.is_some() {
                             let r = this.update_in(cx, |acme: &mut Acme, window, cx| {
-                                if !acme.poll_remote() {
+                                if !acme.poll_remote(cx) {
                                     eprintln!("apex-ui: server went away");
                                 }
                                 // a place in another session, from a tool or

@@ -1644,9 +1644,9 @@ impl Daemon {
                 let ui = match s.last_key {
                     Some((ui, at)) if at.elapsed() <= crate::clip::FRESH && self.conns.contains_key(&ui) => ui,
                     _ if self.conns.values().any(|c| c.session == Some(sid) && c.kind == AttachmentKind::Ui) => {
-                        return self.io_finish(id, stream, 403, b"the clipboard is read only just after a key in a terminal".to_vec());
+                        return self.io_finish(id, stream, 403, b"it is read only just after a key in a terminal here (the session's own snarf buffer always: apex paste -snarf)".to_vec());
                     }
-                    _ => return self.io_finish(id, stream, 503, b"no app is attached to read the clipboard of".to_vec()),
+                    _ => return self.io_finish(id, stream, 503, b"no app is attached to read it from (the session's own snarf buffer is here: apex paste -snarf)".to_vec()),
                 };
                 let ask = self.next_clip_ask;
                 self.next_clip_ask += 1;

@@ -3739,7 +3739,7 @@ impl Acme {
 
     /// Everything the socket has queued from the server. Returns false
     /// when the connection is gone.
-    pub fn poll_remote(&mut self) -> bool {
+    pub fn poll_remote(&mut self, cx: &mut Context<Self>) -> bool {
         let Backend::Remote(link) = &mut self.backend else { return true };
         let alive = link.poll(&mut self.node, &mut self.log);
         let ended = link.ended.take();
@@ -3748,7 +3748,7 @@ impl Acme {
         // programs in the session's terminals reading the clipboard, or
         // putting an image there (`clipboard`)
         for (id, want) in std::mem::take(&mut link.clip_asks) {
-            crate::clipboard::answer(link.io_plane(), id, &want);
+            crate::clipboard::answer(link.io_plane(), id, &want, || cx.read_from_clipboard().and_then(|c| c.text()));
         }
         for (want, bytes) in std::mem::take(&mut link.clip_puts) {
             crate::clipboard::put(&want, &bytes);
