@@ -37,6 +37,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 
@@ -273,6 +274,9 @@ pub struct Server {
     /// Terminals proposed but not started: the shell starts once the
     /// window is there, so `$winid` can be in its environment.
     pending_terms: HashMap<TermId, PendingTerm>,
+    /// Tools to start once the window each is for is there, waiting: its
+    /// name, its command, and since when.
+    pending_tools: Vec<(String, String, Instant)>,
     /// Texts programs in terminals put on the clipboard (OSC 52), for
     /// the daemon to pass to the UIs.
     clips: Vec<String>,
@@ -403,6 +407,7 @@ impl Server {
             next_term: 1,
             windowed: BTreeSet::new(),
             pending_terms: HashMap::new(),
+            pending_tools: Vec::new(),
             clips: Vec::new(),
             resume_gen: 0,
             watches,
@@ -765,6 +770,53 @@ impl Server {
         self.spawn_shell_as("Win".into(), ExecCtx::Top, None, command, dir, None, ShellMode::Errors { dir: errdir }, env);
     }
 
+    /// A window of text closed and kept (`dump::Kept`, as JSON) to be
+    /// made again in `col`: with its file as it is now, which the leader
+    /// may be too far off to read. A tool's window is the tool's again
+    /// when that can be -- none of its name is here, and it said how it
+    /// is started, which it is once the window is there
+    /// (`spawn_pending`). Else it is what it showed and nobody's: a tool
+    /// that runs has let go of it, and would not know it.
+    pub fn window_again(&mut self, view: &Node, col: ColumnId, window: &str) -> Result<Proposal, String> {
+        use apex_core::dump::{Found, Host, Kept};
+        use apex_core::meta;
+        let mut k: Kept = serde_json::from_str(window).map_err(|e| format!("what was kept of the window cannot be read: {e}"))?;
+        let mut found = Found::default();
+        if let Some(file) = k.file().map(String::from) {
+            let mut host = persist::Loader { server: self, shell: None, scrollback: 0 };
+            match &k.buffer.bytes {
+                Some(b) => {
+                    found.bytes = host.bytes(&file);
+                    found.held = host.has_bytes(&b.id);
+                }
+                None => found.text = host.read(&file).map(|(_, t)| t.into()),
+            }
+        }
+        let said = k.window.said();
+        let here = |tool: &str| view.state.meta.attachments.values().any(|a| a.name == tool);
+        match (said.get(meta::TOOL).filter(|t| !here(t)), said.get(meta::START)) {
+            (Some(tool), Some(cmd)) => self.pending_tools.push((tool.clone(), cmd.clone(), Instant::now())),
+            _ => {
+                for key in [meta::TOOL, meta::NOTE, meta::START] {
+                    k.window.meta.remove(key);
+                }
+            }
+        }
+        Ok(Proposal::WindowAgain { col, window: serde_json::to_string(&k).map_err(|e| e.to_string())?, found })
+    }
+
+    /// Start the tools of the windows made again (`window_again`) that
+    /// are there now, waiting. One not there in good time was not made.
+    fn start_pending_tools(&mut self, view: &Node) {
+        self.pending_tools.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(30));
+        let there = |(tool, cmd, _): &(String, String, Instant)| view.state.windows.keys().any(|&w| view.waiting_of(w) == Some(tool) && view.window_start(w) == Some(cmd));
+        let (ready, rest) = std::mem::take(&mut self.pending_tools).into_iter().partition::<Vec<_>, _>(there);
+        self.pending_tools = rest;
+        for (tool, cmd, _) in ready {
+            self.start_tool(view, &tool, &cmd);
+        }
+    }
+
     /// The session written down (`apex_core::dump`): its windows, its
     /// identity and label, its directory and settings.
     pub fn dump(&self, view: &Node) -> apex_core::dump::Dump {
@@ -797,6 +849,7 @@ impl Server {
     /// Start the shells of terminals whose windows have appeared, with
     /// `winid` set to the window's, as acme's win has it.
     pub fn spawn_pending(&mut self, log: &mut Log, view: &Node) {
+        self.start_pending_tools(view);
         let ready: Vec<(TermId, WindowId)> = self
             .pending_terms
             .keys()

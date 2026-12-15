@@ -16,11 +16,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::buffer::Buffer;
 use crate::entry::*;
 use crate::ids::*;
 use crate::log::Log;
 use crate::node::{CoreError, Node, COL_TAG, TOP_TAG};
-use crate::state::{Column, Full, Stashed, State};
+use crate::state::{Column, Full, Stashed, State, Window};
 use crate::text::Text;
 use crate::tiling::{self, Rect};
 
@@ -238,57 +239,139 @@ pub fn dump(state: &State, history: &mut dyn FnMut(TermId) -> Option<(String, Op
     // a face is not written down: its tool's to put back, or gone with
     // its process (`apex editor`'s). A window is written as its own body
     for w in state.windows.values() {
-        let body = match w.body {
-            Body::Text(b) => {
-                shown.insert(b);
-                DumpBody::Text { buffer: b.0 }
-            }
-            Body::Page(Source::Buffer(b)) => {
-                shown.insert(b);
-                DumpBody::Page { buffer: Some(b.0) }
-            }
-            Body::Page(Source::Url) => DumpBody::Page { buffer: None },
-            Body::Term(t) => {
-                let (history, resume) = history(t).unwrap_or_default();
-                DumpBody::Term { history, resume }
-            }
-        };
-        let view = match w.body {
-            Body::Text(b) => state.buffers.get(&b).and_then(|b| b.views.get(&ViewId::Body(w.id))).cloned().unwrap_or_default(),
+        shown.extend(w.body_buffer());
+        let (history, resume) = match w.body {
+            Body::Term(t) => history(t).unwrap_or_default(),
             _ => Default::default(),
         };
-        d.windows.push(DumpWindow {
-            id: w.id.0,
-            tag: text(w.tag),
-            body,
-            path: w.path.clone(),
-            meta: w.meta.clone(),
-            mono: w.mono,
-            tabstop: w.tabstop,
-            autoindent: w.autoindent,
-            tagexpand: w.tagexpand,
-            via: w.via.clone(),
-            base: w.base.clone(),
-            scroll: w.scroll.clone(),
-            sel: (view.q0, view.q1),
-            origin: view.origin,
-            label: None,
-            diagnostic: false,
-            owner: None,
-            note: None,
-            start: None,
-        });
+        d.windows.push(window_of(state, w, history, resume));
     }
     for b in shown.iter().filter_map(|b| state.buffers.get(b)) {
-        // what is on disk as it was read is read again (a buffer never
-        // read nor put has no file to be read from)
-        let on_disk = (matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty()) || b.bytes.is_some();
-        let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
-        d.buffers.push(DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: (!on_disk).then(|| b.text.to_string()), disk_hash: b.clean_hash.clone(), marked: b.marked, marks, minted: b.minted, bytes: b.bytes.clone(), made: b.made.clone() });
+        d.buffers.push(DumpBuffer { text: (!on_disk(b)).then(|| b.text.to_string()), ..buffer_of(b) });
     }
     let l = &state.layout;
     d.layout = serde_json::to_value(DumpLayout { r: l.r, cols: l.cols.clone(), full: l.full, stash: l.stash.clone() }).ok();
     d
+}
+
+/// Window `w` written down, as its own body; a terminal's output
+/// (`history`) and how its program is resumed are the host's to say.
+fn window_of(state: &State, w: &Window, history: String, resume: Option<DumpResume>) -> DumpWindow {
+    let view = match w.body {
+        Body::Text(b) => state.buffers.get(&b).and_then(|b| b.views.get(&ViewId::Body(w.id))).cloned().unwrap_or_default(),
+        _ => Default::default(),
+    };
+    DumpWindow {
+        id: w.id.0,
+        tag: state.buffers.get(&w.tag).map(|b| b.text.to_string()).unwrap_or_default(),
+        body: match w.body {
+            Body::Text(b) => DumpBody::Text { buffer: b.0 },
+            Body::Page(Source::Buffer(b)) => DumpBody::Page { buffer: Some(b.0) },
+            Body::Page(Source::Url) => DumpBody::Page { buffer: None },
+            Body::Term(_) => DumpBody::Term { history, resume },
+        },
+        path: w.path.clone(),
+        meta: w.meta.clone(),
+        mono: w.mono,
+        tabstop: w.tabstop,
+        autoindent: w.autoindent,
+        tagexpand: w.tagexpand,
+        via: w.via.clone(),
+        base: w.base.clone(),
+        scroll: w.scroll.clone(),
+        sel: (view.q0, view.q1),
+        origin: view.origin,
+        label: None,
+        diagnostic: false,
+        owner: None,
+        note: None,
+        start: None,
+    }
+}
+
+/// Buffer `b` written down, all but its text.
+fn buffer_of(b: &Buffer) -> DumpBuffer {
+    let marks = b.marks.iter().map(|m| DumpMark { name: m.name.clone(), q0: m.q0, q1: m.q1, at: m.at }).collect();
+    // (text typed in a window of no name is changed against no file:
+    // made again with its text, only the mark says so)
+    let marked = b.marked || (b.name.is_empty() && !b.scratch && b.dirty());
+    DumpBuffer { id: b.id.0, name: b.name.clone(), kind: b.kind, scratch: b.scratch, text: None, disk_hash: b.clean_hash.clone(), marked, marks, minted: b.minted, bytes: b.bytes.clone(), made: b.made.clone() }
+}
+
+/// What is on disk as it was read is read again (a buffer never read
+/// nor put has no file to be read from).
+fn on_disk(b: &Buffer) -> bool {
+    (matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') && b.disk_hash.is_some() && !b.dirty()) || b.bytes.is_some()
+}
+
+/// One window written down by itself, to be made again in the session it
+/// was closed in (`Node::window_again`): a window of text that is
+/// nowhere else, which a client keeps for a while. Sent as JSON, as it
+/// is kept: what a dump leaves out when there is none of it, the wire's
+/// encoding could not read back.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Kept {
+    pub window: DumpWindow,
+    pub buffer: DumpBuffer,
+}
+
+impl Kept {
+    /// Window `w` as it would be kept were it closed now, its text
+    /// beside it and not yet in it (`with`), which is no copy: this is
+    /// asked as the session changes. None for a window whose text is had
+    /// again from where it is -- a file as it is on disk, a directory, a
+    /// page at its address -- or that has none: a terminal, an empty
+    /// window nobody named.
+    pub fn of(state: &State, w: WindowId) -> Option<(Kept, Text)> {
+        let w = state.windows.get(&w)?;
+        let b = state.buffers.get(&w.body_buffer()?)?;
+        let file = !b.scratch && b.name.starts_with('/');
+        let empty = b.text.is_empty() && b.bytes.is_none();
+        let gone = match b.kind {
+            WinKind::Dir => false,
+            // (an empty file never put is its name, and no more)
+            WinKind::File if file => b.dirty() || (b.disk_hash.is_none() && !empty),
+            _ => !empty,
+        };
+        gone.then(|| (Kept { window: window_of(state, w, String::new(), None), buffer: buffer_of(b) }, b.text.clone()))
+    }
+
+    /// With its text in it.
+    pub fn with(mut self, text: &Text) -> Kept {
+        self.buffer.text = Some(text.to_string());
+        self
+    }
+
+    /// The file it is of, when it is a file's.
+    pub fn file(&self) -> Option<&str> {
+        let b = &self.buffer;
+        (b.kind == WinKind::File && !b.scratch && b.name.starts_with('/')).then_some(b.name.as_str())
+    }
+}
+
+/// What the host has of a kept window's file, read for whoever makes the
+/// window again and cannot: the file as it is now, and whether the
+/// version of its bytes that was held is to be had still.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Found {
+    pub text: Option<Text>,
+    pub bytes: Option<crate::buffer::Bytes>,
+    pub held: bool,
+}
+
+impl Host for Found {
+    fn read(&mut self, name: &str) -> Option<(String, String)> {
+        self.text.as_ref().map(|t| (name.to_string(), t.to_string()))
+    }
+    fn term(&mut self, _: &mut Log, _: &str, _: &str, _: Option<&DumpResume>) -> Option<TermId> {
+        None
+    }
+    fn bytes(&mut self, _: &str) -> Option<crate::buffer::Bytes> {
+        self.bytes.clone()
+    }
+    fn has_bytes(&mut self, _: &str) -> bool {
+        self.held
+    }
 }
 
 /// What loading a dump needs of the host: the files, and terminals.
@@ -339,97 +422,7 @@ impl Node {
         // the buffers: read again, or as written
         let mut bufs: BTreeMap<u64, BufferId> = BTreeMap::new();
         for b in &d.buffers {
-            // a file's bytes (or, written by an older apex, a file drawn
-            // as itself, whose text was its marks): as it is now, and
-            // what was held over it, unput, while the store has it
-            let disk = (b.bytes.is_some() || b.kind == WinKind::Media).then(|| host.bytes(&b.name)).flatten();
-            let unput = b.disk_hash.as_deref() != b.bytes.as_ref().map(|h| h.id.as_str()) || !b.made.is_empty();
-            let held = b.bytes.clone().filter(|h| unput && host.has_bytes(&h.id));
-            let id = match (disk, held) {
-                (Some(now), held) => {
-                    let id = self.create_bytes_buffer(log, &b.name, now.clone())?;
-                    if let Some(h) = held {
-                        // made from the version it was (`was`), which the
-                        // disk has moved on from: stale, to be merged
-                        let was = b.disk_hash.clone().filter(|was| *was != now.id);
-                        if was.is_some() {
-                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
-                        }
-                        if h != now {
-                            self.set_bytes(log, id, h)?;
-                        }
-                        for m in &b.made {
-                            self.make(log, id, m.clone())?;
-                        }
-                        if was.is_some() {
-                            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash: Some(now.id.clone()) }))?;
-                        }
-                    }
-                    id
-                }
-                (None, Some(h)) => {
-                    let id = self.create_bytes_buffer(log, &b.name, h)?;
-                    for m in &b.made {
-                        self.make(log, id, m.clone())?;
-                    }
-                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
-                    id
-                }
-                // (gone, or text now -- an SVG is: its text as it is)
-                _ if b.bytes.is_some() || b.kind == WinKind::Media => match host.read(&b.name) {
-                    Some((name, text)) => {
-                        let hash = Text::new(&text).content_hash();
-                        self.create_buffer_as(log, &name, &text, Some(hash), WinKind::File, b.scratch)?
-                    }
-                    None => self.create_buffer_as(log, &b.name, "", None, WinKind::File, b.scratch)?,
-                },
-                _ => match &b.text {
-                None => {
-                    let (name, text) = host.read(&b.name).unwrap_or_else(|| (b.name.clone(), String::new()));
-                    let hash = Text::new(&text).content_hash();
-                    self.create_buffer_as(log, &name, &text, Some(hash), b.kind, b.scratch)?
-                }
-                Some(text) if matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') => {
-                    // unsaved: the file as it is now, the text over it,
-                    // so it is dirty against the file, and stale if the
-                    // file moved on from the one it was read from
-                    let disk = host.read(&b.name).map(|(_, t)| t);
-                    let hash = disk.as_deref().map(|t| Text::new(t).content_hash());
-                    let id = self.create_buffer_as(log, &b.name, disk.as_deref().unwrap_or(""), hash.clone(), b.kind, b.scratch)?;
-                    // made from the file as it was (`was`), which the
-                    // disk has moved on from: that is its base, still
-                    let was = b.disk_hash.clone().filter(|was| hash.as_ref() != Some(was));
-                    if was.is_some() {
-                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
-                    }
-                    if disk.as_deref() != Some(text.as_str()) {
-                        self.set_content(log, id, text)?;
-                    }
-                    if b.marked {
-                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
-                    }
-                    if was.is_some() {
-                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash }))?;
-                    }
-                    id
-                }
-                Some(text) => self.create_buffer_as(log, &b.name, text, b.disk_hash.clone(), b.kind, b.scratch)?,
-                },
-            };
-            // its marks, where they were (held to the text there is: a
-            // file read again may be another than the one marked), and
-            // the number apex's had reached, taken by a mark of that
-            // number set and taken away
-            let by = self.attachment;
-            let highest = b.marks.iter().filter_map(|m| apex_edit::minted(&m.name)).max().unwrap_or(0);
-            if b.minted > highest {
-                let name = format!("m{}", b.minted);
-                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: name.clone(), q0: 0, q1: 0, by, at: 0 }))?;
-                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::ClearMark { name }))?;
-            }
-            for m in &b.marks {
-                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: m.name.clone(), q0: m.q0, q1: m.q1, by, at: m.at }))?;
-            }
+            let id = self.load_buffer(log, b, host)?;
             bufs.insert(b.id, id);
         }
         // the windows, nowhere yet
@@ -442,45 +435,7 @@ impl Node {
                 DumpBody::Term { history, resume } => host.term(log, &w.path, history, resume.as_ref()).map(Body::Term),
             };
             let Some(body) = body else { continue };
-            let said = w.said();
-            let id = self.make_window_shards(log, body, w.path.clone(), said.get(crate::meta::LABEL).cloned(), said.contains_key(crate::meta::DIAGNOSTIC), w.via.clone(), w.base.clone())?;
-            let sh = Shard::Window(id);
-            let x = self.state.window(id)?.clone();
-            if w.mono != x.mono {
-                self.append(log, sh, Op::Window(WindowOp::Font { mono: w.mono }))?;
-            }
-            if w.tabstop != x.tabstop {
-                self.append(log, sh, Op::Window(WindowOp::Tab { n: w.tabstop }))?;
-            }
-            if w.autoindent != x.autoindent {
-                self.append(log, sh, Op::Window(WindowOp::Indent { on: w.autoindent }))?;
-            }
-            if w.tagexpand != x.tagexpand {
-                self.append(log, sh, Op::Window(WindowOp::TagExpand { on: w.tagexpand }))?;
-            }
-            if w.scroll.is_some() {
-                self.append(log, sh, Op::Window(WindowOp::PageScroll { scroll: w.scroll.clone() }))?;
-            }
-            // a tool's: its again, waiting for it, with what it noted
-            if let Some(tool) = said.get(crate::meta::TOOL) {
-                self.append(log, sh, Op::Window(WindowOp::Own { by: None, name: Some(tool.clone()) }))?;
-            }
-            // and the rest of what was said of it (its label and whether
-            // it is diagnostic it was made with)
-            for (k, v) in &said {
-                if ![crate::meta::LABEL, crate::meta::TOOL, crate::meta::DIAGNOSTIC].contains(&k.as_str()) {
-                    self.append(log, sh, Op::Window(WindowOp::set(k, Some(v.clone()))))?;
-                }
-            }
-            if !w.tag.is_empty() && self.state.buffer(x.tag)?.text.to_string() != w.tag {
-                self.set_content(log, x.tag, &w.tag)?;
-            }
-            if let Body::Text(b) = body {
-                let len = self.state.buffer(b)?.text.len();
-                let (q0, q1) = (w.sel.0.min(len), w.sel.1.min(len));
-                self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view: ViewId::Body(id), q0, q1: q1.max(q0) }))?;
-                self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Origin { view: ViewId::Body(id), origin: w.origin.min(len) }))?;
-            }
+            let id = self.load_window(log, w, body)?;
             wins.insert(w.id, id);
         }
         // laid out as they were, or failing that, each placed in its
@@ -520,6 +475,201 @@ impl Node {
             }
         }
         Ok(())
+    }
+
+    /// Buffer `b` made again, read again or as written; no window on it.
+    fn load_buffer(&mut self, log: &mut Log, b: &DumpBuffer, host: &mut dyn Host) -> Result<BufferId, CoreError> {
+        // a file's bytes (or, written by an older apex, a file drawn
+        // as itself, whose text was its marks): as it is now, and
+        // what was held over it, unput, while the store has it
+        let disk = (b.bytes.is_some() || b.kind == WinKind::Media).then(|| host.bytes(&b.name)).flatten();
+        let unput = b.disk_hash.as_deref() != b.bytes.as_ref().map(|h| h.id.as_str()) || !b.made.is_empty();
+        let held = b.bytes.clone().filter(|h| unput && host.has_bytes(&h.id));
+        let id = match (disk, held) {
+            (Some(now), held) => {
+                let id = self.create_bytes_buffer(log, &b.name, now.clone())?;
+                if let Some(h) = held {
+                    // made from the version it was (`was`), which the
+                    // disk has moved on from: stale, to be merged
+                    let was = b.disk_hash.clone().filter(|was| *was != now.id);
+                    if was.is_some() {
+                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
+                    }
+                    if h != now {
+                        self.set_bytes(log, id, h)?;
+                    }
+                    for m in &b.made {
+                        self.make(log, id, m.clone())?;
+                    }
+                    if was.is_some() {
+                        self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash: Some(now.id.clone()) }))?;
+                    }
+                }
+                id
+            }
+            (None, Some(h)) => {
+                let id = self.create_bytes_buffer(log, &b.name, h)?;
+                for m in &b.made {
+                    self.make(log, id, m.clone())?;
+                }
+                self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
+                id
+            }
+            // (gone, or text now -- an SVG is: its text as it is)
+            _ if b.bytes.is_some() || b.kind == WinKind::Media => match host.read(&b.name) {
+                Some((name, text)) => {
+                    let hash = Text::new(&text).content_hash();
+                    self.create_buffer_as(log, &name, &text, Some(hash), WinKind::File, b.scratch)?
+                }
+                None => self.create_buffer_as(log, &b.name, "", None, WinKind::File, b.scratch)?,
+            },
+            _ => match &b.text {
+            None => {
+                let (name, text) = host.read(&b.name).unwrap_or_else(|| (b.name.clone(), String::new()));
+                let hash = Text::new(&text).content_hash();
+                self.create_buffer_as(log, &name, &text, Some(hash), b.kind, b.scratch)?
+            }
+            Some(text) if matches!(b.kind, WinKind::File | WinKind::Dir) && !b.scratch && b.name.starts_with('/') => {
+                // unsaved: the file as it is now, the text over it,
+                // so it is dirty against the file, and stale if the
+                // file moved on from the one it was read from
+                let disk = host.read(&b.name).map(|(_, t)| t);
+                let hash = disk.as_deref().map(|t| Text::new(t).content_hash());
+                let id = self.create_buffer_as(log, &b.name, disk.as_deref().unwrap_or(""), hash.clone(), b.kind, b.scratch)?;
+                // made from the file as it was (`was`), which the
+                // disk has moved on from: that is its base, still
+                let was = b.disk_hash.clone().filter(|was| hash.as_ref() != Some(was));
+                if was.is_some() {
+                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Clean { version: 0, disk_hash: was.clone() }))?;
+                }
+                if disk.as_deref() != Some(text.as_str()) {
+                    self.set_content(log, id, text)?;
+                }
+                if b.marked {
+                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
+                }
+                if was.is_some() {
+                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Disk { hash }))?;
+                }
+                id
+            }
+            Some(text) => {
+                let id = self.create_buffer_as(log, &b.name, text, b.disk_hash.clone(), b.kind, b.scratch)?;
+                if b.marked {
+                    self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::Mark))?;
+                }
+                id
+            }
+            },
+        };
+        // its marks, where they were (held to the text there is: a
+        // file read again may be another than the one marked), and
+        // the number apex's had reached, taken by a mark of that
+        // number set and taken away
+        let by = self.attachment;
+        let highest = b.marks.iter().filter_map(|m| apex_edit::minted(&m.name)).max().unwrap_or(0);
+        if b.minted > highest {
+            let name = format!("m{}", b.minted);
+            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: name.clone(), q0: 0, q1: 0, by, at: 0 }))?;
+            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::ClearMark { name }))?;
+        }
+        for m in &b.marks {
+            self.append(log, Shard::Buffer(id), Op::Buffer(BufferOp::SetMark { name: m.name.clone(), q0: m.q0, q1: m.q1, by, at: m.at }))?;
+        }
+        Ok(id)
+    }
+
+    /// Window `w` made again on `body`, nowhere in the tiling yet.
+    fn load_window(&mut self, log: &mut Log, w: &DumpWindow, body: Body) -> Result<WindowId, CoreError> {
+        let said = w.said();
+        let id = self.make_window_shards(log, body, w.path.clone(), said.get(crate::meta::LABEL).cloned(), said.contains_key(crate::meta::DIAGNOSTIC), w.via.clone(), w.base.clone())?;
+        let sh = Shard::Window(id);
+        let x = self.state.window(id)?.clone();
+        if w.mono != x.mono {
+            self.append(log, sh, Op::Window(WindowOp::Font { mono: w.mono }))?;
+        }
+        if w.tabstop != x.tabstop {
+            self.append(log, sh, Op::Window(WindowOp::Tab { n: w.tabstop }))?;
+        }
+        if w.autoindent != x.autoindent {
+            self.append(log, sh, Op::Window(WindowOp::Indent { on: w.autoindent }))?;
+        }
+        if w.tagexpand != x.tagexpand {
+            self.append(log, sh, Op::Window(WindowOp::TagExpand { on: w.tagexpand }))?;
+        }
+        if w.scroll.is_some() {
+            self.append(log, sh, Op::Window(WindowOp::PageScroll { scroll: w.scroll.clone() }))?;
+        }
+        // a tool's: its again, waiting for it, with what it noted
+        if let Some(tool) = said.get(crate::meta::TOOL) {
+            self.append(log, sh, Op::Window(WindowOp::Own { by: None, name: Some(tool.clone()) }))?;
+        }
+        // and the rest of what was said of it (its label and whether
+        // it is diagnostic it was made with)
+        for (k, v) in &said {
+            if ![crate::meta::LABEL, crate::meta::TOOL, crate::meta::DIAGNOSTIC].contains(&k.as_str()) {
+                self.append(log, sh, Op::Window(WindowOp::set(k, Some(v.clone()))))?;
+            }
+        }
+        if !w.tag.is_empty() && self.state.buffer(x.tag)?.text.to_string() != w.tag {
+            self.set_content(log, x.tag, &w.tag)?;
+        }
+        if let Body::Text(b) = body {
+            let len = self.state.buffer(b)?.text.len();
+            let (q0, q1) = (w.sel.0.min(len), w.sel.1.min(len));
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view: ViewId::Body(id), q0, q1: q1.max(q0) }))?;
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Origin { view: ViewId::Body(id), origin: w.origin.min(len) }))?;
+        }
+        Ok(id)
+    }
+
+    /// Window `k`, closed in this session and kept, made again in column
+    /// `col`, where it can be seen: its text, its tag, what was said of
+    /// it, its selection. A file's unsaved text is over the file as it is
+    /// now, as a dump's is. With the file open here meanwhile there is no
+    /// second window: the text is put in that one, one change to undo.
+    pub fn window_again(&mut self, log: &mut Log, col: ColumnId, k: &Kept, host: &mut dyn Host) -> Result<WindowId, CoreError> {
+        let open = k.file().and_then(|f| self.body_at(f, k.buffer.kind)).and_then(|at| Some((at, self.pane(at)?.body_buffer()?)));
+        let w = match open {
+            Some((at, b)) => {
+                self.put_back(log, b, &k.buffer, host)?;
+                at.window
+            }
+            None => {
+                let b = self.load_buffer(log, &k.buffer, host)?;
+                let body = match k.window.body {
+                    DumpBody::Page { .. } => Body::Page(Source::Buffer(b)),
+                    _ => Body::Text(b),
+                };
+                let w = self.load_window(log, &k.window, body)?;
+                self.place(log, col, w, None)?;
+                w
+            }
+        };
+        // (an errors window is made in the stash; this one was asked for)
+        self.reveal(log, w)?;
+        Ok(w)
+    }
+
+    /// What was kept of a file, `k`, put in its buffer `b`, open here: as
+    /// one change, made from the file as it was when `k` was read from it.
+    fn put_back(&mut self, log: &mut Log, b: BufferId, k: &DumpBuffer, host: &mut dyn Host) -> Result<(), CoreError> {
+        if let Some(held) = k.bytes.clone() {
+            if host.has_bytes(&held.id) && self.state.buffer(b)?.bytes.as_ref() != Some(&held) {
+                self.set_bytes(log, b, held)?;
+            }
+            for m in &k.made {
+                self.make(log, b, m.clone())?;
+            }
+            return Ok(());
+        }
+        let buf = self.state.buffer(b)?;
+        let (version, disk) = (buf.version, buf.disk_hash.clone());
+        if k.disk_hash.is_some() && k.disk_hash != buf.clean_hash {
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Clean { version, disk_hash: k.disk_hash.clone() }))?;
+            self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Disk { hash: disk }))?;
+        }
+        self.set_content(log, b, k.text.as_deref().unwrap_or_default())
     }
 }
 

@@ -43,6 +43,7 @@ Sources: [crates/apex-server/src/lib.rs:1-8](crates/apex-server/src/lib.rs#L1-L8
 |---|---|---|
 | `OpenWindow { col, from, name, kind, text, hash, select_line, cover }` | Show a file or directory listing. If one is open, reuse it; otherwise make a buffer and a window (acme's `makenewwindow`). With `cover`, put a window of its own over another window. | `window_of`, then `reveal` + select + warp; or `create_buffer_as` + `make_window`; or `cover_window` |
 | `NewWindow { col, name, label, scratch, diagnostic }` | An empty buffer at a path, which may be a scratch buffer. With `diagnostic`, the window is made in the stash. | `new_window_as` with a `Spec` |
+| `WindowAgain { col, window, found }` | A window closed and kept (`dump::Kept`, JSON), with what the host found of its file. With the file open already, its text goes in that window. | `window_again` |
 | `TermWindow { col, dir, label, term }` | A window on a terminal the server has created | `open_term_window` |
 | `OpenPage { col, page }` | A page window, whose content is HTML from a buffer or a URL | `open_page` |
 | `Navigate`, `Reload`, `PageScroll` | Page navigation state: the URL now, the reload counter, a buffer page's scroll position | `web_navigate`, `reload_page`, `scroll_page` |

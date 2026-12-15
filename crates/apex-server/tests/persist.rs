@@ -305,3 +305,57 @@ fn wait_for(r: &mut Remote, long: Duration, mut done: impl FnMut(&Remote) -> boo
     }
     done(r)
 }
+
+#[test]
+fn a_window_closed_and_kept_is_made_again_with_its_file_as_it_is_and_its_tool_started() {
+    let (sock, dumps, files) = (scratch("sock"), scratch("dumps"), scratch("files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let (a, ran) = (files.join("a.txt"), files.join("ran"));
+    std::fs::write(&a, "one\n").unwrap();
+    daemon(&sock, &dumps);
+    let mut c = Remote::connect(&sock, "main", "c1").unwrap();
+    let col = c.node.state.layout.cols[0].id;
+    let name = a.display().to_string();
+    let kept = |c: &Remote, w: WindowId| {
+        let (k, text) = apex_core::dump::Kept::of(&c.node.state, w).unwrap();
+        serde_json::to_string(&k.with(&text)).unwrap()
+    };
+    let again = |c: &mut Remote, kept: &str| {
+        let was = c.node.state.windows.keys().max().copied();
+        c.send(&ClientMsg::WindowAgain { col, window: kept.into() });
+        assert!(wait(c, |r| r.node.state.windows.keys().max().copied() > was), "made again");
+        *c.node.state.windows.keys().max().unwrap()
+    };
+    let text = |c: &Remote, w: WindowId| c.node.state.buffer(c.node.state.window(w).unwrap().body_buffer().unwrap()).unwrap().text.to_string();
+    // a file's unsaved text, the file there changed by another since
+    let b = c.node.create_buffer(&mut c.log, &name, "one\n", Some(Text::new("one\n").content_hash())).unwrap();
+    let w = c.node.open_window(&mut c.log, col, b).unwrap();
+    c.node.insert(&mut c.log, ViewId::Body(w), "zero\n").unwrap();
+    let k = kept(&c, w);
+    c.node.delete_window(&mut c.log, w).unwrap();
+    std::fs::write(&a, "uno\n").unwrap();
+    let w = again(&mut c, &k);
+    assert_eq!(text(&c, w), "zero\none\n");
+    assert!(c.node.state.buffer(c.node.state.window(w).unwrap().body_buffer().unwrap()).unwrap().stale());
+    // a tool's window that says how the tool is started, the tool gone:
+    // started, once the window waits for it; with no word of that, the
+    // window is nobody's
+    let start = format!("echo started >> {}", apex_server::shell_quote(&ran.display().to_string()));
+    let w = c.node.new_window_as(&mut c.log, col, "/w/+tool", "what it showed\n", &Spec::scratch(None)).unwrap();
+    let mut k: apex_core::dump::Kept = serde_json::from_str(&kept(&c, w)).unwrap();
+    k.window.meta.insert(meta::TOOL.into(), "stub".into());
+    k.window.meta.insert(meta::NOTE.into(), "its own".into());
+    let w = again(&mut c, &serde_json::to_string(&k).unwrap());
+    assert_eq!((text(&c, w).as_str(), c.node.window_waiting(w), c.node.window_note(w)), ("what it showed\n", None, None));
+    k.window.meta.insert(meta::START.into(), start);
+    let w = again(&mut c, &serde_json::to_string(&k).unwrap());
+    assert_eq!((c.node.window_waiting(w), c.node.window_note(w)), (Some("stub"), Some("its own")));
+    assert!(wait(&mut c, |_| ran.exists()), "its tool started");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "started\n", "once");
+    c.send(&ClientMsg::EndSession { name: "main".into(), force: true });
+    drop(c);
+    stop(&sock);
+    let _ = std::fs::remove_dir_all(&files);
+    let _ = std::fs::remove_dir_all(&dumps);
+}

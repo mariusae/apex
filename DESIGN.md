@@ -587,6 +587,8 @@ client → server
   TermAgain{col, dir, resume?}            a closed terminal again: a shell in dir, its program resumed
                                           as a restored one's is (the client's recently closed)
   WinAgain{dir}                           Win in dir, for a transcript closed there
+  WindowAgain{col, window}                a window of text closed and kept, again: the server reads its
+                                          file and proposes WindowAgain
   Plumb{ctx, text, dir?, edit_only, dry, at?, sel?, alt?, reverse, verb?}
                                           B3 / apex plumb / B; at: the pointer, sel: what was taken,
                                           reverse: shift-B3; verb: a rule's verb at the pointer

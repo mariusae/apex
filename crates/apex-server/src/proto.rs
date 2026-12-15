@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 98;
+pub const PROTOCOL: u32 = 99;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -146,6 +146,10 @@ pub enum ClientMsg {
     TermAgain { col: ColumnId, dir: String, resume: Option<apex_core::dump::DumpResume> },
     /// `Win` in `dir` again, for a transcript the client closed there.
     WinAgain { dir: String },
+    /// A window of text the client closed and kept (`dump::Kept`, as
+    /// JSON) made again: the daemon reads what its file is now, and
+    /// proposes it (`Proposal::WindowAgain`).
+    WindowAgain { col: ColumnId, window: String },
     /// Open a file (relative to the window's directory) as a face
     /// called `editor` on window `window` (`apex editor`): the file
     /// where the window is, the window as it was when the face goes;

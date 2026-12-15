@@ -152,6 +152,7 @@ In the other direction, `Clipboard { text }` passes OSC 52 (and a tool's `Snarf`
 |---|---|
 | `OpenFile`, `EditFace { window, name }` | Open a file relative to a window's directory: in a column, or as a face on that window called `editor`, the sender's (what `apex editor` sends; DESIGN.md "`$EDITOR` is a lens"). |
 | `TermAgain`, `WinAgain` | Make a closed terminal again in its directory (a shell, with its program resumed when `resume` is given, as a restored terminal's is), or run `Win` in a directory. Sent by the client's recently closed list. |
+| `WindowAgain { col, window }` | Make again a window of text the client closed and kept: `dump::Kept` as JSON, since what it leaves out postcard could not read back. The daemon reads what its file is now and proposes `WindowAgain`; a tool the window waits for is started once the window is there (`Server::window_again`). |
 | `Env`, `EnvImport` → `Env { vars }` | Set or import session environment variables; the answer is the whole environment. |
 | `Set { key, value, attachment }` | A session setting, or an attachment's setting. |
 | `Notify`, `Unnotify` | Raise or lower a window's notification. |

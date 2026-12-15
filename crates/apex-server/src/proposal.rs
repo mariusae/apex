@@ -104,6 +104,10 @@ pub enum Proposal {
         #[serde(default)]
         diagnostic: bool,
     },
+    /// A window of text closed and kept (`dump::Kept`, as JSON: what it
+    /// leaves out the wire could not read back) made again in `col`,
+    /// with what the host `found` of its file.
+    WindowAgain { col: ColumnId, window: String, found: apex_core::dump::Found },
     /// A window on a terminal the server created, in directory `dir`,
     /// labelled (its command, else the host).
     TermWindow { col: ColumnId, dir: String, label: Option<String>, term: TermId },
@@ -423,6 +427,16 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
             // (a diagnostic one, stashed, is no place for the keys)
             if !diagnostic {
                 node.seltext = Some(ViewId::Body(w));
+            }
+            Ok(Some(w))
+        }
+        Proposal::WindowAgain { col, window, mut found } => {
+            node.catch_up(log)?;
+            let kept = serde_json::from_str(&window).map_err(|e| CoreError::Missing(format!("a window kept, as it can be read: {e}")))?;
+            let w = node.window_again(log, col, &kept, &mut found)?;
+            let at = node.shown(w);
+            if node.pane(at).is_some_and(|p| matches!(p.body, Body::Text(_))) {
+                node.seltext = Some(at.view());
             }
             Ok(Some(w))
         }

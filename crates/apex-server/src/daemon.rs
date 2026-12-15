@@ -1179,6 +1179,12 @@ impl Daemon {
                 });
             }
             ClientMsg::WinAgain { dir } => s.server.win_again(&s.view, &dir),
+            ClientMsg::WindowAgain { col, window } => {
+                props.push(match s.server.window_again(&s.view, col, &window) {
+                    Ok(p) => p,
+                    Err(e) => Proposal::Errors { dir: None, text: format!("Reopen: {e}\n") },
+                });
+            }
             ClientMsg::EditFace { window: base, name: file } => {
                 // a name is read where the command that gave it ran: in
                 // the window's own body, the terminal (`$winid` is a

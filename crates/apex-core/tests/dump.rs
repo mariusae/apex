@@ -429,3 +429,102 @@ fn what_an_older_dump_said_of_a_window_in_fields_is_in_its_table() {
     let v = serde_json::to_value(&w).unwrap();
     assert!(v.get("label").is_none() && v.get("owner").is_none() && v.get("meta").is_some());
 }
+
+/// Window `w` closed and made again from what was kept of it (as a client
+/// keeps it, on disk), the host's files `disk`.
+fn closed_and_again(log: &mut Log, node: &mut Node, col: ColumnId, w: WindowId, disk: &mut Disk) -> WindowId {
+    let k = kept(node, w);
+    node.delete_window(log, w).unwrap();
+    node.window_again(log, col, &k, disk).unwrap()
+}
+
+fn kept(node: &Node, w: WindowId) -> dump::Kept {
+    let (k, text) = dump::Kept::of(&node.state, w).expect("kept");
+    serde_json::from_str(&serde_json::to_string(&k.with(&text)).unwrap()).unwrap()
+}
+
+#[test]
+fn a_window_of_text_that_is_nowhere_else_is_kept_and_no_other() {
+    let (mut log, mut node, col) = session();
+    let clean = file(&mut log, &mut node, col, "/w/clean.txt", "as on disk\n");
+    let dir = node.new_window_as(&mut log, col, "/w/", "a\nb\n", &Spec { kind: WinKind::Dir, ..Default::default() }).unwrap();
+    let page = node.open_web_window(&mut log, col, "https://example.com/").unwrap();
+    let empty = node.new_window(&mut log, col, "", "").unwrap();
+    let unmade = node.new_window(&mut log, col, "/w/new.txt", "").unwrap();
+    for w in [clean, dir, page, empty, unmade] {
+        assert!(dump::Kept::of(&node.state, w).is_none(), "{w}");
+    }
+    // the file changed, and changed back
+    node.select(&mut log, ViewId::Body(clean), 0, 0).unwrap();
+    node.insert(&mut log, ViewId::Body(clean), "not ").unwrap();
+    assert_eq!(kept(&node, clean).file(), Some("/w/clean.txt"));
+    let b = body(&node, clean).id;
+    node.set_content(&mut log, b, "as on disk\n").unwrap();
+    assert!(dump::Kept::of(&node.state, clean).is_none());
+}
+
+#[test]
+fn a_window_of_no_name_closed_is_made_again_with_its_text_unsaved() {
+    let (mut log, mut node, col) = session();
+    let mut disk = Disk(BTreeMap::new());
+    node.run_builtin(&mut log, ExecCtx::Column(col), "New").unwrap();
+    let w = *node.state.windows.keys().max().unwrap();
+    node.insert(&mut log, ViewId::Body(w), "a thought\n").unwrap();
+    let w = closed_and_again(&mut log, &mut node, col, w, &mut disk);
+    assert_eq!(body(&node, w).text.to_string(), "a thought\n");
+    assert_eq!(node.window_label(w).as_deref(), Some(node::UNTITLED));
+    assert!(node.unsaved_of(w), "to be put, and asked about");
+    assert!(node.window_verbs(w).contains(&"Put"));
+    assert!(node.state.layout.place_of(w).is_some());
+    // a tool's scratch window, and an errors window -- which is made in
+    // the stash, and is shown when it is asked for
+    let notes = node.new_window_as(&mut log, col, "/w/+notes", "noted\n", &Spec::scratch(Some("mine".into()))).unwrap();
+    let notes = closed_and_again(&mut log, &mut node, col, notes, &mut disk);
+    assert_eq!((body(&node, notes).text.to_string(), node.window_label(notes), node.window_scratch(notes)), ("noted\n".into(), Some("mine".into()), true));
+    let errors = node.errors(&mut log, Some("/w"), "make: no\n").unwrap();
+    let errors = closed_and_again(&mut log, &mut node, col, errors, &mut disk);
+    assert_eq!((body(&node, errors).text.to_string(), node.window_diagnostic(errors)), ("make: no\n".into(), true));
+    assert!(node.state.layout.place_of(errors).is_some(), "not in the stash");
+    // what is said there next is said in that one
+    assert_eq!(node.errors(&mut log, Some("/w"), "more\n").unwrap(), errors);
+}
+
+#[test]
+fn a_file_closed_unsaved_is_made_again_over_the_file_as_it_is() {
+    let (mut log, mut node, col) = session();
+    let mut disk = Disk([("/w/a.txt".to_string(), "one\n".to_string())].into());
+    let w = file(&mut log, &mut node, col, "/w/a.txt", "one\n");
+    node.insert(&mut log, ViewId::Body(w), "zero\n").unwrap();
+    let text = body(&node, w).text.to_string();
+    let k = kept(&node, w);
+    let w = closed_and_again(&mut log, &mut node, col, w, &mut disk);
+    assert_eq!(body(&node, w).text.to_string(), text);
+    assert!(body(&node, w).dirty() && !body(&node, w).stale());
+    // an Undo is the file
+    node.run_builtin(&mut log, ExecCtx::Window(w), "Undo").unwrap();
+    assert_eq!(body(&node, w).text.to_string(), "one\n");
+    assert!(!body(&node, w).dirty());
+    // open here meanwhile: in that window, one change to undo
+    let same = node.window_again(&mut log, col, &k, &mut disk).unwrap();
+    assert_eq!((same, named(&node, "/w/a.txt").len()), (w, 1));
+    assert_eq!(body(&node, w).text.to_string(), text);
+    node.run_builtin(&mut log, ExecCtx::Window(w), "Undo").unwrap();
+    assert_eq!(body(&node, w).text.to_string(), "one\n");
+    // the file written by another since: stale, so that a Put does not
+    // write over what is there -- in a window of its own or the one open
+    node.delete_window(&mut log, w).unwrap();
+    disk.0.insert("/w/a.txt".into(), "uno\n".into());
+    let w = node.window_again(&mut log, col, &k, &mut disk).unwrap();
+    assert!(body(&node, w).stale());
+    node.delete_window(&mut log, w).unwrap();
+    let w = file(&mut log, &mut node, col, "/w/a.txt", "uno\n");
+    node.window_again(&mut log, col, &k, &mut disk).unwrap();
+    assert_eq!(body(&node, w).text.to_string(), text);
+    assert!(body(&node, w).stale() && body(&node, w).dirty());
+    // and gone: its text is here still
+    node.delete_window(&mut log, w).unwrap();
+    disk.0.clear();
+    let w = node.window_again(&mut log, col, &k, &mut disk).unwrap();
+    assert_eq!(body(&node, w).text.to_string(), text);
+    assert!(body(&node, w).dirty());
+}
