@@ -721,8 +721,17 @@ that says LABEL -- as a command's output is under its command:
     grep -n TODO *.rs | apex output todos
 
 With no LABEL the line says output. Lines that begin path:line are
-places: B3 on one goes there, and Next and Prev (⌥⌘] and ⌥⌘[) go
-through them. Nothing read is nothing written, and no window made." },
+hits: B3 on one goes there, and what was read is then the session's
+current hit list (apex hits), for Next and Prev (⌥⌘] and ⌥⌘[) to go
+through. Nothing read is nothing written, and no window made." },
+    Cmd { name: "hits", usage: "apex hits", short: "print the current hit list, and where in it the user is", flags: &[], run: hits_cmd, long: "\
+Hits prints the session's current hit list, what Next and Prev go
+through: a line each, the fields separated by tabs -- the window the
+list is in, > for the hit last gone to and - for the others, and the
+place (path:line, or path:line:col, the path as it was printed). The
+list is what a command last printed with hits in it, in an output or an
+errors window, a win or a terminal, or the one the user last B3'd a hit
+of. Nothing is printed where there is none." },
     Cmd { name: "md", usage: "apex md <MARKDOWN", short: "Markdown on stdin to HTML on stdout", flags: &[], run: md, long: "\
 Md converts Markdown on stdin to an HTML page on stdout: CommonMark
 with tables, footnotes, strikethrough and task lists, styled as GitHub
@@ -1262,6 +1271,15 @@ fn ensure_server(socket: &Path, session: &str) -> R {
     let first = if apex_server::providers::valid_label(session).is_ok() { session } else { apex_server::providers::DEFAULT_SESSION };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     apex_server::daemon::spawn_server(&exe, socket, first).map_err(|e| format!("start server: {e}"))
+}
+
+fn hits_cmd(ctx: &Ctx, _: &Parsed) -> R {
+    let c = tool(ctx)?;
+    let Some(h) = c.node.hits() else { return Ok(()) };
+    for (i, hit) in h.hits.iter().enumerate() {
+        println!("%{}\t{}\t{}", h.at.window.0, if h.now == Some(i) { '>' } else { '-' }, hit.place);
+    }
+    Ok(())
 }
 
 fn ls(ctx: &Ctx, _: &Parsed) -> R {

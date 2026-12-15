@@ -2008,14 +2008,47 @@ left of the connection mark, the heartbeat's round trip and the log's
   and does not cut, as on a terminal's command: cut and put back, the
   text would return without its entry.
 
-  **`Next` and `Prev`** (⌥⌘] and ⌥⌘[; the client's, `walk.rs`) go
-  through a run's places -- its lines that begin `path:line` or
-  `path:line:col` -- one at a time, from wherever the keys are: the
-  place is selected in the list and gone to as B3 on it goes. The
-  list's selection is where the walk is: a run just printed is selected
-  whole, and the walk begins at its first place; a click in the list
-  moves it. The list walked is the output window last printed to, or
-  last acted in. A diff's page answers the same two words itself.
+  **Hits** (protocol 101, `apex_core::hits`). A *hit* is a line that
+  begins with a place, `path:line` or `path:line:col` (after rustc's
+  `-->`, if that is there). A *hit list* is the hits of one run: what
+  one command printed, in an output window, an errors window, win's, or
+  a terminal whose shell marks its commands. The session has one
+  *current* list, and that list the hit last gone to. Two things make a
+  list current, and nothing else does: it was just printed, with a hit
+  in it; or a hit in it was gone to, by B3. So `date` takes nobody's
+  place in a list, and neither does selecting in one, to copy. (It was
+  the client's to guess, from which output window had last grown and
+  what was selected there: any print ended the walk.)
+
+  The layout says which body the list is in (`Layout::hits`), so every
+  client of the session, and `apex hits`, have the same. The body's
+  buffer says the rest (`Buffer::hits`): the run's range and the hit's,
+  moved by the edits as a mark is, so a list is pruned by deleting its
+  lines as it is gone through. The hits are read of the text when they
+  are wanted. In an errors window, which keeps no runs, a list is what
+  was last put there, or, B3 on a hit before that, all the window has;
+  in a tool's report (a diagnostic window), all of it, however it is
+  written anew -- and that is made current by B3 only, or a language
+  server would take the list with each key typed. A terminal's text is
+  its host's, which reads a command's hits as it ends, or at the B3
+  (`ClientMsg::TermHit`), into the terminal's state (`Term::hits`, the
+  first 1000); which of them the list is at is in the layout, for the
+  leader to step without asking.
+
+  **`Next` and `Prev`** (⌥⌘] and ⌥⌘[; the client's, `walk.rs`) go to the
+  hit after and the one before, from wherever the keys are, as B3 on it
+  goes; from none yet, to the first and the last. **`Hits`** (⌥⌘\) goes
+  to the list, back from the stash if it is there, at the hit last gone
+  to. A diff's page answers the first two itself. With a list current,
+  B4's menu has the three under its verbs and a hairline, `Hits` with
+  where it stands (`3/12`). As any item chosen there, `Next` is under
+  the pointer the next time, and the pointer is where the hit is, so
+  that pressing and letting go goes on through the list. At its end
+  `Next` stays where it is, dimmed, and beeps: were it gone, the click
+  that meant it would run the verb in its place. `Hits` is not
+  remembered so, as what is wanted after a look at the list is the next
+  hit; and with no list any more, the menu opens on the verb chosen
+  last before it.
 - *As built:* `apex tool lsp` gives each server it starts (one a
   language and a project root) a diagnostic window at the root,
   labelled with the server's name (its command's, or its script's when

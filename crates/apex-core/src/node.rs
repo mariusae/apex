@@ -2008,9 +2008,10 @@ impl Node {
     /// `set_outline`, with how its provider would have its list shown
     /// (`Show`).
     pub fn set_outline_shown(&mut self, log: &mut Log, b: BufferId, by: AttachmentId, items: Option<Vec<crate::buffer::OutlineItem>>, show: crate::buffer::Show) -> Result<()> {
+        let was = self.state.buffer(b)?.outline.as_ref().map(|o| o.items.clone()).unwrap_or_default();
         let outline = items.map(|items| crate::buffer::Outline { by, items, show });
-        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Outline { outline }))?;
-        Ok(())
+        self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Outline { outline: outline.clone() }))?;
+        self.runs_ended(log, b, &was, &outline.map(|o| o.items).unwrap_or_default())
     }
 
     /// Page `w`'s outline, said by `by` (`Window::outline`) -- the
@@ -2773,6 +2774,7 @@ impl Node {
         // and its start brought on screen
         self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0, q1: end }))?;
         self.shows.push((view, q0));
+        self.hits_printed(log, window.into(), q0, end, text)?;
         Ok(window)
     }
 
@@ -2792,7 +2794,8 @@ impl Node {
     /// there is none, and brought back from the stash if it is there:
     /// it is what was asked for, and is on screen, the new entry shown
     /// and selected as an errors window's new text is. Nothing printed
-    /// is no entry.
+    /// is no entry. With hits in it, it is the current hit list, as what
+    /// is put in an errors window is (`crate::hits`).
     pub fn output(&mut self, log: &mut Log, dir: Option<&str>, title: &str, text: &str, exit: Option<i32>) -> Result<Option<WindowId>> {
         if text.is_empty() {
             return Ok(None);
@@ -2832,9 +2835,12 @@ impl Node {
         let mut items = self.state.buffer(b)?.outline.as_ref().map(|o| o.items.clone()).unwrap_or_default();
         let n = items.iter().filter_map(|i| i.id.as_deref()?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
         items.push(crate::buffer::OutlineItem { level: 1, title, at, output: Some((from, Some(end))), end: Some(end), exit, id: Some(n.to_string()), ..Default::default() });
-        self.set_outline(log, b, self.attachment, Some(items))?;
+        // (the session's, as the window is: whoever leads may go, and
+        // what was printed is no less a run)
+        self.set_outline(log, b, SERVER, Some(items))?;
         self.append(log, Shard::Buffer(b), Op::Buffer(BufferOp::Select { view, q0: from, q1: end }))?;
         self.shows.push((view, at));
+        self.hits_printed(log, window.into(), from, end, text)?;
         Ok(Some(window))
     }
 

@@ -283,6 +283,9 @@ pub enum Proposal {
     /// noted, and is shown in passing, this is the answer, and is put
     /// on screen.
     Output { dir: Option<String>, title: String, text: String, exit: Option<i32> },
+    /// The current hit list is where this says (`apex_core::hits`): a
+    /// terminal's host read a command's hits of it.
+    Hits { hits: apex_core::hits::Current },
 }
 
 impl Proposal {
@@ -574,6 +577,10 @@ pub fn apply(node: &mut Node, log: &mut Log, p: Proposal) -> Result<Option<Windo
         }
         Proposal::Output { dir, title, text, exit } => {
             node.output(log, dir.as_deref(), &title, &text, exit)?;
+            Ok(None)
+        }
+        Proposal::Hits { hits } => {
+            node.hits_in(log, hits)?;
             Ok(None)
         }
         Proposal::Recovered { text } => Ok(Some(node.recovered(log, &text)?)),

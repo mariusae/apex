@@ -1868,6 +1868,10 @@ fn the_session_has_a_current_directory() {
         assert!(out.wait().unwrap().success());
     }
     assert_eq!(ok(&sock, &["text", "read", "output"]), "% todo list\na.rs:3: todo\n% output\nbare\n");
+    // the first had a hit: it is the current list, and the next, with
+    // none, did not take its place
+    let hits = ok(&sock, &["hits"]);
+    assert!(hits.starts_with('%') && hits.ends_with("\t-\ta.rs:3\n") && hits.lines().count() == 1, "{hits:?}");
     let (success, _, err) = apex(&sock, &["cd", "/no/such/place"]);
     assert!(!success && err.contains("not a directory"), "{err}");
     assert_eq!(ok(&sock, &["cd"]).trim(), want, "a refused cd leaves it");

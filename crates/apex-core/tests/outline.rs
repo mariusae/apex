@@ -96,7 +96,7 @@ fn a_terminals_commands_are_its_outline() {
     let t = TermId(1);
     node.create_shard(&mut log, Shard::Term(t)).unwrap();
     // (its state as its host would have published it: the daemon leads terminals)
-    let term = |marks: Vec<PromptMark>| apex_core::state::Term { cols: 20, rows: 4, grid: Vec::new(), links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 50, working: false, progress: None, marks, alt: false, status: Vec::new(), resume: None };
+    let term = |marks: Vec<PromptMark>| apex_core::state::Term { cols: 20, rows: 4, grid: Vec::new(), links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 50, working: false, progress: None, marks, hits: None, alt: false, status: Vec::new(), resume: None };
     node.state.terms.insert(t, term(Vec::new()));
     let w = node.open_term_window(&mut log, col, "/tmp/", None, t).unwrap();
     assert_eq!(node.outline(w), None);

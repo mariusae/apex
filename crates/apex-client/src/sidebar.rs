@@ -1384,7 +1384,7 @@ mod tests {
         let t = TermId(node.state.terms.len() as u64 + 1);
         node.create_shard(log, Shard::Term(t)).unwrap();
         let blank = Cell { ch: ' ', fg: 0, bg: 0, flags: 0, link: 0 };
-        node.state.terms.insert(t, Term { cols: 20, rows: 4, grid: vec![vec![blank; 20]; 4], links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 4, working: false, progress: None, marks: Vec::new(), alt: false, status: Vec::new(), resume: None });
+        node.state.terms.insert(t, Term { cols: 20, rows: 4, grid: vec![vec![blank; 20]; 4], links: Vec::new(), cursor: (0, 0), cursor_visible: true, exit: None, top: 0, total: 4, working: false, progress: None, marks: Vec::new(), hits: None, alt: false, status: Vec::new(), resume: None });
         node.open_term_window(log, col, dir, Some(label.into()), t).unwrap()
     }
 

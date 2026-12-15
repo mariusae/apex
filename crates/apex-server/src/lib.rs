@@ -361,6 +361,26 @@ pub fn bytes_of(store: &apex_blob::Store, path: &Path) -> Result<apex_core::buff
     }
 }
 
+/// The hits in what command `m` of terminal `h` printed, to where it
+/// ended or, running still, has come.
+fn command_hits(h: &term::TermHost, m: &apex_core::PromptMark) -> Option<apex_core::hits::TermHits> {
+    let from = m.output?;
+    let to = match m.end {
+        Some(e) => e.checked_sub(1)?,
+        None => u64::from(u32::MAX),
+    };
+    if to < from {
+        return None;
+    }
+    apex_core::hits::TermHits::of(m.seq, &h.text((0, from), (h.cols, to)))
+}
+
+/// Terminal `id` has the current hit list, at `term` of it.
+fn term_hits_in(view: &Node, id: TermId, term: Option<(u64, u32)>) -> Option<Proposal> {
+    let w = view.state.windows.values().find(|w| w.body == Body::Term(id))?.id;
+    Some(Proposal::Hits { hits: apex_core::hits::Current { at: w.into(), term } })
+}
+
 impl Server {
     /// A server over `log`; returns the receiver the host must drain into
     /// [`Server::pump`].
@@ -1092,6 +1112,25 @@ impl Server {
 
     /// Look in a terminal: `text` found in its screen and history from
     /// `from` (`TermHost::find`), the view moved onto it; where it is.
+    /// B3 on a place at history line `row` of terminal `id`: the hits
+    /// its command printed are the current list, at that one
+    /// (`apex_core::hits`). Nothing where no command printed it.
+    pub fn term_hit(&mut self, log: &mut Log, view: &Node, id: TermId, row: u64) -> Option<Proposal> {
+        let h = self.terms.get(&id)?;
+        let m = h.marks.iter().rev().find(|m| m.output.is_some_and(|o| o <= row))?;
+        if m.end.is_some_and(|e| row >= e) {
+            return None;
+        }
+        let hits = command_hits(h, m)?;
+        // (which of them: as many as there are to the end of its row)
+        let to_it = apex_core::hits::TermHits::of(m.seq, &h.text((0, m.output?), (h.cols, row)))?.places.len();
+        let at = (hits.run, to_it as u32 - 1);
+        if view.state.terms.get(&id).is_none_or(|t| t.hits.as_ref() != Some(&hits)) {
+            let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: Some(hits) }));
+        }
+        term_hits_in(view, id, Some(at))
+    }
+
     pub fn term_find(&mut self, log: &mut Log, id: TermId, text: &str, from: (u16, u64), reverse: bool) -> Option<((u16, u64), (u16, u64))> {
         let found = self.terms.get_mut(&id)?.find(text, from, reverse);
         if found.is_some() {
@@ -1144,6 +1183,9 @@ impl Server {
             if !h.marks.is_empty() {
                 h.marks.clear();
                 let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Marks { marks: Vec::new() }));
+            }
+            if self.node.state.terms.get(&id).is_some_and(|t| t.hits.is_some()) {
+                let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: None }));
             }
             self.publish_term(log, id);
         }
@@ -1396,6 +1438,13 @@ impl Server {
                         }
                         if h.marks != before {
                             let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Marks { marks: h.marks.clone() }));
+                        }
+                        // ended, with hits in what it printed: the
+                        // current list
+                        let ended = h.marks.last().filter(|m| m.ended.is_some() && before.last().is_some_and(|b| b.ended.is_none()));
+                        if let Some(hits) = ended.and_then(|m| command_hits(h, m)) {
+                            let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: Some(hits) }));
+                            props.extend(term_hits_in(view, id, None));
                         }
                     }
                     // OSC 7: the directory, for the name and for B2/B3 there

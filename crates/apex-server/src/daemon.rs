@@ -1148,6 +1148,7 @@ impl Daemon {
                 self.send(id, ServerMsg::TermLines { term, text });
                 return;
             }
+            ClientMsg::TermHit { term, row } => props.extend(s.server.term_hit(&mut s.log, &s.view, term, row)),
             ClientMsg::TermResize { term, cols, rows } => s.server.term_resize(&mut s.log, term, cols, rows),
             ClientMsg::TermClear { term } => s.server.term_clear(&mut s.log, term),
             ClientMsg::TermFocus { term, focused } => s.server.term_focus(term, focused),

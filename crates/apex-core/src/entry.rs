@@ -170,6 +170,8 @@ pub enum BufferOp {
     SetMark { name: String, q0: usize, q1: usize, by: AttachmentId, at: u64 },
     /// Mark `name` taken away.
     ClearMark { name: String },
+    /// The hit list in the text, and the hit it is at (`crate::hits`).
+    Hits { hits: Option<crate::hits::Listed> },
 }
 
 // ---- window ---------------------------------------------------------------
@@ -362,6 +364,8 @@ pub enum LayoutOp {
     },
     /// The snarf buffer (acme's is global; the client mirrors the system clipboard).
     Snarf { text: String },
+    /// Where the session's current hit list is (`crate::hits`).
+    Hits { hits: Option<crate::hits::Current> },
     /// A jump (`Goto`): where it left from goes on the back stack, and
     /// the forward stack is cleared.
     Visit { from: Option<Loc>, to: Loc },
@@ -414,6 +418,9 @@ pub enum TermOp {
     /// The shell's prompt marks (OSC 133, its semantic prompts), each
     /// command's: the whole list, as it now stands.
     Marks { marks: Vec<PromptMark> },
+    /// The hits a command printed here, as the host read them
+    /// (`crate::hits`).
+    Hits { hits: Option<crate::hits::TermHits> },
     /// A full-screen program has the alternate screen (DECSET 1049: a
     /// coding agent, an editor, a pager), or has given it back: what is
     /// on the screen is the program's to redraw, as any input may have

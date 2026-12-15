@@ -277,6 +277,10 @@ pub struct Buffer {
     /// buffer lives.
     #[serde(default)]
     pub minted: u64,
+    /// The hit list in the text, where it has had one (`crate::hits`):
+    /// which run of it, and the hit it is at.
+    #[serde(default)]
+    pub hits: Option<crate::hits::Listed>,
     pub undo: Vec<Group>,
     pub redo: Vec<Group>,
     /// The text's content hash at `version`, worked out when asked
@@ -331,6 +335,7 @@ impl Buffer {
             outline: None,
             marks: Vec::new(),
             minted: 0,
+            hits: None,
             undo: Vec::new(),
             redo: Vec::new(),
             hashed: Memo::default(),
@@ -531,28 +536,29 @@ impl Buffer {
 
     /// acme's `textdelete` then `textinsert` rules, for every view; and
     /// the outline's places, an item in what went at where it went, and
-    /// one where text went in after it; and the marks, by the same rule
-    /// as an item and its end.
+    /// one where text went in after it; and the marks and the hit list,
+    /// by the same rule as an item and its end.
     fn adjust_views(&mut self, q0: usize, nd: usize, ni: usize) {
-        for m in &mut self.marks {
+        let listed = self.hits.iter_mut().flat_map(|h| h.run.iter_mut().chain(h.at.iter_mut())).map(|r| (&mut r.0, &mut r.1));
+        for (a, b) in self.marks.iter_mut().map(|m| (&mut m.q0, &mut m.q1)).chain(listed) {
             if nd > 0 {
-                if q0 < m.q0 {
-                    m.q0 -= nd.min(m.q0 - q0);
+                if q0 < *a {
+                    *a -= nd.min(*a - q0);
                 }
-                if q0 < m.q1 {
-                    m.q1 -= nd.min(m.q1 - q0);
+                if q0 < *b {
+                    *b -= nd.min(*b - q0);
                 }
             }
             if ni > 0 {
                 // text put in at its start is before it, and at its end
                 // after it; a mark that is a caret has only an end, and
                 // stays before what is put in at it
-                let before = q0 < m.q0 || (q0 == m.q0 && m.q0 < m.q1);
-                if q0 < m.q1 {
-                    m.q1 += ni;
+                let before = q0 < *a || (q0 == *a && *a < *b);
+                if q0 < *b {
+                    *b += ni;
                 }
                 if before {
-                    m.q0 += ni;
+                    *a += ni;
                 }
             }
         }

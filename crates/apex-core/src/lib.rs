@@ -15,6 +15,7 @@ pub mod dump;
 pub mod entry;
 pub mod expand;
 pub mod fuzzy;
+pub mod hits;
 pub mod ids;
 pub mod listing;
 pub mod merge;

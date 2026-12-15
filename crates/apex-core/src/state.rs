@@ -464,6 +464,10 @@ pub struct Layout {
     pub r: Rect,
     pub cols: Vec<Column>,
     pub snarf: String,
+    /// Where the current hit list is (`crate::hits`): what `Next` and
+    /// `Prev` go through. Its buffer, or its terminal, says the rest.
+    #[serde(default)]
+    pub hits: Option<crate::hits::Current>,
     /// Execs from column tags and the top row.
     pub execs: BTreeMap<Seq, (ExecCtx, ExecRecord)>,
     /// Where jumps left from, latest last (`Back`), and where `Back`
@@ -556,6 +560,10 @@ pub struct Term {
     /// The shell's prompt marks (OSC 133): each command's prompt,
     /// output and end.
     pub marks: Vec<PromptMark>,
+    /// The hits of one of its commands: the last that printed any, or
+    /// the one whose hit was gone to (`crate::hits`).
+    #[serde(default)]
+    pub hits: Option<crate::hits::TermHits>,
     /// A full-screen program has the alternate screen (`TermOp::Screen`).
     #[serde(default)]
     pub alt: bool,
@@ -873,6 +881,9 @@ impl State {
             BufferOp::ClearMark { name } => {
                 self.buffer_mut(id)?.clear_mark(name);
             }
+            BufferOp::Hits { hits } => {
+                self.buffer_mut(id)?.hits = *hits;
+            }
         }
         Ok(Applied::Ok)
     }
@@ -963,6 +974,7 @@ impl State {
                 l.full = full.filter(|f| cols.iter().any(|c| c.id == *f));
             }
             LayoutOp::Snarf { text } => l.snarf = text.clone(),
+            LayoutOp::Hits { hits } => l.hits = *hits,
             LayoutOp::Visit { from, to } => {
                 if let Some(f) = from {
                     if f != to && l.nav_back.last() != Some(f) {
@@ -1008,6 +1020,7 @@ impl State {
                         working: false,
                         progress: None,
                         marks: Vec::new(),
+                        hits: None,
                         alt: false,
                         status: Vec::new(),
                         resume: None,
@@ -1049,6 +1062,7 @@ impl State {
                         t.progress = *at;
                     }
                     TermOp::Marks { marks } => t.marks = marks.clone(),
+                    TermOp::Hits { hits } => t.hits = hits.clone(),
                     TermOp::Status { records } => t.status = records.clone(),
                     TermOp::Screen { alt } => t.alt = *alt,
                     TermOp::Resume { resume } => t.resume = resume.clone(),

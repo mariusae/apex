@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 100;
+pub const PROTOCOL: u32 = 101;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -114,6 +114,10 @@ pub enum ClientMsg {
     /// included, answered by `TermLines` (what a client reads to find the
     /// last command's output).
     TermRead { term: TermId, from: u64, to: u64 },
+    /// B3 on a place that begins the line at history line `row`: the
+    /// command that printed it is the current hit list
+    /// (`apex_core::hits`).
+    TermHit { term: TermId, row: u64 },
     /// An Edit program run over the text of window `window`, a
     /// terminal's (`Server::term_edit`): one that only reads -- an
     /// address, `p`, `=`, the loops round them -- since a terminal is

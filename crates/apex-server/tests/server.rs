@@ -976,6 +976,43 @@ fn a_terminals_commands_are_its_sections() {
     assert_eq!(server.term(t).unwrap().commands, 3, "the next is the fourth, whatever was cleared");
 }
 
+/// A command that printed hits is the current hit list as it ends, one
+/// that printed none leaves it, and B3 on a place an earlier one
+/// printed makes it that one's, at that hit.
+#[test]
+fn a_terminals_command_that_printed_hits_is_the_current_list() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    let cmd = |line: &str, out: &str| format!("printf \"\\033]133;A\\007$ \\033]133;B\\007{line}\\n\\033]133;C\\007{out}\\033]133;D;0\\007\"; ");
+    // rows: 0 the prompt, 1-3 its output; 4, 5-6; 7, 8
+    let script = format!("{}{}{}printf \"\\033]133;A\\007$ \"; sleep 30", cmd("grep one", "a.rs:1:one\\nno\\nb.rs:2:one\\n"), cmd("grep two", "x.rs:8:two\\ny.rs:9:two\\n"), cmd("date", "now\\n"));
+    node.exec(&mut log, ExecCtx::Top, &format!("Newterm sh -c '{script}'")).unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let w = node.state.windows.values().find(|w| matches!(w.body, Body::Term(_))).map(|w| w.id).expect("terminal window");
+    let Body::Term(t) = node.state.window(w).unwrap().body else { unreachable!() };
+    server.close_orphan_terms(&mut log, &node);
+    let hits = |n: &Node| n.hits().map(|h| (h.run, h.now, h.hits.into_iter().map(|h| h.place).collect::<Vec<_>>()));
+    let list = |run, now, places: [&str; 2]| Some((Some(run), now, places.map(String::from).to_vec()));
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, |n| n.state.terms.get(&t).is_some_and(|t| t.marks.len() == 4)), "{:?}", node.state.terms.get(&t).map(|t| t.marks.clone()));
+    assert_eq!(hits(&node), list(2, None, ["x.rs:8", "y.rs:9"]));
+    let h = node.hits().unwrap();
+    assert_eq!(h.at, w.into());
+    node.hit_at(&mut log, &h, h.next.unwrap()).unwrap();
+    assert_eq!(hits(&node).unwrap().1, Some(0));
+    // B3 on the first command's second
+    let go = server.term_hit(&mut log, &node, t, 3);
+    node.catch_up(&log).unwrap();
+    perform(&mut node, &mut log, go.into_iter().collect());
+    assert_eq!(hits(&node), list(1, Some(1), ["a.rs:1", "b.rs:2"]));
+    let h = node.hits().unwrap();
+    assert_eq!((h.next, h.prev), (None, Some(0)));
+    // on a prompt's line, or what printed none: nothing
+    assert!(server.term_hit(&mut log, &node, t, 4).is_none() && server.term_hit(&mut log, &node, t, 8).is_none());
+    assert_eq!(hits(&node), list(1, Some(1), ["a.rs:1", "b.rs:2"]));
+    server.term_clear(&mut log, t);
+    node.catch_up(&log).unwrap();
+    assert_eq!(hits(&node), None, "gone with the history it was in");
+}
+
 /// A terminal's marks are its host's, kept by the rows they are on:
 /// set by `k`, which a terminal takes though it takes no write, and by
 /// `Addr` for a selection; read by name while more is printed below;

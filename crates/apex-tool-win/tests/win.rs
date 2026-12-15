@@ -218,5 +218,12 @@ fn the_shells_prompt_marks_are_the_windows_outline() {
     let entries = apex_server::outline::of(&c.node, w.into(), items[0].ended.unwrap()).unwrap();
     assert!(entries[0].failed);
     assert!(entries[0].detail.as_deref().is_some_and(|d| d.contains("exit 2")), "{:?}", entries[0].detail);
+    // one that printed hits is the current hit list, as it ends
+    assert!(c.node.hits().is_none());
+    assert!(until(&mut c, |n| text(n).ends_with("% ")), "prompt:\n{}", text(&c.node));
+    type_(&mut c, r"printf '\033]133;C;cmdline=grep\007'; echo a.rs:3:x; echo no; echo b.rs:4:y; printf '\033]133;D;0\007'");
+    assert!(until(&mut c, |n| n.hits().is_some()), "{:?}\n{}", outline(&c.node), text(&c.node));
+    let h = c.node.hits().unwrap();
+    assert_eq!((h.at, h.hits.iter().map(|h| h.place.as_str()).collect::<Vec<_>>()), (w.into(), vec!["a.rs:3", "b.rs:4"]));
     let _ = std::fs::remove_dir_all(&dir);
 }
