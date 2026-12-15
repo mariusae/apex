@@ -916,7 +916,21 @@ impl Render for Acme {
             let node = &self.node;
             self.pdfs.settle(&pdfs_shown, |at| node.pane(at).is_some());
             self.image_zoom.borrow_mut().retain(|at, _| node.pane(*at).is_some());
-            self.svgs.borrow_mut().retain(|b, _| node.state.buffers.contains_key(b));
+            let mut medias = self.medias.borrow_mut();
+            self.svgs.borrow_mut().retain(|b, (_, p)| {
+                let keep = node.state.buffers.contains_key(b);
+                if let (false, Some(p)) = (keep, p) {
+                    medias.let_go(p.image.clone());
+                }
+                keep
+            });
+            // (images shown no more: their textures go)
+            let dropped = medias.take_dropped();
+            drop(medias);
+            for image in dropped {
+                cx.drop_image(image, Some(window));
+            }
+            self.pictures.settle();
             let root = root.child(area);
             let root = root.child(self.title_bar(&me, window, cx));
             // what a click with ⌘ or ⌥ held would do, by its pill

@@ -14,6 +14,7 @@
 //! files it names), nor anything else.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,10 +31,11 @@ pub const KEPT_SIDE: u32 = 4096;
 pub const BUDGET: usize = 192 << 20;
 /// How many are known of at once, drawn or not.
 const MOST_KNOWN: usize = 512;
-/// How long before a file that is being drawn is read again, to see
-/// whether it changed. (The host's files say nothing of when they were
-/// written over the plane: what is asked is the file.)
-pub const AGAIN: Duration = Duration::from_secs(30);
+/// How long one is watched after it was last drawn.
+const UNDRAWN: Duration = Duration::from_secs(5);
+/// The least time between two watches begun on one: with the host not
+/// there, each ends at once.
+const ANEW: Duration = Duration::from_secs(2);
 
 /// An image ready to draw: its pixels, and its own size.
 #[derive(Clone)]
@@ -61,14 +63,19 @@ enum State {
 struct Entry {
     state: State,
     /// Its decoded bytes, a mark of the file's (to tell a change by),
-    /// when it was last used and read, and whether it is being read
-    /// again now.
+    /// and when it was last used.
     bytes: usize,
     mark: u64,
     used: u64,
-    read: Instant,
-    again: bool,
+    drawn: Instant,
+    /// The watch on its file, while it is drawn, and when it was begun.
+    watch: Watched,
+    begun: Instant,
 }
+
+/// A file watched while its picture is drawn (`follow`): set, by either
+/// side, when it is no longer.
+pub type Watched = Arc<AtomicBool>;
 
 /// Where a read's result is left by the thread that made it.
 pub type Landed = Arc<Mutex<Vec<(String, Read)>>>;
@@ -88,20 +95,21 @@ pub struct Pictures {
 impl Pictures {
     /// The image written as `src` in a document whose directory is
     /// `dir`, if it is read and is one. Not yet asked for, it is asked
-    /// for now -- `read` is given its path on the host, the mark it had
-    /// when last read, and where to leave what comes of it -- and so is
-    /// one read a while ago. An address is nothing, and nothing is asked.
-    pub fn get(&mut self, dir: &str, src: &str, read: impl FnOnce(String, u64, Landed)) -> Option<Picture> {
+    /// for now -- `follow` is given its path on the host, the mark it
+    /// had when last read, where to leave what comes of it, then and at
+    /// each change, and its watch -- and so is one no longer watched. An
+    /// address is nothing, and nothing is asked.
+    pub fn get(&mut self, dir: &str, src: &str, follow: impl FnOnce(String, u64, Landed, Watched)) -> Option<Picture> {
         let path = apex_html::resolve(dir, apex_html::host_path(src)?)?;
         self.land();
         self.tick += 1;
         let now = Instant::now();
         match self.known.get_mut(&path) {
             Some(e) => {
-                e.used = self.tick;
-                if !e.again && !matches!(e.state, State::Reading) && now.duration_since(e.read) >= AGAIN {
-                    e.again = true;
-                    read(path, e.mark, self.landed.clone());
+                (e.used, e.drawn) = (self.tick, now);
+                if e.watch.load(Ordering::Relaxed) && e.begun.elapsed() >= ANEW {
+                    (e.watch, e.begun) = (Watched::default(), now);
+                    follow(path, e.mark, self.landed.clone(), e.watch.clone());
                 }
                 match &e.state {
                     State::Ready(p) => Some(p.clone()),
@@ -110,8 +118,9 @@ impl Pictures {
             }
             None => {
                 self.forget();
-                self.known.insert(path.clone(), Entry { state: State::Reading, bytes: 0, mark: 0, used: self.tick, read: now, again: false });
-                read(path, 0, self.landed.clone());
+                let watch = Watched::default();
+                self.known.insert(path.clone(), Entry { state: State::Reading, bytes: 0, mark: 0, used: self.tick, drawn: now, watch: watch.clone(), begun: now });
+                follow(path, 0, self.landed.clone(), watch);
                 None
             }
         }
@@ -123,7 +132,6 @@ impl Pictures {
         let landed = std::mem::take(&mut *self.landed.lock().unwrap());
         for (path, read) in landed {
             let Some(e) = self.known.get_mut(&path) else { continue };
-            (e.read, e.again) = (Instant::now(), false);
             let state = match read {
                 Read::Same if !matches!(e.state, State::Reading) => continue,
                 Read::Ready { picture, bytes, mark } => {
@@ -152,8 +160,16 @@ impl Pictures {
         }
     }
 
+    /// Those not drawn for a while watched no more. Called once a frame.
+    pub fn settle(&mut self) {
+        for e in self.known.values().filter(|e| e.drawn.elapsed() >= UNDRAWN) {
+            e.watch.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn drop_entry(&mut self, path: &str) {
         if let Some(e) = self.known.remove(path) {
+            e.watch.store(true, Ordering::Relaxed);
             self.held -= e.bytes;
             if let State::Ready(p) = e.state {
                 self.dropped.push(p.image);
@@ -168,17 +184,42 @@ impl Pictures {
     }
 }
 
-/// The file at `path` on the host read and decoded, on whatever thread
-/// this is called on (never the UI's), as every file's bytes are
-/// (`hostfiles`): over the session's plane, or, with none, the disk
-/// here. `mark`
-/// is what the file had when last read: the same again is `Same`.
-pub fn read(plane: Option<&apex_server::plane::IoPlane>, path: &str, mark: u64) -> Read {
-    let bytes = match crate::hostfiles::read(plane.cloned(), path, MOST_FILE as u64, &mut |_, _| {}) {
-        Ok((_, b)) => b,
-        Err(_) => return Read::Not,
-    };
-    decoded(&bytes, mark)
+/// The file at `path` on the host read and decoded, then and each time
+/// it changes, until `watch` says it is no longer drawn: each `said`,
+/// on this thread, which is never the UI's. As every file's bytes come
+/// (`hostfiles`): over the session's plane, or, with none, from the
+/// disk here. `mark` is what the file had when last read: the same
+/// again is `Same`.
+pub fn follow(plane: Option<apex_server::plane::IoPlane>, path: &str, mut mark: u64, watch: &AtomicBool, said: &mut dyn FnMut(Read)) {
+    use apex_blob::wire::Said;
+    let host = crate::hostfiles::host(plane);
+    let files = host.watch(path, None);
+    while !watch.load(Ordering::Relaxed) {
+        let mut now = match files.rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(s) => s,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            // (the connection went: asked again when it is next drawn)
+            Err(_) => break,
+        };
+        // (changed again since: only the last is read)
+        while let Ok(s) = files.rx.try_recv() {
+            now = s;
+        }
+        let read = match now {
+            Said::Version { id, manifest } if manifest.len() <= MOST_FILE as u64 => crate::hostfiles::fetch(&*host, path, id, &manifest).map_or(Read::Not, |b| decoded(&b, mark)),
+            // (the host not there, rather than the file: what was read
+            // stays, and it is asked again)
+            Said::Gone(why) if mark != 0 && !crate::hostfiles::not_there(&why) => break,
+            _ => Read::Not,
+        };
+        match &read {
+            Read::Ready { mark: m, .. } => mark = *m,
+            Read::Not => mark = 0,
+            Read::Same => {}
+        }
+        said(read);
+    }
+    watch.store(true, Ordering::Relaxed);
 }
 
 /// A file's bytes as an image; `Same` where they are those marked
@@ -246,8 +287,8 @@ mod tests {
     }
 
     /// The reads asked for, each path noted; what `get` is given to read by.
-    fn noting(asked: &std::cell::RefCell<Vec<String>>) -> impl FnOnce(String, u64, Landed) + '_ {
-        |path, _, _| asked.borrow_mut().push(path)
+    fn noting(asked: &std::cell::RefCell<Vec<String>>) -> impl FnOnce(String, u64, Landed, Watched) + '_ {
+        |path, _, _, _| asked.borrow_mut().push(path)
     }
 
     #[test]
@@ -292,14 +333,20 @@ mod tests {
     }
 
     #[test]
-    fn an_image_drawn_a_while_after_it_was_read_is_read_again_and_kept_if_it_is_the_same() {
+    fn an_image_drawn_again_after_it_was_not_is_read_again_and_kept_if_it_is_the_same() {
         let asked = std::cell::RefCell::new(Vec::new());
         let mut p = Pictures::default();
         p.get("/d/", "a.png", noting(&asked));
         p.landed.lock().unwrap().push(("/d/a.png".into(), decoded(&png(8, 8), 0)));
         let first = p.get("/d/", "a.png", noting(&asked)).unwrap();
         let mark = p.known["/d/a.png"].mark;
-        p.known.get_mut("/d/a.png").unwrap().read = Instant::now() - AGAIN;
+        // not drawn for a while: watched no longer, till it is drawn
+        p.settle();
+        assert!(!p.known["/d/a.png"].watch.load(Ordering::Relaxed));
+        let e = p.known.get_mut("/d/a.png").unwrap();
+        (e.drawn, e.begun) = (Instant::now() - UNDRAWN, Instant::now() - ANEW);
+        p.settle();
+        assert!(p.known["/d/a.png"].watch.load(Ordering::Relaxed));
         // still drawn while it is read again, once
         assert!(p.get("/d/", "a.png", noting(&asked)).is_some());
         assert!(p.get("/d/", "a.png", noting(&asked)).is_some());
@@ -315,6 +362,34 @@ mod tests {
         let new = p.get("/d/", "a.png", noting(&asked)).unwrap();
         assert_eq!((new.wide, new.high, p.held), (16., 4., 16 * 4 * 4));
         assert_eq!(p.take_dropped().len(), 1);
+    }
+
+    #[test]
+    fn a_picture_is_followed_as_its_file_changes_until_it_is_not_drawn() {
+        let dir = std::env::temp_dir().join(format!("apex-pictures-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plot.png");
+        // (not there yet: drawn when it is)
+        let (tx, rx) = std::sync::mpsc::channel();
+        let watch = Watched::default();
+        let (p, w) = (path.display().to_string(), watch.clone());
+        let t = std::thread::spawn(move || follow(None, &p, 0, &w, &mut |r| tx.send(r).unwrap()));
+        let next = || match rx.recv_timeout(Duration::from_secs(20)).expect("said") {
+            Read::Ready { picture, .. } => Some(picture.wide),
+            _ => None,
+        };
+        assert_eq!(next(), None);
+        for wide in [8, 16] {
+            let bytes = png(wide, 4);
+            // (half of it first: not said till it is whole)
+            std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(next(), Some(wide as f32));
+        }
+        watch.store(true, Ordering::Relaxed);
+        t.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -388,9 +463,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.png");
         std::fs::write(&file, png(5, 7)).unwrap();
-        assert!(matches!(read(None, file.to_str().unwrap(), 0), Read::Ready { picture, .. } if (picture.wide, picture.high) == (5., 7.)));
-        assert!(matches!(read(None, dir.join("none.png").to_str().unwrap(), 0), Read::Not));
-        assert!(matches!(read(None, dir.to_str().unwrap(), 0), Read::Not), "a directory");
+        // (what is first said of it)
+        let read = |path: &std::path::Path| {
+            let (watch, mut said) = (Watched::default(), None);
+            follow(None, path.to_str().unwrap(), 0, &watch, &mut |r| {
+                said = Some(r);
+                watch.store(true, Ordering::Relaxed);
+            });
+            said.expect("something")
+        };
+        assert!(matches!(read(&file), Read::Ready { picture, .. } if (picture.wide, picture.high) == (5., 7.)));
+        assert!(matches!(read(&dir.join("none.png")), Read::Not));
+        assert!(matches!(read(&dir), Read::Not), "a directory");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -75,6 +75,13 @@ pub fn read(plane: Option<IoPlane>, path: &str, most: u64, progress: &mut dyn Fn
     }
 }
 
+/// File `path` as version `id` of it, which `host` just said it is.
+pub fn fetch(host: &dyn Host, path: &str, id: Hash, manifest: &apex_blob::Manifest) -> Result<Vec<u8>, String> {
+    let bytes = blobs::fetch(host, &store(), id, manifest, last_of(path), &mut |_, _| {})?;
+    read_as(path, id);
+    Ok(bytes)
+}
+
 /// `bytes` sent to the host, made from version `base` (a patch from
 /// it, else the chunks it lacks): their version, which the host now
 /// holds whole.

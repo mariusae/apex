@@ -4311,20 +4311,21 @@ impl Acme {
         doc.figures
             .iter()
             .map(|f| match &f.what {
-                What::Image { path, .. } => pictures.get(&dir, path, |path, mark, landed| {
-                    // read and decoded on a thread of its own; the UI is
-                    // woken to draw it
+                What::Image { path, .. } => pictures.get(&dir, path, |path, mark, landed, watch| {
+                    // read and decoded on a thread of its own, now and as
+                    // its file changes; the UI is woken to draw it
                     let plane = match backend {
                         Backend::Remote(link) => Some(link.io_plane()),
                         Backend::Local(_) => None,
                     };
                     let wake = wake.clone();
                     std::thread::spawn(move || {
-                        let read = crate::pictures::read(plane.as_ref(), &path, mark);
-                        landed.lock().unwrap().push((path, read));
-                        if let Some(wake) = wake {
-                            wake();
-                        }
+                        crate::pictures::follow(plane, &path, mark, &watch, &mut |read| {
+                            landed.lock().unwrap().push((path.clone(), read));
+                            if let Some(wake) = &wake {
+                                wake();
+                            }
+                        });
                     });
                 }),
                 What::Diagram(_) => None,

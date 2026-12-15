@@ -4,8 +4,9 @@
 //! them is read here: from the session's host over its I/O plane (from
 //! this machine's disk when the session is here), on a thread of its
 //! own, said as it comes -- how much of how much -- and decoded there.
-//! Then it is watched: a change on the host is read and shown in its
-//! place once it is whole, the last one shown until then.
+//! Then it is followed: a change on the host is another version in the
+//! window's buffer (DESIGN.md "Bytes"), read as what is new in it and
+//! shown in its place, the last one shown until then.
 //!
 //! Each file is read once however many windows show it, and is let go
 //! when none does.
@@ -20,6 +21,9 @@ use crate::pictures::Picture;
 
 /// The room about an image in its window.
 const PAD: f32 = 12.;
+
+/// How long until a change that could not be read is tried again.
+const MISSED: Duration = Duration::from_secs(5);
 
 /// The largest file read at all; one larger is said to be too large.
 pub const MOST: u64 = 512 << 20;
@@ -73,6 +77,11 @@ struct File {
     /// The version its buffer holds (`Buffer::bytes`), the one being
     /// read or shown: another is read in its place.
     want: String,
+    /// It is being read now.
+    reading: bool,
+    /// A change that could not be read (the host not there), and since
+    /// when: what was shown stands, and it is read again in a while.
+    missed: Option<Instant>,
     /// Which read this is; what an earlier one says is not heard.
     generation: u64,
     stop: Arc<AtomicBool>,
@@ -89,20 +98,30 @@ pub type Plane = Option<apex_server::plane::IoPlane>;
 pub struct Medias {
     files: HashMap<String, File>,
     events: Events,
+    /// Images no longer shown, their textures still gpui's to free
+    /// (`take_dropped`).
+    dropped: Vec<Arc<gpui::RenderImage>>,
+}
+
+/// An image shown no more, its texture to be freed.
+fn let_go(dropped: &mut Vec<Arc<gpui::RenderImage>>, was: State) {
+    if let State::Ready(Read { content: Content::Image(p), .. }) = was {
+        dropped.push(p.image);
+    }
 }
 
 impl Medias {
     /// What is shown of `path` for a window whose buffer holds version
     /// `want` of its bytes: read now when it was not, or when it is not
-    /// the one read. `plane` and `wake` are for a read that starts.
+    /// the one read. One read of a file goes at a time, and the next is
+    /// of what is wanted when it is done: a file changing faster than it
+    /// is read is shown as often as it can be, not never. `plane` and
+    /// `wake` are for a read that starts.
     pub fn shown(&mut self, path: &str, want: &str, plane: impl FnOnce() -> Plane, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Shown<'_> {
         self.land();
-        let again = self.files.get(path).is_none_or(|f| f.want != want);
+        let again = self.files.get(path).is_none_or(|f| !f.reading && (f.want != want || f.missed.is_some_and(|at| at.elapsed() >= MISSED)));
         if again {
             let generation = self.files.get(path).map_or(1, |f| f.generation + 1);
-            if let Some(f) = self.files.get(path) {
-                f.stop.store(true, Ordering::Relaxed);
-            }
             let stop = Arc::new(AtomicBool::new(false));
             // (what was shown stays shown while another is read, and is
             // what that one is fetched against)
@@ -114,7 +133,7 @@ impl Medias {
                 State::Ready(r) => r.id,
                 _ => None,
             };
-            self.files.insert(path.to_string(), File { state, want: want.to_string(), generation, stop: stop.clone(), used: Instant::now() });
+            self.files.insert(path.to_string(), File { state, want: want.to_string(), reading: true, missed: None, generation, stop: stop.clone(), used: Instant::now() });
             let (events, path2, want, plane) = (self.events.clone(), path.to_string(), want.to_string(), plane());
             std::thread::spawn(move || read_version(plane, &path2, &want, base, generation, &events, &stop, wake.as_deref()));
         }
@@ -152,9 +171,17 @@ impl Medias {
                 // (a change being read again: what was shown stays)
                 Event::Progress { .. } if matches!(f.state, State::Ready(_)) => {}
                 Event::Progress { got, of } => f.state = State::Loading { got, of },
-                Event::Done(r) => f.state = State::Ready(r),
-                Event::Failed(_) if matches!(f.state, State::Ready(_)) => {}
-                Event::Failed(e) => f.state = State::Failed(e),
+                Event::Done(r) => {
+                    f.reading = false;
+                    let_go(&mut self.dropped, std::mem::replace(&mut f.state, State::Ready(r)));
+                }
+                Event::Failed(e) => {
+                    f.reading = false;
+                    match &f.state {
+                        State::Ready(_) => f.missed = Some(Instant::now()),
+                        _ => f.state = State::Failed(e),
+                    }
+                }
             }
         }
     }
@@ -162,13 +189,26 @@ impl Medias {
     /// Only `shown` kept: the rest let go, their readers stopped. Called
     /// once a frame with the paths drawn in it.
     pub fn keep(&mut self, shown: &std::collections::HashSet<String>) {
+        let dropped = &mut self.dropped;
         self.files.retain(|path, f| {
             let keep = shown.contains(path) || f.used.elapsed() < Duration::from_secs(5);
             if !keep {
                 f.stop.store(true, Ordering::Relaxed);
+                let_go(dropped, std::mem::replace(&mut f.state, State::Loading { got: 0, of: None }));
             }
             keep
         });
+    }
+
+    /// `image` is shown no more.
+    pub fn let_go(&mut self, image: Arc<gpui::RenderImage>) {
+        self.dropped.push(image);
+    }
+
+    /// The images let go of since this was last asked, whose textures
+    /// are the window's to drop.
+    pub fn take_dropped(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        std::mem::take(&mut self.dropped)
     }
 }
 
@@ -201,7 +241,15 @@ fn read_version(plane: Plane, path: &str, want: &str, base: Option<apex_blob::Ha
             say(Event::Progress { got, of: Some(lacking) });
         }
     };
-    match apex_server::blobs::fetch_id(&*host, &store, id, base.or_else(|| crate::hostfiles::last_of(path)), &mut progress) {
+    let mut read = || apex_server::blobs::fetch_id(&*host, &store, id, base.or_else(|| crate::hostfiles::last_of(path)), &mut progress);
+    let mut came = read();
+    // (a change is tried for once more: nothing need draw the window
+    // again to ask for it)
+    if came.is_err() && !first && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_secs(1));
+        came = read();
+    }
+    match came {
         Ok(bytes) if bytes.len() as u64 > MOST => say(Event::Failed(format!("too large to show here ({})", size(bytes.len() as u64)))),
         Ok(bytes) => {
             crate::hostfiles::read_as(path, id);
@@ -362,6 +410,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A file that changes while it is read: what is being read is shown
+    /// when it comes, and then the latest, the ones between not read.
+    #[test]
+    fn a_file_changing_faster_than_it_is_read_is_shown_as_it_comes() {
+        let store = crate::hostfiles::store();
+        let png = |side: u32| {
+            let mut out = Vec::new();
+            let img = image::RgbaImage::from_pixel(side, 4, image::Rgba([1, 2, 3, 255]));
+            image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+            store.add(&out).unwrap().0.hex()
+        };
+        let ids: Vec<String> = (1..5).map(png).collect();
+        let mut m = Medias::default();
+        // (asked for by its id, whatever the file of the name is now)
+        assert!(matches!(m.shown("/x/plot.png", &ids[0], || None, None), Shown::Loading { .. }));
+        for id in &ids[1..] {
+            let _ = m.shown("/x/plot.png", id, || None, None);
+        }
+        let mut seen: Vec<String> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while seen.last() != ids.last() && Instant::now() < deadline {
+            if let Shown::Ready(r) = m.shown("/x/plot.png", &ids[3], || None, None) {
+                let id = r.id.unwrap().hex();
+                if seen.last() != Some(&id) {
+                    seen.push(id);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(seen.last(), ids.last());
+        assert!(seen.len() <= 2 && !seen.contains(&ids[2]), "{seen:?}");
+        // the one shown before is let go of, and the last when it is
+        assert_eq!(m.take_dropped().len(), seen.len() - 1);
+        m.files.get_mut("/x/plot.png").unwrap().used = Instant::now() - Duration::from_secs(6);
+        m.keep(&Default::default());
+        assert_eq!(m.take_dropped().len(), 1);
+    }
+
     #[test]
     fn sizes_are_said_plainly() {
         assert_eq!((size(512), size(2048), size(5 << 20)), ("512 bytes".to_string(), "2 KB".to_string(), "5.0 MB".to_string()));
@@ -506,7 +592,9 @@ impl Acme {
                 _ => {
                     // (a large one waits for its text, as reading it does)
                     let p = svg(buf.text.to_string().as_bytes());
-                    svgs.insert(b, (version, p.clone()));
+                    if let Some((_, Some(was))) = svgs.insert(b, (version, p.clone())) {
+                        self.medias.borrow_mut().let_go(was.image);
+                    }
                     p
                 }
             }

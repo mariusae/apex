@@ -101,7 +101,7 @@ impl Pdfs {
             match self.hosts.get_mut(&at) {
                 // (a change on disk, or a mark made, keeps where it was)
                 Some(h) => {
-                    view.carry(&h.view);
+                    view.carry(&mut h.view);
                     self.gone.push(std::mem::replace(&mut h.view, view));
                     (h.doc, h.outline) = (k, outline);
                 }

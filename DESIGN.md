@@ -3115,6 +3115,35 @@ says a version once: the host may say the file whenever it may have
 moved, and a version not the last said is the change. The daemon
 answers `file://` with a 501 (protocol 89): there is no other way.
 
+**A file followed as it changes** -- a PDF made on the host, again and
+again, in a window here -- is each change in its window as soon as it
+is whole, and no part of one:
+
+- **The host reads it when it is whole** (`settle.rs`), once, on a
+  thread. What writes a PDF over another empties it and writes it for
+  as long as that takes, and the watcher tells of every part: read at
+  each, the window shows a file that does not draw, or one of fewer
+  pages, and each is a version kept and sent. A PDF and a PNG say
+  where they end, so one put in place whole is read at once, and one
+  half written is waited for however it pauses; anything else is whole
+  once it has been still for 80 ms (or has not been for two seconds). A
+  file taken away is gone after a second. One that never comes to its
+  end, ten seconds after it last changed, is not taken: the window
+  keeps what it has and is stale, and Get takes it as it is. Every file
+  watched on the plane is waited for the same way.
+- **It comes in one asking**: the app asks for the version its buffer
+  now holds as a patch from the one it has (`blobs::fetch_id`), and the
+  manifest and the chunks only where it has none or the host cannot
+  (or it is longer than 128 MB, where patching is slower than asking).
+- **One is read at a time, then the latest** (`Medias::shown`): a file
+  that changes faster than the link brings it is shown as often as it
+  can be. One that could not be read -- the link down -- is tried
+  again, what was shown standing.
+- **Nothing blinks** (`PdfView::carry`): the view of the new document
+  is as far down the same page, at the same size, and shows the old
+  one's pages until it has drawn its own -- those in view first; what
+  was selected still is, where its pages' words are the same.
+
 **A buffer is bytes** (protocol 90). A buffer of a file that is not
 text holds a version of its bytes (`Buffer::bytes`: its id and
 length), not text, and no window's text is the file's as U+FFFD. The
@@ -5004,9 +5033,10 @@ All of it markdown and the containers above, nothing of its own
 - **Images are kept by path, a session's own** (`pictures.rs`): a
   file of 32 MB at most, 16384 pixels a side at most, kept at 4096 a
   side at most, 192 MB of them decoded at once, the least lately drawn
-  let go first. The plane says nothing of when a file was written, so
-  one being drawn is read again every thirty seconds and replaced if
-  it changed.
+  let go first. One being drawn is watched (`pictures::follow`, a
+  watch on the plane: "Bytes"), so a plot made again is drawn again
+  as soon as it is whole, and is watched no longer once it has not
+  been drawn for five seconds.
 - **An image is its pixels in points**, no more than its `<img>`'s
   `width` and `height` say, in its shape; and as small as its room,
   where a diagram stops at half.

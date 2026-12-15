@@ -43,6 +43,9 @@ pub enum Zoom {
 
 struct Tile {
     image: Arc<RenderImage>,
+    /// Of the page as it was before the document changed (`carry`):
+    /// shown until it is drawn as it is.
+    old: bool,
     /// Device pixels to the point, as it was drawn.
     scale: f32,
     /// The part of the page it is, in pixels at that scale.
@@ -131,13 +134,37 @@ impl PdfView {
 
     /// Where `was` was, this is: its place in the document, its zoom
     /// and its size -- for a view of the same document changed (a mark
-    /// put on it), which is to stand where the old one did.
-    pub fn carry(&mut self, was: &PdfView) {
-        (self.zoom, self.top, self.left, self.down, self.seen, self.origin) = (was.zoom, was.top, was.left, was.down, was.seen, was.origin);
-        if self.high != was.high {
-            self.top = was.top / was.high.max(1.) * self.high;
-        }
+    /// put on it, the file written anew), which is to stand where the
+    /// old one did: as far down the same page, whatever came after it or
+    /// went. The pages `was` had drawn are shown until this has drawn
+    /// them, so nothing blinks; what was selected still is, where the
+    /// words are the same.
+    pub fn carry(&mut self, was: &mut PdfView) {
+        (self.zoom, self.left, self.down, self.seen, self.origin) = (was.zoom, was.left, was.down, was.seen, was.origin);
+        let page = was.page().0;
+        // (how far from the page's top, in points: the gap above it too)
+        let into = was.top - was.tops[page];
+        self.top = match self.tops.get(page) {
+            Some(top) if was.doc.size(page).1 == self.doc.size(page).1 => top + into,
+            Some(top) => top + into / was.doc.size(page).1 * self.doc.size(page).1,
+            // (fewer pages than it was down: their end)
+            None => self.high,
+        };
         self.clamp();
+        for (from, to) in [(&mut was.sharp, &mut self.sharp), (&mut was.small, &mut self.small)] {
+            for (page, tile) in from.drain() {
+                // (a page of another shape is not this one's)
+                if page < self.doc.pages() && self.doc.size(page) == was.doc.size(page) {
+                    to.insert(page, Tile { old: true, ..tile });
+                } else {
+                    was.dropped.push(tile.image);
+                }
+            }
+        }
+        let same = |a: &Place, b: &Place| b.page < self.doc.pages() && (a.page..=b.page).all(|p| self.doc.text(p).chars == was.doc.text(p).chars);
+        if was.sel.is_some_and(|(a, b)| same(&a.min(b), &a.max(b))) {
+            (self.sel, self.held) = (was.sel, was.held);
+        }
     }
 
     pub fn document(&self) -> &Arc<Document> {
@@ -477,10 +504,10 @@ impl PdfView {
             }
             let (w, h) = (d.bitmap.width, d.bitmap.height);
             let Some(buf) = image::RgbaImage::from_raw(w, h, d.bitmap.data) else { continue };
-            let tile = Tile { image: Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), scale: d.key.scale, part: d.key.part.unwrap_or([0, 0, w, h]) };
+            let tile = Tile { image: Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), old: false, scale: d.key.scale, part: d.key.part.unwrap_or([0, 0, w, h]) };
             let into = if small { &mut self.small } else { &mut self.sharp };
             // (one at an older scale does not take the place of one at this)
-            if !small && into.get(&page).is_some_and(|t| t.scale == device && d.key.scale != device) {
+            if !small && into.get(&page).is_some_and(|t| !t.old && t.scale == device && d.key.scale != device) {
                 continue;
             }
             if let Some(old) = into.insert(page, tile) {
@@ -547,7 +574,7 @@ impl PdfView {
                     t.part[0] as f32 / k <= seen[0] + 0.5 && t.part[1] as f32 / k <= seen[1] + 0.5 && (t.part[0] + t.part[2]) as f32 / k >= seen[2] - 0.5 && (t.part[1] + t.part[3]) as f32 / k >= seen[3] - 0.5
                 };
                 let have = self.sharp.get(&i);
-                let good = have.is_some_and(|t| t.scale == device && covers(t));
+                let good = have.is_some_and(|t| !t.old && t.scale == device && covers(t));
                 if !good {
                     sharp_wants.push(Key { page: i, scale: device, part, quick: false });
                 }
@@ -555,7 +582,12 @@ impl PdfView {
                 // stand-in
                 if !have.is_some_and(covers) {
                     match self.small.get(&i) {
-                        Some(t) => put(window, page, t, sf, device),
+                        Some(t) => {
+                            put(window, page, t, sf, device);
+                            if t.old {
+                                wants.push(Key { page: i, scale: SMALL / w, part: None, quick: true });
+                            }
+                        }
                         None if have.is_none() => wants.push(Key { page: i, scale: SMALL / w, part: None, quick: true }),
                         None => {}
                     }
@@ -581,14 +613,14 @@ impl PdfView {
         // stand-ins further each way
         let ahead: Vec<usize> = if self.down { (visible.end..near.end).chain((near.start..visible.start).rev().take(1)).collect() } else { (near.start..visible.start).rev().chain((visible.end..near.end).take(1)).collect() };
         for i in ahead {
-            if !self.sharp.get(&i).is_some_and(|t| t.scale == device) {
+            if !self.sharp.get(&i).is_some_and(|t| !t.old && t.scale == device) {
                 let (w, h) = self.doc.size(i);
                 wants.push(Key { page: i, scale: device, part: self.part(i, device, [0., 0., w.min(vw), h.min(vh)]), quick: false });
             }
         }
         let around = (visible.end..(visible.end + 12).min(self.tops.len())).chain((visible.start.saturating_sub(6)..visible.start).rev());
         for i in around {
-            if !self.small.contains_key(&i) && !self.sharp.contains_key(&i) {
+            if self.small.get(&i).is_none_or(|t| t.old) && self.sharp.get(&i).is_none_or(|t| t.old) {
                 wants.push(Key { page: i, scale: SMALL / self.doc.size(i).0, part: None, quick: true });
             }
         }
@@ -599,8 +631,8 @@ impl PdfView {
     /// Everything held let go (before the view is dropped: its textures
     /// are gpui's to free).
     pub fn release(&mut self, window: &mut Window, cx: &mut App) {
-        for (_, t) in self.sharp.drain().chain(self.small.drain()) {
-            cx.drop_image(t.image, Some(window));
+        for image in self.sharp.drain().chain(self.small.drain()).map(|(_, t)| t.image).chain(self.dropped.drain(..)) {
+            cx.drop_image(image, Some(window));
         }
     }
 }
@@ -657,7 +689,68 @@ pub fn waker<T: 'static>(cx: &mut gpui::Context<T>, on_wake: impl Fn(&mut T, &mu
 
 #[cfg(test)]
 mod tests {
-    use super::wash;
+    use super::*;
+
+    fn view(pdf: Vec<u8>, pool: &Pool) -> PdfView {
+        let mut v = PdfView::new(Document::open(Arc::new(pdf)).unwrap(), pool, || {});
+        // (a window 216 by 200: a page's 200 points and the room about them)
+        v.seen = Some((size(px(216.), px(200.)), 1.));
+        v
+    }
+
+    fn tile() -> Tile {
+        Tile { image: Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(2, 2))])), old: false, scale: 1., part: [0, 0, 2, 2] }
+    }
+
+    #[test]
+    fn a_document_changed_is_shown_where_it_was_and_as_it_was_until_it_is_drawn() {
+        use crate::pool::tests::blank;
+        let pool = Pool::new(1);
+        let mut was = view(blank(5), &pool);
+        was.go_to(3);
+        was.scroll_by(0., 120.);
+        let (at, page) = (was.top, was.page());
+        assert_eq!(page.0, 3);
+        for i in 2..5 {
+            was.sharp.insert(i, tile());
+            was.small.insert(i, tile());
+        }
+        // pages more after it: no further down, and what was drawn there
+        // still, to be drawn again
+        let mut now = view(blank(40), &pool);
+        now.carry(&mut was);
+        assert_eq!((now.top, now.page()), (at, page));
+        assert!((2..5).all(|i| now.sharp[&i].old && now.small[&i].old) && now.sharp.len() == 3);
+        assert!(was.sharp.is_empty() && was.small.is_empty() && was.dropped.is_empty());
+        // in the room above a page: there
+        now.go_to(3);
+        let at = now.top;
+        let mut again = view(blank(41), &pool);
+        again.carry(&mut now);
+        assert_eq!(again.top, at);
+        // fewer than it was down: the end of them, and the images of
+        // those gone let go
+        let mut few = view(blank(3), &pool);
+        few.carry(&mut again);
+        assert_eq!(few.top, few.high - 200.);
+        assert_eq!((few.sharp.len(), again.dropped.len()), (1, 4));
+    }
+
+    #[test]
+    fn what_is_selected_stays_so_where_the_words_are_the_same() {
+        use crate::text::tests::page;
+        let words = |w: &str| page(&format!("BT /F1 12 Tf 20 100 Td ({w}) Tj ET"));
+        let pool = Pool::new(1);
+        let mut was = view(words("some words here"), &pool);
+        was.sel = Some((Place { page: 0, at: 10 }, Place { page: 0, at: 5 }));
+        assert_eq!(was.selection_text().as_deref(), Some("words"));
+        let mut same = view([words("some words here"), b"\n".to_vec()].concat(), &pool);
+        same.carry(&mut was);
+        assert_eq!(same.selection_text().as_deref(), Some("words"));
+        let mut other = view(words("quite other words here"), &pool);
+        other.carry(&mut same);
+        assert_eq!(other.selection_text(), None);
+    }
 
     /// `ink` laid over a ground of `under` (0 to 1, each channel).
     fn over(ink: gpui::Rgba, under: f32) -> [u8; 3] {
