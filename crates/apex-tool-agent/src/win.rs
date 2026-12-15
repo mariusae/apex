@@ -455,6 +455,10 @@ impl Pane {
         pane.render()?;
         pane.sync_targets()?;
         pane.sync_flags();
+        // (not left to the first pass: with no change to wake it, that
+        // is the slow one)
+        pane.sync_status();
+        pane.sync_icons();
         Ok(pane)
     }
 
@@ -751,8 +755,10 @@ impl Pane {
         }
         for (w, name) in want {
             if self.iconed.get(&w) != Some(&name) {
-                let _ = self.t.set_icon(w, Some(name));
-                self.iconed.insert(w, name);
+                // (one that failed is tried again, the next pass)
+                if self.t.set_icon(w, Some(name)).is_ok() {
+                    self.iconed.insert(w, name);
+                }
             }
         }
     }

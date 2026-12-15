@@ -725,6 +725,15 @@ fn view_in_an_agents_terminal_is_its_conversation_with_a_prompt_under_it() {
 
     let t = Tool::attach_to(&sock, "main", "agent").unwrap();
     let pane = Pane::start(t, Opts { claude_home: tmp.join("claude-home"), codex_home: tmp.join("codex-home"), ..Opts::new(tmp.clone(), logs.clone()) }).unwrap();
+    // what the window is and how its agent stands are said by the start
+    // itself: the first pass may be the slow one, seconds off, when no
+    // watch fires
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (c.node.window_icon(tw).is_none() || c.node.status_of(tw).is_none()) && Instant::now() < deadline {
+        let _ = c.step(Duration::from_millis(20));
+    }
+    assert!(c.node.window_icon(tw).is_some(), "the agent's icon, before any pass");
+    assert!(c.node.status_of(tw).is_some(), "the agent's status, before any pass");
     std::thread::spawn(move || {
         let mut pane = pane;
         if let Err(e) = pane.serve() {
