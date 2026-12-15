@@ -884,7 +884,8 @@ impl Render for Acme {
                 self.url_edit_start(w, cx);
             }
             // the B4 menu: fading in as it opens; let go, the choice blinking
-            // and then the whole fading out (`menu.rs`)
+            // and then the whole fading out (`menu.rs`) -- but a place gone
+            // to, which B3 marks with nothing, the fade alone, as quick as in
             // (the clock B2's ran text goes by too, `app::RAN`)
             const MENU_IN: f32 = 90.;
             const BLINK: (f32, f32) = (app::RAN.0, app::RAN.1);
@@ -897,11 +898,16 @@ impl Render for Acme {
                 area = area.child(menu_element(m, self.overlay_mark(), (ms / MENU_IN).clamp(0., 1.), false));
             } else if let Some((m, at, chosen)) = &self.menu_closing {
                 let ms = at.elapsed().as_secs_f32() * 1000.;
-                let start = if *chosen { MENU_OUT.0 } else { 0. };
-                if ms < MENU_OUT.1 {
+                let went = m.chosen().is_some_and(|i| i.go);
+                let (start, end) = match (*chosen, went) {
+                    (_, true) => (0., MENU_IN),
+                    (true, _) => MENU_OUT,
+                    _ => (0., MENU_OUT.1),
+                };
+                if ms < end {
                     window.request_animation_frame();
-                    let blink_off = *chosen && ms >= BLINK.0 && ms < BLINK.1;
-                    let opacity = 1. - ((ms - start) / (MENU_OUT.1 - start)).clamp(0., 1.);
+                    let blink_off = *chosen && !went && ms >= BLINK.0 && ms < BLINK.1;
+                    let opacity = 1. - ((ms - start) / (end - start)).clamp(0., 1.);
                     area = area.child(menu_element(m, gpui::div().into_any_element(), opacity, blink_off));
                 }
             }
@@ -1725,11 +1731,12 @@ const TOGGLE_W: f32 = 24.;
 /// The tools menu painted as the app's other menus are: a panel, its
 /// hairline, corners and shadow; each row centred in the interface's
 /// face, the one under the pointer in B2's colours (`Theme::sweep`, and
-/// a bar of `exec_hl` at its left), as choosing it runs it; and the
+/// a bar of `exec_hl` at its left), as choosing it runs it -- or, a hit
+/// list's, in B3's, as choosing it goes there, and these set from the
+/// left, their chevrons in a line; and the
 /// scrolling lane's thumb a slim scroller's. (The one chosen last is
 /// where the menu opens, under the pointer: no mark says it.) Drawn at
 /// `opacity`, and with no row highlighted while `blink_off`.
-
 fn menu_element(m: &menu::Menu, mark: gpui::AnyElement, opacity: f32, blink_off: bool) -> gpui::AnyElement {
     use gpui::{div, px, rgb};
     let t = theme::theme();
@@ -1761,13 +1768,18 @@ fn menu_element(m: &menu::Menu, mark: gpui::AnyElement, opacity: f32, blink_off:
             .rounded(px(crate::shell::POPOVER_ROW_R))
             .flex()
             .items_center()
-            .justify_center()
-            .gap(px(8.))
-            .child(item.word.clone())
-            .children(item.note.clone().map(|n| div().text_color(crate::shell::palette_dim(hl, crate::shell::Act::Exec)).child(n)));
+            .gap(px(8.));
+        let row = if item.go {
+            let lead = div().flex_none().w(px(menu::CHEVRON_W as f32)).mr(px((menu::CHEVRON_GAP - 8) as f32)).children(item.icon.map(|i| icons::glyph(i, menu::CHEVRON_W as f32)));
+            row.pl(px((menu::MARGIN - menu::INSET) as f32)).child(lead)
+        } else {
+            row.justify_center()
+        };
+        let act = if item.go { crate::shell::Act::Look } else { crate::shell::Act::Exec };
+        let row = row.child(item.label().to_string()).children(item.note.clone().map(|n| div().text_color(crate::shell::palette_dim(hl, act)).child(n)));
         // the item under the pointer in B2's colours, as every list's
-        // chosen row: running is what choosing does
-        let row = if hl { crate::shell::chosen(row, true, crate::shell::Act::Exec, crate::shell::BAR_INSET) } else { row.text_color(rgb(t.panel_text)) };
+        // chosen row: running is what choosing does, or in B3's, going
+        let row = if hl { crate::shell::chosen(row, true, act, crate::shell::BAR_INSET) } else { row.text_color(rgb(t.panel_text)) };
         // (nothing for it to do, under the pointer too)
         el = el.child(if item.dim { row.text_color(rgb(t.panel_dim)) } else { row });
     }

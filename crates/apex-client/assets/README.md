@@ -87,7 +87,8 @@
   they serve, so under the same licence: `Undo` and `Redo` (a short
   arrow with `IconArrowDownLeft`'s head, its tail turned back under
   it), `Ellipsis` (`IconCircleEllipsis`'s three dots without the
-  bubble), `ChevronRight` (`IconChevron`, turned a quarter),
+  bubble), `ChevronRight` and `ChevronLeft` (`IconChevron`, turned a quarter
+  each way),
   `Highlight` (a marker over its line) and `Note` (a sheet with its
   corner turned up; filled for the `notes` lens on), a PDF's marks,
   `DelToTerm` (`IconSquircle` with `IconArrowShortLeft` in it),

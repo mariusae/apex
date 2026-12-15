@@ -2040,11 +2040,14 @@ left of the connection mark, the heartbeat's round trip and the log's
   goes; from none yet, to the first and the last. **`Hits`** (⌥⌘\) goes
   to the list, back from the stash if it is there, at the hit last gone
   to. A diff's page answers the first two itself. With a list current,
-  B4's menu has the three under its verbs and a hairline, `Hits` with
-  where it stands (`3/12`). As any item chosen there, `Next` is under
+  B4's menu has the three under its verbs and a hairline: the first two
+  as the places they go to, behind a chevron each way and cut as a path
+  is anywhere (`⋯/src/lane.rs:120`), and `Hits` with where it stands
+  (`3/12`). These go, as B3 does, where a verb is run, as by B2; so they
+  are in B3's blue under the pointer, and let go do not blink. As any item chosen there, `Next` is under
   the pointer the next time, and the pointer is where the hit is, so
   that pressing and letting go goes on through the list. At its end
-  `Next` stays where it is, dimmed, and beeps: were it gone, the click
+  `Next` stays where it is, by that word and dimmed, and beeps: were it gone, the click
   that meant it would run the verb in its place. `Hits` is not
   remembered so, as what is wanted after a look at the list is the next
   hit; and with no list any more, the menu opens on the verb chosen

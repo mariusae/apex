@@ -1030,7 +1030,8 @@ pub struct Acme {
     /// When the menu opened: it fades in from then.
     pub menu_opened: Option<std::time::Instant>,
     /// The menu just let go, as it goes: when, and whether an item was
-    /// chosen (it blinks, then the menu fades out).
+    /// chosen (what was run blinks, then the menu fades out; a place
+    /// gone to only fades, and sooner).
     pub menu_closing: Option<(menu::Menu, std::time::Instant, bool)>,
     /// What the menu ran last: it opens on that item.
     menu_last: Option<String>,
@@ -7150,7 +7151,7 @@ impl Acme {
         // the items measured in the face the menu sets them in
         let fs = menu::face();
         let run = |len: usize| gpui::TextRun { len, font: fs.font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-        let maxwid = items.iter().map(menu::Item::text).map(|i| f32::from(window.text_system().shape_line(i.clone().into(), fs.size, &[run(i.len())], None).width).ceil() as i32).max().unwrap_or(0);
+        let maxwid = items.iter().map(|i| (i.lead(), i.text())).map(|(lead, i)| lead + f32::from(window.text_system().shape_line(i.clone().into(), fs.size, &[run(i.len())], None).width).ceil() as i32).max().unwrap_or(0);
         let last: Vec<&str> = self.menu_last.as_deref().into_iter().chain(self.menu_verb.as_deref()).collect();
         let checked = crate::commands::menu_start(&words, &last);
         // the screen, for menuhit, acme's area
@@ -7193,8 +7194,8 @@ impl Acme {
     /// The menu's button came up: the highlighted item runs.
     fn menu_up(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.menu.take() else { return };
-        // drawn a moment more as it goes: the choice blinking, then fading
-        let chosen = m.lasti >= 0 && m.items.get((m.lasti + m.off) as usize).is_some();
+        // drawn a moment more as it goes: what was run blinking, then fading
+        let chosen = m.chosen().is_some();
         self.menu_closing = Some((m.clone(), std::time::Instant::now(), chosen));
         if m.lasti >= 0 {
             if let Some(item) = m.items.get((m.lasti + m.off) as usize).cloned() {

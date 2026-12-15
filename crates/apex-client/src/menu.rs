@@ -11,6 +11,11 @@
 //! left -- as choosing one is running it, as B2 is. It fades in where it
 //! opens, and when an item is chosen the item blinks and the menu fades
 //! out (the command runs at once; that is only how the menu goes).
+//!
+//! The current hit list's items, under a hairline, are places to go to,
+//! as B3 goes: the one under the pointer is in B3's blue, and let go it
+//! does not blink -- nothing B3 takes does -- but goes with the menu, at
+//! once and quickly, the pointer being at the place already.
 
 use apex_core::tiling::Rect;
 use apex_core::WindowId;
@@ -37,28 +42,78 @@ pub const SCROLLWID: i32 = 12;
 /// down its middle.
 pub const GAP: i32 = 9;
 
-/// A row: the word it runs, what is said beside it, and whether there
-/// is nothing for it to do now.
+/// Before a hit list's item: its chevron, and the room after it.
+pub const CHEVRON_W: i32 = 12;
+pub const CHEVRON_GAP: i32 = 6;
+
+/// A row: the word it runs, what it reads, what is said beside that, and
+/// whether there is nothing for it to do now.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Item {
     pub word: String,
+    /// What it reads, where that is not its word: the place it goes to.
+    pub says: Option<String>,
     pub note: Option<String>,
     pub dim: bool,
+    /// The hit list's: gone to, as by B3, not run. Set from the left,
+    /// after its chevron, or the room of one.
+    pub go: bool,
+    pub icon: Option<&'static str>,
 }
 
 impl Item {
-    /// The row as it reads: the word, and beside it what is said.
+    pub fn label(&self) -> &str {
+        self.says.as_deref().unwrap_or(&self.word)
+    }
+
+    /// The row as it is measured: what it reads, and what is beside it.
     pub fn text(&self) -> String {
         match &self.note {
-            Some(n) => format!("{}  {n}", self.word),
-            None => self.word.clone(),
+            Some(n) => format!("{}  {n}", self.label()),
+            None => self.label().into(),
         }
     }
+
+    /// What is before its words.
+    pub fn lead(&self) -> i32 {
+        if self.go { CHEVRON_W + CHEVRON_GAP } else { 0 }
+    }
+}
+
+/// `place` in about `room` runes, as a path is cut anywhere: no column,
+/// and its leading folders behind `⋯/`, the fewest that make it fit --
+/// then its name's start. The line is always whole.
+pub fn contracted(place: &str, room: usize) -> String {
+    let mut parts = place.rsplitn(3, ':');
+    let (last, mid, rest) = (parts.next().unwrap_or(""), parts.next(), parts.next());
+    let number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let (path, line) = match (rest, mid) {
+        (Some(p), Some(l)) if number(l) && number(last) => (p, l),
+        _ => place.rsplit_once(':').unwrap_or((place, "")),
+    };
+    let line = if line.is_empty() { String::new() } else { format!(":{line}") };
+    let room = room.saturating_sub(line.chars().count());
+    let len = |s: &str| s.chars().count();
+    if len(path) <= room {
+        return format!("{path}{line}");
+    }
+    let (mut tail, mut cut) = (path, false);
+    while let Some((_, t)) = tail.split_once('/').filter(|(_, t)| !t.is_empty()) {
+        (tail, cut) = (t, true);
+        if len(tail) + 2 <= room {
+            return format!("⋯/{tail}{line}");
+        }
+    }
+    // a name too long by itself
+    let lead = if cut { "⋯/" } else { "" };
+    let keep = room.saturating_sub(lead.chars().count() + 1).max(1);
+    let end: String = tail.chars().skip(len(tail).saturating_sub(keep)).collect();
+    format!("{lead}…{end}{line}")
 }
 
 impl From<String> for Item {
     fn from(word: String) -> Item {
-        Item { word, note: None, dim: false }
+        Item { word, says: None, note: None, dim: false, go: false, icon: None }
     }
 }
 
@@ -142,6 +197,11 @@ impl Menu {
         (i > 0 && i < self.nitemdrawn).then(|| self.textr.y0 + self.ih * i + GAP / 2)
     }
 
+    /// The item the menu was let go on (or has under the pointer).
+    pub fn chosen(&self) -> Option<&Item> {
+        (self.lasti >= 0).then(|| self.items.get((self.lasti + self.off) as usize)).flatten()
+    }
+
     /// menusel: the drawn row containing (x, y), -1 outside the rows.
     pub fn sel(&self, x: i32, y: i32) -> i32 {
         if !self.textr.contains(x, y) {
@@ -203,6 +263,18 @@ mod tests {
         assert_eq!(m.off + m.lasti, 30, "the remembered one among those drawn");
         assert!(m.item_rect(m.lasti).contains(500, 400));
         assert!(m.scrollr.x0 > m.textr.x1 - 1, "the lane is right of the rows");
+    }
+
+    #[test]
+    fn a_place_is_cut_by_its_folders_and_keeps_its_line() {
+        let c = |p| contracted(p, 24);
+        assert_eq!(c("src/lane.rs:12:7"), "src/lane.rs:12", "no column");
+        assert_eq!(c("src/lane.rs:12"), "src/lane.rs:12");
+        assert_eq!(c("crates/apex-client/src/lane.rs:120"), "⋯/src/lane.rs:120");
+        assert_eq!(c("crates/apex/a/lane.rs:120:3"), "⋯/apex/a/lane.rs:120");
+        assert_eq!(c("a/the_very_long_name_of_a_file_here.rs:8"), "⋯/…e_of_a_file_here.rs:8");
+        assert!(c("a/the_very_long_name_of_a_file_here.rs:123456").chars().count() <= 24);
+        assert_eq!(c("the_very_long_name_of_a_file_here.rs:8"), "…ame_of_a_file_here.rs:8");
     }
 
     #[test]

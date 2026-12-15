@@ -76,6 +76,8 @@ pub const PUT_AWAY: &str = "put-away";
 /// A chevron pointing right: what comes next is in what came before, and
 /// a row's way in.
 pub const CHEVRON: &str = "chevron";
+/// One pointing left: back, as CHEVRON is on.
+pub const CHEVRON_LEFT: &str = "chevron:left";
 /// One pointing down: a list drops from here.
 pub const CHEVRON_DOWN: &str = "chevron:down";
 
@@ -143,6 +145,7 @@ pub const ICONS: &[Icon] = &[
     drawn!(COPIED, "IconCheck"),
     // and the rest of what the client draws
     drawn!(CHEVRON, "apex/ChevronRight"),
+    drawn!(CHEVRON_LEFT, "apex/ChevronLeft"),
     drawn!(CHEVRON_DOWN, "IconChevron"),
     drawn!("plus", "IconPlus"),
     drawn!("minus", "IconMinus"),
@@ -580,7 +583,7 @@ mod tests {
         for k in [Kind::Text, Kind::Dir, Kind::Term, Kind::Errors, Kind::Page, Kind::Agent] {
             assert!(has(k.icon()), "{}", k.icon());
         }
-        for name in ["go", "plus", "check", "return", "gear", "recent", "bolt", "file", "status:working", "status:done", "status:hand", "status:question", "status:lock", "status:error", CHEVRON, CHEVRON_DOWN, HERE, COPIED, OPEN_OUT] {
+        for name in ["go", "plus", "check", "return", "gear", "recent", "bolt", "file", "status:working", "status:done", "status:hand", "status:question", "status:lock", "status:error", CHEVRON, CHEVRON_LEFT, CHEVRON_DOWN, HERE, COPIED, OPEN_OUT] {
             assert!(has(name), "{name}");
         }
     }
@@ -622,6 +625,9 @@ mod tests {
         // the chevron points right: ink at its right middle, none at its left
         let at = inked(icon(CHEVRON, 12.), 2.);
         assert!(at(7.5, 6.) > 100 && at(4., 6.) == 0 && at(4.5, 3.) > 100);
+        // and the other left
+        let at = inked(icon(CHEVRON_LEFT, 12.), 2.);
+        assert!(at(4.5, 6.) > 100 && at(8., 6.) == 0 && at(7.5, 3.) > 100);
         // Undo's head is at its left, Redo's at its right
         let (undo, redo) = (inked(icon("Undo", 16.), 2.), inked(icon("Redo", 16.), 2.));
         assert!(undo(3., 6.5) > 200 && undo(13., 6.5) == 0);
