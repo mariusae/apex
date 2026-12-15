@@ -24,6 +24,9 @@ pub struct Pty {
 /// How long a shell hung up has to go before it is killed.
 const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long one killed is waited for to be gone.
+const KILLED_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// What to run, where, and with what in the environment.
 pub struct Options {
     pub program: PathBuf,
@@ -161,7 +164,20 @@ impl Pty {
             libc::kill(group, libc::SIGKILL);
         }
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        // (what it last wrote read, for no one: macOS keeps a process
+        // from being gone while its terminal holds what it wrote, and
+        // this is who reads that. A shell says "Killed" of what it ran)
+        let deadline = std::time::Instant::now() + KILLED_GRACE;
+        while matches!(self.child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+            // (no more than so much at a time: something it left behind may
+            // be writing still)
+            for _ in 0..64 {
+                if !matches!(self.read(&mut [0; 4096]), Ok(n) if n > 0) {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         self.exited = Some(0);
     }
 }
@@ -276,5 +292,25 @@ mod tests {
         // SAFETY: asks whether the process is there.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A shell killed with output no one has read goes all the same.
+    #[test]
+    fn one_that_is_still_writing_when_it_is_killed_is_gone() {
+        let dir = std::env::temp_dir();
+        let script = "trap '' HUP; while :; do echo still here; done";
+        let opts = Options { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], dir, env: HashMap::new() };
+        let mut pty = Pty::spawn(&opts, 80, 24).unwrap();
+        // (its terminal full, and it waiting to write more)
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let pid = pty.pid() as i32;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            pty.hangup();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20)).expect("hung up, and never done with");
+        // SAFETY: asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
 }
