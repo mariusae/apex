@@ -286,9 +286,13 @@ pub fn menu_items(rows: &[(String, Origin)]) -> Vec<String> {
 /// The item the B4 menu opens with under the pointer, where a click
 /// alone runs it: the one chosen last, unless that destroys something --
 /// then, and with none chosen yet, the first, if that destroys nothing.
-pub fn menu_start(items: &[String], last: Option<&str>) -> Option<usize> {
+///
+/// `last` is what was chosen, the latest first: one of the hit list's
+/// items is there only while there is a list, and the verb chosen
+/// before it is the one to come back to.
+pub fn menu_start(items: &[String], last: &[&str]) -> Option<usize> {
     let safe = |i: &usize| !held_back(&items[*i], "");
-    last.and_then(|l| items.iter().position(|i| i == l)).filter(safe).or(Some(0).filter(|i| *i < items.len()).filter(safe))
+    last.iter().find_map(|l| items.iter().position(|i| i == l)).filter(safe).or(Some(0).filter(|i| *i < items.len()).filter(safe))
 }
 
 impl Acme {
@@ -595,11 +599,15 @@ mod tests {
         assert_eq!(menu_items(&with), ["Preview", "Outline"]);
         assert!(menu_items(&from(&["Look"], Origin::Tag)).is_empty());
         // a click alone repeats the last choice, but never Del
-        assert_eq!(menu_start(&own, Some("Put")), Some(2));
-        assert_eq!(menu_start(&own, Some("Del")), Some(0));
-        assert_eq!(menu_start(&own, None), Some(0));
-        assert_eq!(menu_start(&["Del".to_string()], None), None, "nothing under the pointer");
-        assert_eq!(menu_start(&[], None), None);
+        assert_eq!(menu_start(&own, &["Put"]), Some(2));
+        assert_eq!(menu_start(&own, &["Del"]), Some(0));
+        // the hit list's, while there is a list; then the verb before it
+        let with = [own.clone(), vec!["Next".to_string(), "Prev".into(), "Hits".into()]].concat();
+        assert_eq!(menu_start(&with, &["Next", "Put"]), Some(own.len()));
+        assert_eq!(menu_start(&own, &["Next", "Put"]), Some(2));
+        assert_eq!(menu_start(&own, &[]), Some(0));
+        assert_eq!(menu_start(&["Del".to_string()], &[]), None, "nothing under the pointer");
+        assert_eq!(menu_start(&[], &[]), None);
     }
 
     #[test]

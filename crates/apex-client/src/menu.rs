@@ -33,10 +33,42 @@ pub const NSCROLL: i32 = 20; // number entries in scrolling part
 /// The scrolling lane, down the right while there is one.
 pub const SCROLLWID: i32 = 12;
 
+/// The room between the window's verbs and the hit list's, a hairline
+/// down its middle.
+pub const GAP: i32 = 9;
+
+/// A row: the word it runs, what is said beside it, and whether there
+/// is nothing for it to do now.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Item {
+    pub word: String,
+    pub note: Option<String>,
+    pub dim: bool,
+}
+
+impl Item {
+    /// The row as it reads: the word, and beside it what is said.
+    pub fn text(&self) -> String {
+        match &self.note {
+            Some(n) => format!("{}  {n}", self.word),
+            None => self.word.clone(),
+        }
+    }
+}
+
+impl From<String> for Item {
+    fn from(word: String) -> Item {
+        Item { word, note: None, dim: false }
+    }
+}
+
 #[derive(Clone)]
 pub struct Menu {
     pub window: WindowId,
-    pub items: Vec<String>,
+    pub items: Vec<Item>,
+    /// The first item under the hairline: the current hit list's
+    /// (`Acme::hit_items`). None: there is none, or nothing over it.
+    pub split: Option<i32>,
     /// The whole menu (row coordinates).
     pub menur: Rect,
     /// The rows: the highlight's width, the rows' height.
@@ -63,14 +95,17 @@ pub fn face() -> crate::text_element::FontSpec {
 
 impl Menu {
     /// The menu for `items` (the widest `maxwid` across), its rows `ih`
-    /// high, `checked` the one chosen last, opened at `(mx, my)` in
+    /// high, a hairline over the one at `split`, `checked` the one
+    /// chosen last, opened at `(mx, my)` in
     /// `screen`: that item under the pointer, the menu centred across it
     /// and kept on the screen.
-    pub fn place(window: WindowId, items: Vec<String>, checked: Option<usize>, maxwid: i32, ih: i32, (mx, my): (i32, i32), screen: Rect) -> Menu {
+    pub fn place(window: WindowId, items: Vec<Item>, split: Option<usize>, checked: Option<usize>, maxwid: i32, ih: i32, (mx, my): (i32, i32), screen: Rect) -> Menu {
         let ih = ih.max(1);
         let nitem = items.len() as i32;
         let lasthit = checked.unwrap_or(0) as i32;
-        let screenitem = ((screen.dy() - 2 * PAD_Y - 10) / ih).max(1);
+        let split = split.map(|s| s as i32).filter(|s| *s > 0 && *s < nitem);
+        let gap = if split.is_some() { GAP } else { 0 };
+        let screenitem = ((screen.dy() - 2 * PAD_Y - 10 - gap) / ih).max(1);
         let (scrolling, nitemdrawn, off) = if nitem > MAXUNSCROLL || nitem > screenitem {
             let n = NSCROLL.min(screenitem).max(1);
             (true, n, (lasthit - n / 2).clamp(0, (nitem - n).max(0)))
@@ -79,15 +114,16 @@ impl Menu {
         };
         let lasti = lasthit - off;
         let w = (MARGIN + maxwid + MARGIN).max(MIN_W) + if scrolling { SCROLLWID } else { 0 };
-        let h = 2 * PAD_Y + nitemdrawn * ih;
+        let h = 2 * PAD_Y + nitemdrawn * ih + gap;
         let x0 = (mx - w / 2).min(screen.x1 - w).max(screen.x0);
-        let y0 = (my - (PAD_Y + lasti * ih + ih / 2)).min(screen.y1 - h).max(screen.y0);
+        let over = if split.is_some_and(|s| lasthit >= s) { gap } else { 0 };
+        let y0 = (my - (PAD_Y + lasti * ih + over + ih / 2)).min(screen.y1 - h).max(screen.y0);
         let menur = Rect::new(x0, y0, x0 + w, y0 + h);
         // the lane and the gap right of it
         let lane = if scrolling { SCROLLWID + 2 } else { 0 };
-        let textr = Rect::new(menur.x0 + INSET, menur.y0 + PAD_Y, menur.x1 - INSET - lane, menur.y0 + PAD_Y + nitemdrawn * ih);
+        let textr = Rect::new(menur.x0 + INSET, menur.y0 + PAD_Y, menur.x1 - INSET - lane, menur.y0 + PAD_Y + nitemdrawn * ih + gap);
         let scrollr = if scrolling { Rect::new(menur.x1 - SCROLLWID - 2, menur.y0 + PAD_Y, menur.x1 - 2, menur.y1 - PAD_Y) } else { Rect::new(0, 0, 0, 0) };
-        Menu { window, items, menur, textr, scrollr, scrolling, nitemdrawn, off, lasti, ih }
+        Menu { window, items, split, menur, textr, scrollr, scrolling, nitemdrawn, off, lasti, ih }
     }
 
     /// The rectangle of drawn row `i`: what its highlight fills.
@@ -95,8 +131,15 @@ impl Menu {
         if i < 0 {
             return Rect::new(0, 0, 0, 0);
         }
-        let y0 = self.textr.y0 + self.ih * i;
+        let gap = if self.split.is_some_and(|s| i + self.off >= s) { GAP } else { 0 };
+        let y0 = self.textr.y0 + self.ih * i + gap;
         Rect::new(self.textr.x0, y0, self.textr.x1, y0 + self.ih)
+    }
+
+    /// Where the hairline is, while it is among the rows drawn.
+    pub fn rule(&self) -> Option<i32> {
+        let i = self.split? - self.off;
+        (i > 0 && i < self.nitemdrawn).then(|| self.textr.y0 + self.ih * i + GAP / 2)
     }
 
     /// menusel: the drawn row containing (x, y), -1 outside the rows.
@@ -104,7 +147,7 @@ impl Menu {
         if !self.textr.contains(x, y) {
             return -1;
         }
-        ((y - self.textr.y0) / self.ih).min(self.nitemdrawn - 1)
+        (0..self.nitemdrawn).find(|i| self.item_rect(*i).contains(x, y)).unwrap_or(-1)
     }
 
     /// The scroll lane's thumb (menuscrollpaint).
@@ -123,21 +166,21 @@ impl Menu {
 mod tests {
     use super::*;
 
-    fn items(n: usize) -> Vec<String> {
-        (0..n).map(|i| format!("item{i}")).collect()
+    fn items(n: usize) -> Vec<Item> {
+        (0..n).map(|i| format!("item{i}").into()).collect()
     }
 
     const SCREEN: Rect = Rect { x0: 0, y0: 0, x1: 1200, y1: 800 };
 
     #[test]
     fn the_remembered_item_opens_under_the_pointer() {
-        let m = Menu::place(WindowId(1), items(6), Some(3), 60, IH, (500, 400), SCREEN);
+        let m = Menu::place(WindowId(1), items(6), None, Some(3), 60, IH, (500, 400), SCREEN);
         let r = m.item_rect(m.lasti);
         assert_eq!(m.lasti, 3);
         assert!(r.contains(500, 400), "{r:?}");
         assert_eq!(m.sel(500, 400), 3, "a click alone takes it again");
         // and the first when nothing is remembered
-        let m = Menu::place(WindowId(1), items(6), None, 60, IH, (500, 400), SCREEN);
+        let m = Menu::place(WindowId(1), items(6), None, None, 60, IH, (500, 400), SCREEN);
         assert_eq!(m.sel(500, 400), 0);
         // outside the rows, nothing
         assert_eq!(m.sel(m.menur.x0 + 1, m.menur.y0 + 1), -1);
@@ -145,20 +188,40 @@ mod tests {
 
     #[test]
     fn a_menu_is_as_wide_as_its_widest_item_and_stays_on_the_screen() {
-        let m = Menu::place(WindowId(1), items(3), None, 400, IH, (10, 790), SCREEN);
+        let m = Menu::place(WindowId(1), items(3), None, None, 400, IH, (10, 790), SCREEN);
         assert_eq!(m.menur.dx(), MARGIN + 400 + MARGIN);
         assert!(m.menur.x0 >= 0 && m.menur.y1 <= 800, "{:?}", m.menur);
         // a narrow one is the least width
-        assert_eq!(Menu::place(WindowId(1), items(3), None, 10, IH, (500, 400), SCREEN).menur.dx(), MIN_W);
+        assert_eq!(Menu::place(WindowId(1), items(3), None, None, 10, IH, (500, 400), SCREEN).menur.dx(), MIN_W);
     }
 
     #[test]
     fn past_twenty_five_items_a_part_shows_and_scrolls() {
-        let m = Menu::place(WindowId(1), items(40), Some(30), 60, IH, (500, 400), SCREEN);
+        let m = Menu::place(WindowId(1), items(40), None, Some(30), 60, IH, (500, 400), SCREEN);
         assert!(m.scrolling);
         assert_eq!(m.nitemdrawn, NSCROLL);
         assert_eq!(m.off + m.lasti, 30, "the remembered one among those drawn");
         assert!(m.item_rect(m.lasti).contains(500, 400));
         assert!(m.scrollr.x0 > m.textr.x1 - 1, "the lane is right of the rows");
+    }
+
+    #[test]
+    fn the_hit_lists_items_are_under_a_hairline_and_open_under_the_pointer_too() {
+        let m = Menu::place(WindowId(1), items(6), Some(3), Some(3), 60, IH, (500, 400), SCREEN);
+        assert!(m.item_rect(3).contains(500, 400) && m.sel(500, 400) == 3, "{:?}", m.item_rect(3));
+        let rule = m.rule().unwrap();
+        assert!(m.item_rect(2).y1 <= rule && rule < m.item_rect(3).y0);
+        assert_eq!(m.sel(500, rule), -1, "the hairline is no item");
+        assert_eq!(m.item_rect(5).y1, m.textr.y1);
+        assert_eq!(m.sel(500, m.item_rect(2).y1 - 1), 2);
+        // over the hairline, as ever; and with nothing over it, none
+        let m = Menu::place(WindowId(1), items(6), Some(3), Some(1), 60, IH, (500, 400), SCREEN);
+        assert_eq!(m.sel(500, 400), 1);
+        let m = Menu::place(WindowId(1), items(3), Some(0), None, 60, IH, (500, 400), SCREEN);
+        assert!(m.rule().is_none() && m.item_rect(2).y1 == m.textr.y1);
+        // a long one, scrolled to them
+        let m = Menu::place(WindowId(1), items(43), Some(40), Some(41), 60, IH, (500, 600), SCREEN);
+        assert!(m.scrolling && m.item_rect(m.lasti).contains(500, 600), "{:?}", m.item_rect(m.lasti));
+        assert!(m.item_rect(m.nitemdrawn - 1).y1 <= m.textr.y1);
     }
 }

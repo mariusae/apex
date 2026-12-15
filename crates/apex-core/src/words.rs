@@ -186,10 +186,11 @@ pub const WORDS: &[Word] = &[
     word("Sort", "Sort the column's windows by name", &[], &[Leader], Anywhere),
     word("Back", "Go back to where the last jump left from", &["previous", "return"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Back in the page's own history")]),
     word("Fwd", "Go forward again after going back", &["forward"], &[Leader, Client], Anywhere).icon().cases(&[("in a page at an address", "Forward in the page's own history")]),
-    word("Next", "Go to the next place in the list of them last printed: grep's lines, a language server's references", &["next result", "next match", "next error", "next reference"], &[Client], Anywhere)
+    word("Next", "Go to the next hit of the current list: grep's lines, a compiler's errors, a language server's references", &["next result", "next match", "next error", "next reference"], &[Client], Anywhere)
         .cases(&[("in a diff", "To the next change")]),
-    word("Prev", "Go to the place before, in the list of them last printed", &["previous result", "previous match", "previous error", "last result"], &[Client], Anywhere)
+    word("Prev", "Go to the hit before, in the current list", &["previous result", "previous match", "previous error", "last result"], &[Client], Anywhere)
         .cases(&[("in a diff", "To the change before")]),
+    word("Hits", "Go to the current list of hits, at the one last gone to", &["hit list", "results", "matches", "references", "quickfix"], &[Client], Anywhere),
     word("Addr", "Copy a reference to what is selected here, as Edit =@ prints it", &["address", "reference", "link", "copy link", "copy as pathname", "point at"], &[Client], Window),
     word("Wide", "Set this document's text as wide as its window, or to its measure again", &["full width", "narrow", "measure", "line length", "reading width"], &[Client], Kinds(&[Text])),
     word("Reopen", "Open again the window closed last", &["undo close", "restore", "recently closed"], &[Client], Anywhere),
@@ -306,7 +307,7 @@ performs! {
     /// The words the client has a hand in (`Acme::execute_from`): its
     /// own, a page's and a terminal's, and those that go by the Mac's
     /// clipboard.
-    ClientWord: End Addr Wide Reopen Seen Send Open Inspect Back Fwd Get Snarf Cut Paste Next Prev
+    ClientWord: End Addr Wide Reopen Seen Send Open Inspect Back Fwd Get Snarf Cut Paste Next Prev Hits
 }
 
 #[cfg(test)]

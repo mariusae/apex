@@ -202,6 +202,7 @@ pub const KEYS: &[Key] = &[
     key(&["ctrl-shift--"], Heard("Forward, as ⌘]: not in a terminal")),
     key(&["cmd-alt-]"], Word("Next")),
     key(&["cmd-alt-["], Word("Prev")),
+    key(&["cmd-alt-\\"], Word("Hits")),
     key(&["cmd-j"], Does::Act(Act::NextNotification)),
     // the session's
     key(&["cmd-t"], Does::Act(Act::NewSession)),

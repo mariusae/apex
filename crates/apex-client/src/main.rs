@@ -1750,7 +1750,7 @@ fn menu_element(m: &menu::Menu, mark: gpui::AnyElement, opacity: f32, blink_off:
     for i in 0..m.nitemdrawn {
         let ir = m.item_rect(i);
         let at = (i + m.off) as usize;
-        let text = m.items.get(at).cloned().unwrap_or_default();
+        let Some(item) = m.items.get(at) else { continue };
         let hl = i == m.lasti && !blink_off;
         let row = div()
             .absolute()
@@ -1762,11 +1762,17 @@ fn menu_element(m: &menu::Menu, mark: gpui::AnyElement, opacity: f32, blink_off:
             .flex()
             .items_center()
             .justify_center()
-            .child(text);
+            .gap(px(8.))
+            .child(item.word.clone())
+            .children(item.note.clone().map(|n| div().text_color(crate::shell::palette_dim(hl, crate::shell::Act::Exec)).child(n)));
         // the item under the pointer in B2's colours, as every list's
         // chosen row: running is what choosing does
         let row = if hl { crate::shell::chosen(row, true, crate::shell::Act::Exec, crate::shell::BAR_INSET) } else { row.text_color(rgb(t.panel_text)) };
-        el = el.child(row);
+        // (nothing for it to do, under the pointer too)
+        el = el.child(if item.dim { row.text_color(rgb(t.panel_dim)) } else { row });
+    }
+    if let Some(y) = m.rule() {
+        el = el.child(div().absolute().left(px(m.textr.x0 as f32 - r.x0 as f32 - EDGE)).top(px((y - r.y0) as f32 - EDGE)).w(px(m.textr.dx() as f32)).h(px(EDGE)).bg(rgb(t.panel_border)));
     }
     if m.scrolling {
         let sr = m.scrollr;

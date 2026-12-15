@@ -244,7 +244,8 @@ to <code>cmd</code>, its output to the <i>Output</i> window.</p>
 <tr><td>Delcol</td><td>close a column and its windows; warns once for each that is unsaved</td></tr>
 <tr><td>Sort</td><td>sort a column's windows by name</td></tr>
 <tr><td>Back Fwd</td><td>back to where the last jump left from, and forward again; in a web page, its own history</td></tr>
-<tr><td>Next Prev</td><td>to the next place in the list of them last printed in an Output window (grep's lines, a language server's references), and to the one before; in a diff, the next change and the one before</td></tr>
+<tr><td>Next Prev</td><td>to the next hit of the current list (grep's lines, a compiler's errors, a language server's references), and to the one before; in a diff, the next change and the one before</td></tr>
+<tr><td>Hits</td><td>to the current list of hits itself, at the one last gone to</td></tr>
 <tr><td>Addr</td><td>copy a reference to what is selected here (⌘⇧C): its section, or its lines, under the window's name</td></tr>
 <tr><td>Wide</td><td>set a document (a preview) as wide as its window, and again to its measure</td></tr>
 <tr><td>Reopen</td><td>open again the window closed last</td></tr>
@@ -493,7 +494,8 @@ and <b>Help ▸ Keys</b> lists them all in a window.</p>
 <tr><td>⌘L</td><td>the window's tag: the keys go to the end of it, where a command is typed, and the pointer with them</td></tr>
 <tr><td>⌘[ ⌘]</td><td><code>Back</code>, <code>Fwd</code></td></tr>
 <tr><td>⌃- ⌃⇧-</td><td><code>Back</code> and <code>Fwd</code> again, except in a terminal, where the shell keeps ⌃-</td></tr>
-<tr><td>⌥⌘[ ⌥⌘]</td><td><code>Prev</code>, <code>Next</code>: the place before and the place after, in the list last printed</td></tr>
+<tr><td>⌥⌘[ ⌥⌘]</td><td><code>Prev</code>, <code>Next</code>: the hit before and the hit after, in the current list</td></tr>
+<tr><td>⌥⌘\</td><td><code>Hits</code>: the current list itself</td></tr>
 <tr><td>⌘J</td><td>go to the next window that wants you</td></tr>
 <tr><td>⌘T</td><td>open a session, or make one</td></tr>
 <tr><td>⌘⇧W</td><td>close this session here; it stays on its host</td></tr>
@@ -561,11 +563,17 @@ too: <code>Refs</code> lists a symbol's references, each with its
 line's text. An Output window is never saved; select a run and
 <code>Cut</code> to drop it, or <code>Del</code> the window.</p>
 
-<p>A list of places there (lines that begin <code>file:line</code>) can
-be gone through without going back to it: ⌥⌘] (<code>Next</code>) goes
-to the place after the one last gone to, and ⌥⌘[ (<code>Prev</code>) to
-the one before, selecting each in the list as it goes. The walk is
-through the run last printed, until you click or B3 in another.</p>
+<p>A line that begins <code>file:line</code> is a hit, and the hits one
+command printed are a list, which can be gone through without going back
+to it: ⌥⌘] (<code>Next</code>) goes to the hit after the one last gone
+to, ⌥⌘[ (<code>Prev</code>) to the one before, and ⌥⌘\
+(<code>Hits</code>) to the list itself. The three are also at the bottom
+of B4's menu, with how far along you are; choose <code>Next</code> there
+once, and pressing and letting go of B4 goes on to the next. The list is
+the one last printed, whether in an Output or an Errors window or a
+terminal, until you B3 a hit in another. A command that prints no hits
+leaves it as it is, and so does selecting in it; delete lines from a list
+in a window of text, and they are skipped.</p>
 
 <p>What a command says on its standard error, and how it ended if it
 ended badly, go to the directory's <i>Errors</i> window, with what Apex
@@ -573,8 +581,8 @@ and its tools have to note. That window is created in the stash rather
 than over your work, and whatever is new in it appears briefly in a
 toast at the lower right. B3 on a <code>file:line</code> in the toast
 goes there; <i>Show All</i> shows the window. A compiler's complaints
-are on its standard error: run it with <code>&gt;[2=1]</code> (rc), or
-<code>2&gt;&amp;1</code>, to have them as a list in Output.</p>
+are on its standard error, and are a list to go through there as in
+Output.</p>
 
 <p>A key that finds nothing to do beeps, and writes nothing: ⌘G when
 the word is nowhere, ⌘↩ where no tool shows the window another way, ⌘Z

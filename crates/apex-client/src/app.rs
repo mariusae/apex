@@ -863,12 +863,6 @@ pub struct Acme {
     /// Each diagnostic window's text as this client last saw it: what is
     /// new against it is a toast (`diagnostic_news`).
     pub diag_seen: std::collections::HashMap<WindowId, String>,
-    /// The output windows, and how long each one's text was when last
-    /// looked at (`output_news`).
-    pub output_seen: std::collections::HashMap<WindowId, usize>,
-    /// The output window `Next` and `Prev` go through: the one last
-    /// printed to, or last acted in (`walk.rs`).
-    pub walked: Option<WindowId>,
     /// The diagnostic windows there at the start have been seen.
     pub diag_primed: bool,
     /// Windows on their way to where the tiling put them.
@@ -1040,6 +1034,9 @@ pub struct Acme {
     pub menu_closing: Option<(menu::Menu, std::time::Instant, bool)>,
     /// What the menu ran last: it opens on that item.
     menu_last: Option<String>,
+    /// The last chosen that is no hit list's: what it opens on when
+    /// there is no list any more.
+    menu_verb: Option<String>,
     /// The tabs as the strip last drew them -- which they are, which
     /// want the user, and what each is doing (`tabs_tick`).
     tabs_shown: Vec<(TabId, String, bool, Option<String>)>,
@@ -2501,8 +2498,6 @@ impl Acme {
             toasts: Vec::new(),
             toasts_at: Default::default(),
             diag_seen: Default::default(),
-            output_seen: Default::default(),
-            walked: None,
             diag_primed: false,
             sidebar_hover: None,
             session_drag: None,
@@ -2559,6 +2554,7 @@ impl Acme {
             win_recent: Vec::new(),
             menu: None,
             menu_last: None,
+            menu_verb: None,
             menu_opened: None,
             menu_closing: None,
             tabs_shown: Vec::new(),
@@ -2650,8 +2646,6 @@ impl Acme {
         self.hint_answers();
         // what is new in the diagnostic windows: toasts
         self.diagnostic_news();
-        // and which output window was printed to last (`Next` walks it)
-        self.output_news();
         for (v, q) in self.node.take_shows() {
             // errors just written to a diagnostic window not open: its
             // toast says them, and it is not brought out
@@ -5533,7 +5527,15 @@ impl Acme {
                 if let Some(text) = text {
                     match button {
                         MouseButton::Middle => self.execute(ExecCtx::Window(w), &text, cx),
-                        _ => self.look(ExecCtx::Window(w), &text),
+                        _ => {
+                            // (on a hit its command printed, that is the
+                            // current list)
+                            if let Some(l) = self.term_line(w, cell.0, cell.1) {
+                                let row = self.term_top(w) + l.first as u64;
+                                self.term_hit_looked_at(w, &l.chars, l.at, row);
+                            }
+                            self.look(ExecCtx::Window(w), &text)
+                        }
                     }
                 }
                 cx.notify();
@@ -7136,17 +7138,23 @@ impl Acme {
     /// pointer (`commands::menu_start`): a click alone does not close a
     /// window.
     fn menu_open(&mut self, w: WindowId, at: Point<Pixels>, window: &mut Window) {
-        let items = crate::commands::menu_items(&self.rows_for(Some(w)));
-        if items.is_empty() {
+        let mut words = crate::commands::menu_items(&self.rows_for(Some(w)));
+        // the current hit list's, under a hairline (`walk.rs`)
+        let hits: Vec<menu::Item> = self.hit_items(w).into_iter().filter(|i| !words.contains(&i.word)).collect();
+        let split = words.len();
+        words.extend(hits.iter().map(|i| i.word.clone()));
+        if words.is_empty() {
             return;
         }
+        let items: Vec<menu::Item> = words[..split].iter().cloned().map(menu::Item::from).chain(hits).collect();
         // the items measured in the face the menu sets them in
         let fs = menu::face();
         let run = |len: usize| gpui::TextRun { len, font: fs.font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-        let maxwid = items.iter().map(|i| f32::from(window.text_system().shape_line(i.clone().into(), fs.size, &[run(i.len())], None).width).ceil() as i32).max().unwrap_or(0);
-        let checked = crate::commands::menu_start(&items, self.menu_last.as_deref());
+        let maxwid = items.iter().map(menu::Item::text).map(|i| f32::from(window.text_system().shape_line(i.clone().into(), fs.size, &[run(i.len())], None).width).ceil() as i32).max().unwrap_or(0);
+        let last: Vec<&str> = self.menu_last.as_deref().into_iter().chain(self.menu_verb.as_deref()).collect();
+        let checked = crate::commands::menu_start(&words, &last);
         // the screen, for menuhit, acme's area
-        let mut m = menu::Menu::place(w, items, checked, maxwid, menu::ROW_H, self.row_pt(at), self.node.state.layout.r);
+        let mut m = menu::Menu::place(w, items, Some(split), checked, maxwid, menu::ROW_H, self.row_pt(at), self.node.state.layout.r);
         // moveto: the pointer onto the item, so a click alone repeats it
         // -- or, with no item it may open on, just above the rows, where
         // a click alone chooses nothing
@@ -7190,8 +7198,15 @@ impl Acme {
         self.menu_closing = Some((m.clone(), std::time::Instant::now(), chosen));
         if m.lasti >= 0 {
             if let Some(item) = m.items.get((m.lasti + m.off) as usize).cloned() {
-                self.menu_last = Some(item.clone());
-                self.execute(self.node.ctx_of(m.window), &item, cx);
+                // what a click next time repeats -- not `Hits`: the list
+                // looked at, the next hit is what is wanted again
+                if item.word != "Hits" {
+                    self.menu_last = Some(item.word.clone());
+                    if !matches!(item.word.as_str(), "Next" | "Prev") {
+                        self.menu_verb = Some(item.word.clone());
+                    }
+                }
+                self.execute(self.node.ctx_of(m.window), &item.word, cx);
             }
         }
     }
@@ -8991,19 +9006,24 @@ impl Acme {
         }
     }
 
+    /// Whether body `w` is a page from a buffer that says it answers
+    /// `word` (`web::page_verbs`).
+    pub fn page_has_verb(&self, w: FaceRef, word: &str) -> bool {
+        let Some(Body::Page(apex_core::Source::Buffer(b))) = self.node.pane(w).map(|x| x.body) else { return false };
+        // the head is at the top: no need of the rest of the page
+        let html = self.node.state.buffer(b).map(|b| b.text.slice(0, b.text.len().min(8192))).unwrap_or_default();
+        crate::web::page_verbs(&html).iter().any(|v| *v == word)
+    }
+
     /// `execute_from`, nothing asked first.
     pub fn execute_named(&mut self, ctx: ExecCtx, text: &str, from: Option<Span>, cx: &mut Context<Self>) {
         let word = text.trim().split_whitespace().next().unwrap_or("").to_string();
         // a word a page from a buffer says it answers (apex diff's Prev and
         // Next): run in the page, not as a command
         if let Some(w) = ctx.at() {
-            if let Some(Body::Page(apex_core::Source::Buffer(b))) = self.node.pane(w).map(|x| x.body) {
-                // the head is at the top: no need of the rest of the page
-                let html = self.node.state.buffer(b).map(|b| b.text.slice(0, b.text.len().min(8192))).unwrap_or_default();
-                if crate::web::page_verbs(&html).iter().any(|v| *v == word) {
-                    self.webs.verb(w, &word);
-                    return;
-                }
+            if self.page_has_verb(w, &word) {
+                self.webs.verb(w, &word);
+                return;
             }
         }
         let own = ClientWord::of(&word);
@@ -9140,11 +9160,16 @@ impl Acme {
                 self.mark_all_seen(cx);
                 true
             }
-            // Next, Prev: to the next place of the list last printed, or
-            // the one before (`walk.rs`; a diff's page answers them
-            // itself, before this)
+            // Next, Prev: to the next hit of the current list, or the
+            // one before (`walk.rs`; a diff's page answers them itself,
+            // before this)
             ClientWord::Next | ClientWord::Prev => {
-                self.walk(word == ClientWord::Prev, ctx, cx);
+                self.walk(word == ClientWord::Prev, cx);
+                true
+            }
+            // Hits: to the list itself
+            ClientWord::Hits => {
+                self.hits_go(cx);
                 true
             }
             // Send in a terminal, as win's: the selection (swept with B1),
@@ -9321,8 +9346,10 @@ impl Acme {
         if text.is_empty() {
             return;
         }
-        // (B3 in an output window: its list is the one walked now)
-        self.walk_here(ctx.at());
+        // (B3 on a hit: its list is the current one; ⌘-B3 there is Def)
+        if verb.is_none() {
+            self.hit_looked_at(ctx, at, sel);
+        }
         match &mut self.backend {
             Backend::Local(server) => {
                 let req = PlumbReq { ctx, text: text.to_string(), dir: None, verb: verb.unwrap_or("plumb").into(), edit_only: false, dry: false, exec: None, at, sel, alt, reverse, word: None };
