@@ -92,7 +92,15 @@ windows put away out of the tiling, which is the core's
   and `{}`, where it was an oval and feet that met (the mono's are in
   their cells); a grave around a word with a quote's room, not a
   figure's, and less of it at its left, which its lean takes from the
-  word before it; its italic a
+  word before it; the signs of mathematics and logic
+  (`∀ ∈ ∅ ∧ ⊆ ⇒ ⊢ ⟨⟩ ⌈⌉ ⟦⟧ ℕ` and their like, where the system found
+  Menlo's beside the mono and Apple Symbols' beside the serif) one
+  family in all three, as heavy as the face's `=`, on the line its `+`
+  is on, angle brackets a bracket's height and deep, so they are no
+  parentheses and no `< >`, upright in an italic but for what encloses
+  and what is among `=` and `<`; a middle dot, a bullet and a `¬` on
+  that line too, where a dot between words was as high as one between
+  figures (`exp/type/maths.py`); its italic a
   cursive one, as its authors make a humanist sans's -- no narrower,
   and with no strokes in or out, but its arches leaving their stems low
   and thin (`h m n r`, and a `u` turned about), one bowl to its `a d g q`

@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.123"
+VERSION = "0.124"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -91,7 +91,8 @@ AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
 # The sans's own, where the serif (which has the sans's points in its own
 # room) keeps the above: Lucida Grande's again. Its signs have more room
 # than a figure, and so has a caret; a hyphen is longer, and what
-# encloses is closer.
+# encloses is closer. (An asterisk has a little less than its, and is
+# off the word a pair of them is around.)
 SIGNS, SIGN, STANDING = "+=<>×÷−±¬≈≠≤≥≡", 795, "^"
 # And drawn as large as its are in that room, the upright ones as high
 # again as they are made wide.
@@ -136,7 +137,7 @@ FOOT = 40
 # how much of its height it is near upright for.
 PAREN = ({False: 180, True: 190}, {False: 1.12, True: 0.94}, 0.45, 330, 0.42)
 LUCIDA = {
-    "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (20, None, 20), "|": (148, None, 149),
+    "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (45, None, 45), "|": (148, None, 149),
     "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
     "&": (36, 619, 42),
 }
@@ -948,6 +949,8 @@ def name(font, family, style):
 
 
 def write(src, family, style, new, out, cell=CELL, more={}, others={}):
+    import maths  # (which is drawn with what is here)
+
     font = TTFont(os.path.join(GO, src), recalcBBoxes=True, recalcTimestamp=False)
     glyf, hmtx = font["glyf"], font["hmtx"]
     for g, (cs, adv) in new.items():
@@ -965,6 +968,9 @@ def write(src, family, style, new, out, cell=CELL, more={}, others={}):
         add(font, ch, slanted(cs, -AXIS * font["head"].unitsPerEm / 1000 * SLANT) if "Italic" in style else cs, cell)
     for ch, cs in more.items():  # in place of Go's, where it has one
         add(font, ch, cs, cell)
+    fixed = hmtx[font.getBestCmap()[ord("i")]][0] == hmtx[font.getBestCmap()[ord("m")]][0]
+    for ch, (cs, adv) in maths.drawn(font, bold, SLANT if "Italic" in style else 0, cell / font["head"].unitsPerEm * 1000 if fixed else None).items():
+        add(font, ch, cs, adv)
     # no taller than Menlo says it is: a chevron of ours on a line of its
     # leaves that line's baseline where it was
     font["hhea"].ascent = min(font["hhea"].ascent, 1900)
