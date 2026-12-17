@@ -2451,61 +2451,43 @@ impl Server {
         if let Some(at) = req.at.filter(|_| req.verb == "plumb") {
             if let Ok(buf) = view.state.buffer(at.buffer) {
                 let (q0, q1) = req.sel.map(|s| (s.q0, s.q1)).unwrap_or((at.q0, at.q0));
-                // a click on a manual page's name, `cat(1)`: all of it
-                let man = req.sel.is_none().then(|| {
-                    let n = buf.text.line_of(q0);
-                    let (s, e) = buf.text.line_range(n)?;
-                    let line: Vec<char> = buf.text.slice(s, e).chars().collect();
-                    apex_core::expand::man_ref_at(&line, q0 - s).map(|(a, b)| (s + a, s + b))
-                });
-                // a click on a place's address, `apex://…`: all of it
-                let place = req.sel.is_none().then(|| {
-                    let n = buf.text.line_of(q0);
-                    let (s, e) = buf.text.line_range(n)?;
-                    let line: Vec<char> = buf.text.slice(s, e).chars().collect();
-                    address_at(&line, q0 - s).map(|(a, b)| (s + a, s + b))
-                });
-                // or on a window's name, `%12%conversation:3`: all of it
-                let named = req.sel.is_none().then(|| {
-                    let n = buf.text.line_of(q0);
-                    let (s, e) = buf.text.line_range(n)?;
-                    let line: Vec<char> = buf.text.slice(s, e).chars().collect();
-                    view.reference_at(&line, q0 - s, &|p| resolve(&dir, p).display().to_string()).map(|(a, b)| (s + a, s + b))
-                });
-                if let Some((a0, a1)) = place.flatten().filter(|(a, b)| address(&buf.text.slice(*a, *b)).is_some()) {
-                    req.text = buf.text.slice(a0, a1);
-                    req.sel = Some(Span { buffer: at.buffer, q0: a0, q1: a1 });
-                    req.alt = None;
-                    trace.push(format!("expanded to {:?}: a place", req.text));
-                } else if let Some((a0, a1)) = named.flatten() {
-                    req.text = buf.text.slice(a0, a1);
-                    req.sel = Some(Span { buffer: at.buffer, q0: a0, q1: a1 });
-                    req.alt = None;
-                    trace.push(format!("expanded to {:?}: a window's name", req.text));
-                } else if let Some((m0, m1)) = man.flatten() {
-                    req.text = buf.text.slice(m0, m1);
-                    req.sel = Some(Span { buffer: at.buffer, q0: m0, q1: m1 });
-                    req.alt = None;
-                    trace.push(format!("expanded to {:?}: a manual page", req.text));
-                } else {
-                match apex_core::expand::expand(&buf.text, q0, q1, &is_file) {
-                    Some(e) => {
-                        req.text = buf.text.slice(e.q0, e.q1);
-                        req.sel = Some(Span { buffer: at.buffer, q0: e.q0, q1: e.q1 });
+                let take = |t: &apex_core::text::Text, q0: usize, q1: usize| take_at(view, &dir, t, (q0, q1), req.sel.is_none(), &is_file);
+                // a document's line is read as it is drawn -- an escape
+                // in a path is no part of it -- and what it then names is
+                // what was taken; else, and for a word, as it is written
+                let doc = req.ctx.at().and_then(|w| view.pane(w)).is_some_and(|p| p.doc && p.body_buffer() == Some(at.buffer));
+                let drawn = doc.then(|| apex_core::expand::drawn(&buf.text, q0)).flatten();
+                let drawn = drawn.filter(|_| buf.text.line_of(q1) == buf.text.line_of(q0) && !apex_core::expand::fenced(&buf.text, q0));
+                let took = drawn
+                    .and_then(|d| {
+                        let k = take(&d.text, d.to(q0), d.to(q1)).filter(|k| !matches!(k.what, What::Words))?;
+                        let (q0, q1) = d.from(k.q0, k.q1);
+                        Some(Took { q0, q1, ..k })
+                    })
+                    .or_else(|| take(&buf.text, q0, q1));
+                match took {
+                    Some(k) => {
+                        req.text = k.text;
+                        req.sel = Some(Span { buffer: at.buffer, q0: k.q0, q1: k.q1 });
                         req.alt = None;
-                        if let Some((fname, addr)) = e.file {
-                            let target = if fname.is_empty() { name.clone() } else { resolve(&dir, &fname).display().to_string() };
-                            trace.push(format!("expanded to {:?}: the file {target} at {addr:?}", req.text));
-                            file = Some((target, addr));
-                        } else {
-                            trace.push(format!("expanded to {:?}", req.text));
-                        }
+                        let what = match k.what {
+                            What::Place => ": a place".into(),
+                            What::Window => ": a window's name".into(),
+                            What::Man => ": a manual page".into(),
+                            What::Url | What::Words => String::new(),
+                            What::File(fname, addr) => {
+                                let target = if fname.is_empty() { name.clone() } else { resolve(&dir, &fname).display().to_string() };
+                                let says = format!(": the file {target} at {addr:?}");
+                                file = Some((target, addr));
+                                says
+                            }
+                        };
+                        trace.push(format!("expanded to {:?}{what}", req.text));
                     }
                     None => {
                         trace.push("nothing to expand at the pointer".into());
                         nothing = true;
                     }
-                }
                 }
             }
         } else if req.verb == "plumb" && !req.text.is_empty() {
@@ -3000,6 +2982,57 @@ pub fn address_at(line: &[char], at: usize) -> Option<(usize, usize)> {
         to -= 1;
     }
     (from <= at && at <= to && to > from + ADDRESS.len()).then_some((from, to))
+}
+
+/// What B3 took of a text (`take_at`): its words, where, and what they
+/// are.
+struct Took {
+    q0: usize,
+    q1: usize,
+    text: String,
+    what: What,
+}
+
+enum What {
+    /// A place's address, `apex://…`.
+    Place,
+    /// A window's name, `%12%conversation:3`.
+    Window,
+    /// A manual page's, `cat(1)`.
+    Man,
+    /// A file's, as written, and the address after it.
+    File(String, String),
+    Url,
+    /// Nothing that names anything: to be looked for.
+    Words,
+}
+
+/// What B3 takes of `t` at `q`: from a `click`, all of a place's
+/// address, a window's name or a manual page's that it is in; else as
+/// acme's expand has it, for a sweep too.
+fn take_at(view: &Node, dir: &Path, t: &apex_core::text::Text, q: (usize, usize), click: bool, is_file: &dyn Fn(&str) -> bool) -> Option<Took> {
+    let took = |q0: usize, q1: usize, what: What| Took { q0, q1, text: t.slice(q0, q1), what };
+    if let Some((s, e)) = t.line_range(t.line_of(q.0)).filter(|_| click) {
+        let line: Vec<char> = t.slice(s, e).chars().collect();
+        let i = q.0 - s;
+        if let Some((a, b)) = address_at(&line, i).filter(|(a, b)| address(&line[*a..*b].iter().collect::<String>()).is_some()) {
+            return Some(took(s + a, s + b, What::Place));
+        }
+        if let Some((a, b)) = view.reference_at(&line, i, &|p| resolve(dir, p).display().to_string()) {
+            return Some(took(s + a, s + b, What::Window));
+        }
+        if let Some((a, b)) = apex_core::expand::man_ref_at(&line, i) {
+            return Some(took(s + a, s + b, What::Man));
+        }
+    }
+    let e = apex_core::expand::expand(t, q.0, q.1, is_file)?;
+    let mut k = took(e.q0, e.q1, What::Words);
+    if let Some((name, addr)) = e.file {
+        k.what = What::File(name, addr);
+    } else if k.text.starts_with("http://") || k.text.starts_with("https://") {
+        k.what = What::Url;
+    }
+    Some(k)
 }
 
 fn split_line(target: &str) -> (String, Option<usize>) {

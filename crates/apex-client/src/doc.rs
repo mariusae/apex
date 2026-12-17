@@ -1411,6 +1411,12 @@ impl Doc {
         Some((l.spans[a].start, l.spans[z].end))
     }
 
+    /// Is a backslash an escape on the line `off` is on: not where the
+    /// line is drawn as it is written.
+    pub fn escapes_at(&self, off: usize) -> bool {
+        self.lines.get(self.line_at(off)).is_some_and(|l| !matches!(l.block, Block::Code(_) | Block::Matter | Block::Entry { .. }))
+    }
+
     /// The fold whose summary `off` is on.
     pub fn summary_at(&self, off: usize) -> Option<usize> {
         match self.lines.get(self.line_at(off))?.block {

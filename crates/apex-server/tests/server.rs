@@ -2014,6 +2014,50 @@ fn b3_on_a_manual_pages_name_reads_the_page() {
     }
 }
 
+/// B3 on a path in a document, whose source escapes what markdown would
+/// take for markup (`ref\\_.rs`, as a conversation has a prompt's
+/// `ref_.rs`): the file, wherever on it the click is, as it is drawn.
+/// In a block of code, and in a text, a backslash is one.
+#[test]
+fn b3_on_an_escaped_path_in_a_document_opens_the_file() {
+    let dir = std::env::temp_dir().join(format!("apex-b3-doc-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    std::fs::write(dir.join("src/ref_.rs"), "x\n").unwrap();
+    let file = dir.join("src/ref_.rs").display().to_string();
+    let written = file.replace("ref_.rs", "ref\\_.rs");
+    let (mut log, mut node, col, mut server, _rx) = session();
+    server.install_default_rules(&mut log);
+    node.catch_up(&log).unwrap();
+    let text = format!(":::prompt\nwhat is one_reply here {written}:@OncePortRef\n:::\n\nIn **{written}:12** (and src/ref\\_.rs).\n\n```\n{written}:7\n```\n");
+    let w = node.new_window(&mut log, col, &format!("{}/conversation", dir.display()), &text).unwrap();
+    let b = node.state.window(w).unwrap().body_buffer().unwrap();
+    let at = |needle: &str, n: usize| text.match_indices(needle).nth(n).unwrap().0 + 1;
+    let mut took = |node: &Node, q: usize| {
+        let req = apex_server::PlumbReq { ctx: ExecCtx::Window(w), text: String::new(), dir: None, verb: "plumb".into(), edit_only: false, dry: false, exec: None, at: Some(Span { buffer: b, q0: q, q1: q }), sel: None, alt: None, reverse: false, word: None };
+        match server.plumb_start(node, req).1 {
+            apex_server::PlumbStep::Done(p) => match &p[..] {
+                // (the word `src` is the directory's name)
+                [Proposal::Goto { loc }] => (loc.name == file).then(|| (loc.name.clone(), loc.pos.clone())),
+                _ => panic!("{p:?}"),
+            },
+            apex_server::PlumbStep::Refused { .. } => None,
+            s => panic!("{s:?}"),
+        }
+    };
+    // as a text: the backslash is in the name, and there is no such file
+    assert_eq!(took(&node, at("src", 0)), None);
+    node.set_doc(&mut log, w, true).unwrap();
+    for needle in ["src", "ref", "\\_", ".rs", "OncePort"] {
+        assert_eq!(took(&node, at(needle, 0)), Some((file.clone(), Pos::Addr("@OncePortRef".into()))), "at {needle}");
+    }
+    assert_eq!(took(&node, at("src", 1)), Some((file.clone(), Pos::Line(12))), "in bold");
+    assert_eq!(took(&node, at("src", 2)).map(|t| t.0), Some(file.clone()), "in parentheses, before a full stop");
+    assert_eq!(took(&node, at("src", 3)), None, "in code, as written");
+    assert_eq!(took(&node, at("one_reply", 0)), None, "a word is looked for");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// An outline lens's lines stand for the entries of the window under it
 /// (`OutlineItem::of`): no outline of their own, and a command done
 /// from one is the command it shows -- its output the window's.

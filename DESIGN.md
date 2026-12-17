@@ -1018,7 +1018,13 @@ character); a `http://` or `https://` run is taken whole; otherwise the
 word (acme's `isalnum`). A sweep or selection is taken as it is, still
 read for a name and address. (*Since:* a name is also `%N` and a face,
 `%12%conversation:3`, taken whole and gone to by apex itself; and the
-address after any name is any Edit address: "Names".) The rules see
+address after any name is any Edit address: "Names".) (*Since:* where
+that finds no file or URL, a click's path is read again without what
+stands around it -- `(src/x.rs:12)`, `**src/x.rs**`, `src/x.rs.` at a
+sentence's end, all of which acme's regexp characters and full stop make
+names no file has. Only what reads as a path, or has an address. And a
+document's line is read as it is drawn, `expand::drawn`, its escapes
+off: a prompt's `ref_.rs` is `ref\_.rs` in its conversation's text.) The rules see
 that text; when none takes it, a file opens at its address (acme's `look3` after plumbing) and
 anything else is looked for in the body of the window B3 was in, its
 tag's included, as acme's look3 searches (`ct = &t->w->body`) -- not in

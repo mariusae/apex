@@ -4355,7 +4355,32 @@ impl Acme {
         if let Some(named) = named {
             return named;
         }
-        Self::drawn_part(&doc.doc, i, look_range(t, i))
+        Self::drawn_run(&doc.doc, t, i, look_range)
+    }
+
+    /// A click's word in a document, as `run` finds it in what is drawn:
+    /// on past an escape's backslash, which is not (`ref\_.rs`, as a
+    /// prompt's `ref_.rs` is written), and otherwise no more than is
+    /// drawn together about `i`.
+    fn drawn_run(doc: &crate::doc::Doc, t: &Text, i: usize, run: impl Fn(&Text, usize) -> (usize, usize)) -> (usize, usize) {
+        if let Some(d) = doc.escapes_at(i).then(|| apex_core::expand::drawn(t, i)).flatten() {
+            let (a, z) = run(&d.text, d.to(i));
+            let (from, to) = d.from(a, z);
+            if to - from > z - a {
+                return (from, to);
+            }
+        }
+        Self::drawn_part(doc, i, run(t, i))
+    }
+
+    /// The words of `(a, z)` in `view`, as B2 and B3 send them: in a
+    /// document, as they are drawn.
+    fn words_in(&mut self, view: ViewId, t: &Text, (a, z): (usize, usize)) -> String {
+        let doc = view.face().filter(|_| view.is_body()).and_then(|at| self.doc_of(at));
+        match doc.filter(|d| d.doc.escapes_at(a)).and_then(|_| apex_core::expand::drawn(t, a)) {
+            Some(d) if t.line_of(z) == t.line_of(a) => d.text.slice(d.to(a), d.to(z)),
+            _ => t.slice(a, z),
+        }
     }
 
     /// A click's word `r` in a document, kept to what is drawn together
@@ -5925,10 +5950,10 @@ impl Acme {
         let t = self.text_of(d.view)?;
         let (a, z) = match kind {
             HlKind::Exec => {
-                let r = self.exec_word(d.view, &t, d.anchor);
-                match d.view.face().filter(|_| d.view.is_body()) {
-                    Some(at) => self.doc_of(at).map_or(r, |doc| Self::drawn_part(&doc.doc, d.anchor, r)),
-                    None => r,
+                let doc = d.view.face().filter(|_| d.view.is_body()).and_then(|at| self.doc_of(at));
+                match doc {
+                    Some(doc) => Self::drawn_run(&doc.doc, &t, d.anchor, |t, i| expand(t, i, is_exec_char)),
+                    None => self.exec_word(d.view, &t, d.anchor),
                 }
             }
             HlKind::Look => self.look_range_in(d.view, &t, d.anchor),
@@ -5936,7 +5961,7 @@ impl Acme {
         if a == z {
             return None;
         }
-        Some((t.slice(a, z), (a, z)))
+        Some((self.words_in(d.view, &t, (a, z)), (a, z)))
     }
 
     /// The text between two `(column, history line)` positions, from the
@@ -6666,8 +6691,8 @@ impl Acme {
                         match (k, v) {
                             (HlKind::Look, _) => self.look_range_in(v, &t, off),
                             (HlKind::Exec, v) if v.is_body() => {
-                                let r = self.exec_word(v, &t, off);
-                                v.face().and_then(|at| self.doc_of(at)).map_or(r, |doc| Self::drawn_part(&doc.doc, off, r))
+                                let doc = v.face().and_then(|at| self.doc_of(at));
+                                doc.map_or_else(|| self.exec_word(v, &t, off), |doc| Self::drawn_run(&doc.doc, &t, off, |t, i| expand(t, i, is_exec_char)))
                             }
                             (HlKind::Exec, _) => self.exec_word(v, &t, off),
                         }
@@ -6728,7 +6753,7 @@ impl Acme {
             return;
         }
         let Some((v, a, z, kind)) = self.hint else { return };
-        let Some(text) = self.text_of(v).map(|t| t.slice(a, z)) else { return };
+        let Some(text) = self.text_of(v).map(|t| self.words_in(v, &t, (a, z))) else { return };
         if kind == HlKind::Exec {
             self.hint_says = crate::commands::about(&text).map(|(says, _)| says.to_string());
             return;
@@ -10340,6 +10365,25 @@ pub fn ui_name() -> String {
 #[cfg(test)]
 mod laptop_tests {
     use super::*;
+
+    #[test]
+    fn a_clicks_word_in_a_document_goes_on_past_an_escape() {
+        let src = "see src/ref\\_.rs:@Once, **src/x.rs** and a\\*b\n\n```\nsrc/y\\_.rs\n```";
+        let (t, doc) = (Text::new(src), crate::doc::Doc::parse(src));
+        let took = |w: &str, run: fn(&Text, usize) -> (usize, usize)| {
+            let (a, z) = Acme::drawn_run(&doc, &t, src.find(w).unwrap() + 1, run);
+            t.slice(a, z)
+        };
+        for w in ["src/ref", "\\_", ".rs", "Once"] {
+            assert_eq!(took(w, look_range), "src/ref\\_.rs:@Once", "at {w}");
+        }
+        assert_eq!(took("src/ref", |t, i| expand(t, i, is_exec_char)), "src/ref\\_.rs:@Once");
+        // markup is the edge of a word yet, and a star is no name's
+        assert_eq!(took("src/x", look_range), "src/x.rs");
+        assert_eq!(took("a\\*b", look_range), "a");
+        // in code a backslash is one
+        assert_eq!(took("src/y", look_range), "src/y");
+    }
 
     #[test]
     fn option_and_command_clicks_are_b2_and_b3() {

@@ -1,7 +1,9 @@
-//! acme's B3 expansion (look.c: `expand`, `expandfile`), one for one:
-//! from the point clicked, a file name with an address after its colon
-//! when such a file exists, else the word; a sweep or selection is
-//! taken as it is, still read for a name and address.
+//! acme's B3 expansion (look.c: `expand`, `expandfile`): from the point
+//! clicked, a file name with an address after its colon when such a file
+//! exists, else the word; a sweep or selection is taken as it is, still
+//! read for a name and address. One for one, but that a click whose name
+//! acme finds no file by is read again without what stands around it
+//! (`within`); and a document's line is read as it is drawn (`drawn`).
 
 use crate::node::acme_isalnum;
 use crate::text::Text;
@@ -54,6 +56,9 @@ pub fn expand(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
     if let Some(e) = expandfile(t, q0, q1, is_file) {
         return Some(e);
     }
+    if let Some(e) = (q0 == q1).then(|| within(t, q0, is_file)).flatten() {
+        return Some(e);
+    }
     let (mut q0, mut q1) = (q0, q1);
     if q0 == q1 {
         while q1 < t.len() && acme_isalnum(t.char_at(q1)) {
@@ -64,6 +69,146 @@ pub fn expand(t: &Text, q0: usize, q1: usize, is_file: &dyn Fn(&str) -> bool) ->
         }
     }
     (q1 > q0).then_some(Expansion { q0, q1, file: None })
+}
+
+/// A click on a path or a URL with something about it that is no part
+/// of it: `(src/x.rs:12)`, `**src/x.rs**`, `src/x.rs.` ending a
+/// sentence. acme's reading goes back over what a regexp may have in it
+/// and on to a full stop, and then has a name no file has. Only a run
+/// that reads as a path (a `/` or a `.` in it) or has an address: the
+/// `src` of `f(src)` is a word, whatever directory is there.
+fn within(t: &Text, q: usize, is_file: &dyn Fn(&str) -> bool) -> Option<Expansion> {
+    let q = q.min(t.len());
+    let (mut a, mut z) = (q, q);
+    while a > 0 && isfilec(t.char_at(a - 1)) {
+        a -= 1;
+    }
+    while z < t.len() && isfilec(t.char_at(z)) {
+        z += 1;
+    }
+    let mut end = z;
+    while end < t.len() && !t.char_at(end).is_whitespace() {
+        end += 1;
+    }
+    while z > a && ".:".contains(t.char_at(z - 1)) {
+        z -= 1;
+    }
+    if q > z || !t.slice(a, z).contains(['/', '.', ':']) {
+        return None;
+    }
+    // with the address after it whole; then without what closes it
+    [end, z].into_iter().find_map(|z| {
+        let e = expandfile(&Text::new(&t.slice(a, z)), q - a, q - a, is_file)?;
+        Some(Expansion { q0: e.q0 + a, q1: e.q1 + a, file: e.file })
+    })
+}
+
+/// A line of a document (`Pane::doc`) as it is drawn, for a click in it:
+/// `ref\_.rs` is `ref_.rs` there. And where each rune of it is in the
+/// source.
+pub struct Drawn {
+    pub text: Text,
+    at: Vec<usize>,
+}
+
+impl Drawn {
+    /// Where `q` of the source is in it.
+    pub fn to(&self, q: usize) -> usize {
+        self.at.partition_point(|&i| i < q)
+    }
+
+    /// Where its `[a, z)` is in the source.
+    pub fn from(&self, a: usize, z: usize) -> (usize, usize) {
+        if a >= z {
+            let q = self.at.get(a).copied().unwrap_or_else(|| self.at.last().map_or(0, |i| i + 1));
+            return (q, q);
+        }
+        (self.at[a], self.at[z - 1] + 1)
+    }
+}
+
+/// The line `q` is on as a document draws it: without the backslash of
+/// an escape, and with blanks for the `~~` about what is struck through
+/// (a `~` being a name's). A code span's runes are themselves. None when
+/// that is the line as it is written. Whether the line is in a block of
+/// code, where every line is, is the caller's to know (`fenced`).
+pub fn drawn(t: &Text, q: usize) -> Option<Drawn> {
+    let (s, e) = t.line_range(t.line_of(q.min(t.len())))?;
+    let c: Vec<char> = t.slice(s, e).chars().collect();
+    let (mut out, mut at) = (String::new(), Vec::new());
+    let mut differs = false;
+    let mut i = 0;
+    while i < c.len() {
+        let mut put = |x: char, i: usize| {
+            out.push(x);
+            at.push(s + i);
+        };
+        match c[i] {
+            '`' => {
+                let n = run(&c[i..], '`');
+                // to the run as long that closes it, if one does
+                let mut j = i + n;
+                while j < c.len() && run(&c[j..], '`') != n {
+                    j += run(&c[j..], '`').max(1);
+                }
+                let end = if j < c.len() { j + n } else { i + n };
+                (i..end).for_each(|k| put(c[k], k));
+                i = end;
+            }
+            '\\' if c.get(i + 1).is_some_and(char::is_ascii_punctuation) => {
+                put(c[i + 1], i + 1);
+                differs = true;
+                i += 2;
+            }
+            '~' if run(&c[i..], '~') == 2 => {
+                put(' ', i);
+                put(' ', i + 1);
+                differs = true;
+                i += 2;
+            }
+            x => {
+                put(x, i);
+                i += 1;
+            }
+        }
+    }
+    differs.then(|| Drawn { text: Text::new(&out), at })
+}
+
+/// How many `x`s `c` starts with.
+fn run(c: &[char], x: char) -> usize {
+    c.iter().take_while(|y| **y == x).count()
+}
+
+/// Is the line `q` is on in a fenced block of code (or its fence)?
+pub fn fenced(t: &Text, q: usize) -> bool {
+    let mut open: Option<(char, usize)> = None;
+    for n in 0..=t.line_of(q.min(t.len())) {
+        let Some((s, e)) = t.line_range(n) else { break };
+        let last = n == t.line_of(q.min(t.len()));
+        let mut i = s;
+        while i < e && matches!(t.char_at(i), ' ' | '\t') {
+            i += 1;
+        }
+        // (most lines are told by their first rune)
+        let fence = (i < e && matches!(t.char_at(i), '`' | '~')).then(|| {
+            let c: Vec<char> = t.slice(i, e).chars().collect();
+            let k = run(&c, c[0]);
+            let rest: String = c[k..].iter().collect();
+            (c[0], k, rest)
+        });
+        match (open, fence) {
+            (None, Some((x, k, rest))) if k >= 3 && !(x == '`' && rest.contains('`')) => open = Some((x, k)),
+            (Some((x, k)), Some((y, j, rest))) if x == y && j >= k && rest.trim().is_empty() => {
+                if last {
+                    return true;
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    open.is_some()
 }
 
 /// A manual page's name around `at` in `line` (char offsets): `cat(1)`,
@@ -316,5 +461,70 @@ mod tests {
         // nothing at a blank
         let t = Text::new("a  b\n");
         assert_eq!(expand(&t, 2, 2, &f), None);
+    }
+
+    #[test]
+    fn a_path_is_found_within_what_stands_around_it() {
+        let f = files(&["src/x.rs", "src", "x"]);
+        let took = |l: &str, w: &str| {
+            let t = Text::new(l);
+            let q = l.find(w).unwrap() + 1;
+            let e = expand(&t, q, q, &f).unwrap();
+            (t.slice(e.q0, e.q1), e.file.map(|(n, a)| format!("{n} {a}")))
+        };
+        let file = |t: &str, f: &str| (t.to_string(), Some(f.to_string()));
+        for l in ["at **src/x.rs:12** now", "at (src/x.rs:12) now", "at [src/x.rs:12], now", "a,src/x.rs:12"] {
+            for w in ["src", "x.rs", "12"] {
+                let (text, f) = took(l, w);
+                assert_eq!(text, "src/x.rs:12", "{l} at {w}");
+                assert!(f.unwrap().starts_with("src/x.rs 12"), "{l} at {w}");
+            }
+        }
+        for l in ["at src/x.rs. Now", "at (src/x.rs) now", "at (src/x.rs). Now", "**src/x.rs**", "(in src/x.rs.)"] {
+            assert_eq!(took(l, "x.rs"), file("src/x.rs", "src/x.rs "), "{l}");
+        }
+        assert_eq!(took("see (https://example.com/a).", "example"), ("https://example.com/a".into(), None));
+        // a word is one, whatever is called that
+        assert_eq!(took("f(src)", "src"), ("src".into(), None));
+        assert_eq!(took("see src. Now", "src"), ("src".into(), None));
+        // and no file: the word, as ever
+        assert_eq!(took("(src/y.rs:12)", "y.rs"), ("y".into(), None));
+    }
+
+    #[test]
+    fn a_documents_line_is_read_as_it_is_drawn() {
+        let t = Text::new("one\nsee /d/src/ref\\_.rs:@Once here\n");
+        let d = drawn(&t, 6).unwrap();
+        assert_eq!(d.text.to_string(), "see /d/src/ref_.rs:@Once here");
+        let f = files(&["/d/src/ref_.rs"]);
+        // wherever the click is, the escape itself and after it too
+        for w in ["/d", "src", "\\_", "_.rs", "Once"] {
+            let q = t.to_string().find(w).unwrap() + 1;
+            assert_ne!(expand(&t, q, q, &f).and_then(|e| e.file), Some(("/d/src/ref_.rs".into(), "@Once".into())), "as written, at {w}");
+            let e = expand(&d.text, d.to(q), d.to(q), &f).unwrap();
+            assert_eq!(e.file, Some(("/d/src/ref_.rs".into(), "@Once".into())), "at {w}");
+            let (a, z) = d.from(e.q0, e.q1);
+            assert_eq!(t.slice(a, z), "/d/src/ref\\_.rs:@Once", "at {w}");
+        }
+        // what is struck through is apart from its marks
+        let t = Text::new("- ~~Read: src/x.rs~~");
+        let d = drawn(&t, 12).unwrap();
+        let e = expand(&d.text, d.to(12), d.to(12), &files(&["src/x.rs"])).unwrap();
+        assert_eq!(d.from(e.q0, e.q1), (10, 18));
+        // nothing hidden: none; and a code span's backslash is one
+        assert!(drawn(&Text::new("src/x.rs"), 2).is_none());
+        assert!(drawn(&Text::new("`a\\_b` and ``c\\`d``"), 2).is_none());
+        assert_eq!(drawn(&Text::new("`a\\_b` \\_c"), 2).unwrap().text.to_string(), "`a\\_b` _c");
+        // an empty range at either end
+        let d = drawn(&Text::new("\\_"), 0).unwrap();
+        assert_eq!((d.from(0, 0), d.from(1, 1)), ((1, 1), (2, 2)));
+    }
+
+    #[test]
+    fn a_line_in_a_fence_is_known() {
+        let t = Text::new("a\n```rust\nb\n~~~\n```\nc\n~~~~\n~~~\nd\n~~~~\ne\n```x``` y\nf");
+        let at = |q: usize| fenced(&t, q);
+        let all: Vec<bool> = t.to_string().char_indices().filter(|(i, _)| *i == 0 || t.char_at(i - 1) == '\n').map(|(i, _)| at(i)).collect();
+        assert_eq!(all, vec![false, true, true, true, true, false, true, true, true, true, false, false, false]);
     }
 }
