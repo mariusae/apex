@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.124"
+VERSION = "0.125"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -67,8 +67,8 @@ ROMAN = {
     "k": (L, 466, 22), "l": (L, None, 13), "m": (L, 746, N), "n": (L, 434, N), "o": (O, 506, O),
     "p": (L, 478, O), "q": (O, 478, L), "r": (L, 290, 20), "s": (74, 364, 72), "t": (34, 301, 39),
     "u": (N, 434, L), "v": (D, 502, D), "w": (D, 754, D), "x": (43, 525, 45), "y": (D, 504, D), "z": (60, 450, 60),
-    # the capitals too, but an I and a J, which are Go's own (an I with
-    # bars)
+    # the capitals too, but an I and a J, which are Go's own: with bars,
+    # which the sans has not (`barless`)
     "A": (D, 668, D), "B": (S, 440, 42), "C": (52, 585, 56), "D": (S, 605, 52), "E": (S, 425, 24),
     "F": (S, 404, 39), "G": (52, 585, 86), "H": (S, 550, S), "I": (62, None, 62), "J": (30, None, 84),
     "K": (S, 542, 18), "L": (S, 428, 12), "M": (S, 676, S), "N": (S, 554, S), "O": (52, 676, 50),
@@ -140,9 +140,13 @@ LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (45, None, 45), "|": (148, None, 149),
     "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
     "&": (36, 619, 42),
+    # a J's hook is under the letter before it, but by a j's, and not by
+    # its 90: an underscore before it would be in the hook
+    "I": (S, None, S), "J": (-37, None, 90), "Ĳ": (S, None, 90),
 }
 # And its bold's, where that is not the regular's made bold by rule.
 BOLDS = {
+    "I": (90, None, 90), "J": (-34, None, 90), "Ĳ": (90, None, 90),
     "-": (96, 446, 97), "­": (96, 446, 97), "‐": (96, 446, 97), "/": (102, 360, 103), "\\": (102, 360, 103), "|": (136, None, 136),
     "a": (40, 515, 33), "c": (42, 444, 46), "e": (42, 485, 59), "f": (32, 400, -21), "k": (90, 520, 22), "m": (90, 795, 84),
     "o": (42, 554, 42), "r": (90, 342, 22), "s": (76, 421, 68), "t": (37, 330, 39), "v": (18, 556, 20), "w": (36, 792, 34),
@@ -504,6 +508,38 @@ def moved(cs, dx):
     return [[(x + dx, y, f) for x, y, f in c] for c in cs]
 
 
+def barless(cs, u):
+    """An I or a J (or both, or one with an accent) without its bars: what
+    of them is outside the stem is brought in to it. Go has them to tell
+    an I from an l, and its l has a tail, which is enough; among capitals
+    a barred I is the one slab letter, as wide as two. An accent is over
+    the stem (Go's J has it over the middle of the bar)."""
+    cap, bar = 723 * u, 106 * u
+    out, marks, at = [], [], None
+    for c in cs:
+        # the stem: its sides are the longest up and down
+        sides = [(abs(a[1] - b[1]), a[0]) for a, b in zip(c, c[1:] + c[:1]) if a[0] == b[0] and a[2] & b[2]]
+        sides = sorted({x for l, x in sides if l > cap / 2})
+        if len(sides) != 2:
+            marks.append(c)
+            continue
+        lo, hi = sides
+        at = (lo + hi) / 2
+        k = []
+        for x, y, f in c:
+            if -2 <= y <= bar or cap - bar <= y <= cap + 2:
+                x = min(max(x, lo), hi)
+            k.append((x, y, f))
+        # and what is now nothing, or only on the way
+        k = [p for i, p in enumerate(k) if p != k[i - 1]]
+        mid = lambda a, p, b: a[2] & p[2] & b[2] and a[0] == p[0] == b[0]
+        out.append([p for i, p in enumerate(k) if not mid(k[i - 1], p, k[(i + 1) % len(k)])])
+    if marks and out and min(y for c in marks for _, y, _ in c) > cap:
+        lo, hi = extent(marks)
+        marks = moved(marks, at - (lo + hi) / 2)
+    return out + marks
+
+
 def design(ch, bold, own=True):
     """`ch`'s sides and width, in the em's thousandths, if it has any:
     the sans's `own`, or as the serif takes them."""
@@ -528,6 +564,12 @@ def refit(font, face, shapes=None):
     was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}))
     was.update(shapes or {})
     was[cmap[ord("*")]] = closed(was[cmap[ord("*")]])
+    if face.own:
+        for c, g in cmap.items():
+            ch = chr(c)
+            b = base_of(ch) or ch
+            if ch == "Ĳ" or (LIKE.get(b) or b) in ("I", "J"):
+                was[g] = barless(was[g], u)
     new = {}
 
     def letter(g, d, ch):
@@ -565,6 +607,10 @@ def refit(font, face, shapes=None):
     if 0x131 in cmap and cmap[0x131] in new:
         cs, adv = new[cmap[0x131]]
         new[cmap[0x131]] = (moved(cs, (new[cmap[ord("i")]][1] - adv) / 2), new[cmap[ord("i")]][1])
+
+    # (Ukraine's has its dots out past its sides, as a Latin one's are)
+    if face.own and 0x407 in cmap:
+        new.pop(cmap[0x407], None)
 
     # an accented letter is its letter, the accent over the same place
     for c, g in cmap.items():
