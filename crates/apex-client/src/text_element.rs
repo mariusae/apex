@@ -742,22 +742,23 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 }
 
 /// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
-/// keys' (`keys`), the accent's and a little wider, or the plain dark one;
+/// keys' (`keys`), the accent's and a little wider, or a quiet one;
 /// hollow where nothing typed would take (`hollow`). With blinking off,
-/// acme's tick, in the same inks.
+/// acme's tick, the keys' in the ink, as acme's is: a line so thin is
+/// faint in the accent.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
     if !crate::theme::blink() && !hollow {
         for b in tick(at, tall, window.scale_factor()) {
-            window.paint_quad(fill(b, rgb(if keys { th.accent } else { th.text })));
+            window.paint_quad(fill(b, rgb(if keys { th.text } else { th.caret_idle() })));
         }
         return;
     }
     let (wide, inset, ink) = match (keys, hollow) {
         (true, false) => (2., 0., th.accent),
         (true, true) => (3., 0., th.accent),
-        (false, false) => (1.5, 0.5, th.text),
-        (false, true) => (2.5, 0.5, th.text),
+        (false, false) => (1.5, 0.5, th.caret_idle()),
+        (false, true) => (2.5, 0.5, th.caret_idle()),
     };
     let b = Bounds::new(point(at.x - px(wide / 2.), at.y + px(inset)), size(px(wide), (tall - px(inset * 2.)).max(px(0.))));
     window.paint_quad(if hollow {
@@ -1826,7 +1827,7 @@ pub struct Source {
     pub hiding: bool,
     /// The keys go here: its caret is the blue one, and whether it shows
     /// just now (it blinks). None for any other view, whose caret is the
-    /// plain one.
+    /// quiet one.
     pub key_caret: Option<bool>,
     /// The top row with the session's directory before it and nothing
     /// for its square to say: no room kept for the square, its head's

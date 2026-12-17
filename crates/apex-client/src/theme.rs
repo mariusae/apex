@@ -519,6 +519,16 @@ pub fn is_dark() -> bool {
 }
 
 impl Theme {
+    /// A caret's ink where the keys do not go: between the paper and the
+    /// ink, as near the paper as is still a mark (3 to 1) on it and on a
+    /// tag. Quieter than the keys' caret, whichever of its inks that has:
+    /// in the full ink it was the louder of the two, the accent being
+    /// between them itself.
+    pub fn caret_idle(&self) -> u32 {
+        let seen = |c: u32| [self.body_bg, self.tag_bg].iter().all(|&under| crate::contrast::ratio(c, under) >= 3.);
+        (40..100).map(|i| mix(self.body_bg, self.text, i as f32 * 0.01)).find(|&c| seen(c)).unwrap_or(self.text)
+    }
+
     /// A B2 (`exec`) or B3 sweep, and the pill under what a click would
     /// take, as a chat app draws a link: a pale wash of the button's
     /// colour on the paper, the text in that colour -- the action's for
@@ -1116,6 +1126,15 @@ mod default_tests {
             // a session's initial on its disc
             for disc in [t.accent, crate::sidebar::avatar_idle(dark)] {
                 text("an avatar's initial", t.initial_ink(disc), disc);
+            }
+
+            // the carets on a text and a tag: where the keys go the
+            // stronger, as a bar (the accent) and as acme's tick (the ink)
+            for under in [t.body_bg, t.tag_bg] {
+                mark("a caret the keys do not go to", t.caret_idle(), under);
+                for keys in [t.accent, t.text] {
+                    assert!(ratio(keys, under) > ratio(t.caret_idle(), under) * 1.1, "{who}: the keys' caret {keys:06x} is the stronger on {under:06x}: {:.2} and {:.2}", ratio(keys, under), ratio(t.caret_idle(), under));
+                }
             }
 
             // the handles' dots on the tag and in the sidebar, and a

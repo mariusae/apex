@@ -75,7 +75,7 @@ pub struct Prepaint {
     cursor: Option<(u16, u16)>,
     /// The keys go here: the cursor is the accent's caret, and whether it
     /// shows just now (it blinks with the text caret). None when they go
-    /// elsewhere, and it is the plain dark caret.
+    /// elsewhere, and it is a quiet one.
     keys: Option<bool>,
     exited: bool,
     /// What the scrollbar shows: the viewport's first row and how many
@@ -352,7 +352,7 @@ impl Element for TermElement {
             }
             // the cursor as a text window's caret: where the keys go, the
             // accent's, a little wider, blinking with the text caret; where
-            // they do not, the plain dark one. A program that has ended
+            // they do not, a quiet one (`paint_caret`). A program that has ended
             // leaves a hollow box where its cursor was
             if let Some((cx_, cy)) = pp.cursor {
                 let x = origin.x + pp.cell_w * cx_ as f32;

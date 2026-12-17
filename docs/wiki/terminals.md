@@ -370,7 +370,7 @@ On top of the text the element draws:
 
 - a red gutter mark beside failed commands' prompts;
 - a 2-px progress bar across the top, full width when no percentage was given;
-- the cursor: the accent caret, blinking and optionally gliding, when keys go to this terminal; a thin dark caret otherwise; a hollow box once the program has exited;
+- the cursor: the accent caret, blinking and optionally gliding, when keys go to this terminal; a thin, quiet caret otherwise; a hollow box once the program has exited;
 - the scrollbar (`lane::paint_lane`), which measures `top` and `rows` against `total`: a track and a bar, as a text's. Only the match a Look last found is a tick there, since the host does the search and reports one place.
 
 The element does not read the OSC 7501 records. Their effect on the screen comes through the progress bar, which the server keeps in step with them, and through the window's status pill, handle and notification (see [Sessions, Tabs and Window Chrome](client-chrome.md)).
