@@ -91,7 +91,7 @@ impl Render for Settings {
                     .flex_col()
                     .gap(px(8.))
                     .child(self.check("contrast", "Apply contrast correction to terminals", theme::contrast(), cx, |cx| crate::shell::toggle_contrast(cx)))
-                    .child(self.check("blink", "Blink the cursor (off, it is acme's)", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
+                    .child(self.check("blink", "Blink the cursor (off, it has a dot at its head)", theme::blink(), cx, |cx| crate::shell::toggle_blink(cx)))
                     .child(self.check("smooth", "Move the cursor smoothly", theme::smooth_caret(), cx, |cx| crate::shell::toggle_smooth_caret(cx)))
                     .child(self.check("layout", "Animate the layout's changes", theme::animate_layout(), cx, |cx| crate::shell::toggle_layout_animations(cx)))
                     .child(self.check("fullfront", "Leave full screen when another app comes in front", theme::full_in_front(), cx, |cx| crate::shell::toggle_full_in_front(cx)))

@@ -743,15 +743,16 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 
 /// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
 /// keys' (`keys`), the accent's and a little wider, or a quiet one;
-/// hollow where nothing typed would take (`hollow`). With blinking off,
-/// acme's tick, the keys' in the ink, as acme's is: a line so thin is
-/// faint in the accent.
+/// hollow where nothing typed would take (`hollow`). With blinking off
+/// it has no motion to be found by, and is found by its shape, which is
+/// no letter's: a line with a dot at its head (`pin`), in the same inks.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
     if !crate::theme::blink() && !hollow {
-        for b in tick(at, tall, window.scale_factor()) {
-            window.paint_quad(fill(b, rgb(if keys { th.text } else { th.caret_idle() })));
-        }
+        let ink = rgb(if keys { th.accent } else { th.caret_idle() });
+        let (stem, head) = pin(at, tall, window.scale_factor());
+        window.paint_quad(fill(stem, ink));
+        window.paint_quad(fill(head, ink).corner_radii(head.size.width / 2.));
         return;
     }
     let (wide, inset, ink) = match (keys, hollow) {
@@ -768,14 +769,20 @@ pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: b
     });
 }
 
-/// acme's tick with its middle at `at.x`: a line a point wide, and a square
-/// of three at each end of it. The line is on the device's pixels, and the
-/// squares go by it, or one could be a pixel off its middle.
-fn tick(at: Point<Pixels>, tall: Pixels, scale: f32) -> [Bounds<Pixels>; 3] {
-    let x = px((f32::from(at.x - px(0.5)) * scale).round() / scale);
-    let bell = px(3.).min(tall);
-    let end = |y| Bounds::new(point(x - px(1.), y), size(px(3.), bell));
-    [Bounds::new(point(x, at.y), size(px(1.), tall)), end(at.y), end(at.y + tall - bell)]
+/// A still caret with its middle at `at.x`: a line a point wide and a
+/// dot of five at its head, in the room over the capitals, where no
+/// letter has anything like it -- acme's tick is a capital I. Both are on
+/// the device's pixels, the dot an odd number of the line's widths so
+/// that its middle is the line's; smaller in a row with less room.
+fn pin(at: Point<Pixels>, tall: Pixels, scale: f32) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let wide = scale.round().max(1.) / scale;
+    let x = px((f32::from(at.x - px(wide / 2.)) * scale).round() / scale);
+    let most = (f32::from(tall) / 3. / wide).floor() as i32;
+    let n = if most >= 5 { 5 } else if most >= 3 { 3 } else { 1 };
+    let dot = px(wide * n as f32);
+    let head = Bounds::new(point(x + px(wide / 2.) - dot / 2., at.y), size(dot, dot.min(tall)));
+    let stem = Bounds::from_corners(point(x, at.y + (dot / 2.).min(tall)), point(x + px(wide), at.y + tall));
+    (stem, head)
 }
 
 /// Font `id`'s zero, and the slashed zero to draw in its place, where the
@@ -5692,19 +5699,23 @@ mod caret_tests {
     }
 
     #[test]
-    fn acmes_tick_is_a_line_with_a_square_at_each_end() {
-        // wherever its middle comes, the line is on whole pixels and the
-        // squares are a point past it each side
-        for x in [100., 100.2, 100.37, 100.5, 100.9] {
-            let [line, over, under] = tick(point(px(x), px(5.)), px(17.), 2.);
-            assert_eq!(f32::from(line.left()) * 2., (f32::from(line.left()) * 2.).round());
-            assert!((f32::from(line.center().x) - x).abs() <= 0.26);
-            assert_eq!((line.size, line.top()), (size(px(1.), px(17.)), px(5.)));
-            for b in [over, under] {
-                assert_eq!((b.size, b.center().x), (size(px(3.), px(3.)), line.center().x));
+    fn a_still_caret_is_a_line_with_a_dot_at_its_head() {
+        // wherever its middle comes, on a screen of either kind: the line
+        // on whole pixels, the dot about it and at its top
+        for scale in [1., 2.] {
+            for x in [100., 100.2, 100.37, 100.5, 100.9] {
+                let (stem, head) = pin(point(px(x), px(5.)), px(17.), scale);
+                let on = |v: Pixels| f32::from(v) * scale == (f32::from(v) * scale).round();
+                assert!(on(stem.left()) && on(head.left()) && on(head.right()), "{x} at {scale}");
+                assert!((f32::from(stem.center().x) - x).abs() <= 0.5 / scale + 0.01, "{x} at {scale}");
+                assert_eq!((stem.size.width, head.size), (px(1.), size(px(5.), px(5.))));
+                assert_eq!((head.center().x, head.top(), stem.bottom()), (stem.center().x, px(5.), px(22.)));
+                assert_eq!(stem.top(), head.center().y);
             }
-            assert_eq!((over.top(), under.bottom()), (line.top(), line.bottom()));
         }
+        // a row with less room has a smaller dot, and none has none
+        assert_eq!(pin(point(px(9.), px(0.)), px(13.), 2.).1.size.width, px(3.));
+        assert_eq!(pin(point(px(9.), px(0.)), px(0.), 2.).1.size.height, px(0.));
     }
 
     #[test]

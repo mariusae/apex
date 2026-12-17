@@ -771,8 +771,8 @@ pub fn set_sidebar(on: bool) {
 static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, the cursor blinking (on by default): the keys' caret (and a terminal's
 /// cursor) blinks, or stays on -- the key window's ring says where the
-/// keys go too. Off, every caret is drawn as acme's tick, which does not
-/// blink (`text_element::paint_caret`).
+/// keys go too. Off, every caret is a line with a dot at its head, found
+/// by its shape (`text_element::paint_caret`).
 static BLINK: AtomicBool = AtomicBool::new(true);
 
 pub fn blink() -> bool {
@@ -1136,12 +1136,11 @@ mod default_tests {
             }
 
             // the carets on a text and a tag: where the keys go the
-            // stronger, as a bar (the accent) and as acme's tick (the ink)
+            // stronger, blinking or still (the accent)
             for under in [t.body_bg, t.tag_bg] {
                 mark("a caret the keys do not go to", t.caret_idle(), under);
-                for keys in [t.accent, t.text] {
-                    assert!(ratio(keys, under) > ratio(t.caret_idle(), under) * 1.1, "{who}: the keys' caret {keys:06x} is the stronger on {under:06x}: {:.2} and {:.2}", ratio(keys, under), ratio(t.caret_idle(), under));
-                }
+                mark("the keys' caret", t.accent, under);
+                assert!(ratio(t.accent, under) > ratio(t.caret_idle(), under) * 1.1, "{who}: the keys' caret is the stronger on {under:06x}: {:.2} and {:.2}", ratio(t.accent, under), ratio(t.caret_idle(), under));
             }
 
             // the handles' dots on the tag and in the sidebar, and a
