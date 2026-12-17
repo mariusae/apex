@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.128"
+VERSION = "0.129"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -112,9 +112,12 @@ CARET = ({False: 530, True: 566}, 451, 1.06)
 # An exclamation mark is told from an i, and an l, by being a wedge. Go's
 # is an i upside down: as wide as its stem for a third of the way, with
 # its dot. How wide it is at its top and at its foot, by one slope, and
-# its dot to what that was; and the same of a cell's, where a stroke is
-# as wide again as its dot lets it be.
+# its dot to what that was.
 BANG = {False: (146, 58, 1.06), True: (194, 82, 1.04)}
+# A wedge has its width at the letters' height, and is further from them
+# than a point: how much wider its room is, where it has a point's.
+BANGED = 34
+# And the wedge in a cell, where strokes are heavier.
 CELLED = {False: (164, 64, 1), True: (212, 86, 1.04)}
 # An at sign and a star are among small letters more than capitals
 # (`user@host`, `a*b`), and are in the middle of them: the one is lower
@@ -154,7 +157,7 @@ PAREN = ({False: 180, True: 190}, {False: 1.12, True: 0.94}, 0.45, 330, 0.42)
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (45, None, 45), "|": (148, None, 149),
     "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
-    "&": (36, 619, 42), "!": (85, None, 85),
+    "&": (36, 619, 42), "!": (104, None, 104),
     # a J's hook is under the letter before it, but by a j's, and not by
     # its 90: an underscore before it would be in the hook
     "I": (S, None, S), "J": (-37, None, 90), "Ĳ": (S, None, 90),
@@ -170,7 +173,7 @@ BOLDS = {
     "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
     "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
-    "!": (45, None, 45),
+    "!": (60, None, 60),
     "(": (50, None, 42), ")": (42, None, 50), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
 }
 # The sans's capitals, how high they were and are, and how heavy to what
@@ -526,6 +529,8 @@ class Sans:
             return self.figure
         if self.own and ch in LUCIDA:
             return None
+        if ch == "!":
+            return self.point + BANGED
         return self.figure if ch in AS_FIGURE else self.point if ch in AS_SPACE else None
 
     def wide(self, ch):
