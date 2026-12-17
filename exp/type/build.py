@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.125"
+VERSION = "0.126"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -157,6 +157,14 @@ BOLDS = {
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
     "(": (50, None, 42), ")": (42, None, 50), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
 }
+# The sans's capitals, how high they were and are, and how heavy to what
+# they were. Go's and Lucida Grande's are 723 and 103 where a small
+# letter's stem is 96: a name in capitals, which a program is full of, is
+# a sixth darker than one in small letters. They are near a small letter's
+# weight, and as much shorter as a figure beside them does not show.
+CAPS, CAPITAL, LIGHTER = 723, 700, 98 / 103
+# How long its underscore is: Go's is a figure of its own's width.
+UNDERSCORE = 500
 # An underscore's drop from the baseline, and how far over the next it is.
 DROP, JOIN = 96, 6
 AS_SPACE = ".,:;·|!"
@@ -514,7 +522,7 @@ def barless(cs, u):
     an I from an l, and its l has a tail, which is enough; among capitals
     a barred I is the one slab letter, as wide as two. An accent is over
     the stem (Go's J has it over the middle of the bar)."""
-    cap, bar = 723 * u, 106 * u
+    cap, bar = CAPS * u, 106 * u
     out, marks, at = [], [], None
     for c in cs:
         # the stem: its sides are the longest up and down
@@ -596,8 +604,9 @@ def refit(font, face, shapes=None):
         elif ch == "_":
             # under the letters, not at their feet, and one line with the
             # next (a little over it: edges that only meet show a seam)
-            ends = {0: -JOIN * u, hmtx[g][0]: hmtx[g][0] + JOIN * u}
-            new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], hmtx[g][0])
+            long = round(UNDERSCORE * u) if face.own else hmtx[g][0]
+            ends = {0: -JOIN * u, hmtx[g][0]: long + JOIN * u}
+            new[g] = ([[(ends[x], y - DROP * u, f) for x, y, f in c] for c in was[g]], long)
         elif face.room(ch):
             new[g] = centred(g, face.room(ch), face.figure / FIGURED if ch.isdigit() else 1, face.wide(ch))
         elif face.design(LIKE.get(ch) or ch):
@@ -670,7 +679,39 @@ def refit(font, face, shapes=None):
         cs = face.fit(was[g], (hi - lo) * k, ch)
         a, b = extent(cs)
         new[g] = (moved(cs, left - a), left + (b - a) + right)
+    if face.own:
+        capitals(cmap, new, u)
     return was, new
+
+
+def capitals(cmap, new, u):
+    """The capitals of `new`, in any script, made `CAPITAL` high and
+    `LIGHTER`: each scaled on the baseline, its sides as they were, and
+    then let out to the weight it is to be. An accent over one is the
+    accent it was, as far over it."""
+    h = new[cmap[ord("H")]][0]
+    lo, hi = extent(h)
+    down = stem(h, CAPS * u / 4)
+    across = stem([[(y, x, f) for x, y, f in c] for c in h], (lo + hi) / 2)
+    k = (CAPITAL * u - across * LIGHTER) / (CAPS * u - across)
+    out = lambda i, p, nx, ny, l, on: -(across + (down - across) * abs(nx)) * (LIGHTER - k) / 2
+    up = across * (LIGHTER - k) / 2
+    for g in {g for c, g in cmap.items() if ud.category(chr(c)) in ("Lu", "Lt") and g in new}:
+        cs, adv = new[g]
+        over = [min(y for _, y, _ in c) > (CAPS + 20) * u for c in cs]
+        body, marks = [c for c, o in zip(cs, over) if not o], [c for c, o in zip(cs, over) if o]
+        if not body:
+            continue
+        lo, hi = extent(body)
+        body = offset([[(x * k, y * k, f) for x, y, f in c] for c in body], 1, out)
+        a, b = extent(body)
+        body = [[(x - a + lo, y + up, f) for x, y, f in c] for c in body]
+        if marks:
+            ma, mz = extent(marks)
+            mid = (ma + mz) / 2
+            dx = lo + (mid - lo) / (hi - lo) * (b - a) - mid
+            marks = [[(x + dx, y - (CAPS - CAPITAL) * u, f) for x, y, f in c] for c in marks]
+        new[g] = (body + marks, adv - (hi - lo) + (b - a))
 
 
 def heavier(font, face, was, new):
@@ -1025,6 +1066,8 @@ def write(src, family, style, new, out, cell=CELL, more={}, others={}):
             del font[t]
     advs = [a for a, _ in hmtx.metrics.values() if a]
     font["OS/2"].xAvgCharWidth = round(sum(advs) / len(advs))
+    # (what an icon beside the text is centred by)
+    font["OS/2"].sCapHeight = glyf[font.getBestCmap()[ord("H")]].yMax
     name(font, family, style)
     for g, cs in others.items():
         # (as wide as the letter it is for, if it does not say)

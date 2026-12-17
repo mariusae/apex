@@ -40,8 +40,8 @@
 
   - `apex/`: Apex Sans, Apex Serif and Apex Mono, apex's own, regular,
     bold and their italics, made by `exp/type/build.py` from the files in
-    `go/`: the first Go's sans in other widths, its I and J without
-    their bars, the second
+    `go/`: the first Go's sans in other widths, its capitals a little
+    shorter and lighter and its I and J without their bars, the second
     (`exp/type/serif.py`) Go Mono's letters at widths of their own, their
     serifs shorter, the third (`exp/type/mono.py`) Go Mono without its
     serifs, in a narrower cell, with boxes and blocks of its own, its
