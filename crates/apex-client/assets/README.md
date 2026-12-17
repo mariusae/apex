@@ -57,7 +57,10 @@
     `()`, `[]`, `{}` further apart. Dashes between capitals, and
     brackets round nothing but capitals, figures and signs, are raised
     to the middle of the capitals (`calt`: `UTF-8`, `(HOME)`, but not
-    `X-Forwarded-For` or `f(MAX)`; `case` raises them all). The signs of mathematics and
+    `X-Forwarded-For` or `f(MAX)`; `case` raises them all), and an at
+    sign, which is in the middle of small letters, is in that of a
+    capital beside it (`USER@HOST`). An exclamation mark is a wedge, not
+    an i upside down; a caret is as high as a capital. The signs of mathematics and
     logic, the arrows and the angle brackets are drawn for the three
     alike (`exp/type/maths.py`). The mono's italics are plain; `ss02`
     has them as a hand writes them, a pen's turns on their stems and

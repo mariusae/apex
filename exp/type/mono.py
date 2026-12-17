@@ -542,6 +542,10 @@ def build(bold, out):
     # the signs a program is read by: Go Mono's caret and brackets are
     # large already; its brace is the wave the others' is, in its cell
     shapes.update(B.signs(up, u, 70 * u, bold, "`~{}", braced=BRACE))
+    cmap = up.getBestCmap()
+    for ch in "!¡":
+        shapes[cmap[ord(ch)]] = B.wedge(shapes[cmap[ord(ch)]], u, *B.CELLED[bold])
+    shapes[cmap[ord("@")]] = [[(x, y - B.AT * u, f) for x, y, f in c] for c in shapes[cmap[ord("@")]]]
     roman = face.letters(shapes, WIDTH, OFF)
     # a star among a program's signs is one of them (`a * b`, `**`,
     # `/* */`), not a mark over a word as a text's is: on the line the

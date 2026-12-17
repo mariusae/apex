@@ -104,7 +104,8 @@ pub fn set_cursive(on: bool) {
 /// between two figures raised to the middle of their height (a time's,
 /// `19:03:47`; `exp/type/build.py`'s `raised`), and the x of `0x1F`
 /// with it, and the dashes and brackets among capitals raised to the
-/// middle of theirs (`UTF-8`, `(HOME)`; its `capped`). A glyph for a glyph, so
+/// middle of theirs (`UTF-8`, `(HOME)`, and an at sign beside one,
+/// `USER@HOST`; its `capped`). A glyph for a glyph, so
 /// nothing is joined, and where each character is is still known (what
 /// `text_element`'s `unjoined` turns `calt` off for).
 const FIGURED: &[(&str, u32)] = &[("calt", 1)];

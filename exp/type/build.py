@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.127"
+VERSION = "0.128"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -105,8 +105,23 @@ SIGNED, UPRIGHT = 578, "+<>×"
 # right of its top, and its top's weight to the accent's.
 TICK = (790, 520, 215, 1.3)
 # A caret is a sign, not a circumflex: how wide it is in either weight,
-# its top and its foot, and its stroke's weight to the circumflex's.
-CARET = ({False: 530, True: 566}, 741, 290, 1.06)
+# how high, and its stroke's weight to the circumflex's. Its top is the
+# capitals', which it is beside (`^C`, `HEAD^`); over them it is an
+# accent on nothing (`a^b`).
+CARET = ({False: 530, True: 566}, 451, 1.06)
+# An exclamation mark is told from an i, and an l, by being a wedge. Go's
+# is an i upside down: as wide as its stem for a third of the way, with
+# its dot. How wide it is at its top and at its foot, by one slope, and
+# its dot to what that was; and the same of a cell's, where a stroke is
+# as wide again as its dot lets it be.
+BANG = {False: (146, 58, 1.06), True: (194, 82, 1.04)}
+CELLED = {False: (164, 64, 1), True: (212, 86, 1.04)}
+# An at sign and a star are among small letters more than capitals
+# (`user@host`, `a*b`), and are in the middle of them: the one is lower
+# than Go's, which stands on the baseline as high as a capital (and does
+# yet beside one: `capped`), the other on the line the signs are on,
+# and larger.
+AT, STAR = 75, 1.08
 # A tilde's wave is as high again, and it is as wide in either weight.
 WAVE, WAVED = 1.3, {False: 530, True: 556}
 # A brace is told from a parenthesis, and from a bracket, by being a
@@ -139,7 +154,7 @@ PAREN = ({False: 180, True: 190}, {False: 1.12, True: 0.94}, 0.45, 330, 0.42)
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (45, None, 45), "|": (148, None, 149),
     "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
-    "&": (36, 619, 42),
+    "&": (36, 619, 42), "!": (85, None, 85),
     # a J's hook is under the letter before it, but by a j's, and not by
     # its 90: an underscore before it would be in the hook
     "I": (S, None, S), "J": (-37, None, 90), "Ĳ": (S, None, 90),
@@ -155,6 +170,7 @@ BOLDS = {
     "G": (45, 622, 78), "H": (90, 600, 90), "K": (90, 606, 13), "L": (90, 476, 15), "M": (90, 727, 90), "N": (90, 588, 90),
     "O": (45, 733, 45), "P": (90, 497, 26), "Q": (45, 733, 45), "R": (90, 587, 13), "S": (48, 484, 39), "T": (11, 668, 11),
     "U": (84, 567, 84), "V": (11, 676, 11), "W": (10, 885, 9), "X": (23, 621, 23), "Y": (20, 646, 21), "Z": (52, 534, 59),
+    "!": (45, None, 45),
     "(": (50, None, 42), ")": (42, None, 50), "[": (76, None, 22), "]": (22, None, 76), "{": (50, None, 40), "}": (40, None, 50),
 }
 # The sans's capitals, how high they were and are, and how heavy to what
@@ -399,7 +415,33 @@ def paren(foot, top, bow, down, tip, far, upright):
     return [[(x, mid + (y - mid) / over, f) for x, y, f in c]]
 
 
-def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE):
+def wedge(cs, u, top, foot, k):
+    """An exclamation mark, or one upside down, or two: each stroke a
+    wedge from `top` wide to `foot`, each dot `k` times what it was,
+    where it stood."""
+    out = []
+    for c in cs:
+        (x0, x1), ys = extent([c]), [y for _, y, _ in c]
+        mid, low, high = (x0 + x1) / 2, min(ys), max(ys)
+        if len(c) == 4:
+            # (its outer edge is where it was: the baseline, or the top of
+            # a small letter)
+            edge = low if low < 100 * u else high
+            out.append([(mid + (x - mid) * k, edge + (y - edge) * k, f) for x, y, f in c])
+            continue
+        across = lambda at: max(x for x, y, _ in c if y == at) - min(x for x, y, _ in c if y == at)
+        wide = {low: top, high: foot} if across(low) > across(high) else {low: foot, high: top}
+        out.append([(mid + (1 if x > mid else -1) * wide[y] * u / 2, y, f) for x, y, f in c if y in wide])
+    return out
+
+
+def centre(cs):
+    """The middle of `cs`, across and up."""
+    ys = [y for c in cs for _, y, _ in c]
+    return sum(extent(cs)) / 2, (min(ys) + max(ys)) / 2
+
+
+def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE, caps=CAPS):
     """The signs of `which` drawn anew, by `font`'s glyphs (see `TICK`
     and what follows it); those of `upright` as high again as they are to
     be made this wide. A brace is `braced` wide."""
@@ -416,7 +458,8 @@ def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE):
         out[cmap[ord("`")]] = [[(lean * u + wb, foot * u, 1), (lean * u, foot * u, 1), (0, top * u, 1), (wt, top * u, 1)]]
     if "^" in which:
         (c,) = was("^")
-        wide, top, foot, more = CARET
+        wide, high, more = CARET
+        top, foot = caps, caps - high
         ys = [y for _, y, _ in c]
         feet = sorted({x for x, y, _ in c if y == min(ys)})
         t = (feet[1] - feet[0]) * math.cos(math.atan2((feet[-1] - feet[0]) / 2, max(ys) - min(ys))) * more
@@ -584,9 +627,13 @@ def refit(font, face, shapes=None):
     u = face.u
     cmap, glyf, hmtx = font.getBestCmap(), font["glyf"], font["hmtx"]
     was = {g: contours(glyf[g]) if glyf[g].numberOfContours > 0 else [] for g in font.getGlyphOrder()}
-    was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}))
+    was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}, caps=CAPITAL if face.own else CAPS))
     was.update(shapes or {})
-    was[cmap[ord("*")]] = closed(was[cmap[ord("*")]])
+    star = closed(was[cmap[ord("*")]])
+    mx, my = centre(star)
+    was[cmap[ord("*")]] = [[(mx + (x - mx) * STAR, AXIS * u + (y - my) * STAR, f) for x, y, f in c] for c in star]
+    for ch in "!¡‼":
+        was[cmap[ord(ch)]] = wedge(was[cmap[ord(ch)]], u, *BANG[face.bold])
     if face.own:
         for c, g in cmap.items():
             ch = chr(c)
@@ -626,6 +673,11 @@ def refit(font, face, shapes=None):
             new[g] = centred(g, face.room(ch), face.figure / FIGURED if ch.isdigit() else 1, face.wide(ch))
         elif face.design(LIKE.get(ch) or ch):
             new[g] = letter(g, face.design(LIKE.get(ch) or ch), LIKE.get(ch) or ch)
+
+    # (in the room they had)
+    for ch, down in (("@", AT), ("¡", 0), ("‼", 0)):
+        g = cmap[ord(ch)]
+        new[g] = ([[(x, y - down * u, f) for x, y, f in c] for c in face.stretch(was[g], 1)], hmtx[g][0])
 
     # an i without its dot is as wide as one with it
     if 0x131 in cmap and cmap[0x131] in new:
@@ -944,8 +996,8 @@ def nearer(font, lean):
 
 
 def capped(font, lean):
-    """The dashes and what encloses, as they are among capitals, glyphs of
-    their own (`CAPPED`); the lookups that put them there, and the feature
+    """The dashes and what encloses, as they are among capitals, and the
+    at sign, beside one, glyphs of their own (`CAPPED`); the lookups that put them there, and the feature
     that has them wherever it is on (`case`). After the signs are
     `nearer`: one that is, is so here too."""
     glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
@@ -956,11 +1008,12 @@ def capped(font, lean):
     caps = lambda gs: [f"{g}.{CAPPED}" for g in gs]
     middle = glyf[cmap[ord("H")]].yMax / 2
     all_ = [g for g in forms(DASHES + "".join(ENCLOSERS))]
-    for g in all_:
+    at = cmap[ord("@")]
+    for g in all_ + [at]:
         # (as much up for a sign that is nearer as for itself)
         cs = contours(glyf[g])
         ys = [y for c in cs for _, y, _ in c]
-        up, new = middle - (min(ys) + max(ys)) / 2, f"{g}.{CAPPED}"
+        up, new = AT * font["head"].unitsPerEm / 1000 if g == at else middle - (min(ys) + max(ys)) / 2, f"{g}.{CAPPED}"
         font.setGlyphOrder(font.getGlyphOrder() + [new])
         glyf[new] = Glyph()
         put(glyf[new], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
@@ -995,8 +1048,9 @@ def capped(font, lean):
     ways = ["    ignore sub @small @capital @dash';", "    ignore sub @dash' @capfig @small;",
             "    sub @capital @dash' @capfig by @dash_cap;", "    sub @figure @dash' @capital by @dash_cap;"]
     out += ["feature calt {", *look("capital_dashes", ways + run), *look("capital_opens", opened),
-            *look("capital_few", few + ["    sub @open_cap' by @open;"]), *look("capital_closes", closed), "} calt;",
-            "feature case {", *(f"  sub {g} by {g}.{CAPPED};" for g in all_), "} case;"]
+            *look("capital_few", few + ["    sub @open_cap' by @open;"]), *look("capital_closes", closed),
+            *look("capital_at", [f"    sub @capital {at}' by {at}.{CAPPED};", f"    sub {at}' @capital by {at}.{CAPPED};"]), "} calt;",
+            "feature case {", *(f"  sub {g} by {g}.{CAPPED};" for g in all_ + [at]), "} case;"]
     return "\n".join(out) + "\n"
 
 
