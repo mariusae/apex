@@ -6196,6 +6196,10 @@ impl Acme {
     /// ⌘⌥C in a terminal: the output of the last command the shell marked as ended, to
     /// the snarf buffer and the clipboard.
     fn term_copy_last(&mut self, t: TermId, cx: &mut Context<Self>) {
+        // (its rows are not on the alternate screen, nor to be read there)
+        if self.node.state.terms.get(&t).is_some_and(|t| t.alt) {
+            return;
+        }
         // (the terminal's window: its outline has its commands)
         let Some(w) = self.node.state.windows.iter().find(|(_, x)| x.body == Body::Term(t)).map(|(w, _)| *w) else { return };
         let last = self.node.outline(FaceRef::body(w)).unwrap_or_default().into_iter().rev().find_map(|it| match it.output {

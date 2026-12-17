@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use ghostty_vt_sys::{Event as VtEvent, Progress, Terminal};
+use ghostty_vt_sys::{Erase, Event as VtEvent, Progress, Terminal};
 
 use crate::pty::Pty;
 
@@ -21,6 +21,8 @@ use crate::pty::Pty;
 const READ_BUFFER_SIZE: usize = 0x10_000;
 /// An unterminated OSC longer than this is not a label: it goes through.
 const MAX_LABEL: usize = 4096;
+/// The longest erasing of the screen, `CSI ? 2 J` and a few noughts.
+const MAX_ERASE: usize = 8;
 
 /// What the scan cut out of the shell's output.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub enum Label {
     Status(Vec<u8>),
     /// RIS (`ESC c`), a full reset: what the programs said goes with it.
     Reset,
+    /// ED (`CSI J`) is next: the screen erased, or a part of it.
+    Erase(Erase),
 }
 
 /// `%XX` escapes decoded (a malformed one left as it is).
@@ -84,6 +88,29 @@ pub fn scan(carry: &mut Vec<u8>, new: &[u8]) -> (Vec<u8>, Vec<(usize, Label)>) {
             out.extend_from_slice(&data[i..i + 2]);
             i += 2;
             continue;
+        }
+        if data[i + 1] == b'[' {
+            // an erasing of the screen: noted, and the terminal erases as
+            // ever (`?`: what is not protected)
+            let n = data[i + 2..].iter().take(MAX_ERASE).take_while(|c| c.is_ascii_digit() || **c == b'?').count();
+            match data.get(i + 2 + n) {
+                None => {
+                    carry.extend_from_slice(&data[i..]); // the rest is to come
+                    break;
+                }
+                Some(b'J') => {
+                    let said = &data[i + 2..i + 2 + n];
+                    let said = said.strip_prefix(b"?").unwrap_or(said);
+                    let how = match std::str::from_utf8(said).ok().filter(|s| !s.is_empty()).map_or(Ok(0), str::parse::<u32>) {
+                        Ok(0) => Some(Erase::Below),
+                        Ok(1) => Some(Erase::Above),
+                        Ok(2) => Some(Erase::All),
+                        _ => None, // 3: the history, whose rows the terminal says are gone
+                    };
+                    labels.extend(how.map(|how| (out.len(), Label::Erase(how))));
+                }
+                Some(_) => {}
+            }
         }
         if data[i + 1] != b']' {
             out.push(data[i]);
@@ -179,12 +206,16 @@ pub enum Msg {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     Label(Label),
-    /// A prompt mark (OSC 133), the history line the cursor was on then,
-    /// the status a `D` gave, and the command line a `C` gave.
+    /// A prompt mark (OSC 133), the place the cursor was at then
+    /// (`Terminal::track`), the status a `D` gave, and the command line a
+    /// `C` gave.
     Mark(u8, u64, Option<i32>, Option<String>),
     /// OSC 133;B: the prompt ended and what is typed begins, at this
-    /// history line and column.
-    Input(u64, u16),
+    /// place.
+    Input(u64),
+    /// The program erased the screen, or a part of it, and these places
+    /// were in it (`Terminal::erase`).
+    Erased(Vec<u64>),
     /// The title (OSC 0, OSC 2).
     Title(String),
     /// OSC 52: text for the snarf buffer.
@@ -199,6 +230,45 @@ pub enum Report {
     Wakeup,
     /// The program ended.
     Exit(i32),
+}
+
+/// What a program wrote, as `scan` left it, given to the terminal: what
+/// it did there (None if the terminal is no more).
+///
+/// The bytes go in up to each prompt mark, so its place is the cursor's
+/// there and then, and up to each erasing, for what it is about to take.
+/// What the program asked is answered in `answers` in the order it
+/// asked: the Program Status query's before the terminal's own (a DA
+/// asked after it says, by coming first, that there is none).
+pub fn feed(terminal: &Mutex<Terminal>, bytes: &[u8], labels: Vec<(usize, Label)>, answers: &mut Vec<u8>, report: &mut dyn FnMut(Report)) -> Option<Vec<VtEvent>> {
+    let mut events = Vec::new();
+    let mut fed = 0;
+    let mut upto = |at: usize, events: &mut Vec<VtEvent>| {
+        let mut t = terminal.lock().ok()?;
+        t.write(&bytes[fed..at]);
+        events.extend(t.events());
+        fed = at;
+        Some(t)
+    };
+    for (at, l) in labels {
+        match l {
+            Label::Status(body) if apex_core::status::is_query(&body) => answers.extend_from_slice(b"\x1b]7501;?\x1b\\"),
+            Label::Mark(kind, exit, cmd) => {
+                let place = upto(at, &mut events)?.track();
+                // `B`, the prompt's end: where what is typed begins
+                report(if kind == b'B' { Report::Input(place) } else { Report::Mark(kind, place, exit, cmd) });
+            }
+            Label::Erase(how) => {
+                let gone = upto(at, &mut events)?.erase(how);
+                if !gone.is_empty() {
+                    report(Report::Erased(gone));
+                }
+            }
+            l => report(Report::Label(l)),
+        }
+    }
+    drop(upto(bytes.len(), &mut events)?);
+    Some(events)
 }
 
 /// Sends to a loop, and wakes it from its wait.
@@ -376,46 +446,8 @@ impl EventLoop {
             };
             any = true;
             let (bytes, labels) = scan(&mut self.carry, &buf[..got]);
-            // the bytes go in up to each prompt mark, so its line is the
-            // cursor's there and then
-            let mut events = Vec::new();
-            let mut fed = 0;
-            // what the program asked answered, in the order it asked: the
-            // Program Status query's before the terminal's own (a DA asked
-            // after it says, by coming first, that there is none)
             let mut answers: Vec<u8> = Vec::new();
-            for (at, l) in labels {
-                match l {
-                    Label::Status(body) if apex_core::status::is_query(&body) => answers.extend_from_slice(b"\x1b]7501;?\x1b\\"),
-                    Label::Mark(kind, exit, cmd) => {
-                        let line = match self.terminal.lock() {
-                            Ok(mut t) => {
-                                t.write(&bytes[fed..at]);
-                                events.extend(t.events());
-                                let (history, _, _) = t.size();
-                                let cursor = t.screen().cursor;
-                                (history + cursor.1 as u64, cursor.0)
-                            }
-                            Err(_) => return false,
-                        };
-                        fed = at;
-                        // `B`, the prompt's end: where what is typed begins
-                        if kind == b'B' {
-                            (self.report)(Report::Input(line.0, line.1));
-                        } else {
-                            (self.report)(Report::Mark(kind, line.0, exit, cmd));
-                        }
-                    }
-                    l => (self.report)(Report::Label(l)),
-                }
-            }
-            match self.terminal.lock() {
-                Ok(mut t) => {
-                    t.write(&bytes[fed..]);
-                    events.extend(t.events());
-                }
-                Err(_) => return false,
-            }
+            let Some(events) = feed(&self.terminal, &bytes, labels, &mut answers, &mut self.report) else { return false };
             for e in events {
                 match e {
                     VtEvent::WritePty(b) => answers.extend_from_slice(&b),
@@ -506,5 +538,20 @@ mod tests {
         let (out, labels) = run(&[b"\x1b];oops\x1b[0m"]);
         assert_eq!(out, b"\x1b];oops\x1b[0m");
         assert!(labels.is_empty());
+    }
+
+    #[test]
+    fn an_erasing_of_the_screen_is_noted_and_goes_on_to_the_terminal() {
+        let (out, labels) = run(&[b"\x1b[H\x1b[2J\x1b[3Ja\x1b[Jb\x1b[1J\x1b[?0J\x1b[2K"]);
+        assert_eq!(out, b"\x1b[H\x1b[2J\x1b[3Ja\x1b[Jb\x1b[1J\x1b[?0J\x1b[2K");
+        assert_eq!(labels, [Erase::All, Erase::Below, Erase::Above, Erase::Below].map(Label::Erase));
+        // split anywhere
+        for at in 1..4 {
+            let s = b"\x1b[2Jx";
+            let (out, labels) = run(&[&s[..at], &s[at..]]);
+            assert_eq!((out, labels), (s.to_vec(), vec![Label::Erase(Erase::All)]), "{at}");
+        }
+        // where it fell: before its bytes
+        assert_eq!(scan(&mut Vec::new(), b"ab\x1b[2Jc").1, [(2, Label::Erase(Erase::All))]);
     }
 }

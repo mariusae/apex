@@ -973,7 +973,35 @@ fn a_terminals_commands_are_its_sections() {
     server.term_clear(&mut log, t);
     node.catch_up(&log).unwrap();
     assert!(node.state.terms[&t].marks.is_empty());
-    assert_eq!(server.term(t).unwrap().commands, 3, "the next is the fourth, whatever was cleared");
+    assert_eq!(server.term(t).unwrap().marks.ran(), 3, "the next is the fourth, whatever was cleared");
+}
+
+/// `clear` takes the marks of what it cleared, its own too; a program
+/// that has the alternate screen and clears that takes none; and what
+/// runs after either is marked on its own rows.
+#[test]
+fn a_terminals_commands_go_with_the_screen_they_were_cleared_from() {
+    let (mut log, mut node, _col, mut server, mut rx) = session();
+    let cmd = |line: &str, out: &str| format!("printf \"\\033]133;A\\007$ \\033]133;B\\007{line}\\n\\033]133;C\\007{out}\\033]133;D;1\\007\"; ");
+    let script = format!(
+        "{}{}{}{}{}printf \"\\033]133;A\\007$ \"; sleep 30",
+        cmd("one", "1\\n"),
+        cmd("two", "2\\n"),
+        cmd("clear", "\\033[H\\033[2J\\033[3J"),
+        cmd("vi", "\\033[?1049h\\033[H\\033[2Jtext\\033[?1049l"),
+        cmd("three", "3\\n")
+    );
+    node.exec(&mut log, ExecCtx::Top, &format!("Newterm sh -c '{script}'")).unwrap();
+    poll(&mut server, &mut log, &mut node);
+    let w = node.state.windows.values().find(|w| matches!(w.body, Body::Term(_))).map(|w| w.id).expect("terminal window");
+    let Body::Term(t) = node.state.window(w).unwrap().body else { unreachable!() };
+    server.close_orphan_terms(&mut log, &node);
+    let over = |n: &Node| n.state.terms.get(&t).is_some_and(|t| t.marks.iter().any(|m| m.cmd.as_deref() == Some("three") && m.end.is_some()) && t.marks.last().is_some_and(|m| m.seq == 0));
+    assert!(pump_until(&mut log, &mut node, &mut server, &mut rx, over), "{:?}", node.state.terms.get(&t).map(|t| t.marks.clone()));
+    assert_eq!(server.term(t).unwrap().body(), "$ vi\n$ three\n3\n$\n");
+    let marks: Vec<_> = node.state.terms[&t].marks.iter().map(|m| (m.seq, m.cmd.as_deref(), m.prompt, m.output, m.end)).collect();
+    assert_eq!(marks, [(4, Some("vi"), 0, Some(1), Some(1)), (5, Some("three"), 1, Some(2), Some(3)), (0, None, 3, None, None)]);
+    assert_eq!(server.term_edit(&node, w, "@5 p", None).as_deref(), Ok("$ three\n3\n$\n"));
 }
 
 /// A command that printed hits is the current hit list as it ends, one

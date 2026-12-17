@@ -92,6 +92,11 @@ extern "C" {
     fn apex_vt_set_colors(vt: *mut ApexVt, fg: u32, bg: u32, palette: *const u32);
     fn apex_vt_size(vt: *mut ApexVt, scrollback: *mut u64, total: *mut u64, at_bottom: *mut i32);
     fn apex_vt_wrapped(vt: *mut ApexVt, y: u32) -> i32;
+    fn apex_vt_cursor(vt: *mut ApexVt, x: *mut u16, y: *mut u16);
+    fn apex_vt_track(vt: *mut ApexVt, x: u16, y: u16) -> *mut std::os::raw::c_void;
+    fn apex_vt_retrack(vt: *mut ApexVt, r: *mut std::os::raw::c_void, x: u16, y: u16) -> bool;
+    fn apex_vt_tracked(r: *mut std::os::raw::c_void, x: *mut u16, y: *mut u32) -> bool;
+    fn apex_vt_untrack(r: *mut std::os::raw::c_void);
     fn apex_vt_text(vt: *mut ApexVt, x0: u16, y0: u32, x1: u16, y1: u32, out: *mut u8, cap: usize) -> isize;
     fn apex_vt_next_event(vt: *mut ApexVt, data: *mut *const u8, len: *mut usize) -> i32;
 }
@@ -102,6 +107,27 @@ pub struct Terminal {
     cells: Vec<Cell>,
     cols: u16,
     rows: u16,
+    /// The places followed (`track`), by the number each was given, and
+    /// the last number given.
+    tracked: std::collections::BTreeMap<u64, Tracked>,
+    track: u64,
+}
+
+/// A place followed, and whether it is one of the alternate screen's.
+struct Tracked {
+    place: *mut std::os::raw::c_void,
+    alt: bool,
+}
+
+/// How much of the screen a program erases (ED, `CSI n J`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Erase {
+    /// From the cursor on (0, or nothing said).
+    Below,
+    /// Up to the cursor (1).
+    Above,
+    /// All of it (2).
+    All,
 }
 
 // The terminal is a plain owned allocation; the library makes no threads
@@ -133,7 +159,7 @@ impl Terminal {
         if vt.is_null() {
             return None;
         }
-        Some(Terminal { vt, cells: vec![Cell { ch: b' ' as u32, fg: 0, bg: 0, flags: 0, link: 0 }; cols as usize * rows as usize], cols, rows })
+        Some(Terminal { vt, cells: vec![Cell { ch: b' ' as u32, fg: 0, bg: 0, flags: 0, link: 0 }; cols as usize * rows as usize], cols, rows, tracked: Default::default(), track: 0 })
     }
 
     /// Bytes from the program.
@@ -224,6 +250,84 @@ impl Terminal {
         unsafe { apex_vt_wrapped(self.vt, y) != 0 }
     }
 
+    /// The place the cursor is at followed from here on, under the number
+    /// returned: rows scroll, the history is pruned or emptied, a resize
+    /// wraps the lines anew, and `place` still says where it is.
+    pub fn track(&mut self) -> u64 {
+        self.track += 1;
+        let (mut x, mut y) = (0u16, 0u16);
+        // SAFETY: the handle is ours; two outs of the stated types.
+        let place = unsafe {
+            apex_vt_cursor(self.vt, &mut x, &mut y);
+            apex_vt_track(self.vt, x, y)
+        };
+        if !place.is_null() {
+            let alt = self.mode(Mode::AltScreen);
+            self.tracked.insert(self.track, Tracked { place, alt });
+        }
+        self.track
+    }
+
+    /// Where the place followed as `id` is now, `(column, row)`, the row
+    /// counted from the first the history holds. None once its row has
+    /// gone, or the alternate screen it was on has.
+    pub fn place(&mut self, id: u64) -> Option<(u16, u64)> {
+        let alt = self.tracked.get(&id)?.alt;
+        if alt && !self.mode(Mode::AltScreen) {
+            return None;
+        }
+        let t = self.tracked.get(&id)?;
+        let (mut x, mut y) = (0u16, 0u32);
+        // SAFETY: the place is ours until `untrack`; two outs of the stated types.
+        unsafe { apex_vt_tracked(t.place, &mut x, &mut y) }.then_some((x, y as u64))
+    }
+
+    /// Only the places `keep` says are followed from here on.
+    pub fn keep_places(&mut self, keep: impl Fn(u64) -> bool) {
+        self.tracked.retain(|id, t| {
+            let kept = keep(*id);
+            if !kept {
+                // SAFETY: ours to free, once: it leaves the map with this.
+                unsafe { apex_vt_untrack(t.place) }
+            }
+            kept
+        });
+    }
+
+    /// How many places are followed.
+    pub fn places(&self) -> usize {
+        self.tracked.len()
+    }
+
+    /// The program is about to erase this much of the screen (the bytes
+    /// that say so not yet written): the places that are in what goes.
+    /// Each is moved to the start of the first row erased, where what is
+    /// drawn next begins. The alternate screen's erasing takes nothing
+    /// of the screen under it.
+    pub fn erase(&mut self, how: Erase) -> Vec<u64> {
+        if self.tracked.is_empty() || self.mode(Mode::AltScreen) {
+            return Vec::new();
+        }
+        let (mut x, mut y) = (0u16, 0u16);
+        // SAFETY: the handle is ours; two outs of the stated types.
+        unsafe { apex_vt_cursor(self.vt, &mut x, &mut y) };
+        // (a row erased in part still says what it did)
+        let (from, to) = match how {
+            Erase::Below => (if x == 0 { y } else { y + 1 }, self.rows),
+            Erase::Above => (0, y),
+            Erase::All => (0, self.rows),
+        };
+        let top = self.size().0;
+        let gone = |row: u64| (top + from as u64..top + to as u64).contains(&row);
+        let ids: Vec<u64> = self.tracked.keys().copied().collect();
+        let ids: Vec<u64> = ids.into_iter().filter(|id| self.place(*id).is_some_and(|p| gone(p.1))).collect();
+        for id in &ids {
+            // SAFETY: the place and the handle are ours.
+            unsafe { apex_vt_retrack(self.vt, self.tracked[id].place, 0, from) };
+        }
+        ids
+    }
+
     /// The text between two places on the whole screen (the history
     /// first), both ends included; rows are joined by a newline, except
     /// where one soft-wrapped, and none follows the last.
@@ -281,6 +385,7 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        self.keep_places(|_| false);
         // SAFETY: ours to free, once.
         unsafe { apex_vt_free(self.vt) }
     }
@@ -503,5 +608,67 @@ mod tests {
         t.write(out.as_bytes());
         let (history, _, _) = t.size();
         assert!(history < 2_000, "a lower limit still holds: {history}");
+    }
+
+    #[test]
+    fn a_place_followed_is_known_through_scrolling_clearing_and_reflow() {
+        let mut t = Terminal::new(10, 4, 100).unwrap();
+        t.write(b"one\r\n");
+        let two = t.track();
+        t.write(b"two\r\nthree\r\nfour\r\nfive\r\nsix\r\n");
+        assert_eq!(t.place(two), Some((0, 1)), "in the history");
+        let end = t.track();
+        assert_eq!(t.place(end), Some((0, 6)));
+        // the history emptied: its places gone, the screen's rows
+        // counted from nothing
+        t.write(b"\x1b[3J");
+        assert_eq!((t.place(two), t.place(end)), (None, Some((0, 3))));
+        // narrower, a line above takes two rows
+        let mut t = Terminal::new(10, 4, 100).unwrap();
+        t.write(b"abcdefgh\r\n");
+        let b = t.track();
+        t.write(b"b\r\n");
+        t.resize(5, 4);
+        assert_eq!(t.place(b), Some((0, 2)));
+        // the viewport in the history: the cursor is where it is
+        t.write(b"1\r\n2\r\n3\r\n4\r\n5");
+        t.scroll(-3);
+        let c = t.track();
+        let (_, total, _) = t.size();
+        assert_eq!(t.place(c), Some((1, total - 1)));
+        t.keep_places(|id| id == c);
+        assert_eq!((t.place(b), t.place(c).is_some()), (None, true));
+        // a full reset
+        t.write(b"\x1bc");
+        assert_eq!(t.place(c), None);
+    }
+
+    #[test]
+    fn an_erase_takes_the_places_in_what_it_erases() {
+        let mut t = Terminal::new(10, 4, 100).unwrap();
+        let mut at = Vec::new();
+        for l in ["a", "b", "c", "d", "e"] {
+            at.push(t.track());
+            t.write(format!("{l}\r\n").as_bytes());
+        }
+        // rows: a b in the history; c d e and the cursor's on the screen
+        assert_eq!(t.size().0, 2);
+        t.write(b"\x1b[2;1H");
+        assert_eq!(t.erase(Erase::Below), [at[3], at[4]]);
+        assert_eq!(at.iter().map(|id| t.place(*id).unwrap().1).collect::<Vec<_>>(), [0, 1, 2, 3, 3]);
+        t.write(b"\x1b[2;2H");
+        assert!(t.erase(Erase::Below).is_empty(), "the cursor's row keeps its start");
+        assert_eq!(t.erase(Erase::Above), [at[2]]);
+        // the alternate screen's are its own
+        t.write(b"\x1b[?1049h\x1b[H");
+        let alt = t.track();
+        assert!(t.erase(Erase::All).is_empty());
+        assert_eq!(t.place(alt), Some((0, 0)));
+        t.write(b"\x1b[2J\x1b[?1049l");
+        assert_eq!(t.place(alt), None);
+        assert_eq!(t.erase(Erase::All), [at[2], at[3], at[4]]);
+        t.write(b"\x1b[2J");
+        assert_eq!(at.iter().map(|id| t.place(*id).unwrap().1).collect::<Vec<_>>(), [0, 1, 2, 2, 2]);
+        assert_eq!(t.size().0, 2, "the history is as it was");
     }
 }

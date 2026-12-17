@@ -19,6 +19,7 @@ pub mod drops;
 pub mod files;
 pub mod persist;
 pub mod find;
+pub mod marks;
 pub mod outline;
 pub mod pace;
 pub mod plane;
@@ -373,6 +374,21 @@ fn command_hits(h: &term::TermHost, m: &apex_core::PromptMark) -> Option<apex_co
         return None;
     }
     apex_core::hits::TermHits::of(m.seq, &h.text((0, from), (h.cols, to)))
+}
+
+/// Terminal `id`'s marks said, if they are other than the session has
+/// them: a command came, ran or ended, or their rows have moved or gone.
+/// With a command that has gone go the hits in what it printed.
+fn say_marks(node: &mut Node, log: &mut Log, id: TermId, h: &mut term::TermHost) {
+    let marks = h.settle_marks();
+    let Some(t) = node.state.terms.get(&id) else { return };
+    let lost = t.hits.as_ref().is_some_and(|hits| marks.iter().all(|m| m.seq != hits.run));
+    if t.marks != marks {
+        let _ = node.append(log, Shard::Term(id), Op::Term(TermOp::Marks { marks: marks.to_vec() }));
+    }
+    if lost {
+        let _ = node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: None }));
+    }
 }
 
 /// Terminal `id` has the current hit list, at `term` of it.
@@ -947,6 +963,7 @@ impl Server {
                 }
             }
         }
+        say_marks(&mut self.node, log, id, h);
         let ops = h.changed_ops();
         for op in ops {
             let _ = self.node.append(log, Shard::Term(id), Op::Term(op));
@@ -1079,7 +1096,7 @@ impl Server {
         let h = self.terms.get(&t)?;
         let text: Vec<char> = h.body().chars().collect();
         // (the host's own marks: the rows are its history's as it is now)
-        let mut items = apex_core::outline::of_marks(&h.marks);
+        let mut items = apex_core::outline::of_marks(h.marks_here());
         let starts = h.body_offsets(&text, &items.iter().map(|it| it.at as u64).collect::<Vec<_>>());
         for (it, at) in items.iter_mut().zip(starts) {
             it.at = at;
@@ -1117,7 +1134,7 @@ impl Server {
     /// (`apex_core::hits`). Nothing where no command printed it.
     pub fn term_hit(&mut self, log: &mut Log, view: &Node, id: TermId, row: u64) -> Option<Proposal> {
         let h = self.terms.get(&id)?;
-        let m = h.marks.iter().rev().find(|m| m.output.is_some_and(|o| o <= row))?;
+        let m = h.marks_here().iter().rev().find(|m| m.output.is_some_and(|o| o <= row))?;
         if m.end.is_some_and(|e| row >= e) {
             return None;
         }
@@ -1180,13 +1197,7 @@ impl Server {
         if let Some(h) = self.terms.get_mut(&id) {
             h.clear_history();
             // the history the marks were in is gone with them
-            if !h.marks.is_empty() {
-                h.marks.clear();
-                let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Marks { marks: Vec::new() }));
-            }
-            if self.node.state.terms.get(&id).is_some_and(|t| t.hits.is_some()) {
-                let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: None }));
-            }
+            h.marks.clear();
             self.publish_term(log, id);
         }
     }
@@ -1372,76 +1383,32 @@ impl Server {
                     TermEvent::Name(t) => h.title = Some(t),
                     // OSC 133: a command marked -- its prompt, its output,
                     // its end and how it went -- for the terminal to carry
-                    TermEvent::Input(line, col) => h.input_at = Some((col, line)),
-                    TermEvent::Mark(kind, line, exit, cmd) => {
+                    TermEvent::Input(at) => h.marks.input(at),
+                    TermEvent::Erased(places) => h.marks.erased(&places),
+                    TermEvent::Mark(kind, at, exit, cmd) => {
                         let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-                        let before = h.marks.clone();
-                        match kind {
-                            b'A' => {
-                                // the shell prompts again: what was at work
-                                // or waiting is over
-                                if h.status.settle() {
-                                    status_changed = true;
-                                }
-                                // a restored terminal's first prompt: its
-                                // program resumed; and a program resume's
-                                // record for a program that has gone, gone
-                                resume_start(h);
-                                if h.resume.as_ref().is_some_and(|r| r.gone()) {
-                                    h.resume = None;
-                                    self.resume_gen += 1;
-                                    let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: None }));
-                                }
-                                h.input_at = None;
-                                if h.marks.last().is_none_or(|m| m.prompt != line) {
-                                    h.marks.push(apex_core::PromptMark { prompt: line, output: None, end: None, exit: None, cmd: None, started: None, ended: None, seq: 0 });
-                                }
-                                // a long history keeps its latest commands
-                                let n = h.marks.len();
-                                if n > 1000 {
-                                    h.marks.drain(..n - 1000);
-                                }
+                        let before = h.marks.list().last().cloned();
+                        if kind == b'A' {
+                            // the shell prompts again: what was at work
+                            // or waiting is over
+                            if h.status.settle() {
+                                status_changed = true;
                             }
-                            b'C' => {
-                                // what was run: as the shell said it; else
-                                // what is after the prompt's end, where
-                                // the shell marked that (`B`); else as the
-                                // prompt's line reads, the prompt left
-                                // off by its look
-                                let typed = h.input_at.take();
-                                let read = h.marks.last().filter(|m| m.cmd.is_none() && cmd.is_none()).map(|m| match typed {
-                                    Some(at) if at.1 >= m.prompt => Some(h.text(at, (0, line))),
-                                    _ => command_read(&h.text((0, m.prompt), (0, line))),
-                                });
-                                let ran = h.commands + 1;
-                                if let Some(m) = h.marks.last_mut() {
-                                    // run: the next of its terminal's commands
-                                    if m.seq == 0 {
-                                        m.seq = ran;
-                                        h.commands = ran;
-                                    }
-                                    m.output = Some(line);
-                                    m.started = Some(now_ms);
-                                    m.cmd = cmd.clone().or(read.flatten()).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).or(m.cmd.take());
-                                }
+                            // a restored terminal's first prompt: its
+                            // program resumed; and a program resume's
+                            // record for a program that has gone, gone
+                            resume_start(h);
+                            if h.resume.as_ref().is_some_and(|r| r.gone()) {
+                                h.resume = None;
+                                self.resume_gen += 1;
+                                let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Resume { resume: None }));
                             }
-                            b'D' => {
-                                if let Some(m) = h.marks.last_mut() {
-                                    if m.end.is_none() {
-                                        m.end = Some(line);
-                                        m.exit = exit;
-                                        m.ended = Some(now_ms);
-                                    }
-                                }
-                            }
-                            _ => {}
                         }
-                        if h.marks != before {
-                            let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Marks { marks: h.marks.clone() }));
-                        }
+                        h.mark(kind, at, exit, cmd, now_ms);
+                        say_marks(&mut self.node, log, id, h);
                         // ended, with hits in what it printed: the
                         // current list
-                        let ended = h.marks.last().filter(|m| m.ended.is_some() && before.last().is_some_and(|b| b.ended.is_none()));
+                        let ended = h.marks.list().last().filter(|m| m.ended.is_some() && before.is_some_and(|b| b.ended.is_none()));
                         if let Some(hits) = ended.and_then(|m| command_hits(h, m)) {
                             let _ = self.node.append(log, Shard::Term(id), Op::Term(TermOp::Hits { hits: Some(hits) }));
                             props.extend(term_hits_in(view, id, None));

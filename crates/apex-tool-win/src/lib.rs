@@ -580,8 +580,8 @@ impl Win {
                 Label::Mark(kind, exit, cmd) => self.outline_mark(kind, exit, cmd),
                 // its programs' status (OSC 7501) is not yet heard here:
                 // taken out of the text, at least; a reset is the
-                // terminal's, of which win has none
-                Label::Status(_) | Label::Reset => {}
+                // terminal's, as a screen to erase is, and win has none
+                Label::Status(_) | Label::Reset | Label::Erase(_) => {}
             }
         }
         self.emit(&bytes[from..]);

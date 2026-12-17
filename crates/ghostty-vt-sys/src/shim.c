@@ -508,6 +508,45 @@ void apex_vt_size(ApexVt *vt, uint64_t *out_scrollback, uint64_t *out_total, int
   *out_at_bottom = at_bottom;
 }
 
+// ---- rows followed ---------------------------------------------------
+
+// Where the cursor is on the active screen, wherever the viewport is.
+void apex_vt_cursor(ApexVt *vt, uint16_t *out_x, uint16_t *out_y) {
+  *out_x = 0;
+  *out_y = 0;
+  ghostty_terminal_get(vt->term, GHOSTTY_TERMINAL_DATA_CURSOR_X, out_x);
+  ghostty_terminal_get(vt->term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, out_y);
+}
+
+// A cell of the active screen followed: where it is stays known as rows
+// are scrolled, pruned, inserted, reflowed. NULL if it cannot be.
+void *apex_vt_track(ApexVt *vt, uint16_t x, uint16_t y) {
+  GhosttyTrackedGridRef ref = NULL;
+  GhosttyPoint p = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value = {.coordinate = {.x = x, .y = y}}};
+  if (ghostty_terminal_grid_ref_track(vt->term, p, &ref) != GHOSTTY_SUCCESS) return NULL;
+  return ref;
+}
+
+// It follows another cell of the active screen from now on.
+bool apex_vt_retrack(ApexVt *vt, void *ref, uint16_t x, uint16_t y) {
+  GhosttyPoint p = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value = {.coordinate = {.x = x, .y = y}}};
+  return ghostty_tracked_grid_ref_set((GhosttyTrackedGridRef)ref, vt->term, p) == GHOSTTY_SUCCESS;
+}
+
+// Where it is now, its row counted from the first the history holds;
+// false once its row is gone.
+bool apex_vt_tracked(void *ref, uint16_t *out_x, uint32_t *out_y) {
+  GhosttyPointCoordinate at = {0};
+  if (ghostty_tracked_grid_ref_point((GhosttyTrackedGridRef)ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
+  *out_x = at.x;
+  *out_y = at.y;
+  return true;
+}
+
+void apex_vt_untrack(void *ref) {
+  ghostty_tracked_grid_ref_free((GhosttyTrackedGridRef)ref);
+}
+
 // Whether row `y` of the whole screen (history first) was soft-wrapped:
 // its line goes on in the row below. 0 for a hard line end or no such row.
 int apex_vt_wrapped(ApexVt *vt, uint32_t y) {

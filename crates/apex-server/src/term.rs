@@ -33,12 +33,14 @@ pub enum TermEvent {
     Exit(i32),
     Name(String),
     Cwd(String),
-    /// OSC 133: a prompt mark, the history line it was made on, the
-    /// status an end gave, and the command line a `C` gave.
+    /// OSC 133: a prompt mark, the place it was made at
+    /// (`Terminal::track`), the status an end gave, and the command line a
+    /// `C` gave.
     Mark(u8, u64, Option<i32>, Option<String>),
-    /// OSC 133;B: where the prompt ended and what is typed begins (the
-    /// history line, the column).
-    Input(u64, u16),
+    /// OSC 133;B: the place the prompt ended and what is typed begins.
+    Input(u64),
+    /// The program erased the rows these places were on.
+    Erased(Vec<u64>),
     /// OSC 7501: a program's status report, read (a bad one is dropped).
     Status(apex_core::status::Report),
     /// RIS: a full reset.
@@ -281,20 +283,13 @@ pub struct TermHost {
     pub working: bool,
     pub progress: Option<u8>,
     /// The commands the shell has marked (OSC 133), the latest last.
-    pub marks: Vec<apex_core::PromptMark>,
+    pub marks: crate::marks::Marks,
     /// The marks set in its text (`'NAME`; DESIGN.md "Names", its
     /// marks), the oldest first, and the highest number one apex named
     /// has had (`m3`: 3). They are the host's alone: the session has a
     /// terminal's rows, and no text for a mark to be in.
     pub named: Vec<TermMark>,
     pub minted: u64,
-    /// How many commands have been run in it since it began: the next
-    /// one's number is one more (`PromptMark::seq`), whatever scrollback
-    /// and marks have gone since.
-    pub commands: u64,
-    /// Where the shell said its prompt ended (OSC 133;B), until the
-    /// command typed there is run: what the command is read from.
-    pub input_at: Option<(u16, u64)>,
     /// What its programs have said they are doing (OSC 7501); once one
     /// has, OSC 9;4 is no longer heard (until a full reset), the spec's
     /// way, as a report of that would undo one of this.
@@ -417,14 +412,16 @@ impl TermHost {
             let ev = match r {
                 Report::Label(Label::Name(s)) => TermEvent::Name(s),
                 Report::Label(Label::Cwd(s)) => TermEvent::Cwd(s),
-                Report::Label(Label::Mark(kind, exit, cmd)) => TermEvent::Mark(kind, 0, exit, cmd),
                 Report::Label(Label::Status(body)) => match apex_core::status::parse(&body) {
                     Some(r) => TermEvent::Status(r),
                     None => return,
                 },
                 Report::Label(Label::Reset) => TermEvent::Reset,
-                Report::Mark(kind, line, exit, cmd) => TermEvent::Mark(kind, line, exit, cmd),
-                Report::Input(line, col) => TermEvent::Input(line, col),
+                // (said as `Report::Mark` and `Report::Erased`, with places)
+                Report::Label(Label::Mark(..) | Label::Erase(_)) => return,
+                Report::Mark(kind, at, exit, cmd) => TermEvent::Mark(kind, at, exit, cmd),
+                Report::Input(at) => TermEvent::Input(at),
+                Report::Erased(places) => TermEvent::Erased(places),
                 Report::Title(t) => TermEvent::Title(t),
                 Report::Clipboard(t) => TermEvent::Clipboard(t),
                 Report::Bell => TermEvent::Bell,
@@ -440,7 +437,7 @@ impl TermHost {
         let event_loop = EventLoop::new(term.clone(), pty, report).map_err(|e| e.to_string())?;
         let notifier = event_loop.channel();
         let _ = event_loop.spawn();
-        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Vec::new(), named: Vec::new(), minted: 0, commands: 0, input_at: None, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
+        Ok(TermHost { term, notifier, cols, rows, held_size: None, exited: false, dir: dir.to_path_buf(), label, pid, name, cmd: cmdline, started, last: None, cwd: None, title: None, initial_dir: dir.to_path_buf(), colors: None, working: false, progress: None, marks: Default::default(), named: Vec::new(), minted: 0, status: Default::default(), status_heard: false, status_marked: (false, None), status_said: None, resume_token, resume: None, resume_pending: None })
     }
 
     pub fn write(&self, data: &[u8]) {
@@ -461,6 +458,29 @@ impl TermHost {
     /// Scrolled back into the history, not on the live screen.
     pub fn scrolled_back(&self) -> bool {
         self.term.lock().map(|mut t| !t.size().2).unwrap_or(false)
+    }
+
+    /// The commands the shell has marked (OSC 133), by the rows they are
+    /// on now.
+    pub fn settle_marks(&mut self) -> &[apex_core::PromptMark] {
+        if let Ok(mut t) = self.term.lock() {
+            self.marks.settle(&mut t);
+        }
+        self.marks.list()
+    }
+
+    /// The commands whose rows are among those shown: none while a
+    /// program has the alternate screen, whose rows are its own.
+    pub fn marks_here(&self) -> &[apex_core::PromptMark] {
+        let alt = self.term.lock().is_ok_and(|mut t| t.mode(Mode::AltScreen));
+        if alt { &[] } else { self.marks.list() }
+    }
+
+    /// OSC 133;A, C or D, at place `at`.
+    pub fn mark(&mut self, kind: u8, at: u64, exit: Option<i32>, cmd: Option<String>, now_ms: u64) {
+        if let Ok(mut t) = self.term.lock() {
+            self.marks.mark(&mut t, kind, at, exit, cmd, now_ms);
+        }
     }
 
     /// The scrollback dropped (the `Clear` verb): the screen stays as it
@@ -1154,7 +1174,7 @@ pub fn default_color(index: usize) -> Rgb8 {
 /// history line)`, the end exclusive; wrapped lines join. An end at
 /// column 0 of a later line takes the line end before it, a newline
 /// where that row ended hard, as a body's selection through a line does.
-fn grid_text(t: &mut Terminal, cols: u16, p0: (u16, u64), p1: (u16, u64)) -> String {
+pub(crate) fn grid_text(t: &mut Terminal, cols: u16, p0: (u16, u64), p1: (u16, u64)) -> String {
     let (_, total, _) = t.size();
     let last_col = cols.saturating_sub(1);
     let last_row = total.saturating_sub(1) as u32;

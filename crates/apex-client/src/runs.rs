@@ -206,7 +206,8 @@ impl Acme {
                 continue;
             }
             let Ok(Body::Term(t)) = self.node.state.window(*w).map(|x| x.body) else { continue };
-            let term = self.node.state.terms.get(&t)?;
+            // (its commands' rows are not on the alternate screen)
+            let term = self.node.state.terms.get(&t).filter(|t| !t.alt)?;
             let (_, r) = l.cell_at(pos);
             let line = term.top + r as u64;
             let (entry, m) = self.node.outline(FaceRef::body(*w))?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
@@ -454,7 +455,7 @@ impl Acme {
     pub fn run_at_prompt_term(&self, w: WindowId, col: usize, row: usize) -> Option<usize> {
         // (a terminal is its window's own body)
         let Ok(Body::Term(t)) = self.node.state.window(w).map(|x| x.body) else { return None };
-        let term = self.node.state.terms.get(&t)?;
+        let term = self.node.state.terms.get(&t).filter(|t| !t.alt)?;
         let line = term.top + row as u64;
         let (i, it) = self.node.outline(FaceRef::body(w))?.into_iter().enumerate().find(|(_, it)| it.at as u64 == line)?;
         let text = self.term_layouts.get(&w).and_then(|l| l.rows.get(row)).cloned().unwrap_or_default();
@@ -467,7 +468,7 @@ impl Acme {
     fn run_under(&self, w: FaceRef, pos: gpui::Point<gpui::Pixels>) -> Option<usize> {
         match self.node.pane(w)?.body {
             Body::Term(t) => {
-                let term = self.node.state.terms.get(&t)?;
+                let term = self.node.state.terms.get(&t).filter(|t| !t.alt)?;
                 let cmds = self.node.outline(w)?;
                 let line = self.term_layouts.get(&w.window).filter(|l| l.bounds.contains(&pos)).map(|l| term.top + l.cell_at(pos).1 as u64);
                 let here = line.and_then(|line| cmds.iter().rposition(|it| it.at as u64 <= line));

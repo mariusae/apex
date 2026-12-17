@@ -151,7 +151,7 @@ sequenceDiagram
     L->>P: flush pending input (as much as the pty takes)
     L->>L: poll(pty POLLIN or POLLOUT, waker, 1s)
     P-->>L: bytes
-    L->>L: scan() cuts out OSC ;label, 7, 7501, 133 and notes RIS
+    L->>L: scan() cuts out OSC ;label, 7, 7501, 133 and notes RIS and ED
     L->>T: write(bytes), events()
     T-->>L: WritePty answers, Title, Clipboard, Bell, Progress
     L->>P: answers written back
@@ -173,14 +173,31 @@ plan9port's `win` watches its shell's output for `ESC ] ; label BEL`, which is w
 | `ESC ] 7501; body` | `Status(body)`, the raw body, parsed later |
 | `ESC ] 133; K[;status]` | `Mark(K, status)` |
 | `ESC c` (RIS) | `Reset`; the two bytes still go on to the parser, so the terminal resets as ever |
+| `CSI J`, `CSI 1 J`, `CSI 2 J` (ED) | `Erase(Below, Above, All)`, where the bytes begin; they go on to the parser too |
 
 Every other OSC passes through untouched. An OSC ends at BEL or `ESC \`, and an ESC followed by anything else aborts it. An unterminated OSC of up to `MAX_LABEL` (4096) bytes is held in `carry`, so a label split across reads is still one label. A lone trailing ESC is also carried. Each label records the offset where it fell in the output.
 
-`read` uses those offsets for OSC 133. It writes bytes into the terminal only up to each mark, then records the cursor's history line at that moment (`scrollback + cursor.y`) in `Report::Mark`. A `B` mark, the prompt's end, is reported with the cursor's column as well, as `Report::Input`. That way a mark refers to the line where the prompt actually is. Parser events are collected; `WritePty` answers are written back to the pty, and the rest become reports. A `Wakeup` follows any read that returned data.
+`feed` uses those offsets for OSC 133. It writes bytes into the terminal only up to each mark, then has the terminal follow the place the cursor is at (`Terminal::track`, a tracked grid reference of Ghostty's) and gives the place's number in `Report::Mark`; a `B` mark, the prompt's end, is `Report::Input`. That way a mark refers to the line where the prompt actually is, and goes on doing so ("The rows of a mark", below). It stops before an erasing as well, and reports the followed places that are in what goes (`Report::Erased`). Parser events are collected; `WritePty` answers are written back to the pty, and the rest become reports. A `Wakeup` follows any read that returned data.
 
 OSC 7501 has a query form (`?`). When `read` sees a `Status` label that `apex_core::status::is_query` accepts, it adds `ESC ] 7501 ; ? ESC \` to the answers. It does so in the order the program asked, ahead of the terminal's own answers, so a device-attributes query sent after it tells the program, by coming first, that the protocol is there. Other `Status` labels, and `Name`, `Cwd` and `Reset`, are reported as `Report::Label`.
 
 Sources: [crates/apex-server/src/term_loop.rs:20-128](crates/apex-server/src/term_loop.rs#L20-L128), [crates/apex-server/src/term_loop.rs:131-161](crates/apex-server/src/term_loop.rs#L131-L161), [crates/apex-server/src/term_loop.rs:250-392](crates/apex-server/src/term_loop.rs#L250-L392)
+
+## The rows of a mark (`marks.rs`)
+
+A `PromptMark` says history rows, and a row's number does not stay its own: the history is pruned from the top, `CSI 3 J` empties it, a resize wraps the lines anew. So `TermHost::marks` (`Marks`) keeps each mark's places, and `settle` reads the rows from them at every publish; `say_marks` appends `Marks` when they are other than the session has. A mark whose rows are gone is dropped. One whose prompt went off the top with its output still coming, or still kept, starts at row 0.
+
+A program also erases the screen and draws on the same rows again, which moves nothing. What an erasing took comes in its turn among the marks (`TermEvent::Erased`):
+
+- a command that was over, and whose prompt was erased, is dropped;
+- the prompt that waits (^L, after which zsh draws it again with no new `A`) and the command that is running (`watch`, or `clear` itself) are moved to the first row erased, where what comes next is drawn;
+- a command whose prompt was above the erasing ends where it began.
+
+An `A` at or above the rows of commands before it drops those, since the prompt is drawn over them: this is how `clear` goes once it is done. Erasing on the alternate screen takes nothing. With a dropped command go the hits in what it printed (`TermOp::Hits`).
+
+Rows drawn over with no erasing first (the cursor taken home and each line written again) are not noticed, until a prompt comes at or above them.
+
+While a program has the alternate screen, whose rows are its own, the marks are no places on it: the client draws none and goes by none (`Term::alt`), and the host gives none to an address (`TermHost::marks_here`). They are still the window's commands, in lists and on its card.
 
 ## Prompt marks by default (`shellmarks.rs`)
 
@@ -277,7 +294,8 @@ Sources: [crates/apex-server/src/lib.rs:364-442](crates/apex-server/src/lib.rs#L
 | `Working(on, at)` (OSC 9;4) | Only while no OSC 7501 report has been heard (`!status_heard`). On change: append `TermOp::Progress`, and propose `SetStatus` on the window: a `Working` status with that progress, or, when work stops, none (taken away only if it is the server's own) |
 | `Status(report)` (OSC 7501) | Sets `status_heard`, applies the report to the host's `Records`, and if anything changed publishes the records and updates the window (below) |
 | `Reset` (RIS) | Clears `status_heard`, so OSC 9;4 is heard again, and empties the records |
-| `Mark(kind, line, exit)` (OSC 133) | `A` settles the records (working and blocked ones go) and starts a mark (the list is capped at the latest 1000), `C` sets its output line and the command: what the shell said (`cmdline_url=`, `cmdline=`), else the text from where a `B` mark (`Input`, kept in `input_at`) said the prompt ended, else the prompt's line with the prompt cut off by its look (`command_read`, which titles `$ echo a > b` as `b`); `D` sets its end and exit once; append `Marks` when the list changed |
+| `Erased(places)` | The marks in what was erased go, or are moved (`marks.rs`) |
+| `Mark(kind, place, exit)` (OSC 133) | `A` settles the records (working and blocked ones go) and starts a mark (the list is capped at the latest 1000), `C` sets its output line and the command: what the shell said (`cmdline_url=`, `cmdline=`), else the text from where a `B` mark (`Input`) said the prompt ended, else the prompt's line with the prompt cut off by its look (`command_read`, which titles `$ echo a > b` as `b`); `D` sets its end and exit once; append `Marks` when the list changed |
 | `Exit(status)` | Settle the records, queue the process exit for `ps`, clear any working state (and the window's status if it was the server's), append `TermOp::Exit` |
 
 OSC 7501 takes over from OSC 9;4. Once a program in the terminal has spoken the Program Status Protocol, the terminal stops listening to progress reports, because the spec says a report of that kind would undo one of this. A full reset puts that back. The protocol's records, limits and life rules are in `crates/apex-core/src/status.rs` and described on [Program Status Protocol (OSC 7501)](program-status.md).
@@ -412,10 +430,9 @@ Sources: [crates/apex-client/src/contrast.rs:1-235](crates/apex-client/src/contr
 ## Tests and edge cases
 
 - `ghostty-vt-sys` tests cover how the shard sees the screen: colour packing, background-only erased cells, scrollback and viewport movement, `text` from anywhere in the history, the seven modes, query answers, OSC 52, OSC 9;4 states, and link interning.
-- `term_loop` tests check that labels leave the stream, that other OSCs pass through, that OSC 7501 (the query form too, and when split across reads) leaves the stream while RIS is noted and still goes on to the terminal, that a label split across reads stays one label, and that an aborting ESC lets the whole sequence through.
+- `marks` tests write a shell's stream (`clear` in its several forms, ^L, a program that redraws, the alternate screen, pruning, a resize) and compare each mark with the text on its rows. `a_terminals_commands_go_with_the_screen_they_were_cleared_from` does it through a pty.
+- `term_loop` tests check that labels leave the stream, that other OSCs pass through, that OSC 7501 (the query form too, and when split across reads) leaves the stream while RIS is noted and still goes on to the terminal, that an erasing is noted where it falls and still goes on, that a label split across reads stays one label, and that an aborting ESC lets the whole sequence through.
 - `term.rs` tests cover `cwd_path`, `expand_tilde`, `place`, key encoding, and `scrolled_back_does_not_follow_output`, which spawns a real `sh` and checks that a scrolled-back view stays put while output continues.
 - `contrast.rs` tests check, over a grid of RGB colours, papers and both themes, that every answer reads to both viewers or is pure black or white. They also check hue preservation and that distinguishable shades stay distinguishable.
-
-One edge case is visible in the code. The `Report::Label(Label::Mark …)` arm in `TermHost::spawn` maps to line 0, but `EventLoop::read` always turns marks into `Report::Mark` with the real line, so that arm is not reached in practice ([crates/apex-server/src/term.rs:313](crates/apex-server/src/term.rs#L313)).
 
 Sources: [crates/ghostty-vt-sys/src/lib.rs:275-424](crates/ghostty-vt-sys/src/lib.rs#L275-L424), [crates/apex-server/src/term_loop.rs:395-448](crates/apex-server/src/term_loop.rs#L395-L448), [crates/apex-server/src/term.rs:146-177](crates/apex-server/src/term.rs#L146-L177), [crates/apex-server/src/term.rs:659-900](crates/apex-server/src/term.rs#L659-L900), [crates/apex-client/src/contrast.rs:237-397](crates/apex-client/src/contrast.rs#L237-L397)

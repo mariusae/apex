@@ -832,6 +832,11 @@ impl Acme {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let win = self.node.pane(w)?;
+        // (a full-screen program's screen has none of its commands' rows:
+        // no mark of theirs is drawn over it)
+        if matches!(win.body, apex_core::Body::Term(t) if self.node.state.terms.get(&t).is_some_and(|t| t.alt)) {
+            return None;
+        }
         let (stamp, n) = self.node.outline_stamp(w)?;
         stamp.hash(&mut h);
         match win.body {
@@ -1023,7 +1028,7 @@ impl Acme {
         }
         match body {
             apex_core::Body::Term(t) => {
-                let Some(term) = self.node.state.terms.get(&t) else { return false };
+                let Some(term) = self.node.state.terms.get(&t).filter(|t| !t.alt) else { return false };
                 let (top, last) = (term.top, term.total.saturating_sub(term.rows as u64));
                 // its commands' prompts (past the last, the end, where
                 // the prompt that waits is)
@@ -1088,10 +1093,11 @@ impl Acme {
             self.webs.toc_go(w, i);
             return;
         }
-        // a terminal: its view to the command's prompt
+        // a terminal: its view to the command's prompt (none while a
+        // program has the alternate screen: the wheel would be its)
         if let Some(apex_core::Body::Term(t)) = self.node.pane(w).map(|x| x.body) {
             let Some((toc, _, _)) = self.outline_of(w) else { return };
-            let (Some(head), Some(term)) = (toc.heads.get(i), self.node.state.terms.get(&t)) else { return };
+            let (Some(head), Some(term)) = (toc.heads.get(i), self.node.state.terms.get(&t).filter(|t| !t.alt)) else { return };
             let delta = head.top as isize - term.top as isize;
             self.term_scroll(t, delta);
             return;
