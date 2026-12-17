@@ -362,7 +362,7 @@ impl Element for TermElement {
                 } else {
                     let stand = Stand::of(window, &pp.fontspec);
                     let base = base_at.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
-                    let (top, tall) = stand.span(base, (y, y + lh), window.scale_factor());
+                    let (top, tall) = stand.span(base, lh, None, window.scale_factor());
                     // (a cell is a character of the row's text)
                     let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
                     let before = (cx_ as usize).checked_sub(1).and_then(cell);

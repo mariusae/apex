@@ -643,7 +643,7 @@ thread_local! {
     /// Each font's zero and slashed zero, by the font gpui draws with
     /// (none for most): looked for once per font.
     static ZEROS: RefCell<std::collections::HashMap<FontId, Option<(GlyphId, GlyphId)>>> = RefCell::new(std::collections::HashMap::new());
-    static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32, f32)>> = RefCell::new(std::collections::HashMap::new());
+    static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32)>> = RefCell::new(std::collections::HashMap::new());
     static CAPS: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
 }
 
@@ -672,55 +672,40 @@ pub fn label_chip(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, 
 }
 
 fn ink_in(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, Pixels) {
-    let (lift, over, under) = ink_of(ts, fs);
-    let snap = |v: f32| px((v * scale).round() / scale);
-    (snap(lift), snap(over + under))
-}
-
-/// A face's ink at its size: its lift (`ink_lift`), and how far it goes
-/// over the baseline and under it.
-fn ink_of(ts: &gpui::TextSystem, fs: &FontSpec) -> (f32, f32, f32) {
     let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
-    LIFT.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
+    let (lift, tall) = LIFT.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
         let id = ts.resolve_font(&fs.font);
         let (asc, desc) = (f32::from(ts.ascent(id, fs.size)), f32::from(ts.descent(id, fs.size)).abs());
         // typographic bounds are y-up from the baseline
         let bounds = |cs: &str| cs.chars().filter_map(|c| ts.typographic_bounds(id, fs.size, c).ok()).collect::<Vec<_>>();
         let top = bounds("bdfhklI").iter().map(|b| f32::from(b.origin.y + b.size.height)).fold(0., f32::max);
         let bottom = bounds("gjpqy").iter().map(|b| -f32::from(b.origin.y)).fold(0., f32::max);
-        let all = if top > 0. && bottom > 0. { ((((asc - top) - (desc - bottom)) / 2.).clamp(0., f32::from(fs.line_height) / 4.), top, bottom) } else { (0., asc, desc) };
-        LIFT.with(|m| m.borrow_mut().insert(key, all));
-        all
-    })
+        let lift = if top > 0. && bottom > 0. { (((asc - top) - (desc - bottom)) / 2.).clamp(0., f32::from(fs.line_height) / 4.) } else { 0. };
+        let tall = if top > 0. && bottom > 0. { top + bottom } else { asc + desc };
+        LIFT.with(|m| m.borrow_mut().insert(key, (lift, tall)));
+        (lift, tall)
+    });
+    let snap = |v: f32| px((v * scale).round() / scale);
+    (snap(lift), snap(tall))
 }
 
-/// How a caret stands in a line set in a face: from a little over its
-/// ascenders to as far under the baseline as it is over the capitals,
-/// near enough -- three quarters of a descender, and not all of one: most
-/// letters have none, and beside them a caret that went as far hung low.
+/// How a caret stands in a line set in a face: as tall as its row, its
+/// middle the middle of the capitals. It is the row's and not the letters',
+/// well past them each way, and as far under them as over.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stand {
     /// The face's own, by which gpui places a baseline: what there is to
     /// go by in a line with nothing in it.
     ascent: Pixels,
     descent: Pixels,
-    over: Pixels,
-    under: Pixels,
+    cap: Pixels,
 }
 
 impl Stand {
     pub fn of(window: &Window, fs: &FontSpec) -> Stand {
         let ts = window.text_system();
         let id = ts.resolve_font(&fs.font);
-        let (_, over, under) = ink_of(ts, fs);
-        Stand::new(ts.ascent(id, fs.size), px(f32::from(ts.descent(id, fs.size)).abs()), over, under, window.scale_factor())
-    }
-
-    /// Of a face whose ink goes `over` the baseline and `under` it, to the
-    /// device's pixel.
-    fn new(ascent: Pixels, descent: Pixels, over: f32, under: f32, scale: f32) -> Stand {
-        let snap = |v: f32| px((v * scale).round() / scale);
-        Stand { ascent, descent, over: snap(over + 1.), under: snap(under * 0.75) }
+        Stand { ascent: ts.ascent(id, fs.size), descent: px(f32::from(ts.descent(id, fs.size)).abs()), cap: cap_height(window, fs) }
     }
 
     /// Where the baseline is in a row `lh` high from `top`, its glyphs
@@ -730,13 +715,16 @@ impl Stand {
         top + (lh - a - d) / 2. + a - lift
     }
 
-    /// The caret's top and its height, the baseline at `base`, kept a pixel
-    /// in from `room`'s top and bottom. The baseline is the glyphs', to
-    /// the device's pixel as gpui takes it for them.
-    pub fn span(&self, base: Pixels, room: (Pixels, Pixels), scale: f32) -> (Pixels, Pixels) {
+    /// The caret's top and its height in a row `lh` high, the baseline at
+    /// `base`; in a card (`card`, its top and bottom), a pixel in from its
+    /// edges, as much off the one end as the other. The baseline is the
+    /// glyphs', to the device's pixel as gpui takes it for them.
+    pub fn span(&self, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, scale: f32) -> (Pixels, Pixels) {
         let base = px((f32::from(base) * scale - 0.5).ceil() / scale);
-        let top = (base - self.over).max(room.0 + px(1.));
-        (top, ((base + self.under).min(room.1 - px(1.)) - top).max(px(0.)))
+        let mid = base - self.cap / 2.;
+        let half = card.map_or(lh / 2., |(top, bottom)| (lh / 2.).min(mid - top - px(1.)).min(bottom - px(1.) - mid).max(px(0.)));
+        let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
+        (snap(mid - half), snap(half * 2.))
     }
 }
 
@@ -4704,12 +4692,13 @@ impl Element for TextElement {
                         }
                         // where a caret before display byte `d` is drawn, on row
                         // `sub`, which starts at `ds`: its middle, its top, and how
-                        // tall it is -- in the line, or the card a tag's is in
+                        // tall it is
                         let caret_at = |window: &Window, d: usize, sub: usize, ds: usize| {
                             let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
                             let top = ly + lh * sub as f32;
                             let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
-                            let (y, tall) = stand.span(base, (top - ext, top + lh + ext), window.scale_factor());
+                            let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
+                            let (y, tall) = stand.span(base, lh, card, window.scale_factor());
                             let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
                             let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
                             (point(origin.x + x(d) - x(ds) + lean, y), tall)
@@ -5646,32 +5635,32 @@ mod tab_tests {
 mod caret_tests {
     use super::*;
 
-    /// Apex's faces at 13: their ascent and descent, and their ink.
-    fn stand(scale: f32) -> Stand {
-        Stand::new(px(12.06), px(2.74), 10.18, 2.67, scale)
+    /// A face of Apex's at 13, its capitals `cap` high.
+    fn stand(cap: f32) -> Stand {
+        Stand { ascent: px(12.06), descent: px(2.74), cap: px(cap) }
     }
 
     #[test]
-    fn a_caret_goes_as_far_under_the_baseline_as_over_the_capitals() {
-        let s = stand(2.);
+    fn a_caret_is_as_tall_as_its_row_and_as_far_under_the_capitals_as_over() {
         // a window's row of 17, its glyphs lifted by one: the baseline is
-        // drawn at 12, the caret from 11 over it to 2 under
+        // drawn at 12, the caret from 13 over it to 4 under, the capitals 9
+        let s = stand(9.1);
         let base = s.baseline(&LineLayout::default(), px(0.), px(17.), px(1.));
-        assert_eq!(s.span(base, (px(0.), px(17.)), 2.), (px(1.), px(13.)));
-        // a terminal's of 16, the baseline at 12.5: the same of it
+        assert_eq!(s.span(base, px(17.), None, 2.), (px(-1.), px(17.)));
+        // a terminal's of 16, the baseline at 12.5: the row itself
+        let s = stand(9.39);
         let base = s.baseline(&LineLayout::default(), px(0.), px(16.), px(0.));
-        assert_eq!(s.span(base, (px(0.), px(16.)), 2.), (px(1.5), px(13.)));
+        assert_eq!(s.span(base, px(16.), None, 2.), (px(0.), px(16.)));
     }
 
     #[test]
-    fn a_caret_keeps_in_its_row() {
-        // a document's blank line, half a row: a pixel in from each end,
-        // and never less than nothing
-        let s = stand(2.);
-        let base = s.baseline(&LineLayout::default(), px(100.), px(9.), px(1.));
-        let (y, tall) = s.span(base, (px(100.), px(109.)), 2.);
-        assert!(y >= px(101.) && y + tall <= px(108.) && tall > px(5.), "{y:?} {tall:?}");
-        assert_eq!(s.span(px(0.), (px(0.), px(1.)), 2.).1, px(0.));
+    fn a_tags_caret_keeps_in_its_card() {
+        let s = stand(9.1);
+        let base = s.baseline(&LineLayout::default(), px(0.), px(17.), px(1.));
+        // a card with room for it, and one without: as much off each end
+        assert_eq!(s.span(base, px(17.), Some((px(-3.), px(20.))), 2.), (px(-1.), px(17.)));
+        assert_eq!(s.span(base, px(17.), Some((px(0.), px(17.))), 2.), (px(1.), px(13.)));
+        assert_eq!(s.span(base, px(17.), Some((px(7.), px(8.))), 2.).1, px(0.));
     }
 
     #[test]
