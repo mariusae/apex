@@ -103,7 +103,8 @@ pub fn set_cursive(on: bool) {
 /// What every Apex face is asked for: its `calt`, which is the colon
 /// between two figures raised to the middle of their height (a time's,
 /// `19:03:47`; `exp/type/build.py`'s `raised`), and the x of `0x1F`
-/// with it. A glyph for a glyph, so
+/// with it, and the dashes and brackets among capitals raised to the
+/// middle of theirs (`UTF-8`, `(HOME)`; its `capped`). A glyph for a glyph, so
 /// nothing is joined, and where each character is is still known (what
 /// `text_element`'s `unjoined` turns `calt` off for).
 const FIGURED: &[(&str, u32)] = &[("calt", 1)];
@@ -532,6 +533,8 @@ mod tests {
         // and each is asked for it: the text, the mono, the prose, a page
         for f in FACES {
             assert!(f.bytes.windows(4).any(|w| w == b"calt"), "{}", f.file);
+            // (and the capitals' dashes and brackets, which are `case` too)
+            assert!(f.bytes.windows(4).any(|w| w == b"case"), "{}", f.file);
         }
         assert_eq!(text_as_set().features, [("calt", 1)]);
         assert!(page_css().contains("--apex-font-features:\"calt\" 1;"));

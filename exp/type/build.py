@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.126"
+VERSION = "0.127"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -228,6 +228,21 @@ NEAR.update({ch: 55 for ch in NEARED if ch not in NEAR})
 # And what encloses nothing is this far apart, or `()` is an oval and
 # the feet of `[]` meet.
 APART, ENCLOSING, APARTS = 110, ("()", "[]", "{}"), "apart"
+# What stands between small letters, or round them, is in the middle of
+# their height, and low among capitals: there it is in the middle of
+# theirs, moved and not drawn again, and so as wide (`case`, and `calt`
+# where the text is in capitals: `capped`). A dash is between capitals,
+# or a capital and a figure (`UTF-8`), and neither of them a word's that
+# goes on in small letters (`X-Forwarded-For`); not between figures (a
+# date), but for one that follows such a dash (`ISO-8859-1`). What
+# encloses is raised both or neither: round no more than `ENCLOSED`
+# characters, two capitals at the least among them and no small letter
+# -- and not right after a small letter, whose call or whose type it is
+# (`f(MAX)`, `Vec<ID>`). An angle has no space in it, or it is a sign
+# of less and one of more, and beside another is half of a shift.
+CAPPED, DASHES, ENCLOSED = "cap", "-\u2010\u2011\u00ad\u2013\u2014", 16
+ENCLOSERS = ("()", "[]", "{}", "<>", "«»", "‹›")
+AMONG = " _.,:;/&+*#'\"`’‘“”@!?%=$|~^\\·•×" + DASHES
 
 
 def base_of(ch):
@@ -928,10 +943,67 @@ def nearer(font, lean):
     return out
 
 
+def capped(font, lean):
+    """The dashes and what encloses, as they are among capitals, glyphs of
+    their own (`CAPPED`); the lookups that put them there, and the feature
+    that has them wherever it is on (`case`). After the signs are
+    `nearer`: one that is, is so here too."""
+    glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
+    order = set(font.getGlyphOrder())
+    of = lambda chars: list(dict.fromkeys(cmap[ord(ch)] for ch in chars if ord(ch) in cmap))
+    forms = lambda chars: [f for g in of(chars) for f in (g, *(f"{g}.{n}" for n in NEARS)) if f in order]
+    named = lambda gs: "[" + " ".join(gs) + "]"
+    caps = lambda gs: [f"{g}.{CAPPED}" for g in gs]
+    middle = glyf[cmap[ord("H")]].yMax / 2
+    all_ = [g for g in forms(DASHES + "".join(ENCLOSERS))]
+    for g in all_:
+        # (as much up for a sign that is nearer as for itself)
+        cs = contours(glyf[g])
+        ys = [y for c in cs for _, y, _ in c]
+        up, new = middle - (min(ys) + max(ys)) / 2, f"{g}.{CAPPED}"
+        font.setGlyphOrder(font.getGlyphOrder() + [new])
+        glyf[new] = Glyph()
+        put(glyf[new], [[(x + up * lean, y + up, f) for x, y, f in c] for c in cs])
+        glyf[new].recalcBounds(glyf)
+        hmtx[new] = (hmtx[g][0], glyf[new].xMin)
+
+    kind = lambda k: list(dict.fromkeys(g for c, g in cmap.items() if ud.category(chr(c)) == k))
+    capitals, small, figures = kind("Lu"), kind("Ll"), of("0123456789")
+    small = [g for g in small if g not in capitals]
+    dash = forms(DASHES)
+    signs = forms(AMONG) + caps(dash) + [FIGURED_COLON]
+    opens = forms("".join(a for a, _ in ENCLOSERS))
+    out = [f"@capital = {named(capitals)};", f"@small = {named(small)};", "@capfig = [@capital @figure];",
+           f"@dash = {named(dash)};", f"@dash_cap = {named(caps(dash))};", f"@open = {named(opens)};", f"@open_cap = {named(caps(opens))};",
+           # (what may come before a capital, the count of them being of
+           # what is enclosed, and not of what comes after)
+           f"@uncounted = {named(figures + signs + opens + caps(opens))};"]
+    opened, closed = [], []
+    for i, (a, b) in enumerate(ENCLOSERS):
+        others = [g for x in ENCLOSERS if x != a + b for g in forms(x)]
+        inside = figures + [g for g in signs if a != "<" or g != cmap[ord(" ")]] + others + caps(others)
+        out += [f"@open{i} = {named(forms(a))};", f"@open{i}_cap = {named(caps(forms(a)))};", f"@close{i} = {named(forms(b))};",
+                f"@close{i}_cap = {named(caps(forms(b)))};", f"@in{i} = [@capital {' '.join(inside)}];"]
+        opened.append(f"    ignore sub @small @open{i}';")
+        if a == "<":
+            opened += [f"    ignore sub @open{i} @open{i}';"] + [f"    ignore sub @open{i}' {f'@in{i} ' * n}@close{i} @close{i};" for n in range(2, ENCLOSED + 1)]
+        opened += [f"    sub @open{i}' {f'@in{i} ' * n}@close{i} by @open{i}_cap;" for n in range(2, ENCLOSED + 1)]
+        closed += [f"    sub @open{i}_cap {f'@in{i} ' * n}@close{i}' by @close{i}_cap;" for n in range(2, ENCLOSED + 1)]
+    few = [f"    ignore sub @open_cap' {'@uncounted ' * i}@capital {'@uncounted ' * j}@capital;" for i in range(ENCLOSED - 1) for j in range(ENCLOSED - 1 - i)]
+    run = [f"    sub @dash_cap {'@figure ' * n}@dash' @capfig by @dash_cap;" for n in range(1, CHAIN + 1)]
+    look = lambda name, rules: [f"  lookup {name} {{", *rules, f"  }} {name};"]
+    ways = ["    ignore sub @small @capital @dash';", "    ignore sub @dash' @capfig @small;",
+            "    sub @capital @dash' @capfig by @dash_cap;", "    sub @figure @dash' @capital by @dash_cap;"]
+    out += ["feature calt {", *look("capital_dashes", ways + run), *look("capital_opens", opened),
+            *look("capital_few", few + ["    sub @open_cap' by @open;"]), *look("capital_closes", closed), "} calt;",
+            "feature case {", *(f"  sub {g} by {g}.{CAPPED};" for g in all_), "} case;"]
+    return "\n".join(out) + "\n"
+
+
 def raised(font, lean):
     """The colon that goes between figures and the x of `0x`, as glyphs
-    of their own, and the feature that puts them there; and the signs
-    that are `nearer`."""
+    of their own, and the feature that puts them there; the signs that
+    are `nearer`, and those raised among capitals (`capped`)."""
     u = font["head"].unitsPerEm / 1000
     glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
     named = lambda chars: " ".join(cmap[ord(ch)] for ch in chars)
@@ -967,7 +1039,7 @@ feature calt {{
     sub {zero} {x}' @sixteens by {HEX_X};
   }} sixteens;
 {nearer(font, lean)}}} calt;
-"""
+{capped(font, lean)}"""
 
 
 def rounds(font, lean, more=(), first=""):

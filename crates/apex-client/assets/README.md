@@ -54,7 +54,10 @@
     `main.rs:12:5`), and so is the x of `0x1F`, a smaller one (not
     `10x10`'s); in the sans and the serif two signs side by side
     are nearer (`->`, `>=`, `||`: glyphs with a side less) and
-    `()`, `[]`, `{}` further apart. The signs of mathematics and
+    `()`, `[]`, `{}` further apart. Dashes between capitals, and
+    brackets round nothing but capitals, figures and signs, are raised
+    to the middle of the capitals (`calt`: `UTF-8`, `(HOME)`, but not
+    `X-Forwarded-For` or `f(MAX)`; `case` raises them all). The signs of mathematics and
     logic, the arrows and the angle brackets are drawn for the three
     alike (`exp/type/maths.py`). The mono's italics are plain; `ss02`
     has them as a hand writes them, a pen's turns on their stems and
