@@ -107,7 +107,7 @@ Each `TermHost` carries the live `Records` plus bookkeeping:
 | Field | Meaning |
 |---|---|
 | `status_heard` | Has any program spoken 7501? |
-| `status_marked` | The (working, progress) pair last given to the terminal's progress bar. |
+| `status_marked` | The (working, progress) pair last written to the terminal's shard (`TermOp::Progress`). |
 | `status_said` | The window status last set from the records: (state, kind, progress, message). |
 
 The server's event handler in `Server::pump` updates the records in response to term events and sets a `status_changed` flag:

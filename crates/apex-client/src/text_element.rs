@@ -1806,8 +1806,7 @@ pub struct Source {
     /// (`icons::of_window`, where the user asks for icons).
     pub icon: Option<crate::icons::HandleIcon>,
     /// A tag whose window's work says how far along it is, in percent
-    /// (`Node::window_progress`): a line along the foot of its head,
-    /// that far across.
+    /// (`Node::window_progress`): its status's pill, filled that far.
     pub progress: Option<u8>,
     /// This client no longer leads (its leases went elsewhere): the top
     /// row's square says so.
@@ -1912,7 +1911,6 @@ pub struct Prepaint {
     stale: bool,
     working: bool,
     icon: Option<crate::icons::HandleIcon>,
-    progress: Option<u8>,
     fenced: bool,
     round: (bool, bool),
     scroller: (bool, Option<std::time::Instant>),
@@ -2037,6 +2035,11 @@ struct Pill {
     /// at a time toward the pill they are on (`shimmer::work_band`):
     /// the last as far as it lifts them.
     lit: Vec<gpui::ShapedLine>,
+    /// How far along the work is, when it says: the pill filled that
+    /// far (`Theme::pill_fill`), and its words over the fill lifted
+    /// toward that.
+    at: Option<u8>,
+    lit_in: Vec<gpui::ShapedLine>,
 }
 
 /// How many steps the band over words at work lifts their ink by.
@@ -2049,12 +2052,16 @@ const PILL_GAP: f32 = 8.;
 const PILL_RIGHT: f32 = 4.;
 
 /// Status `s`'s pill in `fontspec`, no wider than `most` (its words cut
-/// short, an ellipsis ending them, until it is).
-fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> Option<Pill> {
+/// short, an ellipsis ending them, until it is); filled as far as `at`,
+/// where it is of work that says how far along it is.
+fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, at: Option<u8>, most: Pixels) -> Option<Pill> {
     let th = crate::theme::theme();
     let plain = !s.asks && s.tone.is_none();
     let hue = if s.asks { th.stale } else { th.accent };
-    let ink: Hsla = if plain { rgb(th.text_dim).into() } else { rgb(mix(hue, th.text, if s.asks { 0.5 } else { 0.35 })).into() };
+    let at = at.filter(|_| plain);
+    // (on a fill the quiet ink would not read)
+    let quiet = if at.is_some() { th.text } else { th.text_dim };
+    let ink: Hsla = if plain { rgb(quiet).into() } else { rgb(mix(hue, th.text, if s.asks { 0.5 } else { 0.35 })).into() };
     // (plain words have no mark before them: the name's motion says
     // the work)
     let mark = !plain && (s.icon.is_some() || s.tone.is_some());
@@ -2074,13 +2081,11 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, most: Pixels) -> O
         let width = px(PILL_PAD * 2.) + side + line.width;
         if width <= most || words.len() <= 1 {
             // (plain words may be at work: lifted toward the pale pill)
-            let lit = if plain && width <= most {
-                let pale = th.chip(th.tag_head().unwrap_or(th.tag_bg), 0.9);
-                (1..=LIT_STEPS).map(|k| shaped_in(&text, rgb(mix(th.text_dim, pale, crate::shimmer::WORK_LIFT * k as f32 / LIT_STEPS as f32)).into())).collect()
-            } else {
-                Vec::new()
-            };
-            return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width, lit });
+            let under = th.tag_head().unwrap_or(th.tag_bg);
+            let toward = |ground: u32| (1..=LIT_STEPS).map(|k| shaped_in(&text, rgb(mix(quiet, ground, crate::shimmer::WORK_LIFT * k as f32 / LIT_STEPS as f32)).into())).collect();
+            let lit = if plain && width <= most { toward(th.chip(under, 0.9)) } else { Vec::new() };
+            let lit_in = if at.is_some() && width <= most { toward(th.pill_fill(under)) } else { Vec::new() };
+            return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width, lit, at, lit_in });
         }
         words.pop();
     }
@@ -3843,7 +3848,7 @@ impl Element for TextElement {
                     let head = src.head.as_ref().filter(|_| matches!(kind, Kind::WinTag | Kind::Top));
                     // the status on its pill at the right of the first row, no
                     // wider than near half the tag: the text wraps short of it
-                    tag_pill = head.and_then(|h| h.status.as_ref()).filter(|_| kind == Kind::WinTag).and_then(|s| pill(window, &fontspec, s, wrap.map_or(px(240.), |w| w * 0.45)));
+                    tag_pill = head.and_then(|h| h.status.as_ref()).filter(|_| kind == Kind::WinTag).and_then(|s| pill(window, &fontspec, s, src.progress.filter(|_| src.working), wrap.map_or(px(240.), |w| w * 0.45)));
                     let wrap = match &tag_pill {
                         Some(p) => wrap.map(|w| (w - p.width - px(PILL_GAP)).max(px(40.))),
                         None => wrap,
@@ -4066,7 +4071,6 @@ impl Element for TextElement {
                     stale: src.stale,
                     working: src.working,
                     icon: src.icon.clone(),
-                    progress: src.progress,
                     fenced: src.fenced,
                     round: src.round,
                     scroller: src.scroller,
@@ -4612,17 +4616,19 @@ impl Element for TextElement {
                             let under = th.tag_head().unwrap_or(th.tag_bg);
                             let pale = th.chip(under, 0.9);
                             window.paint_quad(fill(r, rgb(if p.plain { pale } else { mix(p.hue, th.tag_bg, 0.74) })).corner_radii(tall / 2.));
-                            if p.plain && pp.working {
-                                // work that says how far along it is: the
-                                // pill filled that far, from its left
-                                if let Some(at) = pp.progress {
-                                    let part = Bounds::new(r.origin, size(r.size.width * (f32::from(at.min(100)) / 100.), r.size.height));
-                                    window.with_content_mask(Some(ContentMask { bounds: part }), |window| {
-                                        window.paint_quad(fill(r, rgb(mix(th.accent, under, 0.72))).corner_radii(tall / 2.));
-                                    });
-                                }
-                                // (and the work itself: the light crosses its
-                                // words, below -- the name beside it is still)
+                            // work that says how far along it is: the pill
+                            // filled that far, from its left, and ringed in
+                            // the fill, so that where it ends is seen too.
+                            // (The work itself is the light that crosses its
+                            // words, below: the name beside it is still)
+                            let filled = p.at.map_or(x0, |at| x0 + p.width * (f32::from(at.min(100)) / 100.));
+                            if p.at.is_some() {
+                                let hue = rgb(th.pill_fill(under));
+                                let part = Bounds::from_corners(r.origin, point(filled, r.bottom()));
+                                window.with_content_mask(Some(ContentMask { bounds: part }), |window| {
+                                    window.paint_quad(fill(r, hue).corner_radii(tall / 2.));
+                                });
+                                window.paint_quad(gpui::outline(r, hue, gpui::BorderStyle::Solid).corner_radii(tall / 2.));
                             }
                             if let ViewId::Tag(w) = self.view {
                                 pills.borrow_mut().insert(w, r);
@@ -4654,8 +4660,9 @@ impl Element for TextElement {
                                     let k = (band(sx + SLICE / 2.) * LIT_STEPS as f32).round() as usize;
                                     if k > 0 {
                                         let slice = Bounds::new(point(x + px(sx), r.top()), size(px(SLICE), r.size.height));
+                                        let lit = if p.at.is_some() && slice.center().x < filled { &p.lit_in } else { &p.lit };
                                         window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
-                                            let _ = p.lit[k.min(LIT_STEPS) - 1].paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
+                                            let _ = lit[k.min(LIT_STEPS) - 1].paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
                                         });
                                     }
                                     sx += SLICE;

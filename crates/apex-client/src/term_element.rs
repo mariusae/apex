@@ -81,9 +81,6 @@ pub struct Prepaint {
     /// What the scrollbar shows: the viewport's first row and how many
     /// rows it holds, out of the whole screen's.
     view: (u64, u64, u64),
-    /// A program at work (OSC 9;4), as far along as it says: the bar
-    /// across the top. Full width while it does not say.
-    progress: Option<Option<u8>>,
     /// Whether the scrollbar is in use, and when it is to be drawn
     /// again, if it is (`Acme::scroller`).
     scroller: (bool, Option<std::time::Instant>),
@@ -260,7 +257,7 @@ impl Element for TermElement {
                 rows.push(RowDraw { text: line.into(), runs, bgs, cols, inks, uls });
             }
             let wrapped = t.grid.iter().map(|row| row.last().is_some_and(|c| c.flags & FLAG_WRAP != 0)).collect();
-            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), progress: t.working.then_some(t.progress), scroller, lane, chosen, here, ran: ran.is_some(), copied })
+            Some(Prepaint { fontspec, cell_w, rows, row_text, wrapped, cols: t.cols, cursor, keys, exited: t.exit.is_some(), view: (top, t.rows as u64, total), scroller, lane, chosen, here, ran: ran.is_some(), copied })
         })
     }
 
@@ -341,15 +338,6 @@ impl Element for TermElement {
                     }
                 }
             });
-            // a program at work: the bar other terminals draw, across the
-            // top of the text, as far along as it says (all of it while
-            // it does not), over the text's first line and no taller
-            if let Some(at) = pp.progress {
-                let w = bounds.size.width;
-                let part = at.map(|p| f32::from(p.min(100)) / 100.).unwrap_or(1.);
-                let bar = Bounds::new(point(bounds.left(), bounds.top()), size((w * part).max(px(1.)), px(2.)));
-                window.paint_quad(fill(bar, rgb(th.progress)));
-            }
             // the cursor as a text window's caret: where the keys go, the
             // accent's, a little wider, blinking with the text caret; where
             // they do not, a quiet one (`paint_caret`). A program that has ended

@@ -554,7 +554,7 @@ pub struct Term {
     /// together: what the scrollbar measures the view against.
     pub total: u64,
     /// A program at work in it (OSC 9;4), and how far along it says it
-    /// is: the bar across the top of the terminal.
+    /// is.
     pub working: bool,
     pub progress: Option<u8>,
     /// The shell's prompt marks (OSC 133): each command's prompt,

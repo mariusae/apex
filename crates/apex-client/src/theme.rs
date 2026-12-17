@@ -52,13 +52,6 @@ pub struct Theme {
     pub tone_needs: u32,
     pub tone_done: u32,
     pub tone_failed: u32,
-    /// Work going on: the bar across the top of a terminal whose program
-    /// says so (OSC 9;4), and on light the colour a working handle's stipple breathes from,
-    /// so the two say the same thing. A blue chosen under a deuteranopia
-    /// simulation to stand apart from every handle colour it can sit
-    /// beside -- the dirty blue and the notification's above all -- and
-    /// from both papers.
-    pub progress: u32,
     pub exec_hl: u32,
     pub look_hl: u32,
     // the title bar
@@ -118,7 +111,6 @@ pub const LIGHT: Theme = Theme {
     tone_needs: GH_L.0,
     tone_done: GH_L.1,
     tone_failed: GH_L.2,
-    progress: 0x0969DA,
     exec_hl: 0xB35900,
     look_hl: 0x0969DA,
     strip: 0xE6EAEF,
@@ -164,7 +156,6 @@ pub const DARK: Theme = Theme {
     tone_needs: GH_D.0,
     tone_done: GH_D.1,
     tone_failed: GH_D.2,
-    progress: 0x539BF5,
     exec_hl: 0xAE5622,
     look_hl: 0x316DCA,
     strip: 0x2D333B,
@@ -270,7 +261,6 @@ const fn make(k: Keys) -> Theme {
         tone_needs: k.tones.0,
         tone_done: k.tones.1,
         tone_failed: k.tones.2,
-        progress: k.accent,
         exec_hl: k.exec,
         look_hl: k.look,
         strip: k.sidebar,
@@ -683,6 +673,14 @@ impl Theme {
     /// secondary ink, `of` its ground left.
     pub fn chip(&self, under: u32, of: f32) -> u32 {
         mix(self.text_dim, under, of)
+    }
+
+    /// A status's pill on `under`, as far as its work has got, and the
+    /// ring about all of it: the accent, far enough from the empty pill
+    /// (`chip`) to be told from it by how light it is, and still a
+    /// ground its words are read on (the full ink, not the quiet one).
+    pub fn pill_fill(&self, under: u32) -> u32 {
+        mix(self.accent, under, 0.6)
     }
 
     /// The colour of a status's dot that wants the user, by why
@@ -1122,6 +1120,15 @@ mod default_tests {
             }
             mark("the processes' chevron", t.quiet(ground, 0.4), ground);
             text("a label on its chip", t.chip_ink(), t.chip(t.tag_bg, crate::text_element::LABEL_CHIP));
+
+            // a status's pill filled as its work goes on: its words on
+            // both parts, and the parts told apart
+            let under = t.tag_head().unwrap_or(t.tag_bg);
+            let (full, empty) = (t.pill_fill(under), t.chip(under, 0.9));
+            text("a status's words on its fill", t.text, full);
+            text("a status's words before its fill", t.text, empty);
+            let apart = apart_to_all(full, empty);
+            assert!(apart >= 12., "{who}: a pill's fill is {apart:.1} from the rest of it");
 
             // a session's initial on its disc
             for disc in [t.accent, crate::sidebar::avatar_idle(dark)] {

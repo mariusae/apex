@@ -1929,12 +1929,8 @@ left of the connection mark, the heartbeat's round trip and the log's
   stippled, ░, in a colour that breathes between the colour work is
   drawn in and the handle's own, a second and a half to the cycle, for
   as long as the work lasts -- on the other half of the ░ lattice from
-  live's, so a live window working shows both. That colour is the
-  one a terminal's progress bar is (`Theme::progress`, a blue no handle
-  colour is), so a handle and a bar saying the same thing look the
-  same; on dark a paler blue of the same kind (`Theme::work_ink`), for
-  the reason live's is. It is not a state but a mark over one: a clean, dirty, stale or
-  live window can be working, and shows as it was the moment the work
+  live's, so a live window working shows both. It is not a state but a
+  mark over one: a clean, dirty, stale or live window can be working, and shows as it was the moment the work
   ends. It is for work with nothing to show while it runs, where a
   window would otherwise look idle: an agent thinking, a language
   server indexing, a build. Like `Live`, it holds only while the
@@ -1947,22 +1943,20 @@ left of the connection mark, the heartbeat's round trip and the log's
   failed, `4` waiting), which shells and build tools emit and other
   terminals draw as a bar, pulses the terminal's window while the work
   goes on and stops when it ends, fails, pauses -- or when the program
-  does, whatever it last said. The bar is drawn too, as those terminals
-  draw it: two pixels across the top of the terminal's text, in a blue
-  that is no handle's colour, as far along as the program says and the
-  whole width while it does not say (`TermOp::Progress{going, at}`, the
-  terminal's own state, so every client draws the same bar). The session itself says this one
-  (`SERVER`), which is in no attachment table and outlives every tool,
+  does, whatever it last said. How far along it is is the terminal's own
+  state (`TermOp::Progress{going, at}`), and its window's status. The
+  session itself says this one (`SERVER`), which is in no attachment table and outlives every tool,
   so `window_working` takes it as always there. A tool may say how far
   along too (`WindowOp::Working{by, at}`, `Tool::set_progress`): busy is
   what progress is said of, and the handle says both -- its arc turning
   while the work does not say how far, the circle round it filled
   clockwise from the top as far as it does, over a faint whole one,
   wherever the handle is drawn (a tag, a stash card, a folded
-  column, the sidebar). A terminal's program saying it (OSC 9;4) fills
-  its window's handle so too, and still has the bar across the
-  terminal's top that other terminals draw, the terminal's own state;
-  the two are one thing in two places, which may yet become one.
+  column, the sidebar). A terminal's program saying it (OSC 9;4) is
+  said so too. (*Since:* in a tag it is the status's pill that fills, from
+  its left, in the accent and ringed in it, its words in the full ink:
+  `Theme::pill_fill`. The bar other terminals draw, across the top of the
+  terminal's text, said the same thing in a second place, and is gone.)
 - *As built:* a window may be **diagnostic** (`WindowOp::Set`, the key `diagnostic`,
   `Tool::new_diagnostic`, `apex new -diagnostic`): a tool's report on
   how things stand -- its errors, a language server's diagnostics and

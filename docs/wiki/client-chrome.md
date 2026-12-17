@@ -353,7 +353,7 @@ Nothing is inferred. A shell at its prompt, a command that merely runs (OSC 133 
 | `activity::glyph` (13 px) | a sidebar window row | three 3 px dots, 4.5 px apart, in the ink: a light going along them, period 1.2 s, each 0.2 s after the one before, never dimmer than 0.35 (`light`); lit in proportion when progress is known (`lit`), still | one 7.25 px dot in its tone | the row's kind icon, or its modified dot |
 | `activity::corner` (7 px on a 10 px knockout) | a session's avatar | a hollow ring, 1.5 px stroke, ink at 0.8 | a dot in its tone | nothing |
 | `activity::mark` (7 or 8 px) | a sketch tile's bar, a ctrl-tab card's label, the overview's label, a put-away strip's head | the same ring | the same dot | the handle's dot (tile); nothing (labels, strip) |
-| the tag's pill (`StatusChip::of`) | a window's tag | the three-dot icon before its words, still | a dot in its tone before its words, the pill in the gold | its words alone |
+| the tag's pill (`StatusChip::of`) | a window's tag | its words, a light crossing them; filled from its left as far as the work says it has got, and ringed in the fill (`Theme::pill_fill`) | a dot in its tone before its words, the pill in the gold | its words alone |
 | `sidebar_badge` | the sidebar button's badge | not shown | a dot in its tone (the accent for a bare notification) | not shown |
 | `activity::mark` (8 px) | after the session's name in the title bar, each row of its menu of sessions, the picker's rows for open sessions | the ring | the dot | nothing |
 | the Dock's icon (`attention::badge`) | over the bunny's top right | not shown | the look's SF Symbol in white on a disc of its tone (a blue dot for a bare notification) | the icon as it is |
