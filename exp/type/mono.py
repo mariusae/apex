@@ -546,6 +546,7 @@ def build(bold, out):
     for ch in "!¡":
         shapes[cmap[ord(ch)]] = B.wedge(shapes[cmap[ord(ch)]], u, *B.CELLED[bold])
     shapes[cmap[ord("@")]] = [[(x, y - B.AT * u, f) for x, y, f in c] for c in shapes[cmap[ord("@")]]]
+    shapes[cmap[ord("$")]] = B.dollar(shapes[cmap[ord("$")]], B.DOLLAR)
     roman = face.letters(shapes, WIDTH, OFF)
     # a star among a program's signs is one of them (`a * b`, `**`,
     # `/* */`), not a mark over a word as a text's is: on the line the

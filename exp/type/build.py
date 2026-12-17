@@ -36,7 +36,7 @@ logging.disable(logging.CRITICAL)  # Go's post table has a byte too many
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GO = os.path.join(HERE, "../../crates/apex-client/assets/fonts/go")
-VERSION = "0.129"
+VERSION = "0.130"
 SLANT = math.tan(math.radians(11))
 
 # The strokes' weight, down and across, per 1000 of the em, as measured.
@@ -60,6 +60,9 @@ FIGURE, POINT = {False: 632, True: 660}, {False: 316, True: 256}
 # its room is.
 FIGURED = 620
 
+# A slash's sides (see `SLASH`).
+SLASHED = 22
+
 # Left side, width of the letter itself (None: as Go has it), right side.
 ROMAN = {
     "a": (50, 478, 24), "b": (L, 478, O), "c": (O, 410, 48), "d": (O, 478, L), "e": (O, 440, 63),
@@ -81,10 +84,10 @@ ROMAN = {
     # the letters' height than the one before, and has less at its left
     "`": (40, None, 90),
     "(": (62, None, 44), ")": (44, None, 62), "[": (64, None, 36), "]": (36, None, 64), "{": (50, None, 38), "}": (38, None, 50),
-    # paths and flags are half of what apex shows: a slash with room
-    # (Lucida Grande's), a hyphen that is not a minus and does not run
+    # paths and flags are half of what apex shows: a slash that keeps
+    # a path one word, a hyphen that is not a minus and does not run
     # into the next
-    "/": (82, 360, 82), "\\": (82, 360, 82), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
+    "/": (SLASHED, None, SLASHED), "\\": (SLASHED, None, SLASHED), "-": (62, 330, 62), "­": (62, 330, 62), "‐": (62, 330, 62),
 }
 # Not a figure, but a figure wide.
 AS_FIGURE = "0123456789$*+=<>~#×÷−±¬≈≠≤≥≡€£¥¢"
@@ -127,33 +130,57 @@ CELLED = {False: (164, 64, 1), True: (212, 86, 1.04)}
 AT, STAR = 75, 1.08
 # A tilde's wave is as high again, and it is as wide in either weight.
 WAVE, WAVED = 1.3, {False: 530, True: 556}
-# A brace is told from a parenthesis, and from a bracket, by being a
-# wave, as Intel One Mono's is (the drawing is not its): from its hook
-# each half curls round, comes in to a bulge, and goes out to the point,
-# where the two meet thin. How wide it is in either weight; how far from
-# the point the curl is and the bulge, of that width; how far its hook's
-# end is over its top; how far short of the middle a half comes to the
-# point from; how much of its weight a half has there, and from how far;
-# its weight along the line to its weight down it; and how far the point
-# goes out past all that, or the curls are all of it. A wave is twice
-# a parenthesis's length of stroke in a little more room, and at a
-# stem's weight is a bold sign among light ones: it has three quarters
-# of it (Go's brace had seven eighths), which is half as much ink again
-# as a parenthesis has, as Intel One Mono's has. A bold one is wider,
-# and lighter by as much again, or its curls close.
-BRACE, BRACE_WEIGHT = {False: 365, True: 409}, {False: 0.76, True: 0.66}
-CURL, BULGE, LIFT, NIB, TAPER, ACROSS, REACH = 0.31, 0.70, 8, 0.10, (0.38, 150), 0.87, 25
+# A brace is told from a parenthesis, and from a bracket, by its point,
+# and by the wave it comes to it in: from its hook each half comes in to
+# its back, which leans out a little on the way down, and turns in to
+# the point, where the two meet thin. The wave is a calm one, and the
+# point short: a deep wave with a long point is a 3, or a xi, at a
+# text's size. How wide it is in either weight; how far from the point
+# its back is under the hook, and by the point, of that width; how far
+# its hook's end is over its top; how far short of the middle a half
+# comes to the point from; how much of its weight a half has there, and
+# from how far; its weight along the line to its weight down it; and
+# how far the point goes out past all that. It has four fifths of a
+# stem's weight (Go's brace had seven eighths): a wave is more stroke
+# than a parenthesis in a little more room, and at a stem's is a bold
+# sign among light ones. A bold one is wider, and lighter by as much
+# again, or its hooks close.
+BRACE, BRACE_WEIGHT = {False: 340, True: 380}, {False: 0.80, True: 0.70}
+CURL, BULGE, LIFT, NIB, TAPER, ACROSS, REACH = 0.43, 0.53, 8, 0.07, (0.5, 110), 0.87, 12
 # A bracket is told from a parenthesis by its feet: how much longer they
 # are (in the room it had: Lucida Grande's width still).
 FOOT = 40
-# A parenthesis is told from a stem beside it, an l's or a bar's. Lucida
-# Grande's is a text's: a shallow bow of a stem's weight from end to
-# end, which among stems is one more, a little bent. It is a pen's
-# stroke: how far it bows in either weight; its weight in the middle to
-# a stem's (a bold one's is no more than its stem: more, and it is a
-# crescent); how much of that it has at its ends, and from how far; and
-# how much of its height it is near upright for.
-PAREN = ({False: 180, True: 190}, {False: 1.12, True: 0.94}, 0.45, 330, 0.42)
+# A parenthesis is told from a stem beside it, an l's or a bar's, and
+# from a bracket: it is round, an arc of a circle from end to end, and
+# the two of a pair an oval round what they hold. Lucida Grande's is a
+# text's, a shallow bow of a stem's weight, which among stems is one
+# more, a little bent. It is a pen's stroke: how far it bows in either
+# weight; its weight in the middle to a stem's (a bold one's is no more
+# than its stem: more, and it is a crescent); how much of that it has at
+# its ends, and from how far; and how flat it is in the middle, to the
+# arc (more than 1, and it is upright there and turns at its ends, as a
+# bracket does).
+PAREN = ({False: 240, True: 248}, {False: 1.06, True: 0.92}, 0.5, 300, 1.0)
+# What encloses goes as far under the line as a p does, where Go's stops
+# short of it: a parenthesis that long can bow further.
+DEEP = 193
+# A slash is in a path more than it is a sign of division, and a path is
+# one word: from as deep as what encloses to as high, it is steep and
+# takes little room across, and has little at its sides (its foot is
+# under the letter before it, its top over the next). How steep, in
+# degrees, and its weight to Go's (its sides are `SLASHED`).
+SLASH = (74, 1.15)
+# An angle is a bracket in a program as often as a sign (`Vec<T>`,
+# `<div>`): as high as the signs are, and this wide, in a figure's room,
+# where a sign's width made of it two long arrows' heads.
+ANGLES, ANGLED = "<>", 400
+# A number sign is a grid, and Go's a figure wide: its counters are a
+# pixel at a text's size. How wide it is, and its room.
+HASH, HASHED = 636, 728
+# A dollar's stroke leans, by this (the tangent of four degrees and a
+# half), through an S that stands: Go's is upright, one more stem among
+# the figures'.
+DOLLAR = 0.079
 LUCIDA = {
     "-": (72, 434, 73), "­": (72, 434, 73), "‐": (72, 434, 73), "*": (45, None, 45), "|": (148, None, 149),
     "(": (50, None, 36), ")": (36, None, 50), "[": (68, None, 24), "]": (24, None, 68), "{": (44, None, 34), "}": (34, None, 44),
@@ -165,7 +192,7 @@ LUCIDA = {
 # And its bold's, where that is not the regular's made bold by rule.
 BOLDS = {
     "I": (90, None, 90), "J": (-34, None, 90), "Ĳ": (90, None, 90),
-    "-": (96, 446, 97), "­": (96, 446, 97), "‐": (96, 446, 97), "/": (102, 360, 103), "\\": (102, 360, 103), "|": (136, None, 136),
+    "-": (96, 446, 97), "­": (96, 446, 97), "‐": (96, 446, 97), "/": (SLASHED, None, SLASHED), "\\": (SLASHED, None, SLASHED), "|": (136, None, 136),
     "a": (40, 515, 33), "c": (42, 444, 46), "e": (42, 485, 59), "f": (32, 400, -21), "k": (90, 520, 22), "m": (90, 795, 84),
     "o": (42, 554, 42), "r": (90, 342, 22), "s": (76, 421, 68), "t": (37, 330, 39), "v": (18, 556, 20), "w": (36, 792, 34),
     "x": (33, 527, 30), "y": (15, 556, 12), "z": (60, 477, 54),
@@ -211,6 +238,13 @@ CHEVRONS = {  # what it weighs in either weight, and which way it looks
 # A round dot across, to the side of the square it is for: as much ink (2
 # over the root of pi, 1.13), and a little for the corners it has not.
 ROUND = 1.15
+# A comma is told from a point by its tail, and a semicolon from a colon:
+# a hair under a dot is a speck at a text's size, and Go's tail thins to
+# two fifths of a stem. The tail is a stroke: how far out past the head's
+# middle its end is, and how wide that end is cut, in the head's radius;
+# where its inner side leaves the head, and how far that side is led
+# before it turns; and how much longer the comma is than Go's.
+TAIL, TAILED = (1.42, 0.56, -0.5, 0.19), 24
 # A square is a dot, of a letter or a point, from this to this a side: to
 # `ROUNDS`, where it is to be made round (a bold mono's point is wide).
 DOT = (78, 165)
@@ -402,15 +436,20 @@ def brace(foot, top, wide, down, across):
     return [upper, [(x, 2 * mid - y, f) for x, y, f in upper][::-1]]
 
 
-def paren(foot, top, bow, down, tip, far, upright):
+def paren(foot, top, bow, down, tip, far, flat):
     """A left parenthesis from `foot` to `top`, its middle at 0: a pen's
     stroke `down` heavy there and `tip` of it at its ends."""
     mid, half = (top + foot) / 2, (top - foot) / 2
-    turn = bow * (1 - upright * 0.9)
+    # an arc of a circle through its ends and its middle, its handle at
+    # the middle `flat` times as long as that has
+    r = (half * half + bow * bow) / (2 * bow)
+    a = math.asin(half / r)
+    k = 4 / 3 * math.tan(a / 4) * r
+    dx, dy = k * math.sin(a), k * math.cos(a)
     way = [
         (bow, top),
-        ((turn, top - half * 0.30), (0, mid + half * upright), (0, mid)),
-        ((0, mid - half * upright), (turn, foot + half * 0.30), (bow, foot)),
+        ((bow - dx, top - dy), (0, mid + k * flat), (0, mid)),
+        ((0, mid - k * flat), (bow - dx, foot + dy), (bow, foot)),
     ]
     c = script.stroke(way, down, down * 0.8, ((tip, far), (tip, far)))
     # (its ends are cut across the stroke, and so go a little over)
@@ -438,19 +477,81 @@ def wedge(cs, u, top, foot, k):
     return out
 
 
+def dollar(cs, lean):
+    """A dollar sign whose stroke leans: Go's S without its stroke, the
+    counters the stroke closed open again, and the stroke over it, as
+    heavy as it was in them."""
+    outer = next(c for c in cs if ink(c))
+    holes = [c for c in cs if c is not outer]
+    ys = [y for _, y, _ in outer]
+    low, high = min(ys), max(ys)
+    ends = [x for x, y, _ in outer if y in (low, high)]
+    at, wide = (min(ends) + max(ends)) / 2, max(ends) - min(ends)
+    # the stroke's ends, over the S and under it, are the stroke's
+    outer = [p for p in outer if p[1] not in (low, high)]
+    upright = lambda c: [(i, a, b) for i, (a, b) in enumerate(zip(c, c[1:] + c[:1])) if a[0] == b[0] and a[2] & b[2] & 1]
+    for hole in holes:
+        # its side that is the stroke's, and the rest of it from there
+        i, a, b = max(upright(hole), key=lambda e: abs(e[1][1] - e[2][1]))
+        rest = hole[i + 1 :] + hole[: i + 1]
+        # and the S's side the stroke was, at its other side: across it
+        # from the one to the other
+        lo, hi = sorted((a[1], b[1]))
+        over = lambda e: min(e[1][1], e[2][1]) < hi and max(e[1][1], e[2][1]) > lo and (e[1][0] - at) * (a[0] - at) < 0
+        j, c, _ = min((e for e in upright(outer) if over(e)), key=lambda e: abs(e[1][0] - a[0]))
+        wide = min(wide, abs(c[0] - a[0]))
+        outer = outer[: j + 1] + rest + outer[j + 1 :]
+    mid = (low + high) / 2
+    to = lambda x, y: (x + (y - mid) * lean, y, 1)
+    left, right = at - wide / 2, at + wide / 2
+    return [outer, [to(left, low), to(left, high), to(right, high), to(right, low)]]
+
+
+def stands(cs):
+    """An at sign whose ring stands: Go's leans as an italic does, ring
+    and letter, and among upright letters is the one that does. By the
+    ring's own lean, from its foot to its top."""
+    on = [p for p in cs[0] if p[2] & 1]
+    top, foot = max(on, key=lambda p: p[1]), min(on, key=lambda p: p[1])
+    lean = (top[0] - foot[0]) / (top[1] - foot[1])
+    mid = (top[1] + foot[1]) / 2
+    return [[(x - (y - mid) * lean, y, f) for x, y, f in c] for c in cs]
+
+
 def centre(cs):
     """The middle of `cs`, across and up."""
     ys = [y for c in cs for _, y, _ in c]
     return sum(extent(cs)) / 2, (min(ys) + max(ys)) / 2
 
 
-def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE, caps=CAPS):
+def signs(font, u, weight, bold, which="`^~{}[]()|/\\$@", upright=None, braced=BRACE, caps=CAPS, deep=None):
     """The signs of `which` drawn anew, by `font`'s glyphs (see `TICK`
     and what follows it); those of `upright` as high again as they are to
-    be made this wide. A brace is `braced` wide."""
+    be made this wide. A brace is `braced` wide. What encloses goes
+    `deep` under the line, where that is not as deep as it was."""
     cmap, glyf = font.getBestCmap(), font["glyf"]
     was = lambda ch: contours(glyf[cmap[ord(ch)]])
     out = {}
+    # how far what encloses goes, in the em's thousandths
+    def reach(ch):
+        ys = [y / u for c in was(ch) for _, y, _ in c]
+        return (-deep if deep else min(ys)), max(ys)
+
+    if "$" in which:
+        out[cmap[ord("$")]] = dollar(was("$"), DOLLAR)
+    if "@" in which:
+        out[cmap[ord("@")]] = stands(was("@"))
+    for ch, way in (("/", 1), ("\\", -1)):
+        if ch in which:
+            (c,) = was("/")
+            foot, top = reach("(")
+            steep, more = SLASH
+            high = max(y for _, y, _ in c)
+            t = sorted(x for x, y, _ in c if y == high)
+            wide, run = (t[-1] - t[0]) / u * more, (top - foot) / math.tan(math.radians(steep))
+            k = [(0, foot), (run, top), (run + wide, top), (wide, foot)]
+            k = k if way > 0 else [(run + wide - x, y) for x, y in reversed(k)]
+            out[cmap[ord(ch)]] = [[(x * u, y * u, 1) for x, y in k]]
     if "`" in which:
         (c,) = was("`")
         top, foot, lean, more = TICK
@@ -473,16 +574,14 @@ def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE, 
     if "~" in which:
         out[cmap[ord("~")]] = taller(was("~"), WAVE, weight)
     if "{" in which:
-        ys = [y / u for c in was("{") for _, y, _ in c]
         down = stem(was("H"), FIGURES_HIGH * u / 4) / u * BRACE_WEIGHT[bold]
         wide = braced[bold]
-        cs = brace(min(ys), max(ys), wide, down, down * ACROSS)
+        cs = brace(*reach("{"), wide, down, down * ACROSS)
         out[cmap[ord("{")]] = [[(x * u, y * u, f) for x, y, f in c] for c in cs]
         out[cmap[ord("}")]] = [[((wide - x) * u, y * u, f) for x, y, f in c][::-1] for c in cs]
     if "(" in which:
-        ys = [y / u for c in was("(") for _, y, _ in c]
         bow, heavy, tip, far, straight = PAREN
-        cs = paren(min(ys), max(ys), bow[bold], stem(was("H"), FIGURES_HIGH * u / 4) / u * heavy[bold], tip, far, straight)
+        cs = paren(*reach("("), bow[bold], stem(was("H"), FIGURES_HIGH * u / 4) / u * heavy[bold], tip, far, straight)
         wide = max(x for c in cs for x, _, _ in c)
         out[cmap[ord("(")]] = [[(x * u, y * u, f) for x, y, f in c] for c in cs]
         out[cmap[ord(")")]] = [[((wide - x) * u, y * u, f) for x, y, f in c][::-1] for c in cs]
@@ -492,6 +591,12 @@ def signs(font, u, weight, bold, which="`^~{}[]()", upright=None, braced=BRACE, 
             xs = sorted({round(x * way) for c in cs for x, _, _ in c})
             edge = next(x for x in xs if x > xs[0] + 20 * u)  # the stem's far side
             out[cmap[ord(ch)]] = [[(x + way * FOOT * u if x * way > edge + 10 * u else x, y, f) for x, y, f in c] for c in cs]
+    for ch in "[]|":
+        if ch in which and deep:
+            # (its foot, and what is at its foot, that much lower)
+            cs = out.get(cmap[ord(ch)]) or was(ch)
+            low = min(y for c in cs for _, y, _ in c)
+            out[cmap[ord(ch)]] = [[(x, y - (deep * u + low) if y < 0 else y, f) for x, y, f in c] for c in cs]
     for ch, wide in (upright or {}).items():
         cs = was(ch)
         lo, hi = extent(cs)
@@ -523,7 +628,9 @@ class Sans:
     def room(self, ch):
         """How wide the room is that `ch` is put in the middle of, if it
         is put in one."""
-        if self.own and ch in SIGNS:
+        if self.own and ch == "#":
+            return HASHED
+        if self.own and ch in SIGNS and ch not in ANGLES:
             return SIGN
         if ch in STANDING:
             return self.figure
@@ -536,6 +643,8 @@ class Sans:
     def wide(self, ch):
         """How wide `ch` itself is made in its room, where that is not
         as wide as it was."""
+        if self.own and ch in ANGLES + "#":
+            return HASH if ch == "#" else ANGLED
         return WAVED[self.bold] if ch == "~" else SIGNED if self.own and ch in SIGNS else None
 
     def stretch(self, cs, k, ch=""):
@@ -632,7 +741,7 @@ def refit(font, face, shapes=None):
     u = face.u
     cmap, glyf, hmtx = font.getBestCmap(), font["glyf"], font["hmtx"]
     was = {g: contours(glyf[g]) if glyf[g].numberOfContours > 0 else [] for g in font.getGlyphOrder()}
-    was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}, caps=CAPITAL if face.own else CAPS))
+    was.update(signs(font, u, face.stroke[1], face.bold, upright={ch: SIGNED for ch in UPRIGHT if face.wide(ch)}, caps=CAPITAL if face.own else CAPS, deep=DEEP))
     was.update(shapes or {})
     star = closed(was[cmap[ord("*")]])
     mx, my = centre(star)
@@ -865,13 +974,16 @@ def arc(x, y, r, a, b):
 
 def comma(r, foot):
     """A round head at the origin, and from its right side a tail that
-    narrows as it turns under, down to `foot`."""
-    line = -r / ROUND  # what the square head stood on
-    drop = line - foot
-    at = -math.degrees(math.acos(0.3))  # where the tail leaves the head, within
+    sweeps under it and out past its left, down to `foot`: a stroke, cut
+    across at its end, and not a hair (`TAIL`)."""
+    out, cut, root, lead = TAIL
+    tip, end = (-r * out + r * cut, foot), (-r * out, foot + r * cut)
+    at = -math.degrees(math.acos(root))  # where the tail's inner side leaves the head
+    x, y = r * math.cos(math.radians(at)), r * math.sin(math.radians(at))
+    far = x + r * lead - end[0]
     return [
-        (r, 0, 1), (r, line - drop * 0.72, 0), (-r * 0.62, foot, 1),
-        (-r * 0.62, line - drop * 0.76, 1), (r * 0.3, line - drop * 0.56, 0), (r * 0.3, r * math.sin(math.radians(at)), 1),
+        (r, 0, 1), (r, foot + r - tip[0], 0), (*tip, 1),
+        (*end, 1), (end[0] + far, end[1] + far, 0), (x, y, 1),
     ] + arc(0, 0, r, at, -360)[:-1]
 
 
@@ -898,8 +1010,11 @@ def rounded(cs, lean, u):
             down = max(low) - min(low) < 0.9 * w
             tip = (low if down else high)[0]
             sx, sy = 1 if tip < x else -1, 1 if down else -1
-            y = top - w / 2 if down else foot + w / 2
-            k = [(x + sx * a, y + sy * b, f) for a, b, f in comma(w / 2 * ROUND, w / 2 - h)]
+            # (longer at its tail, which is no higher for it: one that
+            # goes up has its head lower)
+            more = TAILED * u
+            y = top - w / 2 if down else foot + w / 2 - more
+            k = [(x + sx * a, y + sy * b, f) for a, b, f in comma(w / 2 * ROUND, w / 2 - h - more)]
             out.append([(a + b * lean, b, f) for a, b, f in (k if sx == sy else k[::-1])])
         else:
             out.append(c)
