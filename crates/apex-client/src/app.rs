@@ -3218,7 +3218,7 @@ impl Acme {
         }
         let (view, term) = (self.caret_view, self.caret_term);
         let t = self.caret_since.elapsed().as_millis();
-        // steady when blinking is off (View ▸ Blink Cursor)
+        // steady when blinking is off (Settings ▸ Behaviour)
         let on = !crate::theme::blink() || t < 500 || ((t - 500) / 530) % 2 == 1;
         if on != self.caret_on {
             self.caret_on = on;

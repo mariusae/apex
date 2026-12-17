@@ -91,7 +91,7 @@ pub fn toggle_contrast(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// View ▸ Blink Cursor toggled: kept, the menus remade with the mark,
+/// Settings ▸ Blink the cursor toggled: kept, the menus remade with the mark,
 /// every window drawn again.
 pub fn toggle_blink(cx: &mut App) {
     crate::theme::set_blink(!crate::theme::blink());

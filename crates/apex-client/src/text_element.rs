@@ -743,9 +743,16 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 
 /// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
 /// keys' (`keys`), the accent's and a little wider, or the plain dark one;
-/// hollow where nothing typed would take (`hollow`).
+/// hollow where nothing typed would take (`hollow`). With blinking off,
+/// acme's tick, in the same inks.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
+    if !crate::theme::blink() && !hollow {
+        for b in tick(at, tall, window.scale_factor()) {
+            window.paint_quad(fill(b, rgb(if keys { th.accent } else { th.text })));
+        }
+        return;
+    }
     let (wide, inset, ink) = match (keys, hollow) {
         (true, false) => (2., 0., th.accent),
         (true, true) => (3., 0., th.accent),
@@ -758,6 +765,16 @@ pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: b
     } else {
         fill(b, rgb(ink)).corner_radii(px(wide / 2.))
     });
+}
+
+/// acme's tick with its middle at `at.x`: a line a point wide, and a square
+/// of three at each end of it. The line is on the device's pixels, and the
+/// squares go by it, or one could be a pixel off its middle.
+fn tick(at: Point<Pixels>, tall: Pixels, scale: f32) -> [Bounds<Pixels>; 3] {
+    let x = px((f32::from(at.x - px(0.5)) * scale).round() / scale);
+    let bell = px(3.).min(tall);
+    let end = |y| Bounds::new(point(x - px(1.), y), size(px(3.), bell));
+    [Bounds::new(point(x, at.y), size(px(1.), tall)), end(at.y), end(at.y + tall - bell)]
 }
 
 /// Font `id`'s zero, and the slashed zero to draw in its place, where the
@@ -4699,6 +4716,9 @@ impl Element for TextElement {
                             let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
                             let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
                             let (y, tall) = stand.span(base, lh, card, window.scale_factor());
+                            // (on a text's first row, moved down into sight:
+                            // over it is the tag, and it would be cut)
+                            let y = if card.is_none() && top >= bounds.top() { y.max(bounds.top()) } else { y };
                             let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
                             let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
                             (point(origin.x + x(d) - x(ds) + lean, y), tall)
@@ -5661,6 +5681,22 @@ mod caret_tests {
         assert_eq!(s.span(base, px(17.), Some((px(-3.), px(20.))), 2.), (px(-1.), px(17.)));
         assert_eq!(s.span(base, px(17.), Some((px(0.), px(17.))), 2.), (px(1.), px(13.)));
         assert_eq!(s.span(base, px(17.), Some((px(7.), px(8.))), 2.).1, px(0.));
+    }
+
+    #[test]
+    fn acmes_tick_is_a_line_with_a_square_at_each_end() {
+        // wherever its middle comes, the line is on whole pixels and the
+        // squares are a point past it each side
+        for x in [100., 100.2, 100.37, 100.5, 100.9] {
+            let [line, over, under] = tick(point(px(x), px(5.)), px(17.), 2.);
+            assert_eq!(f32::from(line.left()) * 2., (f32::from(line.left()) * 2.).round());
+            assert!((f32::from(line.center().x) - x).abs() <= 0.26);
+            assert_eq!((line.size, line.top()), (size(px(1.), px(17.)), px(5.)));
+            for b in [over, under] {
+                assert_eq!((b.size, b.center().x), (size(px(3.), px(3.)), line.center().x));
+            }
+            assert_eq!((over.top(), under.bottom()), (line.top(), line.bottom()));
+        }
     }
 
     #[test]

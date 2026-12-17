@@ -763,7 +763,8 @@ pub fn set_sidebar(on: bool) {
 static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, the cursor blinking (on by default): the keys' caret (and a terminal's
 /// cursor) blinks, or stays on -- the key window's ring says where the
-/// keys go too.
+/// keys go too. Off, every caret is drawn as acme's tick, which does not
+/// blink (`text_element::paint_caret`).
 static BLINK: AtomicBool = AtomicBool::new(true);
 
 pub fn blink() -> bool {
