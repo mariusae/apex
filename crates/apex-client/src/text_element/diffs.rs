@@ -359,7 +359,7 @@ impl<'a> DiffSet<'a> {
         let mut li = shape(window, &self.text.slice(from, e), from, e, nl, &self.mono, hl, fade, Some(wrap), px(0.), None, None);
         li.start = s;
         li.indent = x0 + self.gutter + pad;
-        let (lift, tall) = ink(window, &self.mono);
+        let (lift, stand) = (ink_lift(window, &self.mono), Stand::of(window, &self.mono));
         let (tint, base) = match side {
             Side::Same => (None, self.inks.dim),
             Side::Del => (Some(self.inks.del_bg), self.inks.del),
@@ -372,7 +372,7 @@ impl<'a> DiffSet<'a> {
             d.emph = emph.iter().map(|&(a, b)| (li.to_disp(a), li.to_disp(b))).filter(|(a, b)| a < b).collect();
             d.emph_ink = rgb(self.inks.emph(t, base));
         }
-        let mut deco = Deco::plain(lift, tall);
+        let mut deco = Deco::plain(lift, stand);
         // its number, at the gutter's right, in the ink of what it is
         if let Some(n) = num {
             let word = n.to_string();
@@ -469,7 +469,7 @@ impl<'a> DiffSet<'a> {
         };
         (li.start, li.end) = (s, e);
         li.indent = x;
-        let (lift, tall) = ink(window, &fs);
+        let (lift, stand) = (ink_lift(window, &fs), Stand::of(window, &fs));
         let mut d = DiffDeco::at(px(0.));
         let shut = self.view.lines.iter().find(|l| l.start == s).and_then(|l| file_of(&l.what)).is_some_and(|f| self.shut.contains(&f));
         d.dot = Some((self.cell * 1.5, rgb(match f.kind {
@@ -510,7 +510,7 @@ impl<'a> DiffSet<'a> {
             after += w + self.cell * 2.;
         }
         d.high = li.lh * li.subs.len() as f32;
-        let mut deco = Deco::plain(lift, tall);
+        let mut deco = Deco::plain(lift, stand);
         deco.diff = Some(Box::new(d));
         li.deco = Some(Box::new(deco));
         // air about it, and more between one file and the next
@@ -560,11 +560,11 @@ impl<'a> DiffSet<'a> {
         for c in &mut li.colors {
             c.2 = rgb(th.text_dim);
         }
-        let (lift, tall) = ink(window, &fs);
+        let (lift, stand) = (ink_lift(window, &fs), Stand::of(window, &fs));
         let mut d = DiffDeco::at(px(0.));
         d.pill = Some(Pill { x0, x1, file, hunk, up, down });
         d.high = li.lh;
-        let mut deco = Deco::plain(lift, tall);
+        let mut deco = Deco::plain(lift, stand);
         deco.diff = Some(Box::new(d));
         li.deco = Some(Box::new(deco));
         li.above = px(PILL_AIR + 4.);
@@ -626,8 +626,8 @@ impl<'a> DiffSet<'a> {
                         }
                     }
                 }
-                let (lift, tall) = ink(window, &self.mono);
-                li.deco = Some(Box::new(Deco::plain(lift, tall)));
+                let (lift, stand) = (ink_lift(window, &self.mono), Stand::of(window, &self.mono));
+                li.deco = Some(Box::new(Deco::plain(lift, stand)));
                 li
             }
         };
@@ -1056,7 +1056,7 @@ new file mode 100644
             (li.gone, li.lh, li.indent) = (false, px(20.), px(x0 + 60.));
             let mut d = DiffDeco::at(px(x0));
             d.high = px(20.);
-            let mut deco = Deco::plain(px(0.), px(0.));
+            let mut deco = Deco::plain(px(0.), Stand::default());
             deco.mark = Some(Mark::Number(gpui::ShapedLine::default(), px(x0 + 20.)));
             deco.diff = Some(Box::new(d));
             li.deco = Some(Box::new(deco));

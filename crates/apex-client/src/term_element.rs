@@ -10,7 +10,7 @@ use apex_core::{Cell, TermId, ViewId, WindowId};
 use apex_server::term::{FLAG_BOLD, FLAG_ITALIC, FLAG_UNDERLINE, FLAG_WRAP};
 
 use crate::app::Acme;
-use crate::text_element::{font_for, rgb, FontSpec, LANE, MARGIN};
+use crate::text_element::{caret_frame, caret_lean, font_for, glide_caret, paint_caret, rgb, CaretKey, FontSpec, Stand, LANE, MARGIN};
 
 pub struct TermLayout {
     pub bounds: Bounds<Pixels>,
@@ -300,6 +300,8 @@ impl Element for TermElement {
             // and underlines all of one order, each kind drawn in a batch,
             // instead of every glyph placed among all that is drawn so far
             // -- which, a cell at a time, was most of a frame's work
+            // (and where the cursor's row's baseline is, for the caret)
+            let mut base_at = None;
             window.paint_layer(|window| {
                 for (i, row) in pp.rows.iter().enumerate() {
                     let y = origin.y + lh * i as f32;
@@ -315,6 +317,9 @@ impl Element for TermElement {
                         // otherwise push the rest of the row along with it
                         let line = window.text_system().shape_line(row.text.clone(), pp.fontspec.size, &row.runs, None);
                         let base = y + (lh - line.ascent - line.descent) / 2. + line.ascent;
+                        if pp.cursor.is_some_and(|c| c.1 as usize == i) {
+                            base_at = Some(base);
+                        }
                         for run in &line.runs {
                             for g in &run.glyphs {
                                 let col = row.cols.get(g.index).copied().unwrap_or_default();
@@ -355,15 +360,20 @@ impl Element for TermElement {
                 if pp.exited {
                     window.paint_quad(outline(Bounds::new(point(x, y), size(pp.cell_w, lh)), rgb(th.text), BorderStyle::Solid));
                 } else {
-                    match pp.keys {
-                        Some(true) => {
-                            // gliding there, with Smooth Cursor on
-                            let frame = crate::text_element::caret_frame(bounds, pp.view.0, px(0.));
-                            let at = crate::text_element::glide_caret(&self.acme, crate::text_element::CaretKey::Term(self.window), frame, point(x, y), window, cx);
-                            window.paint_quad(fill(Bounds::new(point(at.x - px(0.5), at.y + px(1.)), size(px(2.), lh - px(2.))), rgb(th.accent)).corner_radii(px(1.)))
-                        }
-                        Some(false) => {}
-                        None => window.paint_quad(fill(Bounds::new(point(x, y + px(2.)), size(px(1.5), lh - px(4.))), rgb(th.text)).corner_radii(px(0.75))),
+                    let stand = Stand::of(window, &pp.fontspec);
+                    let base = base_at.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
+                    let (top, tall) = stand.span(base, (y, y + lh), window.scale_factor());
+                    // (a cell is a character of the row's text)
+                    let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
+                    let before = (cx_ as usize).checked_sub(1).and_then(cell);
+                    let mut at = point(x + caret_lean(before, cell(cx_ as usize)), top);
+                    if pp.keys == Some(true) {
+                        // gliding there, with Smooth Cursor on
+                        let frame = caret_frame(bounds, pp.view.0, px(0.));
+                        at = glide_caret(&self.acme, CaretKey::Term(self.window), frame, at, window, cx);
+                    }
+                    if pp.keys != Some(false) {
+                        paint_caret(window, at, tall, pp.keys.is_some(), false);
                     }
                 }
             }

@@ -643,7 +643,7 @@ thread_local! {
     /// Each font's zero and slashed zero, by the font gpui draws with
     /// (none for most): looked for once per font.
     static ZEROS: RefCell<std::collections::HashMap<FontId, Option<(GlyphId, GlyphId)>>> = RefCell::new(std::collections::HashMap::new());
-    static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32)>> = RefCell::new(std::collections::HashMap::new());
+    static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32, f32)>> = RefCell::new(std::collections::HashMap::new());
     static CAPS: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
 }
 
@@ -658,7 +658,7 @@ fn ink_lift(window: &Window, fs: &FontSpec) -> Pixels {
 }
 
 /// `ink_lift`, and how tall the ink is, from the tallest ascender to the
-/// deepest descender: what a caret spans (a little more), not the line.
+/// deepest descender.
 fn ink(window: &Window, fs: &FontSpec) -> (Pixels, Pixels) {
     ink_in(window.text_system(), fs, window.scale_factor())
 }
@@ -672,21 +672,104 @@ pub fn label_chip(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, 
 }
 
 fn ink_in(ts: &gpui::TextSystem, fs: &FontSpec, scale: f32) -> (Pixels, Pixels) {
+    let (lift, over, under) = ink_of(ts, fs);
+    let snap = |v: f32| px((v * scale).round() / scale);
+    (snap(lift), snap(over + under))
+}
+
+/// A face's ink at its size: its lift (`ink_lift`), and how far it goes
+/// over the baseline and under it.
+fn ink_of(ts: &gpui::TextSystem, fs: &FontSpec) -> (f32, f32, f32) {
     let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
-    let (lift, tall) = LIFT.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
+    LIFT.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
         let id = ts.resolve_font(&fs.font);
         let (asc, desc) = (f32::from(ts.ascent(id, fs.size)), f32::from(ts.descent(id, fs.size)).abs());
         // typographic bounds are y-up from the baseline
         let bounds = |cs: &str| cs.chars().filter_map(|c| ts.typographic_bounds(id, fs.size, c).ok()).collect::<Vec<_>>();
         let top = bounds("bdfhklI").iter().map(|b| f32::from(b.origin.y + b.size.height)).fold(0., f32::max);
         let bottom = bounds("gjpqy").iter().map(|b| -f32::from(b.origin.y)).fold(0., f32::max);
-        let lift = if top > 0. && bottom > 0. { (((asc - top) - (desc - bottom)) / 2.).clamp(0., f32::from(fs.line_height) / 4.) } else { 0. };
-        let tall = if top > 0. && bottom > 0. { top + bottom } else { asc + desc };
-        LIFT.with(|m| m.borrow_mut().insert(key, (lift, tall)));
-        (lift, tall)
+        let all = if top > 0. && bottom > 0. { ((((asc - top) - (desc - bottom)) / 2.).clamp(0., f32::from(fs.line_height) / 4.), top, bottom) } else { (0., asc, desc) };
+        LIFT.with(|m| m.borrow_mut().insert(key, all));
+        all
+    })
+}
+
+/// How a caret stands in a line set in a face: from a little over its
+/// ascenders to as far under the baseline as it is over the capitals,
+/// near enough -- three quarters of a descender, and not all of one: most
+/// letters have none, and beside them a caret that went as far hung low.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stand {
+    /// The face's own, by which gpui places a baseline: what there is to
+    /// go by in a line with nothing in it.
+    ascent: Pixels,
+    descent: Pixels,
+    over: Pixels,
+    under: Pixels,
+}
+
+impl Stand {
+    pub fn of(window: &Window, fs: &FontSpec) -> Stand {
+        let ts = window.text_system();
+        let id = ts.resolve_font(&fs.font);
+        let (_, over, under) = ink_of(ts, fs);
+        Stand::new(ts.ascent(id, fs.size), px(f32::from(ts.descent(id, fs.size)).abs()), over, under, window.scale_factor())
+    }
+
+    /// Of a face whose ink goes `over` the baseline and `under` it, to the
+    /// device's pixel.
+    fn new(ascent: Pixels, descent: Pixels, over: f32, under: f32, scale: f32) -> Stand {
+        let snap = |v: f32| px((v * scale).round() / scale);
+        Stand { ascent, descent, over: snap(over + 1.), under: snap(under * 0.75) }
+    }
+
+    /// Where the baseline is in a row `lh` high from `top`, its glyphs
+    /// lifted by `lift`: `layout`'s, or an empty line's.
+    pub fn baseline(&self, layout: &LineLayout, top: Pixels, lh: Pixels, lift: Pixels) -> Pixels {
+        let (a, d) = if layout.runs.is_empty() { (self.ascent, self.descent) } else { (layout.ascent, layout.descent) };
+        top + (lh - a - d) / 2. + a - lift
+    }
+
+    /// The caret's top and its height, the baseline at `base`, kept a pixel
+    /// in from `room`'s top and bottom. The baseline is the glyphs', to
+    /// the device's pixel as gpui takes it for them.
+    pub fn span(&self, base: Pixels, room: (Pixels, Pixels), scale: f32) -> (Pixels, Pixels) {
+        let base = px((f32::from(base) * scale - 0.5).ceil() / scale);
+        let top = (base - self.over).max(room.0 + px(1.));
+        (top, ((base + self.under).min(room.1 - px(1.)) - top).max(px(0.)))
+    }
+}
+
+/// How far a caret leans from the middle of the gap it is in, between
+/// `before` and `after` (none at a line's ends): the gap between two
+/// letters is less than the caret is wide, so beside a blank it goes half a
+/// point that way, off the letter at its other side.
+pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
+    let blank = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    match (blank(before), blank(after)) {
+        (true, false) => px(-0.5),
+        (false, true) => px(0.5),
+        _ => px(0.),
+    }
+}
+
+/// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
+/// keys' (`keys`), the accent's and a little wider, or the plain dark one;
+/// hollow where nothing typed would take (`hollow`).
+pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: bool, hollow: bool) {
+    let th = crate::theme::theme();
+    let (wide, inset, ink) = match (keys, hollow) {
+        (true, false) => (2., 0., th.accent),
+        (true, true) => (3., 0., th.accent),
+        (false, false) => (1.5, 0.5, th.text),
+        (false, true) => (2.5, 0.5, th.text),
+    };
+    let b = Bounds::new(point(at.x - px(wide / 2.), at.y + px(inset)), size(px(wide), (tall - px(inset * 2.)).max(px(0.))));
+    window.paint_quad(if hollow {
+        gpui::quad(b, px(1.), gpui::transparent_black(), px(1.), rgb(ink), gpui::BorderStyle::Solid)
+    } else {
+        fill(b, rgb(ink)).corner_radii(px(wide / 2.))
     });
-    let snap = |v: f32| px((v * scale).round() / scale);
-    (snap(lift), snap(tall))
 }
 
 /// Font `id`'s zero, and the slashed zero to draw in its place, where the
@@ -2381,9 +2464,9 @@ impl Foot {
 /// What a document's line has besides its glyphs. Every x is from the
 /// text's left, not the line's indent.
 pub struct Deco {
-    /// The line's face's ink: how far it is lifted, and how tall it is.
+    /// How far the line's face's ink is lifted, and how a caret stands in it.
     lift: Pixels,
-    tall: Pixels,
+    stand: Stand,
     /// A block's wash under the line (a code block's, a prompt's).
     wash: Option<Wash>,
     /// Inline code, on a small wash each; what is struck through: display
@@ -2419,9 +2502,10 @@ pub struct Deco {
 }
 
 impl Deco {
-    /// A line with nothing but its glyphs, their ink `lift`ed and `tall`.
-    fn plain(lift: Pixels, tall: Pixels) -> Deco {
-        Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() }
+    /// A line with nothing but its glyphs, their ink `lift`ed and a caret's
+    /// `stand`.
+    fn plain(lift: Pixels, stand: Stand) -> Deco {
+        Deco { lift, stand, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() }
     }
 }
 
@@ -2840,8 +2924,8 @@ impl<'a> DocSet<'a> {
         let dim = dl.container == Container::Aside || dl.fold.is_some() || matches!(dl.block, Block::Summary(_) | Block::Matter);
         let ink_ = rgb(if dim { th.text_dim } else { th.text });
         let fs = FontSpec { font: face.clone(), size, line_height: lh, tabstop: self.plain.tabstop };
-        let (lift, tall) = ink(window, &fs);
-        let mut deco = Deco { lift, tall, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() };
+        let (lift, stand) = (ink_lift(window, &fs), Stand::of(window, &fs));
+        let mut deco = Deco { lift, stand, wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: matches!(dl.block, Block::Entry { .. }), figure: None, code: None, lang: None, tint: None, diff: None, cells: Vec::new() };
         let (mut above, mut below) = (px(0.), px(0.));
         // where it is set in from: a quote's bars, a fold's lines under
         // its chevron, a list's levels (the marker in the indent, so the
@@ -4618,13 +4702,24 @@ impl Element for TextElement {
                             }
                             crate::icons::paint_at(window, i, c, side, ink, cx);
                         }
+                        // where a caret before display byte `d` is drawn, on row
+                        // `sub`, which starts at `ds`: its middle, its top, and how
+                        // tall it is -- in the line, or the card a tag's is in
+                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize| {
+                            let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
+                            let top = ly + lh * sub as f32;
+                            let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
+                            let (y, tall) = stand.span(base, (top - ext, top + lh + ext), window.scale_factor());
+                            let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
+                            let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
+                            (point(origin.x + x(d) - x(ds) + lean, y), tall)
+                        };
                         // the path's picker's caret, in what is typed in the head
                         if let Some(d) = line.caret {
                             let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
                             let (ds, _) = line.subs[sub];
-                            let tall = (ink(window, &pp.fontspec).1 + px(2.)).min(lh + ext * 2. - px(2.));
-                            let at = point(origin.x + x(d) - x(ds) - px(0.5), ly + lh * sub as f32 + (lh - tall) / 2.);
-                            window.paint_quad(fill(Bounds::new(at, size(px(2.), tall)), rgb(crate::theme::theme().accent)).corner_radii(px(1.)));
+                            let (at, tall) = caret_at(window, d, sub, ds);
+                            paint_caret(window, at, tall, true, false);
                         }
                         // the divider before the user's words, a hairline as tall
                         // as the ink
@@ -4640,9 +4735,9 @@ impl Element for TextElement {
                             window.paint_quad(fill(Bounds::new(point(mid - px(0.5), sy), size(px(1.), tall)), rgb(th.body_border)));
                         }
 
-                        // the tick, as a Mac text view's caret: a plain line, a
-                        // little in from the row's top and bottom. A header's is
-                        // left out where it only sits at its start, as every
+                        // the tick, as a Mac text view's caret: a plain line in the
+                        // middle of its gap (`caret_at`). A header's is left out where
+                        // it only sits at its start, as every
                         // one's does until it is typed in or clicked in
                         // The keys' view has the blue one, a little wider, which
                         // blinks as iOS's does -- and which, being the one, says
@@ -4661,31 +4756,15 @@ impl Element for TextElement {
                                 }
                             }
                             let (ds, _) = line.subs[sub];
-                            let cx_ = origin.x + x(d) - x(ds);
-                            let ty = ly + lh * sub as f32;
-                            let th = crate::theme::theme();
-                            // as tall as the ink (ascender to descender) and a pixel
-                            // over each way, centred on the line as the ink is --
-                            // not the line's height, which a tag's air makes taller
-                            let tall = (line.deco.as_ref().map_or_else(|| ink(window, &pp.fontspec).1, |d| d.tall) + px(2.)).min(lh + ext * 2. - px(2.));
-                            let cy = ty + (lh - tall) / 2.;
+                            let (mut at, tall) = caret_at(window, d, sub, ds);
                             if keys {
                                 // gliding there, with Smooth Cursor on
                                 let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
-                                let at = glide_caret(&self.acme, CaretKey::View(self.view), frame, point(cx_, cy), window, cx);
-                                let (cx_, cy) = (at.x, at.y);
-                                if pp.fenced {
-                                    // another client leads: nothing typed takes, and the
-                                    // caret is hollow (`standing`)
-                                    window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(1.), cy), size(px(3.), tall)), px(1.), gpui::transparent_black(), px(1.), rgb(th.accent), gpui::BorderStyle::Solid));
-                                } else {
-                                    window.paint_quad(fill(Bounds::new(point(cx_ - px(0.5), cy), size(px(2.), tall)), rgb(th.accent)).corner_radii(px(1.)));
-                                }
-                            } else if pp.fenced {
-                                window.paint_quad(gpui::quad(Bounds::new(point(cx_ - px(0.5), cy + px(0.5)), size(px(2.5), tall - px(1.))), px(1.), gpui::transparent_black(), px(1.), rgb(th.text), gpui::BorderStyle::Solid));
-                            } else {
-                                window.paint_quad(fill(Bounds::new(point(cx_, cy + px(0.5)), size(px(1.5), tall - px(1.))), rgb(th.text)).corner_radii(px(0.75)));
+                                at = glide_caret(&self.acme, CaretKey::View(self.view), frame, at, window, cx);
                             }
+                            // (fenced, another client leads, and nothing typed
+                            // takes: hollow, `standing`)
+                            paint_caret(window, at, tall, keys, pp.fenced);
                         }
                     }
                     if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
@@ -4830,7 +4909,7 @@ mod doc_tests {
         let mut l = line(start, 1, 18., up, 0.);
         l.y = px(y + up);
         let wash = Wash { x0: px(10.), x1: px(x1), up: px(up), down: px(0.), top: first, bottom: false, radius: 6. };
-        l.deco = Some(Box::new(Deco { lift: px(0.), tall: px(0.), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None, diff: None, cells: Vec::new() }));
+        l.deco = Some(Box::new(Deco { lift: px(0.), stand: Stand::default(), wash: Some(wash), chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: None, code: Some((code, first)), lang: None, tint: None, diff: None, cells: Vec::new() }));
         l
     }
 
@@ -5020,7 +5099,7 @@ mod doc_tests {
     fn figure(start: usize, end: usize, high: f32) -> LineInfo {
         let faces = apex_mermaid::draw::Faces { text: font("a"), mono: font("a") };
         let fig = Figure::Scene { scene: Default::default(), scale: 1., faces };
-        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), tall: px(0.), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None, diff: None, cells: Vec::new() })
+        LineInfo::figure(start, end, true, px(24.), high, Deco { lift: px(0.), stand: Stand::default(), wash: None, chips: Vec::new(), strikes: Vec::new(), bars: Vec::new(), mark: None, rule: None, entry: false, figure: Some(fig), code: None, lang: None, tint: None, diff: None, cells: Vec::new() })
     }
 
     #[test]
@@ -5560,5 +5639,49 @@ mod tab_tests {
         // a word longer than the row is cut where it overflows
         let (_, _, rows) = tab_layout(&cells("aaaaaaaaa", 10.), 30., Some(40.));
         assert_eq!(rows, vec![4, 8]);
+    }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+
+    /// Apex's faces at 13: their ascent and descent, and their ink.
+    fn stand(scale: f32) -> Stand {
+        Stand::new(px(12.06), px(2.74), 10.18, 2.67, scale)
+    }
+
+    #[test]
+    fn a_caret_goes_as_far_under_the_baseline_as_over_the_capitals() {
+        let s = stand(2.);
+        // a window's row of 17, its glyphs lifted by one: the baseline is
+        // drawn at 12, the caret from 11 over it to 2 under
+        let base = s.baseline(&LineLayout::default(), px(0.), px(17.), px(1.));
+        assert_eq!(s.span(base, (px(0.), px(17.)), 2.), (px(1.), px(13.)));
+        // a terminal's of 16, the baseline at 12.5: the same of it
+        let base = s.baseline(&LineLayout::default(), px(0.), px(16.), px(0.));
+        assert_eq!(s.span(base, (px(0.), px(16.)), 2.), (px(1.5), px(13.)));
+    }
+
+    #[test]
+    fn a_caret_keeps_in_its_row() {
+        // a document's blank line, half a row: a pixel in from each end,
+        // and never less than nothing
+        let s = stand(2.);
+        let base = s.baseline(&LineLayout::default(), px(100.), px(9.), px(1.));
+        let (y, tall) = s.span(base, (px(100.), px(109.)), 2.);
+        assert!(y >= px(101.) && y + tall <= px(108.) && tall > px(5.), "{y:?} {tall:?}");
+        assert_eq!(s.span(px(0.), (px(0.), px(1.)), 2.).1, px(0.));
+    }
+
+    #[test]
+    fn a_caret_leans_to_a_blank_at_one_side() {
+        assert_eq!(caret_lean(Some('a'), Some('b')), px(0.));
+        assert_eq!(caret_lean(Some(' '), Some('b')), px(-0.5));
+        assert_eq!(caret_lean(None, Some('b')), px(-0.5));
+        assert_eq!(caret_lean(Some('a'), None), px(0.5));
+        assert_eq!(caret_lean(Some('a'), Some(' ')), px(0.5));
+        assert_eq!(caret_lean(Some(' '), None), px(0.));
+        assert_eq!(caret_lean(None, None), px(0.));
     }
 }
