@@ -630,6 +630,10 @@ impl Link {
             ServerMsg::Sessions { sessions } => {
                 self.sessions = Some(sessions);
             }
+            // (the one found or made for it: a list of one)
+            ServerMsg::Session { session } => {
+                self.sessions = Some(vec![session]);
+            }
             ServerMsg::Env { vars } => {
                 self.env = Some(vars);
             }
@@ -1139,6 +1143,42 @@ pub fn new_session(path: &Path, name: &str, dir: Option<&str>) -> io::Result<Str
     loop {
         match read_frame::<_, ServerMsg>(&mut r)? {
             Some(ServerMsg::Sessions { sessions }) => return sessions.into_iter().find(|s| s.label == name).map(|s| s.id).ok_or_else(|| io::Error::other(format!("no session {name} after making it"))),
+            Some(ServerMsg::Error { text }) => return Err(io::Error::other(text)),
+            Some(ServerMsg::Build { protocol, id }) => check_build(protocol, &id)?,
+            Some(_) => {}
+            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no answer")),
+        }
+    }
+}
+
+/// `ClientMsg::SessionFor` on the daemon at `path`: the session that
+/// says `key` of itself, found or made (labelled `name`, in `dir`,
+/// saying `set` as well), by its id; with no `key`, `new_session` with
+/// what a new one says.
+pub fn session_for(path: &Path, name: &str, dir: Option<&str>, set: &[(String, String)], key: Option<&(String, String)>) -> io::Result<String> {
+    let mut s = UnixStream::connect(path)?;
+    write_frame(&mut s, &ClientMsg::SessionFor { name: name.to_string(), dir: dir.map(str::to_string), set: set.to_vec(), key: key.cloned() })?;
+    let mut r = BufReader::new(s);
+    loop {
+        match read_frame::<_, ServerMsg>(&mut r)? {
+            Some(ServerMsg::Session { session }) => return Ok(session.id),
+            Some(ServerMsg::Error { text }) => return Err(io::Error::other(text)),
+            Some(ServerMsg::Build { protocol, id }) => check_build(protocol, &id)?,
+            Some(_) => {}
+            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no answer")),
+        }
+    }
+}
+
+/// The sessions on the daemon at `path` that say every one of `said`
+/// of themselves (`ClientMsg::SessionsSaying`).
+pub fn sessions_saying(path: &Path, said: &[(String, String)]) -> io::Result<Vec<SessionInfo>> {
+    let mut s = UnixStream::connect(path)?;
+    write_frame(&mut s, &ClientMsg::SessionsSaying { said: said.to_vec() })?;
+    let mut r = BufReader::new(s);
+    loop {
+        match read_frame::<_, ServerMsg>(&mut r)? {
+            Some(ServerMsg::Sessions { sessions }) => return Ok(sessions),
             Some(ServerMsg::Error { text }) => return Err(io::Error::other(text)),
             Some(ServerMsg::Build { protocol, id }) => check_build(protocol, &id)?,
             Some(_) => {}

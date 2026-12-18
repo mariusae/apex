@@ -501,25 +501,95 @@ impl Daemon {
                 return Some(hits[0].clone());
             }
         }
+        // by what it says of itself (no id or label has an `=`): the one
+        // session that says it, and none where two do
+        if let Some((k, v)) = s.split_once('=').filter(|(k, v)| apex_core::meta::valid_key(k) && !v.is_empty()) {
+            if let [one] = self.saying(&[(k.to_string(), v.to_string())]).as_slice() {
+                return Some(one.clone());
+            }
+        }
         None
     }
 
     fn infos(&self) -> Vec<SessionInfo> {
-        let mut v: Vec<SessionInfo> = self.sessions.iter().map(|(id, s)| SessionInfo { id: id.clone(), label: s.label.clone() }).collect();
+        self.infos_saying(&[])
+    }
+
+    /// The sessions that say every one of `said`, as `infos` lists them.
+    fn infos_saying(&self, said: &[(String, String)]) -> Vec<SessionInfo> {
+        let mut v: Vec<SessionInfo> = self.saying(said).into_iter().map(|id| SessionInfo { label: self.sessions[&id].label.clone(), id }).collect();
         v.sort_by(|a, b| a.label.cmp(&b.label));
         v
+    }
+
+    /// What session `key` says of itself under `k`: its own setting
+    /// (`apex set`), not one an attachment has for as long as it is
+    /// attached. A setting set to nothing says nothing (it is how one
+    /// is taken back).
+    fn says(&self, key: &str, k: &str) -> Option<&str> {
+        self.sessions.get(key)?.view.state.meta.settings.get(&SERVER)?.get(k).map(String::as_str).filter(|v| !v.is_empty())
+    }
+
+    /// The sessions that say every one of `said` of themselves, by id;
+    /// `KEY=` with nothing after it, those that say nothing under it.
+    fn saying(&self, said: &[(String, String)]) -> Vec<String> {
+        self.sessions.keys().filter(|id| said.iter().all(|(k, v)| self.says(id, k) == Some(v.as_str()).filter(|v| !v.is_empty()))).cloned().collect()
+    }
+
+    /// Session `key` says `k` is `v` from now on: its own setting, as
+    /// `apex set` there records it. What follows from it (a tag still
+    /// as its words made it) is `after`'s to do.
+    fn say(&mut self, key: &str, k: &str, v: &str) -> Vec<Proposal> {
+        let Some(s) = self.sessions.get_mut(key) else { return Vec::new() };
+        let props = Server::tags_follow(&s.view, k, v);
+        let e = s.log.set(SERVER, k, v);
+        let _ = s.view.state.apply(Shard::Meta, &e);
+        props
+    }
+
+    /// `ClientMsg::SessionFor`: the session that says `key`, found or
+    /// made, by its id.
+    fn session_for(&mut self, label: &str, dir: Option<&str>, set: &[(String, String)], key: Option<&(String, String)>) -> Result<String, String> {
+        crate::providers::valid_label(label)?;
+        if let Some((k, _)) = set.iter().chain(key).find(|(k, _)| !apex_core::meta::valid_key(k)) {
+            return Err(format!("{k:?}: not a key (a word of letters, digits, . - and _)"));
+        }
+        if let Some((k, _)) = key.filter(|(_, v)| v.is_empty()) {
+            return Err(format!("{k}=: nothing to find a session by"));
+        }
+        if let Some((k, v)) = key {
+            match self.saying(std::slice::from_ref(&(k.clone(), v.clone()))).as_slice() {
+                [one] => return Ok(one.clone()),
+                [] => {}
+                many => return Err(format!("{} sessions say {k}={v}", many.len())),
+            }
+            // one of that label from before anything was said of it (or
+            // made by hand): it is the one, and says so from now on
+            if let Some(id) = self.resolve(label) {
+                if let Some(other) = self.says(&id, k) {
+                    return Err(format!("session {label} says {k}={other}"));
+                }
+                let props = self.say(&id, k, v);
+                self.after(&id, props);
+                return Ok(id);
+            }
+        }
+        let said: Vec<(String, String)> = set.iter().chain(key).cloned().collect();
+        self.new_session_in(label, dir, &said)?;
+        self.resolve(label).ok_or_else(|| format!("no session {label} after making it"))
     }
 
     /// Make a session labelled `label`; false when one of that label
     /// (or id) is there already.
     fn new_session(&mut self, label: &str) -> bool {
-        self.new_session_in(label, None).unwrap_or(false)
+        self.new_session_in(label, None, &[]).unwrap_or(false)
     }
 
     /// `new_session`, the session starting in `dir` when it is given:
     /// there before its place is recorded and its profile runs. Not a
-    /// directory, and nothing is made.
-    fn new_session_in(&mut self, label: &str, dir: Option<&str>) -> Result<bool, String> {
+    /// directory, and nothing is made. A session made says each of
+    /// `said` of itself (`say`) before its profile runs, which may ask.
+    fn new_session_in(&mut self, label: &str, dir: Option<&str>, said: &[(String, String)]) -> Result<bool, String> {
         if self.resolve(label).is_some() {
             return Ok(false);
         }
@@ -546,10 +616,14 @@ impl Daemon {
         view.catch_up(&log).expect("fresh log");
         self.sessions.insert(key.clone(), Session { id: sid, label: label.to_string(), log, server, view, leader: None, last_key: None });
         eprintln!("apexd: session {label} ({key}) made");
+        let mut props = Vec::new();
+        for (k, v) in said {
+            props.extend(self.say(&key, k, v));
+        }
         // its init runs now, as a command of the session
         let s = self.sessions.get_mut(&key).unwrap();
         s.server.run_profile(&s.view, self.host_profile.as_deref());
-        self.after(&key, Vec::new());
+        self.after(&key, props);
         Ok(true)
     }
 
@@ -969,13 +1043,23 @@ impl Daemon {
             ClientMsg::Hello { session, name, kind, attach, lead, client } => self.hello(id, session, name, kind, attach, lead, client),
             ClientMsg::NewSession { name, dir } => {
                 // making a session that exists is fine: it is there
-                match crate::providers::valid_label(&name).and_then(|()| self.new_session_in(&name, dir.as_deref()).map(|_| ())) {
+                match crate::providers::valid_label(&name).and_then(|()| self.new_session_in(&name, dir.as_deref(), &[]).map(|_| ())) {
                     Ok(()) => self.send(id, ServerMsg::Sessions { sessions: self.infos() }),
                     Err(text) => self.send(id, ServerMsg::Error { text }),
                 }
             }
             ClientMsg::ListSessions => {
                 self.send(id, ServerMsg::Sessions { sessions: self.infos() });
+            }
+            ClientMsg::SessionFor { name, dir, set, key } => match self.session_for(&name, dir.as_deref(), &set, key.as_ref()) {
+                Ok(sid) => {
+                    let session = SessionInfo { label: self.sessions[&sid].label.clone(), id: sid };
+                    self.send(id, ServerMsg::Session { session });
+                }
+                Err(text) => self.send(id, ServerMsg::Error { text }),
+            },
+            ClientMsg::SessionsSaying { said } => {
+                self.send(id, ServerMsg::Sessions { sessions: self.infos_saying(&said) });
             }
             ClientMsg::RenameSession { from, to } => match self.rename_session(&from, &to) {
                 Ok(()) => self.send(id, ServerMsg::Sessions { sessions: self.infos() }),
@@ -1301,12 +1385,12 @@ impl Daemon {
                     }
                     None => SERVER,
                 };
-                // a tag still as its words made it follows them
                 if owner == SERVER {
-                    props.extend(Server::tags_follow(&s.view, &key, &value));
+                    props.extend(self.say(name, &key, &value));
+                } else {
+                    let e = s.log.set(owner, &key, &value);
+                    let _ = s.view.state.apply(Shard::Meta, &e);
                 }
-                let e = s.log.set(owner, &key, &value);
-                let _ = s.view.state.apply(Shard::Meta, &e);
             }
             ClientMsg::Notify { window } => {
                 let Some(me) = self.conns.get(&id).and_then(|c| c.attachment) else { return };
@@ -1414,7 +1498,7 @@ impl Daemon {
                     self.answered(pid, result);
                 }
             }
-            ClientMsg::Hello { .. } | ClientMsg::NewSession { .. } | ClientMsg::ListSessions | ClientMsg::RenameSession { .. } | ClientMsg::EndSession { .. } | ClientMsg::Ping { .. } | ClientMsg::Stop => {}
+            ClientMsg::Hello { .. } | ClientMsg::NewSession { .. } | ClientMsg::ListSessions | ClientMsg::SessionFor { .. } | ClientMsg::SessionsSaying { .. } | ClientMsg::RenameSession { .. } | ClientMsg::EndSession { .. } | ClientMsg::Ping { .. } | ClientMsg::Stop => {}
         }
         self.after(name, props);
         if verbs {

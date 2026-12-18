@@ -23,7 +23,7 @@ Sources: [proto.rs:1-23](crates/apex-server/src/proto.rs#L1-L23), [proto.rs:358-
 
 ## Versioning: PROTOCOL and the build id
 
-`PROTOCOL` is a single `u32` (currently 101) that covers *everything* the wire carries:
+`PROTOCOL` is a single `u32` (currently 102) that covers *everything* the wire carries:
 
 - the messages in `proto.rs`
 - the proposals
@@ -53,7 +53,7 @@ A connection exists before it is attached. The daemon gives each accepted socket
 
 All state lives on the one daemon thread that consumes the events.
 
-Some messages work without attaching: `NewSession { name, dir }` (the optional absolute `dir` is where the session starts, else where the daemon is), `ListSessions`, `RenameSession` and `EndSession` (each answered with `Sessions`, or with `Error`), `Ping` (answered with `Pong`) and `Stop`. One-shot helpers in `remote.rs` use them: `list_sessions`, `new_session(path, name, dir)`, `rename_session`, `end_session` and `stop`. Each opens a socket, sends one frame, and reads until it gets its answer, checking any `Build` frame on the way. Any other message on an unattached connection gets `Error { text: "not attached" }` ([daemon.rs:557-581](crates/apex-server/src/daemon.rs#L557-L581)).
+Some messages work without attaching: `NewSession { name, dir }` (the optional absolute `dir` is where the session starts, else where the daemon is), `ListSessions`, `SessionsSaying { said }` (the sessions whose own settings say every `KEY=VALUE` asked), `SessionFor { name, dir, set, key }` (the session that says `key`, found or made, answered with `Session`; see [The Daemon](daemon.md)), `RenameSession` and `EndSession` (each answered with `Sessions`, or with `Error`), `Ping` (answered with `Pong`) and `Stop`. One-shot helpers in `remote.rs` use them: `list_sessions`, `new_session(path, name, dir)`, `rename_session`, `end_session` and `stop`. Each opens a socket, sends one frame, and reads until it gets its answer, checking any `Build` frame on the way. Any other message on an unattached connection gets `Error { text: "not attached" }` ([daemon.rs:557-581](crates/apex-server/src/daemon.rs#L557-L581)).
 
 ```mermaid
 sequenceDiagram

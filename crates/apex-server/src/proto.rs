@@ -20,7 +20,7 @@ use crate::term::TermKey;
 
 /// The wire's version. Bump it whenever anything on the wire changes
 /// (see the module doc); nothing else tells a daemon and a client apart.
-pub const PROTOCOL: u32 = 101;
+pub const PROTOCOL: u32 = 102;
 
 /// A client's terminal colours, RGB: the ink, the paper, and the
 /// sixteen ANSI colours its theme draws.
@@ -64,13 +64,30 @@ pub enum ClientMsg {
     /// that leads goes on leading. `client` is the app's own name for
     /// itself, the same on every link it makes and from launch to launch;
     /// empty for a client that has none, which is nobody's twin.
-    /// `session`: its id, a unique prefix of it, or its label.
+    /// `session`: its id, a unique prefix of it, its label, or
+    /// `KEY=VALUE` that one session and no other says of itself
+    /// (`SessionFor`).
     Hello { session: String, name: String, kind: AttachmentKind, attach: Option<Script>, lead: bool, client: String },
     /// Make a session labelled `name` (fine if it exists: it is left as
     /// it is, its directory too), starting in `dir` (absolute, on the
     /// daemon's host) or else where the daemon is.
     NewSession { name: String, dir: Option<String> },
     ListSessions,
+    /// The session for a thing a tool keeps one for, by what the
+    /// session says of itself and not by its label, which is its
+    /// user's to change: the one whose own settings (`apex set`) say
+    /// `key`, whatever it is called now; with none, the one labelled
+    /// `name` if it says nothing under that key, which says it from
+    /// now on; else one made as `NewSession` makes it, saying `key`
+    /// and each of `set` before its profile runs. Two that say `key`,
+    /// or one labelled `name` that says another thing under it, is an
+    /// error and nothing is made. With no `key` it is `NewSession`
+    /// with what a new session says: one that exists is left as it is.
+    /// Answered by `Session`.
+    SessionFor { name: String, dir: Option<String>, set: Vec<(String, String)>, key: Option<(String, String)> },
+    /// The sessions that say every one of `said` of themselves; all of
+    /// them when it is empty. Answered by `Sessions`.
+    SessionsSaying { said: Vec<(String, String)> },
     /// Rename a session; attachments to it stay attached.
     RenameSession { from: String, to: String },
     /// End a session: its commands and terminals killed, everything
@@ -347,6 +364,8 @@ pub enum ServerMsg {
     /// The outcome of a tool's `Propose`.
     Applied { id: u64, result: Result<Option<WindowId>, String> },
     Sessions { sessions: Vec<SessionInfo> },
+    /// The session `SessionFor` found or made.
+    Session { session: SessionInfo },
     /// The server stored the client's entries of `shard` up to `seq`.
     Ack { shard: Shard, seq: Seq },
     Error { text: String },

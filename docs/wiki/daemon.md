@@ -93,13 +93,25 @@ Sources: [crates/apex-server/src/daemon.rs:128-235](crates/apex-server/src/daemo
 
 ## Sessions: the registry
 
-A daemon holds many sessions. The `sessions` map is the registry, and `resolve(s)` finds a session by any of three names (`daemon.rs:315-329`):
+A daemon holds many sessions. The `sessions` map is the registry, and `resolve(s)` finds a session by any of four names (`daemon.rs:315-329`):
 
 1. its full identity (the map key),
 2. its label,
-3. a unique prefix of the identity, four characters or longer.
+3. a unique prefix of the identity, four characters or longer,
+4. `KEY=VALUE`, when exactly one session says that of itself: its own setting, the one `apex set KEY VALUE` records under `SERVER` (`says`, `saying`). No identity or label has an `=` in it. Two sessions that say it are neither.
 
-`infos()` lists the sessions as `SessionInfo { id, label }`, sorted by label. That is the reply to `ListSessions`, `NewSession`, `RenameSession` and `EndSession`. A failure gets `ServerMsg::Error { text }` instead.
+`infos()` lists the sessions as `SessionInfo { id, label }`, sorted by label; `infos_saying(said)` lists those that say every pair of `said`, the reply to `SessionsSaying`. That is the reply to `ListSessions`, `NewSession`, `RenameSession` and `EndSession`. A failure gets `ServerMsg::Error { text }` instead.
+
+### A session for a thing
+
+A tool that keeps one session for each of something (a worktree, a review) finds it by what the session says of itself, since its label is the user's to change. `session_for(label, dir, set, key)` answers `SessionFor`:
+
+1. If one session says `key`, that is the one, whatever its label is now. Nothing about it changes.
+2. If two or more say it, an error.
+3. Otherwise, if a session labelled `label` exists and says nothing under the key, it is adopted: it says `key` from now on (`say`). This is how a session made before its tool keyed anything is carried over. If it says another value under the key, an error, and nothing is made.
+4. Otherwise a session is made as below, saying `key` and each of `set` before its profile runs.
+
+With no `key` it is `NewSession` with what a new session says: an existing one is left as it is, and `set` is not applied to it. The reply is `Session { session }`, the one found or made.
 
 ### Creating a session
 

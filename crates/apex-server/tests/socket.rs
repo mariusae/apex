@@ -819,3 +819,51 @@ fn what_was_typed_and_never_reached_the_daemon_is_put_in_recovered() {
     assert_eq!(more, Some(made));
     assert_eq!(body(&c, made), format!("{text}more\n"));
 }
+
+#[test]
+fn a_session_is_found_by_what_it_says_of_itself_whatever_it_is_called() {
+    use apex_server::remote::{list_sessions, rename_session, session_for, sessions_saying};
+    let sock = daemon();
+    let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let ids = |said: &[(String, String)]| sessions_saying(&sock, said).unwrap().into_iter().map(|s| s.id).collect::<Vec<_>>();
+    let key = kv("work.path", "/tmp/w1");
+    // none says it: one is made, saying it and what else it was made with
+    let a = session_for(&sock, "w1", None, &[kv("work.kind", "worktree")], Some(&key)).unwrap();
+    assert_eq!(ids(std::slice::from_ref(&key)), [a.clone()]);
+    assert_eq!(ids(&[key.clone(), kv("work.kind", "worktree")]), [a.clone()]);
+    assert!(ids(&[kv("work.path", "/tmp/other")]).is_empty() && ids(&[key.clone(), kv("work.kind", "review")]).is_empty());
+    assert_eq!(ids(&[]).len(), 2, "and with nothing asked, every session");
+    // (`KEY=`: those that say nothing under it, which names none)
+    assert_eq!(sessions_saying(&sock, &[kv("work.path", "")]).unwrap().into_iter().map(|s| s.label).collect::<Vec<_>>(), ["main"]);
+    assert!(Remote::connect_as(&sock, "work.path=", "t", AttachmentKind::Tool).is_err() && session_for(&sock, "z", None, &[], Some(&kv("work.path", ""))).is_err());
+    // renamed, it is the one still: found, and no second made
+    rename_session(&sock, "w1", "renamed").unwrap();
+    assert_eq!(session_for(&sock, "w1", None, &[], Some(&key)).unwrap(), a);
+    assert_eq!(list_sessions(&sock).unwrap().into_iter().map(|s| s.label).collect::<Vec<_>>(), ["main", "renamed"]);
+    // and it is named by what it says wherever a session is named
+    let c = Remote::connect_as(&sock, "work.path=/tmp/w1", "t", AttachmentKind::Tool).unwrap();
+    assert_eq!(c.node.state.meta.id, a);
+    assert!(Remote::connect_as(&sock, "work.path=/tmp/none", "t", AttachmentKind::Tool).is_err());
+    // one of the label that says nothing under the key is the one, and
+    // says it from now on
+    let main = session_for(&sock, "main", None, &[], Some(&kv("work.path", "/tmp/main"))).unwrap();
+    assert_eq!(ids(&[kv("work.path", "/tmp/main")]), [main.clone()]);
+    assert_eq!(list_sessions(&sock).unwrap().len(), 2);
+    // one that says another thing under it is not: an error, nothing made
+    let e = session_for(&sock, "main", None, &[], Some(&kv("work.path", "/tmp/x"))).unwrap_err().to_string();
+    assert!(e.contains("session main says work.path=/tmp/main"), "{e}");
+    assert_eq!(list_sessions(&sock).unwrap().len(), 2);
+    // with no key it is NewSession: one that exists is left as it is
+    assert_eq!(session_for(&sock, "main", None, &[kv("a.b", "c")], None).unwrap(), main);
+    assert!(ids(&[kv("a.b", "c")]).is_empty());
+    assert!(session_for(&sock, "Not A Label", None, &[], None).is_err() && session_for(&sock, "x", None, &[kv("no key", "v")], None).is_err());
+    // what a session says later (apex set) counts as what it was made
+    // saying does; and two that say one thing are neither named by it
+    let mut m = Remote::connect_as(&sock, "main", "t", AttachmentKind::Tool).unwrap();
+    m.send(&ClientMsg::Set { key: "work.kind".into(), value: "worktree".into(), attachment: None });
+    assert!(wait(&mut m, |r| r.node.state.meta.settings.get(&SERVER).is_some_and(|s| s.contains_key("work.kind"))));
+    assert_eq!(ids(&[kv("work.kind", "worktree")]).len(), 2);
+    assert!(Remote::connect_as(&sock, "work.kind=worktree", "t", AttachmentKind::Tool).is_err());
+    let e = session_for(&sock, "y", None, &[], Some(&kv("work.kind", "worktree"))).unwrap_err().to_string();
+    assert!(e.contains("2 sessions say work.kind=worktree"), "{e}");
+}
