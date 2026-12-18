@@ -603,7 +603,10 @@ impl Acme {
             .text_color(rgb(t.text))
             .cursor_default()
             .child(crate::sidebar::dot_element(&d))
-            .child(div().flex_none().max_w(px(150.)).truncate().child(label))
+            // (its name gives way when the card has not the room for it
+            // and the × beside it: a long name with nothing after it to
+            // give way first had its × cut by the card's end)
+            .child(div().flex_shrink(1.).min_w_0().max_w(px(150.)).truncate().child(label))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(t.text_dim)).child(crate::text_element::said(dir, CARD_TEXT)))
             .children(more)
             .children(close)
