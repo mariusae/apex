@@ -339,7 +339,7 @@ pub fn slot(rank: f32, count: f32) -> (f32, f32) {
 #[cfg(test)]
 pub fn beside(stops: &[Beside], current: Option<usize>, height: f32, scale: f32) -> Marks {
     let _ = scale;
-    drawn(stops, &aims(stops, height), current, height, 1., 1.)
+    drawn(stops, &aims(stops, height), current, height, 1., 1., true)
 }
 
 /// Where each of `stops` is to be in a lane `height` high, and how
@@ -408,11 +408,13 @@ pub fn shown(was: f32, to: f32, dt: Duration) -> f32 {
 /// for a command that failed is in the failed tone, and is there
 /// whatever window it is in, as its stop is: each sliver is for one
 /// stop, the nearest the view innermost, and the outermost for all
-/// the rest.
-pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, shown: f32, ends: f32) -> Marks {
+/// the rest. Unless what failed is not to be `loud`: a quiet window's
+/// (`theme::quiet_windows`), where its mark and its sliver come and
+/// go with the rest.
+pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height: f32, shown: f32, ends: f32, loud: bool) -> Marks {
     let shown = shown.clamp(0., 1.);
     let held = ends.clamp(0., 1.);
-    let show = |s: &Beside| if s.failed { 1. } else { shown };
+    let show = |s: &Beside| if s.failed && loud { 1. } else { shown };
     let Some(top) = stops.iter().map(|s| s.level).min() else { return Marks::default() };
     let mut places = Vec::with_capacity(stops.len());
     let mut marks = Vec::with_capacity(stops.len() + 2);
@@ -473,7 +475,11 @@ pub fn drawn(stops: &[Beside], at: &[(f32, f32)], current: Option<usize>, height
             let rank = shown.saturating_sub(1 + i);
             let bad = if i == 0 { failed[side].iter().skip(rank).any(|f| *f) } else { failed[side].get(rank).copied().unwrap_or(false) };
             // (what failed is not faint for being far back)
-            let (ink, fade) = if bad { (Ink::Failed, there) } else { (Ink::Bar, there * (a + (b - a) * back.fract()) * held) };
+            let (ink, fade) = match bad {
+                true if loud => (Ink::Failed, there),
+                true => (Ink::Failed, there * held),
+                false => (Ink::Bar, there * (a + (b - a) * back.fract()) * held),
+            };
             if fade > 0.01 {
                 marks.insert(0, Mark { stop: usize::MAX, y: at(sliver(i)), wide: SLIVER.0, shape: Shape::Sliver, ink, high: SLIVER.1, fade });
             }
@@ -754,7 +760,7 @@ mod tests {
         // two above the view, one of them failed; two in view, one of
         // them failed; three below, none failed
         let stops = [stop(-900., false), stop(-400., true), stop(100., false), stop(300., true), stop(900., false), stop(1500., false), stop(2500., false)];
-        let of = |shown: f32| drawn(&stops, &aims(&stops, h), Some(2), h, shown, 1.);
+        let of = |shown: f32| drawn(&stops, &aims(&stops, h), Some(2), h, shown, 1., true);
         // at rest: the failed one in view, and no other beside a line
         let rest = of(0.);
         assert_eq!(rest.marks.iter().filter(|m| m.stop != usize::MAX).map(|m| (m.stop, m.fade)).collect::<Vec<_>>(), vec![(3, 1.)]);
@@ -771,12 +777,17 @@ mod tests {
         // the outermost sliver is for all the rest: one failed far back
         // is told by it
         let far: Vec<Beside> = (0..6).map(|i| stop(-3000. + i as f32 * 100., i == 0)).collect();
-        assert_eq!(ends(&drawn(&far, &aims(&far, h), None, h, 0., 1.)), vec![(sliver(0), Ink::Failed, 1.), (sliver(1), Ink::Bar, DEPTH[1]), (sliver(2), Ink::Bar, 1.)]);
+        assert_eq!(ends(&drawn(&far, &aims(&far, h), None, h, 0., 1., true)), vec![(sliver(0), Ink::Failed, 1.), (sliver(1), Ink::Bar, DEPTH[1]), (sliver(2), Ink::Bar, 1.)]);
         // in a window the user is not in, at rest: no stacks, but for
         // what failed -- and as many held as ever
-        let away = drawn(&stops, &aims(&stops, h), Some(2), h, 0., 0.);
+        let away = drawn(&stops, &aims(&stops, h), Some(2), h, 0., 0., true);
         assert_eq!(ends(&away), vec![(sliver(1), Ink::Failed, 1.)]);
         assert_eq!(away.ends, rest.ends);
+        // a quiet window's: nor what failed, at an end or beside its
+        // line, until the pointer is in the lane -- then all of it
+        let hush = |shown: f32| drawn(&stops, &aims(&stops, h), Some(2), h, shown, shown, false);
+        assert_eq!((hush(0.).marks.len(), hush(0.).ends), (0, rest.ends));
+        assert_eq!(hush(1.).marks.iter().map(|m| (m.stop, m.ink, m.fade)).collect::<Vec<_>>(), all.marks.iter().map(|m| (m.stop, m.ink, m.fade)).collect::<Vec<_>>());
         // the places are the pointer's whatever is shown
         assert_eq!(rest.places.len(), 7);
         // the pointer in the lane: the marks beside their lines too
@@ -835,17 +846,17 @@ mod tests {
         // a stack: a sliver a stop, to three, from the end in
         let ends = |m: &Marks| m.marks.iter().filter(|m| m.stop == usize::MAX).map(|m| (m.shape, m.y, m.wide, m.high)).collect::<Vec<_>>();
         let above = |n: usize| (0..n).map(|i| stop(-(i as f32) * 20. - 20., 1)).chain([stop(300., 1)]).collect::<Vec<Beside>>();
-        let stack = |n: usize| ends(&drawn(&above(n), &aims(&above(n), h), None, h, 1., 1.));
+        let stack = |n: usize| ends(&drawn(&above(n), &aims(&above(n), h), None, h, 1., 1., true));
         let sl = |i: usize| sl(i, true);
         assert_eq!((stack(0), stack(1), stack(2), stack(3), stack(100)), (vec![], vec![sl(0)], vec![sl(0), sl(1)], vec![sl(0), sl(1), sl(2)], vec![sl(0), sl(1), sl(2)]));
         // (closer together against the edge than nearer the view)
         assert_eq!([sliver(0), sliver(1), sliver(2)], [2., 5.5, 9.5]);
         // (and fainter the further back)
-        let inks = |n: usize| drawn(&above(n), &aims(&above(n), h), None, h, 1., 1.).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>();
+        let inks = |n: usize| drawn(&above(n), &aims(&above(n), h), None, h, 1., 1., true).marks.iter().filter(|m| m.stop == usize::MAX).map(|m| m.fade).collect::<Vec<_>>();
         assert_eq!((inks(1), inks(2), inks(3), inks(50)), (vec![1.], vec![0.6, 1.], vec![0.3, 0.6, 1.], vec![0.3, 0.6, 1.]));
         // a stop going in stretches the stack from its end, and it
         // springs back; the other end's is as it was
-        let mut st = drawn(&above(100), &aims(&above(100), h), None, h, 1., 1.);
+        let mut st = drawn(&above(100), &aims(&above(100), h), None, h, 1., 1., true);
         ripple(&mut st, true, h, 0.5);
         assert_eq!(ends(&st)[2].1, sliver(2) * (1. + BOUNCE));
         ripple(&mut st, false, h, 0.5);

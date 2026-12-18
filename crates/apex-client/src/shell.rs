@@ -121,10 +121,10 @@ pub fn toggle_tag_icons(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Settings ▸ a tag's commands only where the user is, toggled: kept,
-/// every window drawn again.
-pub fn toggle_quiet_tags(cx: &mut App) {
-    crate::theme::set_quiet_tags(!crate::theme::quiet_tags());
+/// Settings ▸ quiet inactive windows, toggled: kept, every window
+/// drawn again.
+pub fn toggle_quiet_windows(cx: &mut App) {
+    crate::theme::set_quiet_windows(!crate::theme::quiet_windows());
     cx.refresh_windows();
 }
 

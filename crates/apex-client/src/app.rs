@@ -3067,6 +3067,20 @@ impl Acme {
         self.subject.ringed().filter(|_| self.app_active)
     }
 
+    /// Is window `w` to be quiet (`theme::quiet_windows`): asked for,
+    /// and not the window with the keys.
+    pub fn quiet(&self, w: WindowId) -> bool {
+        crate::theme::quiet_windows() && self.key_window() != Some(w)
+    }
+
+    /// Is body `w`'s scrollbar to be its bar alone -- no Look's ticks
+    /// on it: its window quiet, and the pointer not in its lane nor
+    /// its outline's list out. (The outline's own marks, a failed
+    /// command's among them: `lane_marks`.)
+    pub fn hushed(&self, w: FaceRef) -> bool {
+        self.quiet(w.window) && !self.lane_open(w.view()) && self.outline.open != Some(w)
+    }
+
     /// Where the pointer is, by what is there (`subject::Place`): `pos`
     /// as gpui has it, and `page`, the page the system says the pointer
     /// is over -- a page keeps the pointer's moves to itself.
@@ -4151,9 +4165,9 @@ impl Acme {
             // a tag with the pointer on it shows its commands plainly
             hovered: self.hover_view == Some(view),
             // its commands and its text kept for where the user is,
-            // where that is asked for (`theme::quiet_tags`): the window
-            // with the keys, and a tag the pointer is on
-            calm: matches!(view, ViewId::Tag(w) if crate::theme::quiet_tags() && self.key_window() != Some(w)) && self.hover_view != Some(view),
+            // where that is asked for (`quiet`): the window with the
+            // keys, and a tag the pointer is on
+            calm: matches!(view, ViewId::Tag(w) if self.quiet(w)) && self.hover_view != Some(view),
             // a card's outer corners: a tag's top (and foot, folded to its
             // tag), a body's foot
             round: match view {

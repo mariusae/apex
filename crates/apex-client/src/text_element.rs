@@ -1891,7 +1891,7 @@ pub struct Source {
     /// (`Theme::tag_inks`).
     pub hovered: bool,
     /// A window's tag that is not where the user is
-    /// (`theme::quiet_tags`): it draws what the window is called and
+    /// (`Acme::quiet`): it draws what the window is called and
     /// how it stands -- its handle, its label and path, its lenses,
     /// its status's pill -- and none of what is to be run or typed
     /// there: apex's verbs, the tools' words, its own text, with its
@@ -4143,6 +4143,7 @@ impl Element for TextElement {
                 // the body this draws, when it is one: its lane's outline,
                 // ticks and handle are that body's
                 let body = view.face().filter(|_| view.is_body());
+                let hushed = body.is_some_and(|at| acme.hushed(at));
                 Some(Prepaint {
                     pill: tag_pill,
                     lenses: src.head.as_ref().filter(|_| kind == Kind::WinTag).map(|h| h.lenses.clone()).unwrap_or_default(),
@@ -4180,12 +4181,13 @@ impl Element for TextElement {
                     lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
                     chosen: body.and_then(|at| acme.lane_chosen(at)),
                     // the places the body's marks are, all of them, while
-                    // it has marks
+                    // it has marks -- in a window that is not quiet, or
+                    // with the pointer in its lane (`Acme::quiet`)
                     ticks: match body {
-                        Some(at) if !src.marks.is_empty() => acme.look_ticks(at, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
+                        Some(at) if !src.marks.is_empty() && !hushed => acme.look_ticks(at, &src.marks, text_len, f32::from(bounds.size.height), window.scale_factor()),
                         _ => Default::default(),
                     },
-                    here: Some(src.sel).filter(|sel| crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
+                    here: Some(src.sel).filter(|sel| !hushed && crate::look::on_mark(&src.marks, *sel)).map(|sel| crate::lane::share(sel.0, text_len)),
                     hiding: src.hiding,
                     key_caret: src.key_caret,
                     bare: src.bare,

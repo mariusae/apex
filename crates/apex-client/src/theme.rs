@@ -838,25 +838,37 @@ pub fn set_tag_icons(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Behaviour, a tag's commands only where the user is: what
-/// is to be run or typed in a window's tag -- the icons of apex's
+/// Settings ▸ Behaviour, quiet inactive windows: a window the user is
+/// not in (`Acme::quiet`) draws what it is and how it stands, and none
+/// of what is only of use in it.
+///
+/// Its tag: what is to be run or typed there -- the icons of apex's
 /// verbs (its ×, its copy, undo and save), the tools' words, and the
 /// tag's own text -- is drawn in the window that has the keys and in a
 /// tag the pointer is on, and nowhere else; its room is kept, so
 /// nothing in a tag moves as it comes and goes. (The verbs alone gone
 /// left a gap before a `Look` that stood there for no reason.) What
 /// says what the window is and how it stands (its handle, its name,
-/// its lenses, its status's pill) is drawn as ever. An experiment: off
-/// until chosen; kept in the `quiettags` state file.
-static QUIET_TAGS: AtomicBool = AtomicBool::new(false);
+/// its lenses, its status's pill) is drawn as ever.
+///
+/// Its scrollbar: the bar, and nothing on it -- no ticks where a Look's
+/// word is, and no mark for a command that failed, which without this
+/// is drawn in every window; they come with the pointer into the lane,
+/// as the outline's other marks do.
+///
+/// An experiment: off until chosen; kept in the `quietwindows` state
+/// file (`quiettags`, when it was the tag alone: still read).
+static QUIET_WINDOWS: AtomicBool = AtomicBool::new(false);
 
-pub fn quiet_tags() -> bool {
-    QUIET_TAGS.load(Ordering::Relaxed)
+pub fn quiet_windows() -> bool {
+    QUIET_WINDOWS.load(Ordering::Relaxed)
 }
 
-pub fn set_quiet_tags(on: bool) {
-    QUIET_TAGS.store(on, Ordering::Relaxed);
-    keep("quiettags", on);
+pub fn set_quiet_windows(on: bool) {
+    QUIET_WINDOWS.store(on, Ordering::Relaxed);
+    keep("quietwindows", on);
+    // (the name it had: not left to turn it on again)
+    let _ = std::fs::remove_file(crate::shell::state_file().with_file_name("quiettags"));
 }
 
 /// Settings ▸ Behaviour, the stash as one pill: the windows put away
@@ -962,7 +974,8 @@ pub fn load() {
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
     TAG_ICONS.store(icons, Ordering::Relaxed);
     let on = |name: &str| std::fs::read_to_string(crate::shell::state_file().with_file_name(name)).map(|s| s.trim() == "on").unwrap_or(false);
-    QUIET_TAGS.store(on("quiettags"), Ordering::Relaxed);
+    let quiet = std::fs::read_to_string(crate::shell::state_file().with_file_name("quietwindows")).map(|s| s.trim() == "on").unwrap_or_else(|_| on("quiettags"));
+    QUIET_WINDOWS.store(quiet, Ordering::Relaxed);
     FLAT_STASH.store(on("flatstash"), Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
     ANIMATE_LAYOUT.store(layout, Ordering::Relaxed);

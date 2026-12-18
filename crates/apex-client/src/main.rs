@@ -725,7 +725,8 @@ impl Render for Acme {
                                             let stops = acme.lane_marks(shows, f32::from(bounds.size.height));
                                             let chosen = acme.lane_chosen(shows);
                                             // the places its Look's word is, as it said them
-                                            let (ticks, here) = acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor());
+                                            // (none in a quiet window: `Acme::hushed`)
+                                            let (ticks, here) = if acme.hushed(shows) { Default::default() } else { acme.webs.look_ticks(shows, f32::from(bounds.size.height), window.scale_factor()) };
                                             (t0, t1, used || open, open, again, stops, chosen, ticks, here)
                                         })
                                     },

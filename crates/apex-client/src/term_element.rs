@@ -160,7 +160,7 @@ impl Element for TermElement {
             let lane = acme.lane_open(ViewId::Body(win)) || acme.outline.open == Some(body);
             let chosen = acme.lane_chosen(body);
             let t = acme.node.state.terms.get(&term)?;
-            let here = acme.term_hit.filter(|h| h.0 == win && acme.term_sel == Some(*h)).map(|h| h.1 .1 as f32 / t.total.max(1) as f32);
+            let here = acme.term_hit.filter(|h| h.0 == win && acme.term_sel == Some(*h) && !acme.hushed(body)).map(|h| h.1 .1 as f32 / t.total.max(1) as f32);
             let th = crate::theme::theme();
             let correct = crate::theme::contrast();
             let cursor = if t.cursor_visible { Some(t.cursor) } else { None };

@@ -888,6 +888,9 @@ impl Acme {
         // (the ends' stacks the window's the user is in, and a lane's
         // the pointer is in)
         let mine = self.key_window() == Some(w.window);
+        // (and in a quiet window what failed is the pointer's too, as
+        // the rest are: `Acme::quiet`)
+        let quiet = self.quiet(w.window);
         let kept = self.outline_kept.get_mut(&w)?;
         // (a stop whose place has jumped -- the text scrolled a
         // screen in a frame -- glides to it: `lane::settle`)
@@ -906,7 +909,7 @@ impl Acme {
         let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
         kept.shown = shown;
         let ends = if mine { 1. } else { shown };
-        let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, shown, ends);
+        let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, shown, ends, !quiet);
         marks.moving = moving || shown != show || pulsed.is_some();
         marks.pulsed = pulsed;
         // a stop gone into an end: a ripple there, one at a time
