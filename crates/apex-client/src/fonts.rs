@@ -15,6 +15,11 @@
 //!   its Medium weight, since the Regular draws thin at 12.
 //! - Humanist: Lucida Grande and Menlo, what Apex was before it had a
 //!   face of its own.
+//! - Holm: Holm Sans, Holm Serif and Holm Mono, a second family made from
+//!   the Go fonts (`exp/holm`; `mac/build-app.sh` builds it), bundled: Go's
+//!   letters with strokes after Ideal Sans -- less contrast, flared ends,
+//!   drawn points and brackets -- a mono without slabs, and a slab serif
+//!   with a cursive italic for the prose.
 //!
 //! Apex Mono's italics are plain, the roman leaning but for a few
 //! letters. They have a second way, a hand's, with a pen's turns on their
@@ -41,9 +46,11 @@ pub enum Set {
     System,
     /// Lucida Grande and Menlo (`lucida`, its word as it was).
     Humanist,
+    /// Holm Sans, Serif and Mono (`exp/holm`).
+    Holm,
 }
 
-pub const ALL: [Set; 3] = [Set::Apex, Set::System, Set::Humanist];
+pub const ALL: [Set; 4] = [Set::Apex, Set::System, Set::Humanist, Set::Holm];
 
 /// The font set until one is chosen: Apex's (its place in `ALL`), and
 /// what one chosen before, and gone since, comes back as.
@@ -55,6 +62,7 @@ impl Set {
             Set::Apex => "Apex",
             Set::System => "System",
             Set::Humanist => "Humanist",
+            Set::Holm => "Holm",
         }
     }
     fn word(self) -> &'static str {
@@ -62,6 +70,7 @@ impl Set {
             Set::Apex => "classic",
             Set::System => "system",
             Set::Humanist => "lucida",
+            Set::Holm => "holm",
         }
     }
 }
@@ -114,11 +123,12 @@ const FIGURED_CURSIVE: &[(&str, u32)] = &[("calt", 1), ("ss02", 1)];
 
 /// The mono's features in set `s`: Apex Mono's own (`FIGURED`), and its
 /// cursive letters, its `ss02`, where they are asked for
-/// (`exp/type/script.py`); no other mono has either.
+/// (`exp/type/script.py`). Holm Mono has Apex's `calt`, made of its own
+/// glyphs, and no cursive letters; no other mono has either.
 pub fn mono_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
-    match (s == Set::Apex, cursive) {
-        (true, true) => FIGURED_CURSIVE,
-        (true, false) => FIGURED,
+    match (s, cursive) {
+        (Set::Apex, true) => FIGURED_CURSIVE,
+        (Set::Apex, false) | (Set::Holm, _) => FIGURED,
         _ => &[],
     }
 }
@@ -127,9 +137,10 @@ pub fn mono_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
 /// Apex Serif, and its cursive letters where they are asked for -- the
 /// mono's switch is its too.
 pub fn prose_features(s: Set, cursive: bool) -> &'static [(&'static str, u32)] {
-    match (prose(s) == SERIF, cursive) {
-        (true, true) => FIGURED_CURSIVE,
-        (true, false) => FIGURED,
+    match (prose(s), cursive) {
+        (p, true) if p == SERIF => FIGURED_CURSIVE,
+        // (Holm Serif has the `calt`, and no cursive letters to switch)
+        (p, _) if p == SERIF || p == HOLM_SERIF => FIGURED,
         _ => &[],
     }
 }
@@ -234,11 +245,18 @@ const SERIF: &str = "Apex Serif";
 /// as large as the text beside it and a line holds what it did.
 const MONO: &str = "Apex Mono";
 
+/// Holm's faces, as they name themselves. Each has the advances, room and
+/// line of Apex's face of its kind (`exp/holm/build.py`'s `fit_metrics`),
+/// which are Lucida Grande's: so at Apex's sizes, and a line as long.
+const HOLM_SANS: &str = "Holm Sans";
+const HOLM_SERIF: &str = "Holm Serif";
+const HOLM_MONO: &str = "Holm Mono";
+
 /// What `family` is to draw a character from that it has not, before the
 /// symbols font: Apex Mono has what Go Mono had and the boxes, Menlo a
 /// good deal more (a check mark, a command key).
 pub fn behind(family: &str) -> Option<&'static str> {
-    (family == MONO).then_some("Menlo")
+    (family == MONO || family == HOLM_MONO).then_some("Menlo")
 }
 
 /// What text windows and tags are set in.
@@ -253,6 +271,7 @@ fn text_as_set() -> Spec {
         Set::System => Spec { family: ".SystemUIFont", size: px(14.), line_height: px(20.), weight: FontWeight::NORMAL, features: LEGIBLE },
         Set::Humanist => Spec { family: "Lucida Grande", size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: &[] },
         Set::Apex => Spec { family: SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: FIGURED },
+        Set::Holm => Spec { family: HOLM_SANS, size: px(13.), line_height: px(17.), weight: FontWeight::NORMAL, features: FIGURED },
     }
 }
 
@@ -283,6 +302,8 @@ pub fn mono_as_set() -> Spec {
         // (the text's size, where the others' is a pixel under)
         Set::Apex => Spec { family: MONO, size: px(13.), line_height: px(16.), weight: FontWeight::NORMAL, features: mono_features(Set::Apex, cursive()) },
         Set::Humanist => Spec { family: "Menlo", size: px(12.), line_height: px(16.), weight: FontWeight::NORMAL, features: &[] },
+        // (Apex Mono's cell, so its size: the text's)
+        Set::Holm => Spec { family: HOLM_MONO, size: px(13.), line_height: px(16.), weight: FontWeight::NORMAL, features: mono_features(Set::Holm, false) },
     }
 }
 
@@ -302,6 +323,7 @@ pub fn families(s: Set) -> (String, String) {
             (".SystemUIFont".into(), mono.into())
         }
         Set::Humanist => ("Lucida Grande".into(), "Menlo".into()),
+        Set::Holm => (HOLM_SANS.into(), HOLM_MONO.into()),
     }
 }
 
@@ -312,6 +334,7 @@ pub fn prose(s: Set) -> String {
     match s {
         Set::Humanist if BRIGHT.load(Ordering::Relaxed) => LUCIDA_BRIGHT.into(),
         Set::Apex | Set::Humanist => SERIF.into(),
+        Set::Holm => HOLM_SERIF.into(),
         _ => families(s).0,
     }
 }
@@ -322,6 +345,7 @@ pub fn ui() -> &'static str {
         Set::System => ".AppleSystemUIFont",
         Set::Apex => SANS,
         Set::Humanist => "Lucida Grande",
+        Set::Holm => HOLM_SANS,
     }
 }
 
@@ -356,11 +380,40 @@ pub const FACES: &[Face] = &[
     face!("ApexMono-BoldItalic.ttf", MONO, 700, true),
 ];
 
+macro_rules! holm {
+    ($file:literal, $family:expr, $weight:literal, $italic:literal) => {
+        Face { file: $file, bytes: include_bytes!(concat!("../assets/fonts/holm/", $file)), family: $family, weight: $weight, italic: $italic }
+    };
+}
+
+/// Holm's faces (`exp/holm/build.py`), bundled as Apex's are.
+pub const HOLM_FACES: &[Face] = &[
+    holm!("HolmSans-Regular.ttf", HOLM_SANS, 400, false),
+    holm!("HolmSans-Bold.ttf", HOLM_SANS, 700, false),
+    holm!("HolmSans-Italic.ttf", HOLM_SANS, 400, true),
+    holm!("HolmSans-BoldItalic.ttf", HOLM_SANS, 700, true),
+    holm!("HolmSans-Medium.ttf", HOLM_SANS, 500, false),
+    holm!("HolmSans-MediumItalic.ttf", HOLM_SANS, 500, true),
+    holm!("HolmSerif-Regular.ttf", HOLM_SERIF, 400, false),
+    holm!("HolmSerif-Bold.ttf", HOLM_SERIF, 700, false),
+    holm!("HolmSerif-Italic.ttf", HOLM_SERIF, 400, true),
+    holm!("HolmSerif-BoldItalic.ttf", HOLM_SERIF, 700, true),
+    holm!("HolmMono-Regular.ttf", HOLM_MONO, 400, false),
+    holm!("HolmMono-Bold.ttf", HOLM_MONO, 700, false),
+    holm!("HolmMono-Italic.ttf", HOLM_MONO, 400, true),
+    holm!("HolmMono-BoldItalic.ttf", HOLM_MONO, 700, true),
+];
+
+/// Every bundled face: Apex's, then Holm's.
+fn bundled() -> impl Iterator<Item = &'static Face> {
+    FACES.iter().chain(HOLM_FACES)
+}
+
 /// The bundled faces to gpui, and SF Mono: Terminal's copy, the whole
 /// family (not a font the system lets be named, nor one to bundle),
 /// else the system's `.SF NS Mono`.
 pub fn install(cx: &mut App) {
-    let bundled: Vec<_> = FACES.iter().map(|f| std::borrow::Cow::Borrowed(f.bytes)).collect();
+    let bundled: Vec<_> = bundled().map(|f| std::borrow::Cow::Borrowed(f.bytes)).collect();
     if !bundled.is_empty() {
         if let Err(e) = cx.text_system().add_fonts(bundled) {
             eprintln!("apex-ui: the bundled fonts: {e}");
@@ -393,7 +446,7 @@ pub const PAGE_PATH: &str = "/.apex-font/";
 /// A bundled face by the file a page asks for.
 pub fn serve(path: &str) -> Option<(&'static [u8], &'static str)> {
     let file = path.strip_prefix(PAGE_PATH)?;
-    let f = FACES.iter().find(|f| f.file == file)?;
+    let f = bundled().find(|f| f.file == file)?;
     Some((f.bytes, if file.ends_with(".otf") { "font/otf" } else { "font/ttf" }))
 }
 
@@ -406,7 +459,7 @@ pub fn serve(path: &str) -> Option<(&'static [u8], &'static str)> {
 /// `--apex-prose`, `--apex-prose-features`.
 pub fn page_css() -> String {
     let mut css = String::new();
-    for f in FACES {
+    for f in bundled() {
         css.push_str(&format!(
             "@font-face{{font-family:\"{}\";src:url(\"apexfile://localhost{}{}\");font-weight:{};font-style:{}}}",
             f.family,
@@ -422,11 +475,13 @@ pub fn page_css() -> String {
         // (said, not left to a page's own: one that turns ligatures off
         // turns `calt` off with them)
         Set::Apex => ("\"Apex Sans\", \"Lucida Grande\", sans-serif", "\"Apex Mono\", Menlo, monospace", "\"calt\" 1", "\"calt\" 1"),
+        Set::Holm => ("\"Holm Sans\", \"Lucida Grande\", sans-serif", "\"Holm Mono\", Menlo, monospace", "\"calt\" 1", "\"calt\" 1"),
     };
     // the prose: a serif of the text's heights
     let (prose, prose_features) = match current() {
         Set::Humanist => ("\"Lucida Bright\", \"Apex Serif\", serif", "normal"),
         Set::Apex => ("\"Apex Serif\", serif", "normal"),
+        Set::Holm => ("\"Holm Serif\", serif", "normal"),
         Set::System => (sans, sans_features),
     };
     // (the Apex faces' own, and the cursive letters, the mono's and the
@@ -454,12 +509,12 @@ mod tests {
     #[test]
     fn a_set_keeps_the_word_it_is_saved_by() {
         let words: Vec<_> = ALL.iter().map(|s| (s.title(), s.word())).collect();
-        assert_eq!(words, [("Apex", "classic"), ("System", "system"), ("Humanist", "lucida")]);
+        assert_eq!(words, [("Apex", "classic"), ("System", "system"), ("Humanist", "lucida"), ("Holm", "holm")]);
     }
 
     #[test]
     fn every_face_a_page_asks_for_is_served_and_named() {
-        for f in FACES {
+        for f in bundled() {
             let (bytes, mime) = serve(&format!("{PAGE_PATH}{}", f.file)).expect(f.file);
             assert!(bytes.len() > 10_000, "{}", f.file);
             assert!(mime.starts_with("font/"));
@@ -520,6 +575,8 @@ mod tests {
         for s in [Set::System, Set::Humanist] {
             assert!(mono_features(s, true).is_empty());
         }
+        // (Holm's has the signs and not the letters)
+        assert_eq!(mono_features(Set::Holm, true), [("calt", 1)]);
         assert_eq!(features_css(&[]), "normal");
         // the serif's are asked for with them, where it is the prose
         assert_eq!(prose_features(Set::Apex, false), [("calt", 1)]);
@@ -543,6 +600,49 @@ mod tests {
         for s in [Set::System, Set::Humanist] {
             assert!(mono_features(s, false).is_empty());
         }
+    }
+
+    #[test]
+    fn holms_faces_come_with_holm() {
+        assert_eq!(families(Set::Holm), (HOLM_SANS.to_string(), HOLM_MONO.to_string()));
+        assert_eq!(prose(Set::Holm), HOLM_SERIF);
+        // Apex's contextual signs, of Holm's glyphs, in every face and asked
+        // for; Apex Serif's cursive letters are not Holm Serif's
+        assert_eq!(prose_features(Set::Holm, true), [("calt", 1)]);
+        for f in HOLM_FACES {
+            assert!(f.bytes.windows(4).any(|w| w == b"calt") && f.bytes.windows(4).any(|w| w == b"case"), "{}", f.file);
+        }
+        for family in [HOLM_SANS, HOLM_SERIF, HOLM_MONO] {
+            let faces: Vec<_> = HOLM_FACES.iter().filter(|f| f.family == family && f.weight != 500).map(|f| (f.weight, f.italic)).collect();
+            assert_eq!(faces, [(400, false), (700, false), (400, true), (700, true)], "{family}");
+        }
+        // the sans has a Medium as well (Go has one only for its sans)
+        let medium: Vec<_> = HOLM_FACES.iter().filter(|f| f.weight == 500).map(|f| (f.family, f.italic)).collect();
+        assert_eq!(medium, [(HOLM_SANS, false), (HOLM_SANS, true)]);
+        // each file is the face it is listed as: it names its family, and
+        // the sans and the serif are kerned (`kern.py`), the mono is not
+        for f in HOLM_FACES {
+            let name: Vec<u8> = f.family.encode_utf16().flat_map(|c| c.to_be_bytes()).collect();
+            assert!(f.bytes.windows(name.len()).any(|w| w == name), "{}", f.file);
+            assert_eq!(f.bytes.windows(4).any(|w| w == b"GPOS"), f.family != HOLM_MONO, "{}", f.file);
+        }
+        // and it is as wide as Apex's face of its kind, glyph for glyph: here
+        // the first glyphs' advances, and the line's ascent
+        let at = |bytes: &[u8], table: &[u8], i: usize| {
+            let off = |i: usize| u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+            let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+            let t = (0..tables).map(|t| 12 + t * 16).find(|t| &bytes[*t..*t + 4] == table).map(|t| off(t + 8)).unwrap();
+            u16::from_be_bytes([bytes[t + i], bytes[t + i + 1]])
+        };
+        for (holm, apex) in HOLM_FACES.iter().filter(|f| f.weight != 500).zip(FACES) {
+            assert_eq!((holm.weight, holm.italic), (apex.weight, apex.italic));
+            // (a mono's table has the one advance, the cell)
+            for glyph in 0..if holm.family == HOLM_MONO { 1 } else { 40 } {
+                assert_eq!(at(holm.bytes, b"hmtx", glyph * 4), at(apex.bytes, b"hmtx", glyph * 4), "{} glyph {glyph}", holm.file);
+            }
+            assert_eq!(at(holm.bytes, b"hhea", 4), at(apex.bytes, b"hhea", 4), "{}", holm.file);
+        }
+        assert!(page_css().contains("@font-face{font-family:\"Holm Serif\";src:url(\"apexfile://localhost/.apex-font/HolmSerif-Italic.ttf\");font-weight:400;font-style:italic}"));
     }
 
     #[test]

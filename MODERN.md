@@ -49,7 +49,10 @@ windows put away out of the tiling, which is the core's
   (Apex Sans 13/17, Apex Mono 13/16), System (SF Pro with its high
   legibility set and tabular figures, 14/20; Terminal's own SF Mono at
   Medium, 12/16, the Regular being thin) and Humanist (Lucida Grande
-  13/17, Menlo 12/16: what Apex was before). Apex Sans,
+  13/17, Menlo 12/16: what Apex was before), and Holm (Holm Sans 13/17,
+  Holm Mono 13/16, Holm Serif for the prose, the sans with a Medium, each as wide as Apex's face of its kind: a second family made from
+  the Go fonts, `exp/holm`, which `mac/build-app.sh` builds into the
+  assets). Apex Sans,
   Apex Serif and Apex Mono are apex's own, and all it brings
   (`exp/type`). The sans is the Go sans (whose
   heights and weight are Lucida Grande's, given open widths in

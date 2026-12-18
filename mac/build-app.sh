@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 profile=release; flag=--release
 if [ "$1" = "--debug" ]; then profile=debug; flag=; fi
+# Holm Sans, Serif and Mono (exp/holm), made from the bundled Go fonts
+# into the assets the client is compiled with; the same bytes each time,
+# so a build leaves the tree as it was unless exp/holm changed
+uv run --quiet --with fonttools --with numpy --with shapely python -W ignore exp/holm/build.py crates/apex-client/assets/fonts/holm >/dev/null
 cargo build $flag -p apex-client -p apex-cli
 # the command for Linux hosts (attached over ssh); Zig is the cross linker
 cargo build --release --target x86_64-unknown-linux-musl -p apex-cli
@@ -35,6 +39,7 @@ cp docs/userguide.html docs/index.html docs/*.png "$app/Contents/Resources/guide
 # fonts: theirs is to go with any copy of them, built in ones too
 mkdir -p "$app/Contents/Resources/licenses"
 cp crates/apex-client/assets/fonts/apex/LICENSE "$app/Contents/Resources/licenses/apex-fonts.txt"
+cp crates/apex-client/assets/fonts/holm/LICENSE "$app/Contents/Resources/licenses/holm-fonts.txt"
 version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
 sed "s/VERSION/$version/g" mac/Info.plist > "$app/Contents/Info.plist"
 echo -n "APPL????" > "$app/Contents/PkgInfo"
