@@ -3093,6 +3093,47 @@ on a file's name and one on that row is the file's directory. A
 directory's own window has no such row.
 
 
+
+## What a session says of itself
+
+*Built (protocol 102).* A tool that keeps a session for each of
+something -- a worktree, a review -- had one way to find it again: its
+label, derived from the thing, by every tool after the same session in
+the same way, in the few characters a label may have. A session
+renamed was lost to them, and the next asking made a second, empty.
+The id (`$apexsession`) does not help a tool that starts from the
+thing and not from the session.
+
+A session's own settings (`apex set`, the ones under `SERVER`) are
+what it says of itself, `KEY=VALUE`, as a window says things of itself
+(`apex win set`). There was nothing to add to a session for that: they
+were there to set, are replicated in its meta log, and are kept with
+it when the daemon writes it down. What is new is that sessions are
+*found* by them, by the daemon, which has every session's:
+
+- `apex new-session -key KEY=VALUE NAME [DIR]` (`ClientMsg::
+  SessionFor`): the session that says it, whatever it is called now,
+  and none made. With none, the one labelled NAME if it says nothing
+  under KEY -- a session from before its tool keyed anything, or made
+  by hand -- which says it from now on. Else one made, saying it. Two
+  that say it, or NAME saying another thing under KEY, is an error:
+  nothing is guessed, and nothing made.
+- `-set KEY=VALUE` on a session being made: said before its profile
+  runs, which can ask (`apex set KEY`).
+- `apex ls -where KEY=VALUE` (`SessionsSaying`).
+- `KEY=VALUE` wherever a session is named, when one session and no
+  other says it: `-session`, `apex switch`, rename, end
+  (`Daemon::resolve`). No id or label has an `=`.
+- `apex set KEY` reads one; `apex set KEY=VALUE` as `win set` writes.
+
+So a label is for people. Only the session's own settings count: one
+an attach script set is its client's, and goes with it. A value is
+matched whole, as written; a path is its tool's to write one way.
+
+Not done: a session's title apart from its label, as a window has a
+label apart from its name -- so one could show as `D133360117` while
+its label keeps to what a label may be.
+
 ## Bytes
 
 *Built, all five steps: the store, the transfer, every reader and

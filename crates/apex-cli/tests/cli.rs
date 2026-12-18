@@ -2487,3 +2487,53 @@ fn a_window_says_its_type_and_more_and_is_viewed_and_found_by_it() {
     assert!(verbs(&c, id).iter().any(|v| v == "Deeper") && !verbs(&c, o).iter().any(|v| v == "Deeper"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A tool's session for a thing: found by what it says of itself,
+/// whatever it is called now.
+#[test]
+fn a_session_is_found_and_named_by_what_it_says_of_itself() {
+    let sock = daemon();
+    let dir = std::env::temp_dir().join(format!("apex-cli-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.display().to_string();
+    let key = format!("work.path={d}");
+    // none says it: made, saying it and what -set says besides
+    let id = ok(&sock, &["new-session", "-set", "work.kind=worktree", "-set", "work.n=1", "-key", &key, "d1", &d]).trim().to_string();
+    assert_eq!(ok(&sock, &["ls", "-where", &key]), format!("d1\t{id}\n"));
+    assert_eq!(ok(&sock, &["ls", "-where", "work.kind=worktree"]), format!("d1\t{id}\n"));
+    assert_eq!(ok(&sock, &["ls", "-where", "work.kind=review"]), "");
+    assert_eq!(labels(&ok(&sock, &["ls", "-where", "work.path="])), ["main"], "those that say nothing there");
+    assert_eq!(labels(&ok(&sock, &["ls"])), ["d1", "main"]);
+    // what it says is read and said as a setting is, and it is named by it
+    let by_key = format!("-session={key}");
+    assert_eq!(ok(&sock, &[&by_key, "set", "work.path"]).trim_end(), d);
+    assert_eq!(ok(&sock, &[&by_key, "set", "work.n"]), "1\n");
+    assert_eq!(ok(&sock, &[&by_key, "cd"]).trim_end().trim_end_matches('/'), d.trim_end_matches('/'));
+    let (success, _, err) = apex(&sock, &[&by_key, "set", "work.none"]);
+    assert!(!success && err.contains("nothing said under work.none"), "{err}");
+    // renamed, it is the one still: nothing made, the same id
+    ok(&sock, &["rename-session", "d1", "the-fix"]);
+    assert_eq!(ok(&sock, &["new-session", "-key", &key, "d1", &d]).trim(), id);
+    assert_eq!(labels(&ok(&sock, &["ls"])), ["main", "the-fix"]);
+    // said later, and taken back
+    ok(&sock, &["set", "work.path=/elsewhere"]);
+    assert_eq!(labels(&ok(&sock, &["ls", "-where", "work.path=/elsewhere"])), ["main"]);
+    let (success, _, err) = apex(&sock, &["new-session", "-key", "work.path=/other", "main"]);
+    assert!(!success && err.contains("session main says work.path=/elsewhere"), "{err}");
+    ok(&sock, &["set", "work.path="]);
+    assert_eq!(ok(&sock, &["ls", "-where", "work.path=/elsewhere"]), "");
+    // a session of the label that says nothing under the key is the one
+    let main = ok(&sock, &["ls"]).lines().find(|l| l.starts_with("main\t")).unwrap().split('\t').nth(1).unwrap().to_string();
+    assert_eq!(ok(&sock, &["new-session", "-key", "work.path=/other", "main"]).trim(), main);
+    assert_eq!(ok(&sock, &["set", "work.path"]), "/other\n");
+    // switch names it so too; what none says, or what is no key, fails
+    ok(&sock, &["switch", &key]);
+    let (success, _, err) = apex(&sock, &["switch", "work.path=/nowhere"]);
+    assert!(!success && err.contains("no session says work.path=/nowhere"), "{err}");
+    let (success, _, err) = apex(&sock, &["new-session", "-key", "work.path=", "x"]);
+    assert!(!success && err.contains("nothing said"), "{err}");
+    let (success, _, _) = apex(&sock, &["new-session", "-set", "no key=v", "x"]);
+    assert!(!success);
+    assert_eq!(labels(&ok(&sock, &["ls"])), ["main", "the-fix"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -71,6 +71,8 @@ Parsing happens in two stages. Global flags are parsed first, up to the command 
 
 The daemon puts `apexsession` (the session's id), `apexsessionlabel` and `APEX_SOCKET` into the environment of every command and terminal in a session. As a result, `apex` run inside an apex terminal works on the session it is in without any flags.
 
+A session is named by its id, a unique prefix of it, its label, or `KEY=VALUE` when exactly one session says that of itself (`-session work.path=/src/tree`). The daemon resolves all four (`Daemon::resolve`). `switch` resolves `KEY=VALUE` to an id itself first, with `sessions_saying`, because the window it asks knows sessions only by id and label.
+
 Some arguments name a window in a particular session, as `SESSION.N`, for example `3f2a.12`. `main` handles these specially. Unless the command is one that takes such names itself (`B`, `plumb`, `switch`, `attach`, `new-session`, `end-session`, `rename-session`, `ls`, `editor`), any argument after the command name that `apex_server::global_window` recognises switches `ctx.session` to that session and is replaced by the bare window id. `global_window` also accepts a trailing `:LINE`, but only a session part made of hex digits and dashes, at least four characters long. That is how `apex text read 3f2a.12` reads window 12 of another session.
 
 ### Exit status
@@ -141,9 +143,9 @@ Sources: [crates/apex-cli/src/main.rs:1273-1334](crates/apex-cli/src/main.rs#L12
 | Command | What it does | How |
 |---|---|---|
 | `server` | runs the daemon in the foreground with one first session | `Daemon::run(socket, session)` |
-| `ls` | `label<TAB>id` for each session | `remote::list_sessions`, no attach |
+| `ls [-where KEY=VALUE]` | `label<TAB>id` for each session, or for those that say `KEY=VALUE` of themselves (`KEY=`: that say nothing there) | `remote::sessions_saying`, no attach |
 | `stop` | ends the daemon and every session in it | `remote::stop_any` |
-| `new-session NAME [DIR]` | makes a session (it is fine if it already exists) and prints its id | `valid_label`, checks that DIR is a directory, `ensure_server`, `remote::new_session` |
+| `new-session [-set KEY=VALUE]... [-key KEY=VALUE] NAME [DIR]` | makes a session (it is fine if it already exists) and prints its id. `-set` has a new one say things of itself (its settings). `-key` finds the session that says `KEY=VALUE`, whatever its label, and makes one saying it only when none does (see [The Daemon](daemon.md), "A session for a thing") | `valid_label`, checks that DIR is a directory, `ensure_server`, `remote::session_for` |
 | `end-session [-f] [NAME]` | ends a session; refused if a window is dirty, unless `-f` | `remote::end_session` |
 | `rename-session [FROM] TO` | relabels a session | `remote::rename_session` |
 | `attach [-stdio] [[DEST/]SESSION \| URL] [FILE...]` | opens the app, or bridges stdio | see below |
@@ -237,7 +239,7 @@ Sources: [crates/apex-cli/src/main.rs:127-146](crates/apex-cli/src/main.rs#L127-
 | Command | Behaviour |
 |---|---|
 | `env [-import] [KEY=VALUE...]` | sets session variables, or prints them all when given none. `-import` sends this process's whole environment as `EnvImport`, so the differences become the session's (the profile's exit hook uses this) |
-| `set [KEY VALUE]` | sends `ClientMsg::Set`. If `$apexattachment` is set (inside an attach script), the setting belongs to that attachment. With no arguments it prints `owner key value` from `meta.settings` |
+| `set [KEY VALUE \| KEY=VALUE \| KEY]` | `set KEY` prints the session's own value and fails where there is none; `set KEY=VALUE` is `set KEY VALUE` (`KEY=` takes it back). Setting sends `ClientMsg::Set`. If `$apexattachment` is set (inside an attach script), the setting belongs to that attachment. With no arguments it prints `owner key value` from `meta.settings` |
 | `cat [-watch] PATH` | `Remote::read_file` over `apex-blob:` on the [I/O plane](io-plane-and-pages.md); with `-watch`, each version as it comes |
 | `put PATH` | `Remote::write_file`: stdin written to the file, as the chunks the host lacks |
 | `io [-watch] METHOD URL` | one request on the plane. A body is read from stdin for PUT, and for other non-GET/HEAD/DELETE/OPTIONS methods when stdin is not a terminal. A non-200 status prints the body and exits 1. `-watch` sends a `Watch: 1` header and prints each file version as it arrives. `CONNECT` becomes an nc-style tunnel, with a thread feeding stdin while the main loop prints the frames that come back |

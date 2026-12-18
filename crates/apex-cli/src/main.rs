@@ -164,12 +164,16 @@ machines through ssh (see apex help sessions). It ignores SIGHUP.
 
 Attach and new-session start a daemon themselves when none answers, so
 server is for running one by hand, under a supervisor, say." },
-    Cmd { name: "ls", usage: "apex ls", short: "list the daemon's sessions", flags: &[], run: ls, long: "\
+    Cmd { name: "ls", usage: "apex ls [-where KEY=VALUE]", short: "list the daemon's sessions", flags: &[flag("where", "only the sessions that say KEY=VALUE of themselves")], run: ls, long: "\
 Ls prints every session on the daemon, one per line: its label, a tab,
 and its id. Sessions are known by their id (a UUID, minted when the
 session is made and never changed); the label is for people and can be
 renamed. Anywhere a session is named, its id, a unique prefix of it
-(four characters or more) or its label will do. Anywhere a window is
+(four characters or more) or its label will do -- or KEY=VALUE, what
+one session and no other says of itself (apex set, and apex
+new-session's -set and -key): apex switch work.path=/src/tree. Ls
+-where KEY=VALUE lists only the sessions that say so (KEY= : those
+that say nothing there). Anywhere a window is
 named, a bare id or name is a window of the session at hand, and
 SESSION.N (the session by id or a prefix) a window of that session:
 the command works there." },
@@ -210,13 +214,29 @@ its startup file there:
     eval \"$(apex shell-integration zsh)\"
 
 Anywhere but an apex terminal the lines do nothing." },
-    Cmd { name: "new-session", usage: "apex new-session NAME [DIR]", short: "make a session", flags: &[], run: new_session, long: "\
+    Cmd { name: "new-session", usage: "apex new-session [-set KEY=VALUE]... [-key KEY=VALUE] NAME [DIR]", short: "make a session, or find the one for a thing", flags: &[flag("set", "KEY=VALUE the new session says of itself (apex set); may be given more than once"), flag("key", "the session that says KEY=VALUE, whatever it is called now; made, saying it, when there is none")], run: new_session, long: "\
 New-session makes a session labelled NAME on the daemon, starting a
 daemon if none answers, and prints its id. A label starts with a
 letter, then lowercase letters, digits and -. The session starts in
 DIR (relative to the current directory), or where the daemon runs.
 Making a session that exists is fine: it is there, its directory as it
 was, and its id is printed all the same.
+
+A session says things of itself, KEY=VALUE: its settings (apex set).
+-set KEY=VALUE has a new session say one from the start, before its
+profile runs. -key KEY=VALUE is for a tool that keeps a session for
+each of something (a worktree, a review): it prints the session that
+says KEY=VALUE, whatever its label is now, and makes none; with no
+such session, the one labelled NAME is it if it says nothing under
+KEY, and says it from now on; else one is made, saying it. So a label
+is for people, and renaming a session loses nothing:
+
+    s=$(apex new-session -key work.path=$tree $name $tree)
+    apex switch $s
+
+It fails where two sessions say KEY=VALUE, or where the session
+labelled NAME says something else under KEY. A key is a word of
+letters, digits, ., - and _; put a tool's under its name.
 
 A new session runs its profile, ~/.apex/profile on the daemon's host
 (see apex help scripts), in its directory. So a workspace is a script:
@@ -558,8 +578,8 @@ the session (or by this attachment with -mine, gone when it detaches):
 See apex help rules for the predicates, the actions, and the templates." },
     Cmd { name: "switch", usage: "apex switch SESSION [WIN]", short: "show another session in the window on this one", flags: &[], run: switch_cmd, long: "\
 Switch asks the window showing this session to show SESSION instead
-(by its id, a unique prefix of it, or its label), at window WIN there
-when given. Nothing happens when no window shows this session. B with
+(by its id, a unique prefix of it, its label, or KEY=VALUE that one
+session says of itself: apex help ls), at window WIN there when given. Nothing happens when no window shows this session. B with
 SESSION.WIN[:LINE] does the same and lands at a line." },
     Cmd { name: "B", usage: "apex B FILE[:LINE]... | apex B SESSION.WIN[:LINE]", short: "open files in the session (plan 9's B)", flags: &[], run: b, long: "\
 B opens each FILE in the session from the current directory, at LINE when
@@ -616,12 +636,21 @@ the connection whose agent it is ends, the link goes to the next, under
 the shells already running. A daemon no connection started, whose own
 agent answers (a Mac's), keeps it. apex env says where the link points.
 SSH_AUTH_SOCK set in the session's environment overrides the link." },
-    Cmd { name: "set", usage: "apex set [KEY VALUE]", short: "a setting", flags: &[], run: set, long: "\
+    Cmd { name: "set", usage: "apex set [KEY VALUE | KEY=VALUE | KEY]", short: "a setting: what the session says of itself", flags: &[], run: set, long: "\
 Set records a setting in the session: the session's own, or the attaching
 client's when run from its attach script (see apex help scripts), gone
 when that client detaches. A client reads its own settings first, then
 the session's. With no arguments, set prints every setting with its
-owner. Settings in use:
+owner. Set KEY prints the session's own value (failing where it says
+nothing), and set KEY=VALUE is set KEY VALUE; KEY= takes it back.
+
+A session's own settings are what it says of itself, and it is found
+by them: apex ls -where KEY=VALUE, apex new-session -key, and
+KEY=VALUE wherever a session is named (apex help ls). Any key apex
+does not use is yours: put a tool's under its name (work.path=...).
+With -session, another session's: apex -session NAME set KEY.
+
+Settings in use:
 
 	Preview.EXT CMD   the converter for files with that extension: a
 	                  command reading the file on stdin, writing HTML
@@ -1282,8 +1311,11 @@ fn hits_cmd(ctx: &Ctx, _: &Parsed) -> R {
     Ok(())
 }
 
-fn ls(ctx: &Ctx, _: &Parsed) -> R {
-    for s in apex_server::remote::list_sessions(&ctx.socket).map_err(|e| format!("{}: {e}", ctx.socket.display()))? {
+fn ls(ctx: &Ctx, p: &Parsed) -> R {
+    // -where KEY=VALUE: those that say so of themselves (KEY= : those
+    // that say nothing under it)
+    let said: Vec<(String, String)> = p.get("where").map(key_value).transpose()?.map(|(k, v)| (k, v.unwrap_or_default())).into_iter().collect();
+    for s in apex_server::remote::sessions_saying(&ctx.socket, &said).map_err(|e| format!("{}: {e}", ctx.socket.display()))? {
         println!("{}\t{}", s.label, s.id);
     }
     Ok(())
@@ -1592,8 +1624,15 @@ fn new_session(ctx: &Ctx, p: &Parsed) -> R {
         }
         None => None,
     };
+    // what it says of itself: each -set, and the -key it is found by
+    let pair = |arg: &str| match key_value(arg)? {
+        (k, Some(v)) => Ok((k, v)),
+        (k, None) => Err(format!("{k}=: nothing said")),
+    };
+    let set = p.get("set").unwrap_or("").lines().map(pair).collect::<Result<Vec<_>, String>>()?;
+    let key = p.get("key").map(pair).transpose()?;
     ensure_server(&ctx.socket, &ctx.session)?;
-    let id = apex_server::remote::new_session(&ctx.socket, name, dir.as_deref()).map_err(|e| e.to_string())?;
+    let id = apex_server::remote::session_for(&ctx.socket, name, dir.as_deref(), &set, key.as_ref()).map_err(|e| e.to_string())?;
     println!("{id}");
     Ok(())
 }
@@ -2518,6 +2557,19 @@ fn switch_cmd(ctx: &Ctx, p: &Parsed) -> R {
         [s, w] => (s.clone(), Some(WindowId(w.parse().map_err(|_| format!("{w}: not a window id"))?))),
         _ => return Err("usage".into()),
     };
+    // KEY=VALUE: the one session that says it, by its id (a window
+    // knows the sessions by their ids and labels)
+    let session = match session.split_once('=') {
+        Some((k, v)) if apex_core::meta::valid_key(k) && !v.is_empty() => {
+            let said = apex_server::remote::sessions_saying(&ctx.socket, &[(k.to_string(), v.to_string())]).map_err(|e| format!("{}: {e}", ctx.socket.display()))?;
+            match said.as_slice() {
+                [one] => one.id.clone(),
+                [] => return Err(format!("no session says {session}")),
+                many => return Err(format!("{} sessions say {session}", many.len())),
+            }
+        }
+        _ => session,
+    };
     let mut c = tool(ctx)?;
     c.propose(Proposal::Switch { session, window: win }, TIMEOUT)?;
     Ok(())
@@ -2882,14 +2934,31 @@ fn set(ctx: &Ctx, p: &Parsed) -> R {
             }
             Ok(())
         }
-        [key, value] => {
-            let attachment = std::env::var("apexattachment").ok().and_then(|a| a.parse::<u64>().ok()).map(AttachmentId);
-            c.send(&ClientMsg::Set { key: key.clone(), value: value.clone(), attachment });
-            let _ = c.step(Duration::from_millis(50));
-            Ok(())
+        // KEY: what the session says under it, its own
+        [key] if !key.contains('=') => match c.node.state.meta.settings.get(&SERVER).and_then(|s| s.get(key)).filter(|v| !v.is_empty()) {
+            Some(v) => {
+                println!("{v}");
+                Ok(())
+            }
+            None => Err(format!("nothing said under {key}")),
+        },
+        [key, value] => set_to(&mut c, key, value),
+        // KEY=VALUE, as win set takes it (KEY= takes it back)
+        [said] => {
+            let (key, value) = key_value(said)?;
+            set_to(&mut c, &key, value.as_deref().unwrap_or(""))
         }
         _ => Err("usage".into()),
     }
+}
+
+/// `apex set KEY VALUE`: the setting recorded, the session's own or,
+/// from an attach script, its client's.
+fn set_to(c: &mut Remote, key: &str, value: &str) -> R {
+    let attachment = std::env::var("apexattachment").ok().and_then(|a| a.parse::<u64>().ok()).map(AttachmentId);
+    c.send(&ClientMsg::Set { key: key.to_string(), value: value.to_string(), attachment });
+    let _ = c.step(Duration::from_millis(50));
+    Ok(())
 }
 
 /// `apex web open URL`: a web window on URL; `apex web [-name NAME]`:

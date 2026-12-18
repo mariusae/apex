@@ -98,6 +98,18 @@ terminals.</p>
 <pre>% apex new-session work ~/src/project
 % apex attach work</pre>
 
+<p>A script that keeps a session for each of something (a worktree, a
+review) should not find it by its name, which is yours to change. A
+session says things of itself, <code>KEY=VALUE</code> (its settings,
+<code>apex set</code>), and is found by them:</p>
+<pre>% s=$(apex new-session -key work.path=$tree $name $tree)
+% apex switch $s</pre>
+<p>That prints the session that says <code>work.path=$tree</code>,
+whatever it is called now, and makes one saying it only when there is
+none. <code>apex ls -where KEY=VALUE</code> lists the sessions that say
+so, and <code>KEY=VALUE</code> names a session wherever one is named,
+when only one says it: <code>apex switch work.path=$tree</code>.</p>
+
 <h2 id="screen">The screen</h2>
 
 <p>Apex's window is a set of columns, and each column a stack of
