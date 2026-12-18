@@ -41,6 +41,8 @@ pub enum Kind {
     Agent,
     /// A file shown as itself: a PDF, an image.
     Media,
+    /// What commands run from a directory said: its Output.
+    Output,
 }
 
 impl Kind {
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Page => "kind:page",
             Kind::Agent => "kind:agent",
             Kind::Media => "kind:media",
+            Kind::Output => "kind:output",
         }
     }
 
@@ -70,6 +73,7 @@ impl Kind {
             Kind::Page => "kind:page",
             Kind::Agent => "kind:agent/fill",
             Kind::Media => "kind:media/fill",
+            Kind::Output => "kind:output/fill",
         }
     }
 }
@@ -88,6 +92,9 @@ pub fn kind_of(node: &Node, w: FaceRef) -> Kind {
         // drawn as a document; a page with a strip is one too)
         Body::Text(_) | Body::Page(Source::Buffer(_)) if win.input.is_some() => Kind::Agent,
         Body::Page(_) => Kind::Page,
+        // (what was run from a directory, though it has an outline of
+        // commands as a shell's has)
+        Body::Text(_) if node.kind_of(w) == WinKind::Output => Kind::Output,
         // (a text with an outline of commands is a shell's transcript: win's)
         Body::Text(_) if last_run(node, w).is_some() => Kind::Term,
         Body::Text(_) if node.is_bytes(w) || node.is_picture(w) => Kind::Media,
@@ -104,8 +111,9 @@ pub fn kind_as(k: WinKind) -> Kind {
         WinKind::Page => Kind::Page,
         WinKind::File => Kind::Text,
         WinKind::Media => Kind::Media,
-        // (a transcript of what was run, as win's is)
-        WinKind::Output => Kind::Term,
+        // (a transcript of what was run, as win's is, but no shell:
+        // nothing is typed to it)
+        WinKind::Output => Kind::Output,
     }
 }
 
@@ -277,7 +285,7 @@ fn own(node: &Node, w: FaceRef, now_ms: u64) -> Summary {
     let Some(win) = node.pane(w) else { return s };
     let text = win.body_buffer().and_then(|b| node.state.buffer(b).ok()).map(|b| &b.text);
     match (kind_of(node, w), text) {
-        (Kind::Term, Some(text)) if matches!(win.body, Body::Text(_)) => transcript(node, w, text, now_ms, &mut s),
+        (Kind::Term | Kind::Output, Some(text)) if matches!(win.body, Body::Text(_)) => transcript(node, w, text, now_ms, &mut s),
         (Kind::Term, _) => terminal(node, w, win.body, now_ms, &mut s),
         (Kind::Agent, Some(text)) => {
             let (asked, answered) = last_exchange(&text.to_string());
@@ -571,6 +579,14 @@ mod tests {
         assert_eq!(kind(&node, w), Kind::Term);
         let s = summary_at(&node, w, NOW);
         assert_eq!((s.lines.clone(), s.tone, s.note.as_deref(), s.code), (vec!["make test".to_string()], Tone::Failed, Some("failed after 5.0s (exit 2)"), true));
+        // a directory's Output is carded so too, and has its own icon:
+        // it is what was run, and no shell to type to
+        let out = node.new_window_as(&mut log, col, "/tmp/proj/", "% make test\nboom\n", &apex_core::node::Spec { kind: WinKind::Output, scratch: true, ..Default::default() }).unwrap();
+        assert_eq!((kind(&node, out), Kind::Output.icon()), (Kind::Output, "kind:output"));
+        node.set_outline(&mut log, node.state.window(out).unwrap().body_buffer().unwrap(), SERVER, Some(items.clone())).unwrap();
+        assert_eq!(kind(&node, out), Kind::Output);
+        let s = summary_at(&node, out, NOW);
+        assert_eq!((s.lines.clone(), s.tone, s.code), (vec!["make test".to_string()], Tone::Failed, true));
         // one still going
         items.push(apex_core::OutlineItem { level: 1, title: "sleep 100".into(), at: 0, started: Some(NOW - 12_000), ended: None, exit: None, output: None, of: None, end: None, id: None, crop: Default::default() });
         node.set_outline(&mut log, b, SERVER, Some(items)).unwrap();

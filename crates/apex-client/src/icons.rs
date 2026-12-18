@@ -132,6 +132,10 @@ pub const ICONS: &[Icon] = &[
     // a file shown as itself, a PDF or an image: the page alone, no
     // lines of text on it
     drawn!("kind:media", "IconFile"),
+    // apex's own: a directory's Output, what commands run there said --
+    // the terminal's squircle with lines of text in it and no prompt,
+    // the first the shortest as a command is over what it printed
+    drawn!("kind:output", "apex/Transcript"),
     // the same, solid: a window with changes not written, in the
     // sidebar's rows alone (`card::Kind::icon_modified`; Pierre has no
     // solid globe, and a page has nothing to write)
@@ -141,6 +145,7 @@ pub const ICONS: &[Icon] = &[
     drawn!("kind:errors/fill", "IconTriangleBang", "fill"),
     drawn!("kind:agent/fill", "IconComment", "fill"),
     drawn!("kind:media/fill", "IconFile", "fill"),
+    drawn!("kind:output/fill", "apex/Transcript", "fill"),
     drawn!(OPEN_OUT, "IconArrowUpRight"),
     drawn!(COPIED, "IconCheck"),
     // and the rest of what the client draws
@@ -259,7 +264,7 @@ pub fn of_lens(node: &apex_core::Node, name: &str, on: bool) -> Option<(Mark, bo
 /// The icon window `w` has in place of its handle, holding something
 /// uncommitted or not (`dirty`): the set it names, as a tool gave it;
 /// else apex's own for its own kinds: a directory, a terminal, errors
-/// and diagnostics, a page on the web. None for any other window, which
+/// and diagnostics, a directory's Output, a page on the web. None for any other window, which
 /// keeps its handle -- and for one whose set cannot be drawn.
 pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) -> Option<HandleIcon> {
     if let Some((_, outline, filled)) = node.window_icon(w) {
@@ -280,6 +285,9 @@ pub fn of_window(node: &apex_core::Node, w: apex_core::WindowId, dirty: bool) ->
         "kind:errors"
     } else if matches!(body, Some(apex_core::Body::Term(_))) {
         "kind:term"
+    } else if node.kind_of(node.named_by(w)) == apex_core::WinKind::Output {
+        // what was run there and what it said: a transcript
+        "kind:output"
     } else if body == Some(apex_core::Body::Page(apex_core::Source::Url)) {
         // (no filled drawing: a page holds nothing of the user's)
         return Some(HandleIcon { mark: Mark::Own(index("kind:page")), filled: false, pip: dirty });
@@ -580,8 +588,8 @@ mod tests {
         // and those that come by way of a table of their own: a window's
         // kind, a status's state, a picker's row, a command's origin
         use crate::card::Kind;
-        for k in [Kind::Text, Kind::Dir, Kind::Term, Kind::Errors, Kind::Page, Kind::Agent] {
-            assert!(has(k.icon()), "{}", k.icon());
+        for k in [Kind::Text, Kind::Dir, Kind::Term, Kind::Errors, Kind::Page, Kind::Agent, Kind::Media, Kind::Output] {
+            assert!(has(k.icon()) && has(k.icon_modified()), "{}", k.icon());
         }
         for name in ["go", "plus", "check", "return", "gear", "recent", "bolt", "file", "status:working", "status:done", "status:hand", "status:question", "status:lock", "status:error", CHEVRON, CHEVRON_LEFT, CHEVRON_DOWN, HERE, COPIED, OPEN_OUT] {
             assert!(has(name), "{name}");
@@ -593,7 +601,7 @@ mod tests {
         // Pierre's outlines are filled paths with their insides cut out
         // (some by winding, some by even-odd): the rasteriser must leave
         // them bare, or every icon is a blot
-        for (name, x, y) in [("kind:dir", 8., 10.), ("kind:text", 4., 12.), ("kind:term", 11., 5.), ("status:done", 4., 5.), ("file", 8., 10.), (DEL_TO_PAGE, 6., 12.), ("Snarf", 9., 6.)] {
+        for (name, x, y) in [("kind:dir", 8., 10.), ("kind:text", 4., 12.), ("kind:term", 11., 5.), ("kind:output", 12., 5.), ("status:done", 4., 5.), ("file", 8., 10.), (DEL_TO_PAGE, 6., 12.), ("Snarf", 9., 6.)] {
             let at = inked(ICONS[index(name)].big.svg, 2.);
             assert_eq!(at(x, y), 0, "{name}: bare inside at 16");
         }
