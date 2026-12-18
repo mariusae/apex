@@ -71,6 +71,18 @@ const PREVIEW_W: f32 = 480.;
 const PREVIEW_H: f32 = 320.;
 const PREVIEW_OF_H: f32 = 0.4;
 
+/// How wide `s` is in a card's text.
+fn shelf_text_w(s: &str, cx: &gpui::App) -> f32 {
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&gpui::font(crate::fonts::ui()));
+    s.chars().map(|c| ts.advance(id, px(CARD_TEXT), c).map(|a| f32::from(a.width)).unwrap_or(7.)).sum()
+}
+
+/// What the top card says of the `n` under it, as one pill.
+fn more_said(n: usize) -> String {
+    format!("+{n}")
+}
+
 #[derive(Default)]
 pub struct Shelf {
     /// Fanned out (or on its way): the pointer is on the cards or the
@@ -211,21 +223,31 @@ impl Acme {
 
     /// How wide the cards are: the widest name's, all of them alike.
     fn shelf_card_w(&self, cx: &gpui::App) -> f32 {
-        let ts = cx.text_system();
-        let id = ts.resolve_font(&gpui::font(crate::fonts::ui()));
-        let width = |s: &str| s.chars().map(|c| ts.advance(id, px(CARD_TEXT), c).map(|a| f32::from(a.width)).unwrap_or(7.)).sum::<f32>();
-        let widest = self
-            .node
-            .state
-            .layout
-            .stash
-            .iter()
-            .map(|s| {
-                let (name, dir) = self.shelf_label(s.slot.window);
-                width(&name) + if dir.is_empty() { 0. } else { 6. + width(&dir) }
-            })
-            .fold(0., f32::max);
+        let widest = self.node.state.layout.stash.iter().map(|s| self.shelf_said_w(s.slot.window, cx)).fold(0., f32::max);
         (widest.ceil() + CARD_PAD).clamp(MIN_W, CARD_MAX)
+    }
+
+    /// How wide what stashed window `w`'s card says is: its name, and
+    /// where it is when it says that.
+    fn shelf_said_w(&self, w: WindowId, cx: &gpui::App) -> f32 {
+        let (name, dir) = self.shelf_label(w);
+        shelf_text_w(&name, cx) + if dir.is_empty() { 0. } else { 6. + shelf_text_w(&dir, cx) }
+    }
+
+    /// How wide the bunch is: a card's, all of them alike -- but as one
+    /// pill (`theme::flat_stash`) what its top card says and no more,
+    /// its name and how many are under it. The pill is the one card
+    /// that shows, and a long name far down the stash was room it kept
+    /// for nothing; the cards come to their own width as they fan out.
+    fn shelf_bunch_w(&self, cx: &gpui::App) -> f32 {
+        let wins = self.shelved();
+        match wins.first() {
+            Some(&top) if crate::theme::flat_stash() => {
+                let more = if wins.len() > 1 { 6. + shelf_text_w(&more_said(wins.len() - 1), cx) + 2. } else { 0. };
+                ((self.shelf_said_w(top, cx) + more).ceil() + CARD_PAD).min(CARD_MAX)
+            }
+            _ => self.shelf_card_w(cx),
+        }
     }
 
     /// ⌘M: the subject's window put in the stash -- the one ringed, and
@@ -311,7 +333,7 @@ impl Acme {
             let wins = self.shelved();
             let pulls = self.shelf_pulls(&wins);
             let out = (0..n).map(|i| peek(i) + pulls[i]).fold(0., f32::max);
-            self.shelf_card_w(cx) + out + 20.
+            self.shelf_bunch_w(cx) + out + 20.
         }
     }
 
@@ -390,7 +412,9 @@ impl Acme {
         let most = wing.map_or(bar_w / 2., |w| w.min(bar_w / 2.));
         let least = if wing.is_some() { MIN_W.min(full_w).min(((most - full_w) / (n.max(2) - 1) as f32 - GAP).max(8.)) } else { MIN_W.min(full_w) };
         let fan_w = ((most / n as f32) - GAP).clamp(least, full_w);
-        let card_w = full_w + (fan_w - full_w) * k;
+        // (bunched, the bunch's width: as one pill, its top card's own)
+        let bunch_w = self.shelf_bunch_w(cx);
+        let card_w = bunch_w + (fan_w - bunch_w) * k;
         let pulls = self.shelf_pulls(&wins);
         let right_of = |i: usize| {
             let bunched = peek(i) + pulls[i];
@@ -552,7 +576,7 @@ impl Acme {
                 .text_size(px(CARD_TEXT - 1.))
                 .font_weight(crate::fonts::weight(gpui::FontWeight::MEDIUM))
                 .text_color(gpui::Hsla::from(rgb(t.pill_count(ground))).opacity(1. - fan))
-                .child(format!("+{under}"))
+                .child(more_said(under))
         });
         div()
             .id(("shelf-card", i))
