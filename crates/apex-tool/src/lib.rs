@@ -1129,11 +1129,11 @@ impl Tool {
         let dir = if dir.is_empty() { std::env::current_dir().map_err(|e| e.to_string())? } else { std::path::absolute(dir).map_err(|e| format!("{dir}: {e}"))? };
         let text = apex_diff::uncoloured(text);
         let path = format!("{}/", dir.display().to_string().trim_end_matches('/'));
-        let was = self.windows().into_iter().find(|w| w.kind != WinKind::Page && w.scratch && w.path == path && w.label.as_deref() == Some("Diff"));
+        let was = self.windows().into_iter().find(|w| w.kind != WinKind::Page && w.scratch && w.path == path && w.label.as_deref() == Some(apex_diff::LABEL));
         let was_there = was.is_some();
         let w = match was {
             Some(w) => w.id,
-            None => self.new_scratch(&path, Some("Diff"))?,
+            None => self.new_scratch(&path, Some(apex_diff::LABEL))?,
         };
         self.replace(w, 0, END, &text)?;
         self.propose(Proposal::Diff { window: w.into(), on: true })?;

@@ -48,6 +48,55 @@ pub fn outline(view: &apex_diff::view::View) -> (Option<Vec<apex_core::OutlineIt
     (Some(items), Show { lead: (!lead.is_empty()).then(|| lead.to_string()), wide: true })
 }
 
+thread_local! {
+    /// Each diff's files as `files` read them, as of which version of
+    /// its text.
+    static FILES: std::cell::RefCell<std::collections::HashMap<BufferId, (Version, std::rc::Rc<Vec<(usize, String)>>)>> = Default::default();
+}
+
+/// The files of the diff in `buffer`: each where its header is, in
+/// runes, by its name. Read once a version of the text, and kept for a
+/// few diffs: a window's name is asked for every frame, by its tag and
+/// by every list it is in.
+fn files(buffer: BufferId, buf: &apex_core::buffer::Buffer) -> std::rc::Rc<Vec<(usize, String)>> {
+    FILES.with(|f| {
+        let mut f = f.borrow_mut();
+        if let Some((v, files)) = f.get(&buffer) {
+            if *v == buf.version {
+                return files.clone();
+            }
+        }
+        let view = apex_diff::view::view(&buf.text.to_string());
+        let files = std::rc::Rc::new(view.files.iter().map(|x| (view.lines.get(x.head).map_or(0, |l| l.start), x.name().to_string())).collect::<Vec<_>>());
+        if f.len() >= 32 {
+            f.clear();
+        }
+        f.insert(buffer, (buf.version, files.clone()));
+        files
+    })
+}
+
+/// What a diff's window is called while nobody has called it anything:
+/// `diff: ` and the file it is showing -- the one whose header is the
+/// last at or over the top of its view, as its outline has it; the
+/// first, over them all -- by its name's last part, as a file's window
+/// is called. None for a body that is no diff, for a diff of no files,
+/// and for a window whose label is no longer the one it was made with
+/// (`apex_diff::LABEL`): that is its user's, and is what it is called.
+pub fn title(node: &apex_core::Node, at: FaceRef) -> Option<String> {
+    let pane = node.pane(at).filter(|p| p.diff)?;
+    if pane.label().is_some_and(|l| l != apex_diff::LABEL) {
+        return None;
+    }
+    let b = pane.body_buffer()?;
+    let buf = node.state.buffer(b).ok()?;
+    let files = files(b, buf);
+    let line = |at: usize| buf.text.line_of(at.min(buf.text.len()));
+    let top = line(buf.views.get(&at.view()).map_or(0, |v| v.origin));
+    let (_, name) = files.iter().rev().find(|(start, _)| line(*start) <= top).or(files.first())?;
+    Some(format!("diff: {}", crate::sidebar::split_name(name).0))
+}
+
 /// The edit that makes `old` into `new`, the least there is at one
 /// place: what both begin and end with left as it is. Runes.
 pub fn edit(old: &str, new: &str) -> (usize, usize, String) {

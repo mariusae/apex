@@ -1129,7 +1129,8 @@ pub(crate) fn names_of(node: &apex_core::Node, w: apex_core::FaceRef) -> (String
     let kind = node.kind_of(w);
     let cwd = &node.state.meta.cwd;
     let buffer_page = node.pane(w).is_some_and(|x| matches!(x.body, apex_core::Body::Page(apex_core::Source::Buffer(_))));
-    let label = node.label_of(w).or_else(|| match kind {
+    // (a diff nobody has named: the file it is showing, `diffs::title`)
+    let label = crate::diffs::title(node, w).or_else(|| node.label_of(w)).or_else(|| match kind {
         WinKind::Errors => Some("Errors".into()),
         WinKind::Output => Some("Output".into()),
         WinKind::Page if buffer_page => Some(format!("{} preview", split_name(&path).0)),
@@ -1667,6 +1668,41 @@ mod tests {
         node.state.meta.cwd = "/tmp/proj/".into();
         assert_eq!(title(&node, dir, None, 24), "proj/");
         assert_eq!(title(&node, file, None, 40), "sidebar.rs");
+    }
+
+    #[test]
+    fn a_diff_nobody_has_named_is_called_by_the_file_it_is_showing() {
+        let (mut log, mut node, col) = session();
+        node.state.meta.cwd = "/tmp/proj/".into();
+        let file = |name: &str| format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-a\n+b\n");
+        let text = format!("{}{}", file("src/a/x.rs"), file("docs/y.md"));
+        let spec = apex_core::node::Spec { scratch: true, ..Default::default() };
+        let w = node.new_window_as(&mut log, col, "/tmp/proj/", &text, &spec).unwrap();
+        node.set_window_label(&mut log, w, Some(apex_diff::LABEL)).unwrap();
+        // a text labelled Diff and not drawn as one is called that
+        assert_eq!(names(&node, w), ("Diff".to_string(), "./".to_string()));
+        node.set_diff(&mut log, w, true).unwrap();
+        // at its top, its first file; by the name's last part
+        assert_eq!(names(&node, w), ("diff: x.rs".to_string(), "./".to_string()));
+        assert_eq!(title(&node, w, None, 40), "diff: x.rs");
+        // scrolled into the second, the second: on its header's line,
+        // and on what the diff says of it under that
+        let second = text.find("diff --git a/docs").unwrap();
+        for at in [second - 3, second, second + 40, text.len()] {
+            node.set_origin(&mut log, apex_core::ViewId::Body(w), at).unwrap();
+            assert_eq!(names(&node, w).0, if at < second { "diff: x.rs" } else { "diff: y.md" }, "{at}");
+        }
+        // written over, it is read again
+        let b = node.state.window(w).unwrap().body_buffer().unwrap();
+        node.replace_text(&mut log, b, 0, text.chars().count(), &file("z.go")).unwrap();
+        assert_eq!(names(&node, w).0, "diff: z.go");
+        // called something by its user, it is called that; and what is
+        // no diff's text has no file to say
+        node.set_window_label(&mut log, w, Some("the fix")).unwrap();
+        assert_eq!(names(&node, w).0, "the fix");
+        node.set_window_label(&mut log, w, Some(apex_diff::LABEL)).unwrap();
+        node.replace_text(&mut log, b, 0, file("z.go").chars().count(), "nothing changed\n").unwrap();
+        assert_eq!(names(&node, w).0, "Diff");
     }
 
     #[test]

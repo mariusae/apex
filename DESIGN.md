@@ -4646,6 +4646,21 @@ Its outline is its files, said by the client drawing it as a page's
 is, and listed as paths are ("Names", how a list is shown): ⌘↑ and ⌘↓
 go from file to file.
 
+### What it is called
+
+A diff's window is called by the file it is showing: `diff: lane.rs`,
+in its tag and in every list of windows (`diffs::title`) -- the file
+whose header is the last at or over the top of its view, as its
+outline has it, by its name's last part as a file's window is called.
+"Diff" said nothing of which, and two of them nothing of either. It is
+the client's to say and is not written: the label stays the one the
+window was made with (`apex_diff::LABEL`), which is how `Tool::diff`
+finds its window again, and a label written at every scroll would be
+a name that is never the same twice to whoever asks for it.
+A window whose label is anything else is called that -- its user's
+word for it, typed in its tag or set by `apex win label`, or a tool's
+(`Changes` labels its diff with whose it is).
+
 ### Where it is
 
 | what | where |

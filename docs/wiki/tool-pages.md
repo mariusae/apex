@@ -251,6 +251,8 @@ apex-diff is a pure library and never touches the filesystem. Paths are resolved
 
 Either way, if the tag lacks `Next`, it writes `Prev Next` at the front of the tag, keeping whatever the user wrote after it ([crates/apex-tool/src/lib.rs:763-783](crates/apex-tool/src/lib.rs#L763-L783)).
 
+While the window's label is still `Diff` (`apex_diff::LABEL`), the client calls it by the file it is showing, `diff: NAME` (`diffs::title`, in the tag and in every list of windows). The label itself is not changed, so the lookup above still finds it.
+
 `Tool::diff` has two callers:
 
 - `apex diff [FILE|-] [-C DIR]` reads the diff from the file or stdin (no argument, or `-`), attaches as `diff` and calls it. `-C` gives the base directory ([main.rs:1133-1151](crates/apex-cli/src/main.rs#L1133-L1151)).

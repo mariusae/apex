@@ -22,6 +22,11 @@ use std::path::Path;
 
 pub mod view;
 
+/// The label of a window a diff is shown in, as it is made
+/// (`apex_tool::Tool::diff`, which finds its window again by it). A
+/// window that still has it has not been called anything by its user.
+pub const LABEL: &str = "Diff";
+
 /// One file's part of a diff.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct File {

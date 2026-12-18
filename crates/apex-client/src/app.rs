@@ -4206,7 +4206,8 @@ impl Acme {
         let verbs = n.window_verbs(w);
         // and the tools' words for it, which the user cannot erase
         let words = apex_core::plumb::tag_words(&n.state.meta.rules, &n.window_path(w), n.window_kind(w), Some(shown), n.window_says(w));
-        let label = n.label_of(at).or_else(|| match kind {
+        // (a diff nobody has named says which file it is showing)
+        let label = crate::diffs::title(n, at).or_else(|| n.label_of(at)).or_else(|| match kind {
             WinKind::Errors => Some("Errors".into()),
             WinKind::Output => Some("Output".into()),
             _ => None,
