@@ -221,6 +221,15 @@ A session that is not shown lists none of its windows, with one exception. `wait
 2. windows hidden behind one grown to its column or to the row (`away`);
 3. stashed windows, latest first (`away` and `stashed`).
 
+A row is its window's name (`sidebar::title`). When the name does not say which window it is, the row also says where, after the name in the secondary ink (`WinRow::place`). `sidebar::apart` is the pure rule, shared with the windows' menu:
+
+- a name that is the kind's word and not the window's own (Output, Errors: each directory has one) always says where;
+- a name two rows share says where on both, by no more of the place than tells them apart: the folders at its end that the others' places do not end with, after `…/` (`mod.rs  …/a/`, `mod.rs  …/b/`);
+- rows of one name in one place say what each is doing in its stead, where they say: a terminal's last command;
+- any other row says nothing more.
+
+A place is said as `names` says it (from the session's directory when inside it; a page's site) and, where long, is cut at its start (`cut`), since a path's end is what differs. `sidebar::wheres(node, page, also, room)` applies the rule to every window of a session, the stashed ones too.
+
 The `away` group is drawn in the dim ink under a hairline. A window is one row whatever face shows on it (a lens is a face of its window, not a window: DESIGN.md "Lenses"), named for the face showing. `ringed` is `Acme::key_window()`; the row of that window's place is `chosen` and gets the single raised pill.
 
 | Part | Where it comes from |

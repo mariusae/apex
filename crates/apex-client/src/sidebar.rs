@@ -198,6 +198,9 @@ pub enum Glyph {
 pub struct WinRow {
     pub w: WindowId,
     pub name: String,
+    /// Where it is, after its name, when the name does not say which
+    /// window it is (`apart`); else nothing.
+    pub place: String,
     pub glyph: Glyph,
     /// What it waits for, when it wants the user (`Look::wants`): one
     /// line; and since when (seconds, 0 not known).
@@ -236,7 +239,8 @@ pub fn glyph(node: &Node, w: WindowId) -> Glyph {
 /// page calls itself, where the window showing it knows.
 pub fn rows(node: &Node, ringed: Option<WindowId>, page: impl Fn(WindowId) -> Option<String>) -> Vec<WinRow> {
     let l = &node.state.layout;
-    let row = |w: WindowId, away: bool, stashed: bool, column: bool| WinRow { chosen: ringed == Some(w), away, stashed, column, ..row_of(node, w, page(w).as_deref()) };
+    let mut places = wheres(node, &page, &[], ROW_ROOM);
+    let mut row = |w: WindowId, away: bool, stashed: bool, column: bool| WinRow { chosen: ringed == Some(w), away, stashed, column, place: places.remove(&w).unwrap_or_default(), ..row_of(node, w, page(w).as_deref()) };
     let mut out = Vec::new();
     let mut hidden = Vec::new();
     for (ci, c) in l.cols.iter().enumerate() {
@@ -262,6 +266,7 @@ fn row_of(node: &Node, w: WindowId, page: Option<&str>) -> WinRow {
     WinRow {
         w,
         name: title(node, w, page, NAME_ROOM),
+        place: String::new(),
         glyph: glyph(node, w),
         waits: waiting.as_ref().and_then(|s| s.text()).map(|t| crate::card::one_line(&t, 120)),
         since: waiting.map_or(0, |s| s.since),
@@ -278,13 +283,15 @@ fn row_of(node: &Node, w: WindowId, page: Option<&str>) -> WinRow {
 /// no other: one that works, one whose failure has been seen, or one
 /// that says anything else, stays in.
 pub fn waiting_rows(node: &Node) -> Vec<WinRow> {
-    crate::activity::places(node).filter(|w| crate::activity::look(node, *w).is_some_and(|l| l.wants())).map(|w| WinRow { stashed: node.state.layout.is_stashed(w), ..row_of(node, w, None) }).collect()
+    let mut places = wheres(node, |_| None, &[], ROW_ROOM);
+    crate::activity::places(node).filter(|w| crate::activity::look(node, *w).is_some_and(|l| l.wants())).map(|w| WinRow { stashed: node.state.layout.is_stashed(w), place: places.remove(&w).unwrap_or_default(), ..row_of(node, w, None) }).collect()
 }
 
 /// A window as its row names it: what it is called, as its tag says it
 /// first -- a page by what it calls itself, a file by its name, a
 /// directory by its last folder, a window with a label by the label.
-/// Never where it is: that is its tag's to say, after its name.
+/// Not where it is: that is its tag's to say, after its name, and a
+/// row's only when the name is not enough (`apart`).
 pub(crate) fn title(node: &Node, w: WindowId, page: Option<&str>, _room: usize) -> String {
     if let Some(t) = page.filter(|t| !t.trim().is_empty() && node.is_url_page(w)) {
         return crate::card::one_line(t, crate::card::TITLE);
@@ -885,6 +892,10 @@ impl Acme {
         });
         let waits = r.waits.is_some();
         let name = div().truncate().text_size(px(13.)).line_height(px(16.)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL })).text_color(rgb(if r.away { t.text_dim } else { t.text })).child(crate::text_element::said(r.name, 13.));
+        // and where it is, when its name does not say which it is: after
+        // the name, quieter, and the first to give way
+        let place = (!r.place.is_empty()).then(|| div().flex_1().min_w_0().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(rgb(t.text_dim)).child(crate::text_element::said(r.place, 11.5)));
+        let first = div().flex().items_baseline().gap(px(6.)).child(name.min_w_0()).children(place);
         let since = r.since;
         let second = r.waits.map(|s| {
             div()
@@ -917,7 +928,7 @@ impl Acme {
             .cursor_default()
             .when(tab.is_none(), |d| d.child(gpui::canvas(move |b, _, _| { at.borrow_mut().insert(w, b); }, |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full()))
             .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(glyph))
-            .child(div().flex_1().min_w_0().flex().flex_col().child(name).children(second))
+            .child(div().flex_1().min_w_0().flex().flex_col().child(first).children(second))
             .children(close);
         row = if chosen { row.bg(rgb(chosen_row(dark))).shadow(raised(dark)) } else { row.hover(move |s| s.bg(rgb(hover))) };
         row.when(tab.is_none(), |d| d.on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -1140,6 +1151,118 @@ pub(crate) fn names_of(node: &apex_core::Node, w: apex_core::FaceRef) -> (String
             (last, if dir.is_empty() { dir } else { shown(&format!("{dir}/"), cwd) })
         }
     }
+}
+
+/// A window in a list of them, as `apart` tells it from the rest: its
+/// name there; whether that is its kind's word and no name of its own
+/// (Output, Errors: each directory has one); where it is, as a row says
+/// it (`names`; a page's site); and what it is doing, where it says -- a
+/// terminal's last command.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Named {
+    pub name: String,
+    pub kinds: bool,
+    pub place: String,
+    pub doing: Option<String>,
+}
+
+/// How much of a place a row has room for, in characters: the menu's,
+/// and the sidebar's, which is narrower and has the name before it.
+pub(crate) const PLACE_ROOM: usize = 26;
+const ROW_ROOM: usize = 18;
+
+/// What each of `rows` says after its name, so that a list tells its
+/// windows apart: nothing, for one whose name is its own and no other's
+/// in the list. One named by its kind's word says where it is, always:
+/// "Output" alone leaves of what. One that shares its name says where
+/// too, by no more of its place than tells it from those of its name --
+/// the folders at the place's end that the others' do not end with. And
+/// those of one name in one place say what each is doing, where they
+/// say, in its stead: two shells in a directory, by their last commands.
+/// What neither tells apart is left alike. A place has `room`
+/// characters where it is said whole.
+pub(crate) fn apart(rows: &[Named], room: usize) -> Vec<String> {
+    rows.iter()
+        .map(|r| {
+            let same: Vec<&Named> = rows.iter().filter(|o| o.name == r.name).collect();
+            if same.len() < 2 {
+                return if r.kinds { cut(&r.place, room) } else { String::new() };
+            }
+            match &r.doing {
+                Some(d) if same.iter().filter(|o| o.place == r.place).count() > 1 => shortened(&crate::card::one_line(d, 120), room),
+                _ => tail(&r.place, same.iter().map(|o| o.place.as_str()).filter(|p| *p != r.place)),
+            }
+        })
+        .collect()
+}
+
+/// The end of `place` that none of `others` ends with: its last folder,
+/// or as many more as it takes, after `…/` for what is left off; all of
+/// it, when it takes all (and for what is no path: a site).
+fn tail<'a>(place: &str, others: impl Iterator<Item = &'a str>) -> String {
+    let parts = |p: &'a str| p.trim_end_matches('/').split('/').collect::<Vec<_>>();
+    let others: Vec<Vec<&str>> = others.map(parts).collect();
+    let own: Vec<&str> = place.trim_end_matches('/').split('/').collect();
+    let slash = if place.ends_with('/') && place.len() > 1 { "/" } else { "" };
+    for k in 1..own.len() {
+        let end = &own[own.len() - k..];
+        // (not for the root's slash alone)
+        let more = own.len() - k > 1 || !own[0].is_empty();
+        if more && !end[0].is_empty() && end != ["."] && others.iter().all(|o| !o.ends_with(end)) {
+            return format!("…/{}{slash}", end.join("/"));
+        }
+    }
+    place.to_string()
+}
+
+/// `place` in `n` characters, cut at its start: a path's end is what
+/// tells it from another, and a long one cut at its end is the same stub
+/// as its neighbour. Its last folders, as many as fit, after `…/`; its
+/// last alone, however long. What is no path is cut at its end.
+pub(crate) fn cut(place: &str, n: usize) -> String {
+    if place.chars().count() <= n {
+        return place.to_string();
+    }
+    let trimmed = place.trim_end_matches('/');
+    if !trimmed.contains('/') {
+        return shortened(place, n);
+    }
+    let slash = if place.ends_with('/') { "/" } else { "" };
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let mut k = 1;
+    while k < parts.len() - 1 && parts[parts.len() - k - 1..].join("/").chars().count() + 2 + slash.len() <= n {
+        k += 1;
+    }
+    format!("…/{}{slash}", parts[parts.len() - k..].join("/"))
+}
+
+/// What each window of the session says after its name in a list of
+/// them all (`apart`): the windows in the tiling and those put away,
+/// and `also` what else the list holds (the menu's closed ones), which
+/// are told apart from as well. `page` is what a page calls itself.
+pub(crate) fn wheres(node: &Node, page: impl Fn(WindowId) -> Option<String>, also: &[Named], room: usize) -> std::collections::HashMap<WindowId, String> {
+    use apex_core::{Body, WinKind};
+    let l = &node.state.layout;
+    let ws: Vec<WindowId> = l.cols.iter().flat_map(|c| c.wins.iter().map(|s| s.window)).chain(l.stash.iter().map(|s| s.slot.window)).collect();
+    let mut rows: Vec<Named> = ws
+        .iter()
+        .map(|&w| {
+            let at = node.named_by(w);
+            let site = node.is_url_page(w).then(|| crate::card::site(&node.window_path(w))).flatten();
+            let doing = match node.pane(node.shown(w)).map(|x| x.body) {
+                Some(Body::Term(t)) => node.state.terms.get(&t).and_then(|x| x.marks.iter().rev().find_map(|m| m.cmd.clone().filter(|c| !c.trim().is_empty()))),
+                _ => None,
+            };
+            Named {
+                name: title(node, w, page(w).as_deref(), NAME_ROOM),
+                kinds: node.label_of(at).is_none() && matches!(node.kind_of(at), WinKind::Errors | WinKind::Output),
+                place: site.unwrap_or_else(|| names(node, w).1),
+                doing,
+            }
+        })
+        .collect();
+    rows.extend(also.iter().cloned());
+    ws.into_iter().zip(apart(&rows, room)).filter(|(_, p)| !p.is_empty()).collect()
 }
 
 /// A path as apex says it outside a tag: whole, from `/` -- or, inside
@@ -1546,6 +1669,57 @@ mod tests {
         assert_eq!(title(&node, file, None, 40), "sidebar.rs");
     }
 
+    #[test]
+    fn a_row_says_where_its_window_is_when_its_name_does_not_say_which() {
+        let n = |name: &str, place: &str| Named { name: name.into(), place: place.into(), ..Default::default() };
+        let apart_ = |rows: &[Named]| apart(rows, PLACE_ROOM);
+        // a name that is one window's own says no more
+        assert_eq!(apart_(&[n("a.rs", "src/"), n("b.rs", "src/")]), ["", ""]);
+        // one that is two's: where each is, by the folders that differ
+        assert_eq!(apart_(&[n("mod.rs", "src/a/"), n("mod.rs", "src/b/"), n("x.rs", "src/")]), ["…/a/", "…/b/", ""]);
+        assert_eq!(apart_(&[n("mod.rs", "a/src/"), n("mod.rs", "b/src/")]), ["a/src/", "b/src/"]);
+        assert_eq!(apart_(&[n("mod.rs", "crates/a/src/"), n("mod.rs", "crates/b/src/")]), ["…/a/src/", "…/b/src/"]);
+        // (the session's directory is itself, and one inside another whole)
+        assert_eq!(apart_(&[n("Makefile", "./"), n("Makefile", "tools/"), n("Makefile", "/opt/tools/")]), ["./", "tools/", "/opt/tools/"]);
+        // a kind's word says where always, cut at its start when long
+        let output = |place: &str| Named { name: "Output".into(), kinds: true, place: place.into(), doing: None };
+        assert_eq!(apart_(&[output("./")]), ["./"]);
+        assert_eq!(apart_(&[output("/data/users/someone/fbsource/fbcode/monarch/hyperactor/")]), ["…/monarch/hyperactor/"]);
+        assert_eq!(apart_(&[output("/data/fbcode/monarch/hyperactor/"), output("/data/fbcode/monarch/hyperactor_mesh/")]), ["…/hyperactor/", "…/hyperactor_mesh/"]);
+        // two of a name in one place: what each is doing, where it says;
+        // the one elsewhere, where; and what says nothing, its place
+        let sh = |place: &str, doing: Option<&str>| Named { name: "zsh".into(), kinds: false, place: place.into(), doing: doing.map(String::from) };
+        assert_eq!(apart_(&[sh("./", Some("cargo test")), sh("./", Some("vim a.rs")), sh("src/", Some("ls"))]), ["cargo test", "vim a.rs", "src/"]);
+        assert_eq!(apart_(&[sh("./", None), sh("./", Some("ls"))]), ["./", "ls"]);
+        // a page's site is no path: whole, and cut at its end
+        assert_eq!(apart_(&[n("Home", "example.com"), n("Home", "example.org")]), ["example.com", "example.org"]);
+        assert_eq!(cut("a-very-long-host-name.example.com", 12), "a-very-long…");
+        assert_eq!(cut("/a/b/a-folder-with-a-name-longer-than-the-room/", 12), "…/a-folder-with-a-name-longer-than-the-room/");
+    }
+
+    #[test]
+    fn the_sessions_rows_tell_two_outputs_and_two_shells_apart() {
+        use apex_core::PromptMark;
+        let (mut log, mut node, col) = session();
+        node.state.meta.cwd = "/tmp/proj/".into();
+        let spec = apex_core::node::Spec { kind: WinKind::Output, scratch: true, ..Default::default() };
+        let (one, two) = (node.new_window_as(&mut log, col, "/tmp/proj/", "", &spec).unwrap(), node.new_window_as(&mut log, col, "/tmp/proj/sub/", "", &spec).unwrap());
+        let file = node.new_window(&mut log, col, "/tmp/proj/src/lib.rs", "").unwrap();
+        let (a, b) = (term(&mut log, &mut node, col, "/tmp/proj/", "zsh"), term(&mut log, &mut node, col, "/tmp/proj/", "zsh"));
+        let ran = |cmd: &str| PromptMark { prompt: 0, output: None, end: None, exit: None, cmd: Some(cmd.into()), started: None, ended: None, seq: 1 };
+        for (t, cmd) in [(1, "cargo test"), (2, "vim a.rs")] {
+            node.state.terms.get_mut(&TermId(t)).unwrap().marks.push(ran(cmd));
+        }
+        let rs = rows(&node, None, |_| None);
+        let said = |w: WindowId| rs.iter().find(|r| r.w == w).map(|r| (r.name.as_str(), r.place.as_str())).unwrap();
+        assert_eq!([said(one), said(two)], [("Output", "./"), ("Output", "sub/")]);
+        assert_eq!(said(file), ("lib.rs", ""));
+        assert_eq!([said(a), said(b)], [("zsh", "cargo test"), ("zsh", "vim a.rs")]);
+        // and from what else a list holds: the menu's closed ones
+        let closed = [Named { name: "lib.rs".into(), place: "old/".into(), ..Default::default() }];
+        assert_eq!(wheres(&node, |_| None, &closed, PLACE_ROOM).get(&file).map(String::as_str), Some("src/"));
+        assert_eq!(wheres(&node, |_| None, &[], PLACE_ROOM).get(&file), None);
+    }
 }
 
 /// How long a host is left alone after `fails` askings in a row went

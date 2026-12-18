@@ -13,7 +13,9 @@
 //! again, `Reopen`); and rows that lead on -- every session's windows
 //! (⌘⇧O), files (⌘O). What is here comes before what
 //! is elsewhere, and what is open before what would have to be opened
-//! again. A session is its name alone: its windows are not listed and
+//! again. An open window is its name, and where it is when the name
+//! does not say which it is (two Outputs, two `mod.rs`: `sidebar::
+//! apart`). A session is its name alone: its windows are not listed and
 //! not found from the menu, which is what ⌘⇧O is for.
 //!
 //! Typed in, the menu is one list over this session's windows, the
@@ -1702,6 +1704,15 @@ impl Acme {
         };
         let cwd = self.node.state.meta.cwd.clone();
         let typed = !f.filter.trim().is_empty();
+        // in the menu, where a window is, for one its name does not tell
+        // from the rest (`sidebar::apart`): of all the menu holds, open
+        // and closed, whatever is listed of it now
+        let places = if menu {
+            let closed: Vec<crate::sidebar::Named> = f.entries.iter().filter(|e| e.window.is_none()).filter_map(|e| e.closed.as_ref()).map(|c| crate::sidebar::Named { name: c.title(), place: c.was(&cwd), ..Default::default() }).collect();
+            crate::sidebar::wheres(&self.node, |w| self.webs.title(self.node.shown(w)).map(String::from), &closed, crate::sidebar::PLACE_ROOM)
+        } else {
+            Default::default()
+        };
         // the rows in view alone, however many there are; the wheel moves
         // them, the keys the cursor
         let mut list = div()
@@ -1848,13 +1859,14 @@ impl Acme {
                     continue;
                 }
             };
-            // in the menu: its kind's icon, its name, and for one closed
-            // where it was at the right, and what opening it does when
-            // that is not what was closed
+            // in the menu: its kind's icon, its name, and at the right
+            // where one closed was, and where an open one is when its
+            // name does not say which it is (`places`); and what opening
+            // one closed does when that is not what was closed
             if menu {
                 let (icon, name, was, says) = match (&e.closed, e.window) {
-                    (Some(c), None) => (c.icon(), c.title(), c.was(&cwd), c.hint()),
-                    (_, Some(w)) => (crate::card::kind(&self.node, w), crate::sidebar::title(&self.node, w, self.webs.title(self.node.shown(w)), 44), String::new(), None),
+                    (Some(c), None) => (c.icon(), c.title(), crate::sidebar::cut(&c.was(&cwd), crate::sidebar::PLACE_ROOM), c.hint()),
+                    (_, Some(w)) => (crate::card::kind(&self.node, w), crate::sidebar::title(&self.node, w, self.webs.title(self.node.shown(w)), 44), places.get(&w).cloned().unwrap_or_default(), None),
                     (None, None) => (crate::card::Kind::Text, e.split().0, e.split().1, None),
                 };
                 let ink = if picked { t.sweep(false).1 } else { t.panel_dim };
@@ -1864,7 +1876,7 @@ impl Acme {
                         .child(crate::icons::element(icon.icon(), 16., ink))
                         .child(div().flex_1().min_w_0().truncate().child(crate::text_element::said(name, 13.)))
                         .children(says.map(|h| div().flex_none().text_size(px(11.5)).italic().text_color(dim).child(h)))
-                        .when(!was.is_empty(), |d| d.child(div().flex_none().max_w(px(150.)).truncate().text_size(px(11.5)).text_color(dim).child(crate::text_element::said(was, 11.5))))
+                        .when(!was.is_empty(), |d| d.child(div().flex_none().max_w(px(190.)).truncate().text_size(px(11.5)).text_color(dim).child(crate::text_element::said(was, 11.5))))
                         .on_mouse_down(MouseButton::Left, go(pick.clone())),
                 );
                 continue;
