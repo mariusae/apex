@@ -13,6 +13,9 @@
 //! the latest one's card alone, flat, with how many more are under it
 //! -- one behind it shows only when it is pulled out -- and no card
 //! has a shadow, fanned out or not.
+//!
+//! Fanned out, the cards are on the card the title bar's processes fan
+//! out on (`titlefit::fan_card`): one look for what opens over the bar.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -433,10 +436,12 @@ impl Acme {
             }));
         let at = self.shelf.stack_at.clone();
         stack = stack.child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full());
-        // the ground behind them as they fan over the bar
+        // the card they fan out on, over the bar: the one the
+        // processes' pills fan out on (`titlefit::fan_card`), coming as
+        // they part -- its hairline a point out from the cards' room,
+        // as theirs is
         if k > 0. {
-            let ground = crate::text_element::ground(&t);
-            stack = stack.child(div().absolute().top(px(0.)).right(px(0.)).size_full().rounded(px(8.)).bg(gpui::Hsla::from(rgb(ground)).opacity(k)));
+            stack = stack.child(crate::titlefit::fan_card(&t, k).absolute().top(px(-1.)).bottom(px(-1.)).left(px(-1.)).right(px(-1.)));
         }
         // the oldest first, so the latest lies on top
         for (i, &w) in wins.iter().enumerate().rev() {
@@ -474,6 +479,9 @@ impl Acme {
             },
         )
         .size(px(0.));
+        // (fanned out, drawn over what is under the bar, as that card
+        // is: its shadow falls past the bar's foot)
+        let stack = if k > 0. { gpui::deferred(stack).with_priority(1).into_any_element() } else { stack.into_any_element() };
         let mut out = div().absolute().top(px(0.)).right(px(0.)).size_full().child(stack).child(tick);
         if let Some(p) = self.shelf.pick.filter(|_| self.shelf.hovered && k > 0.5) {
             if let Some(i) = wins.iter().position(|&w| w == p) {

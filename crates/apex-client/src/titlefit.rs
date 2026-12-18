@@ -183,6 +183,19 @@ pub enum Fan {
 }
 
 /// An element that records where it lands.
+/// The card a fan is on, over the bar -- the processes', and the
+/// stash's cards as they part: the bar's ground, a hairline about it
+/// and a shadow under it, `k` of the way there (0 to 1).
+pub fn fan_card(t: &crate::theme::Theme, k: f32) -> gpui::Div {
+    let ink = |c: u32| gpui::Hsla::from(rgb(c)).opacity(k);
+    div()
+        .rounded(px(12.))
+        .bg(ink(ground(t)))
+        .border_1()
+        .border_color(ink(t.body_border))
+        .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18 * k), offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }])
+}
+
 fn mark(f: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
     div().absolute().top(px(0.)).left(px(0.)).size_full().child(gpui::canvas(move |b, _, _| f(b), |_, _, _, _| {}).size_full()).into_any_element()
 }
@@ -406,7 +419,7 @@ impl Acme {
         let at = self.title_marks.borrow().drawn_procs.map(|b| b.origin).unwrap_or_default();
         let room = (width - at.x - px(FAN_MARGIN)).clamp(px(240.), px(720.));
         let marks = self.title_marks.clone();
-        let card = div()
+        let card = fan_card(&t, 1.)
             .relative()
             .flex()
             .flex_row()
@@ -416,11 +429,6 @@ impl Acme {
             .gap(px(GAP))
             .p(px(4.))
             .pl(px(CHEVRON_W))
-            .rounded(px(12.))
-            .bg(rgb(ground(&t)))
-            .border_1()
-            .border_color(rgb(t.body_border))
-            .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }])
             .font_family(crate::fonts::ui())
             .text_size(px(SIZE))
             .child(self.overlay_mark_by(px(0.)))
