@@ -771,8 +771,9 @@ pub fn set_sidebar(on: bool) {
 static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, the cursor blinking (on by default): the keys' caret (and a terminal's
 /// cursor) blinks, or stays on -- the key window's ring says where the
-/// keys go too. Off, every caret is a line with a dot at its head, over
-/// the ascenders, found by its shape (`text_element::paint_caret`).
+/// keys go too. Off, the keys' caret is a line with a dot at its head,
+/// over the ascenders, found by its shape (`text_element::paint_caret`);
+/// the others, which nothing is looking for, are plain lines.
 static BLINK: AtomicBool = AtomicBool::new(true);
 
 pub fn blink() -> bool {
@@ -831,6 +832,50 @@ pub fn tag_icons() -> bool {
 pub fn set_tag_icons(on: bool) {
     TAG_ICONS.store(on, Ordering::Relaxed);
     let p = crate::shell::state_file().with_file_name("tagicons");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
+/// Settings ▸ Behaviour, a tag's commands only where the user is: the
+/// icons of apex's verbs in a window's tag (its ×, its copy, undo and
+/// save) are drawn in the window that has the keys and in a tag the
+/// pointer is on, and nowhere else; their room is kept, so nothing in
+/// a tag moves as they come and go. What says how the window stands
+/// (its handle, a lens that is on, its status) is drawn as ever. An
+/// experiment: off until chosen; kept in the `quiettags` state file.
+static QUIET_TAGS: AtomicBool = AtomicBool::new(false);
+
+pub fn quiet_tags() -> bool {
+    QUIET_TAGS.load(Ordering::Relaxed)
+}
+
+pub fn set_quiet_tags(on: bool) {
+    QUIET_TAGS.store(on, Ordering::Relaxed);
+    keep("quiettags", on);
+}
+
+/// Settings ▸ Behaviour, the stash as one pill: the windows put away
+/// are, bunched, the latest one's card alone -- flat, on a pill as a
+/// process's is, with how many more are under it -- where they were a
+/// hand of cards with a shadow. Fanned out they are as ever, without
+/// the shadows. An experiment: off until chosen; kept in the
+/// `flatstash` state file.
+static FLAT_STASH: AtomicBool = AtomicBool::new(false);
+
+pub fn flat_stash() -> bool {
+    FLAT_STASH.load(Ordering::Relaxed)
+}
+
+pub fn set_flat_stash(on: bool) {
+    FLAT_STASH.store(on, Ordering::Relaxed);
+    keep("flatstash", on);
+}
+
+/// A choice that is on or off, kept in state file `name`.
+fn keep(name: &str, on: bool) {
+    let p = crate::shell::state_file().with_file_name(name);
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -913,6 +958,9 @@ pub fn load() {
     SMOOTH_CARET.store(smooth, Ordering::Relaxed);
     let icons = std::fs::read_to_string(crate::shell::state_file().with_file_name("tagicons")).map(|s| s.trim() == "on").unwrap_or(false);
     TAG_ICONS.store(icons, Ordering::Relaxed);
+    let on = |name: &str| std::fs::read_to_string(crate::shell::state_file().with_file_name(name)).map(|s| s.trim() == "on").unwrap_or(false);
+    QUIET_TAGS.store(on("quiettags"), Ordering::Relaxed);
+    FLAT_STASH.store(on("flatstash"), Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
     ANIMATE_LAYOUT.store(layout, Ordering::Relaxed);
     let front = std::fs::read_to_string(crate::shell::state_file().with_file_name("fullfront")).map(|s| s.trim() == "on").unwrap_or(false);

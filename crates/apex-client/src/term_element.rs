@@ -350,7 +350,7 @@ impl Element for TermElement {
                 } else {
                     let stand = Stand::of(window, &pp.fontspec);
                     let base = base_at.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
-                    let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, false, window.scale_factor());
+                    let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, pp.keys.is_none(), window.scale_factor());
                     // (on the first row, kept in sight)
                     let (top, tall) = crate::text_element::caret_in_sight(top, tall, dot, bounds.top());
                     // (a cell is a character of the row's text)

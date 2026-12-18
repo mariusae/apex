@@ -436,10 +436,19 @@ impl Acme {
     /// and the × that ends a single one (`kill`; several are ended from
     /// the fan, one by one). B1 goes to its output, B3 to where it was
     /// run from.
+    ///
+    /// The × is there while the pointer is on the pill, and its room
+    /// always: a row of pills was a row of ×s. Without it the pill is
+    /// its name's, and grows into the ×'s room as the pointer comes, so
+    /// that nothing beside it moves.
     fn pill(&self, name: &str, id: Seq, n: usize, kill: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = crate::theme::theme();
         let under = ground(&t);
         let marks = self.title_marks.clone();
+        let kill = kill && n == 1;
+        // (a pill that could have a ×, and has not just now)
+        let bare = kill && self.proc_hover.map(|p| p.0) != Some(id);
+        let chip = rgb(t.chip(under, 0.9));
         let x = div()
             .id(("pill-kill", id as usize))
             .flex_none()
@@ -464,22 +473,28 @@ impl Acme {
             .flex_none()
             .relative()
             .h(px(20.))
-            .pl(px(8.))
             .rounded(px(10.))
             .flex()
             .flex_row()
             .items_center()
-            .bg(rgb(t.chip(under, 0.9)))
             .border_1()
             .border_color(rgb(under))
             // on a chip, which takes some of the ink's contrast
             .text_color(rgb(t.chip_ink()))
             .cursor_default()
             .child(mark(move |b| marks.borrow_mut().pills.push((id, b))))
-            .child(div().flex_none().child(name.to_string()))
+            .map(|d| {
+                let named = div().flex_none().child(name.to_string());
+                if bare {
+                    // the chip its name's, as much past it as before it
+                    d.child(div().flex_none().h_full().px(px(8.)).rounded(px(9.)).flex().items_center().bg(chip).child(named)).child(div().flex_none().w(px(KILL_W - 8.)))
+                } else {
+                    d.pl(px(8.)).bg(chip).child(named)
+                }
+            })
             .when(n > 1, |d| d.child(div().flex_none().ml(px(4.)).text_size(px(SIZE - 1.)).font_weight(crate::fonts::weight(FontWeight::MEDIUM)).text_color(rgb(t.pill_count(under))).child(n.to_string())))
-            .when(kill && n == 1, |d| d.child(x))
-            .when(!(kill && n == 1), |d| d.child(div().flex_none().w(px(KILL_W - 4.))))
+            .when(kill && !bare, |d| d.child(x))
+            .when(!kill, |d| d.child(div().flex_none().w(px(KILL_W - 4.))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {

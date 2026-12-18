@@ -767,9 +767,11 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 /// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
 /// keys' (`keys`), the accent's and a little wider, or a quiet one;
 /// hollow where nothing typed would take (`hollow`). With blinking off
-/// it has no motion to be found by, and is found by its shape, which is
-/// no letter's: a line with a dot `dot` across at its head (`pin`), in
-/// the same inks; none, and it is the line that blinks.
+/// the keys' has no motion to be found by, and is found by its shape,
+/// which is no letter's: a line with a dot `dot` across at its head
+/// (`pin`); none, and it is the line that blinks. A quiet one is a
+/// plain line either way (`caret_span`): a dot at the head of every
+/// window's caret was a screen of dots, and only one is looked for.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
     if dot > px(0.) && !hollow {
@@ -815,9 +817,10 @@ fn pin_dot(lh: Pixels, scale: f32) -> Pixels {
 }
 
 /// The caret to draw in a row, by whether it blinks: its top, its height,
-/// and its dot's width (none, for one that blinks, or a hollow one).
-pub fn caret_span(stand: &Stand, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, hollow: bool, scale: f32) -> (Pixels, Pixels, Pixels) {
-    if crate::theme::blink() || hollow {
+/// and its dot's width (none, for one that blinks, and for a `plain`
+/// one: a hollow one, or one that is not the keys').
+pub fn caret_span(stand: &Stand, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, plain: bool, scale: f32) -> (Pixels, Pixels, Pixels) {
+    if crate::theme::blink() || plain {
         let (y, tall) = stand.span(base, lh, card, scale);
         (y, tall, px(0.))
     } else {
@@ -1874,6 +1877,10 @@ pub struct Source {
     /// The pointer is on it: a tag's commands in the ink, quiet otherwise
     /// (`Theme::tag_inks`).
     pub hovered: bool,
+    /// A window's tag that is not where the user is, its verbs' icons
+    /// not drawn (`theme::quiet_tags`): their cells are there all the
+    /// same, and the tag is as wide.
+    pub calm: bool,
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
     pub round: (bool, bool),
@@ -1972,6 +1979,8 @@ pub struct Prepaint {
     working: bool,
     icon: Option<crate::icons::HandleIcon>,
     fenced: bool,
+    /// A tag's verbs' icons not drawn (`Source::calm`).
+    calm: bool,
     round: (bool, bool),
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
@@ -4146,6 +4155,7 @@ impl Element for TextElement {
                     working: src.working,
                     icon: src.icon.clone(),
                     fenced: src.fenced,
+                    calm: src.calm,
                     round: src.round,
                     scroller: src.scroller,
                     lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
@@ -4769,6 +4779,10 @@ impl Element for TextElement {
                         // the ink the word would have (faint, swept, hinted)
                         let here = icon_index(HERE);
                         for &(d, i) in &line.icons {
+                            // (not a verb's, in a tag the user is not in)
+                            if pp.calm && line.atoms.iter().any(|&(p, q, atom)| d >= p && d < q && matches!(atom, Atom::Verb(_))) {
+                                continue;
+                            }
                             let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                             let (ds, _) = line.subs[sub];
                             let (x0, x1) = (origin.x + x(d) - x(ds), origin.x + x(d + ICON_CELL.len_utf8()) - x(ds));
@@ -4792,12 +4806,12 @@ impl Element for TextElement {
                         // where a caret before display byte `d` is drawn, on row
                         // `sub`, which starts at `ds`: its middle, its top, and how
                         // tall it is
-                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize, hollow: bool| {
+                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize, plain: bool| {
                             let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
                             let top = ly + lh * sub as f32;
                             let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
                             let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
-                            let (y, tall, dot) = caret_span(&stand, base, lh, card, hollow, window.scale_factor());
+                            let (y, tall, dot) = caret_span(&stand, base, lh, card, plain, window.scale_factor());
                             // (on a text's first row, kept in sight: over
                             // it is the tag, and it would be cut)
                             let (y, tall) = if card.is_none() && top >= bounds.top() { caret_in_sight(y, tall, dot, bounds.top()) } else { (y, tall) };
@@ -4847,7 +4861,7 @@ impl Element for TextElement {
                                 }
                             }
                             let (ds, _) = line.subs[sub];
-                            let (mut at, tall, dot) = caret_at(window, d, sub, ds, pp.fenced);
+                            let (mut at, tall, dot) = caret_at(window, d, sub, ds, pp.fenced || !keys);
                             if keys {
                                 // gliding there, with Smooth Cursor on
                                 let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());

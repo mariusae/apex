@@ -34,6 +34,7 @@ flowchart TD
 | `pagezoom` | web pages' zoom by site, a line each (`SITE FACTOR`); over a page ⌘+/⌘− are the page's | none | `zoom.rs` |
 | `contrast` | `on`/`off`: View ▸ Correct Terminal Contrast | on | `theme.rs` |
 | `blink`, `smoothcaret`, `layoutanim`, `sidebar` | other View toggles kept beside these | on, off, off, hidden | `theme.rs` |
+| `tagicons`, `quiettags`, `flatstash` | Settings ▸ Behaviour's experiments: a window's icon in place of its handle; a tag's verbs' icons only in the key window and a tag the pointer is on (their cells kept: `Source::calm`); the stash bunched as one flat pill (`shelf.rs`) | off | `theme.rs` |
 
 Tests pin the defaults: `the_defaults_are_classic_and_the_systems` in `theme.rs` and `the_default_set_is_classic` in `fonts.rs`.
 

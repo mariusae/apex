@@ -885,6 +885,9 @@ impl Acme {
             crate::shimmer::Where::Row(of, i) if of == w => crate::shimmer::phase(c.since.elapsed()).map(|t| (i, crate::shimmer::pulse(t))),
             _ => None,
         });
+        // (the ends' stacks the window's the user is in, and a lane's
+        // the pointer is in)
+        let mine = self.key_window() == Some(w.window);
         let kept = self.outline_kept.get_mut(&w)?;
         // (a stop whose place has jumped -- the text scrolled a
         // screen in a frame -- glides to it: `lane::settle`)
@@ -902,7 +905,8 @@ impl Acme {
         // (an outline just made is as it is to be, at once)
         let shown = if kept.glided.is_none() { show } else { crate::lane::shown(kept.shown, show, dt) };
         kept.shown = shown;
-        let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, shown);
+        let ends = if mine { 1. } else { shown };
+        let mut marks = crate::lane::drawn(&stops, &glide.at, current, height, shown, ends);
         marks.moving = moving || shown != show || pulsed.is_some();
         marks.pulsed = pulsed;
         // a stop gone into an end: a ripple there, one at a time

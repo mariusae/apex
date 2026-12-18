@@ -121,6 +121,20 @@ pub fn toggle_tag_icons(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ a tag's commands only where the user is, toggled: kept,
+/// every window drawn again.
+pub fn toggle_quiet_tags(cx: &mut App) {
+    crate::theme::set_quiet_tags(!crate::theme::quiet_tags());
+    cx.refresh_windows();
+}
+
+/// Settings ▸ the stash as one pill, toggled: kept, every window drawn
+/// again.
+pub fn toggle_flat_stash(cx: &mut App) {
+    crate::theme::set_flat_stash(!crate::theme::flat_stash());
+    cx.refresh_windows();
+}
+
 /// View ▸ Layout Animations toggled: kept, the menus remade with the mark.
 pub fn toggle_layout_animations(cx: &mut App) {
     crate::theme::set_animate_layout(!crate::theme::animate_layout());

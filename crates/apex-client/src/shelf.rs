@@ -8,6 +8,11 @@
 //! after the pointer has left both. A click on a card, or B1 on the
 //! handle in the preview, brings the window back where it was. The sidebar lists them too. Going to a stashed window any other
 //! way (Look, the plumber, a notification) brings it back as well.
+//!
+//! Where the user asks (`theme::flat_stash`) the bunch is one pill:
+//! the latest one's card alone, flat, with how many more are under it
+//! -- one behind it shows only when it is pulled out -- and no card
+//! has a shadow, fanned out or not.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,6 +36,16 @@ const CARD_H: f32 = 22.;
 const CARD_TEXT: f32 = 12.;
 const PEEK: f32 = 5.;
 const PEEKS: usize = 4;
+
+/// How far card `i` (0 the latest) peeks out from under the top one
+/// while they are bunched: not at all, as one pill.
+fn peek(i: usize) -> f32 {
+    if crate::theme::flat_stash() {
+        0.
+    } else {
+        PEEK * i.min(PEEKS) as f32
+    }
+}
 /// How far a notified card under the top one -- or one whose window is
 /// working (a language server indexing) -- is drawn out of the bunch,
 /// leftward: its handle and the start of its name, each further one as
@@ -292,7 +307,7 @@ impl Acme {
         } else {
             let wins = self.shelved();
             let pulls = self.shelf_pulls(&wins);
-            let out = (0..n).map(|i| PEEK * i.min(PEEKS) as f32 + pulls[i]).fold(0., f32::max);
+            let out = (0..n).map(|i| peek(i) + pulls[i]).fold(0., f32::max);
             self.shelf_card_w(cx) + out + 20.
         }
     }
@@ -375,7 +390,7 @@ impl Acme {
         let card_w = full_w + (fan_w - full_w) * k;
         let pulls = self.shelf_pulls(&wins);
         let right_of = |i: usize| {
-            let bunched = PEEK * i.min(PEEKS) as f32 + pulls[i];
+            let bunched = peek(i) + pulls[i];
             let fanned = (fan_w + GAP) * i as f32;
             bunched + (fanned - bunched) * k
         };
@@ -426,7 +441,9 @@ impl Acme {
         // the oldest first, so the latest lies on top
         for (i, &w) in wins.iter().enumerate().rev() {
             let picked = self.shelf.pick == Some(w) && self.shelf.hovered;
-            stack = stack.child(self.shelf_card(w, i, right_of(i) + 4., card_w, picked, k, cx));
+            // (as one pill, the top card says how many are under it)
+            let under = if i == 0 { n - 1 } else { 0 };
+            stack = stack.child(self.shelf_card(w, i, right_of(i) + 4., card_w, picked, k, under, cx));
         }
         // keep the fan moving until it settles, and close it once the
         // pointer has been off it a moment (not while a button is held:
@@ -468,15 +485,18 @@ impl Acme {
     }
 
     /// Stashed window `w`'s card: its handle's dot and its name, `right`
-    /// in from the stack's right end, `w_px` wide.
-    fn shelf_card(&self, w: WindowId, i: usize, right: f32, w_px: f32, picked: bool, fan: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// in from the stack's right end, `w_px` wide; `under`, how many
+    /// cards the bunch has behind it (said on it, where the bunch is
+    /// one pill).
+    #[allow(clippy::too_many_arguments)]
+    fn shelf_card(&self, w: WindowId, i: usize, right: f32, w_px: f32, picked: bool, fan: f32, under: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::theme::theme();
+        let flat = crate::theme::flat_stash();
         // (notified, its handle says so)
-        let bg = if picked {
-            crate::theme::step(t.tag_bg, 1)
-        } else {
-            t.tag_bg
-        };
+        // (as a pill: a process's chip, on the bar's ground)
+        let ground = crate::text_element::ground(&t);
+        let rest = if flat { t.chip(ground, 0.9) } else { t.tag_bg };
+        let bg = if picked { crate::theme::step(rest, 1) } else { rest };
         let (label, dir) = self.shelf_label(w);
         let d = self.window_dot(w);
         // the card under the pointer: an × that closes the window, as Del
@@ -509,7 +529,23 @@ impl Acme {
         // own drop shadow coming back as the fan opens and they part
         let drop = |a: f32| gpui::BoxShadow { color: gpui::hsla(0., 0., 0., a), offset: gpui::point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.), inset: false };
         let edge = gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.10 * (1. - fan)), offset: gpui::point(px(-1.), px(0.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false };
-        let shadow = if i == 0 { vec![drop(0.14)] } else { vec![edge, drop(0.14 * fan)] };
+        let shadow = if flat {
+            Vec::new()
+        } else if i == 0 {
+            vec![drop(0.14)]
+        } else {
+            vec![edge, drop(0.14 * fan)]
+        };
+        // how many more, while they are bunched under it: gone as the
+        // fan opens and each is seen
+        let more = (flat && under > 0 && fan < 1.).then(|| {
+            div()
+                .flex_none()
+                .text_size(px(CARD_TEXT - 1.))
+                .font_weight(crate::fonts::weight(gpui::FontWeight::MEDIUM))
+                .text_color(gpui::Hsla::from(rgb(t.pill_count(ground))).opacity(1. - fan))
+                .child(format!("+{under}"))
+        });
         div()
             .id(("shelf-card", i))
             .absolute()
@@ -517,10 +553,12 @@ impl Acme {
             .right(px(right))
             .w(px(w_px))
             .h(px(CARD_H))
-            .rounded(px(6.))
+            .rounded(px(if flat { CARD_H / 2. } else { 6. }))
             .bg(rgb(bg))
             .border_1()
-            .border_color(rgb(if picked { t.accent } else { t.body_border }))
+            // (a pill's edge is the bar's ground, as a process's is:
+            // one pulled out from under another is told from it)
+            .border_color(rgb(if picked { t.accent } else if flat { ground } else { t.body_border }))
             .shadow(shadow)
             .flex()
             .flex_row()
@@ -535,6 +573,7 @@ impl Acme {
             .child(crate::sidebar::dot_element(&d))
             .child(div().flex_none().max_w(px(150.)).truncate().child(label))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(t.text_dim)).child(crate::text_element::said(dir, CARD_TEXT)))
+            .children(more)
             .children(close)
             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                 if *on {

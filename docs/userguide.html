@@ -126,7 +126,9 @@ is that directory: button 3 on it opens it, as on any folder of the
 path), a label
 when it has one (a terminal's title, say), and a few of Apex's own
 commands drawn as icons (Del, Snarf, Undo, Put, and so on), faint until
-the pointer is on the tag. After that comes the tag's own text, which
+the pointer is on the tag (with <i>Show a tag's commands only in the
+window you are in</i> on in Settings, drawn only there and in a tag the
+pointer is on). After that comes the tag's own text, which
 initially is just <code>Look </code>. A column's tag holds <code>New Cut
 Paste Snarf Sort Zerox Delcol</code>, and the top row <code>Newcol
 Newterm Win Web Kill Putall</code>. These first words are settings
@@ -451,7 +453,8 @@ where the window or column would land is shaded.</p>
 <p>The <em>stash</em> is a place to put windows away without closing them.
 ⌘M (or the command <code>Stash</code>) stashes the window under the
 pointer. Stashed windows appear as a small hand of cards at the right of
-the title bar. Hover over them to fan them out and see one, live: you can
+the title bar (or, with <i>Show the stash as one flat pill</i> on in
+Settings, as one pill that says how many more are under it). Hover over them to fan them out and see one, live: you can
 work in it right there. Click a card to bring the window back where it was.
 Anything that goes to a stashed window, such as a look or a notification,
 brings it back as well.</p>
@@ -463,8 +466,9 @@ brings it back as well.</p>
 <p>As in acme, typing goes to the text under the pointer, not to a
 focused window. The caret that keys will go to is drawn in the accent
 colour and blinks; other carets are fainter. With <i>Blink the cursor</i> off
-in Settings, they stay on, and each is a thin line with a dot at its head,
-over the letters, to be found by: the one the keys go to in the accent colour.</p>
+in Settings, they stay on, and the one the keys go to is a thin line with
+a dot at its head, over the letters, to be found by; the others are plain
+lines.</p>
 <table>
 <tr><td>^U ^W ^H</td><td>erase the line, word, or character before the caret</td></tr>
 <tr><td>^A ^E</td><td>start or end of line</td></tr>
@@ -629,7 +633,7 @@ asks whether to allow them. <b>Settings ▸ Notifications</b> turns them
 off.</p>
 
 <p>The commands a session is running are shown as pills in the title bar.
-Hover to see the full command; click × to kill it, B1 on its name to see
+Hover to see the full command and the pill's ×; click × to kill it, B1 on its name to see
 its output, B3 to go to the window it was run from. <code>apex ps</code>
 and <code>apex kill</code> do the same from a shell.</p>
 

@@ -310,6 +310,8 @@ Sources: [switcher.rs](crates/apex-client/src/switcher.rs), [sketch.rs](crates/a
 
 Hovering or scrolling opens the fan (`Shelf::fan`, 160 ms, eased, reversible midway). The cards then spread leftward across at most half the bar, and the picked card's window appears below the bar as `shelf_preview`. For text and terminal windows the preview is the real `TextElement` and `TermElement`, live and editable; pages are drawn as a miniature. The preview's size is the window's stashed size, at least 480 by 320 (or 40% of the height), scaled down to fit. The fan closes `GRACE = 250 ms` after the pointer leaves both the cards and the preview, but not while a button is held. When it closes, `restack` brings windows worked in during the fan (`touched`) forward with `restash_window`. Clicking a card calls `unstash`.
 
+With Settings ▸ Behaviour ▸ *Show the stash as one flat pill* (`theme::flat_stash`, an experiment, off by default) the bunch is one pill: no card peeks (`peek`), none has a shadow, and the top card is on a process pill's chip with `+N` after its name for the cards under it, fading as the fan opens. A pulled card still slides out from under it.
+
 `peek_errors` serves a toast's Show All. It opens the fan on a stashed window, selects the first line of what the toast said, and warps the pointer there.
 
 Sources: [shelf.rs:24-163](crates/apex-client/src/shelf.rs#L24-L163), [shelf.rs:165-326](crates/apex-client/src/shelf.rs#L165-L326), [shelf.rs:328-590](crates/apex-client/src/shelf.rs#L328-L590)
@@ -456,6 +458,8 @@ Sources: [toasts.rs:1-110](crates/apex-client/src/toasts.rs#L1-L110), [toasts.rs
 - `Count`: just a number.
 
 The room is measured by `title_room_mark` where the bar is laid out, and a change redraws with the new fit. If anything is folded away (the path is not `Full`, or processes are grouped or stacked), hovering fans it out over the top row, so the bar never reflows under the pointer. The path fan is a card holding the whole path; the process fan puts every process on a pill of its own, wrapping within 240–720 px and kept inside the window. Fans are placed by where the parts were drawn the frame before (`Marks::drawn_procs`, `drawn_path`), because `clear` resets the marks each frame.
+
+A pill's × is drawn only while the pointer is on the pill (`proc_hover`). Its room is always there, so the chip is its name's at rest and grows into that room as the pointer comes, and nothing beside it moves.
 
 On a pill, × calls `kill_proc` (via the × itself on B1, or through `press_proc` for B1 or B2 on an `Atom::ProcKill`), which sends `ClientMsg::Kill` with the pid, or calls `server.kill` in process. This asks the server directly rather than running a command. B1 on the name (`proc_output`) goes to the process's output: its directory's errors window (created if missing) or the window whose buffer it replaces, else where it was run from. B3 (`proc_origin`, reached by `press_proc` on a right press) goes to the window it was run from. Both use `go_to_window`, a `Proposal::Goto` by window id that pushes the back stack. Hovering a pill shows `proc_card`: the full command in the mono face, the pid and directory, and when and where it was started. A stack or count only offers a ×, on a single-process pill.
 
