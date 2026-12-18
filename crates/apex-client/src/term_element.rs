@@ -350,7 +350,9 @@ impl Element for TermElement {
                 } else {
                     let stand = Stand::of(window, &pp.fontspec);
                     let base = base_at.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
-                    let (top, tall) = stand.span(base, lh, None, window.scale_factor());
+                    let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, false, window.scale_factor());
+                    // (on the first row, kept in sight)
+                    let (top, tall) = crate::text_element::caret_in_sight(top, tall, dot, bounds.top());
                     // (a cell is a character of the row's text)
                     let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
                     let before = (cx_ as usize).checked_sub(1).and_then(cell);
@@ -361,7 +363,7 @@ impl Element for TermElement {
                         at = glide_caret(&self.acme, CaretKey::Term(self.window), frame, at, window, cx);
                     }
                     if pp.keys != Some(false) {
-                        paint_caret(window, at, tall, pp.keys.is_some(), false);
+                        paint_caret(window, at, tall, dot, pp.keys.is_some(), false);
                     }
                 }
             }

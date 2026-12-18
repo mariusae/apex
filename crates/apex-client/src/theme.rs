@@ -771,8 +771,8 @@ pub fn set_sidebar(on: bool) {
 static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, the cursor blinking (on by default): the keys' caret (and a terminal's
 /// cursor) blinks, or stays on -- the key window's ring says where the
-/// keys go too. Off, every caret is a line with a dot at its head, found
-/// by its shape (`text_element::paint_caret`).
+/// keys go too. Off, every caret is a line with a dot at its head, over
+/// the ascenders, found by its shape (`text_element::paint_caret`).
 static BLINK: AtomicBool = AtomicBool::new(true);
 
 pub fn blink() -> bool {

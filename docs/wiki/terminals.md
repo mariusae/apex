@@ -387,7 +387,7 @@ In **paint**, each row is shaped as a single line, so font fallback still works.
 On top of the text the element draws:
 
 - a red gutter mark beside failed commands' prompts;
-- the cursor: the accent caret, blinking and optionally gliding, when keys go to this terminal; a thin, quiet caret otherwise; with blinking off, each a line with a dot at its head (`pin`); a hollow box once the program has exited;
+- the cursor: the accent caret, blinking and optionally gliding, when keys go to this terminal; a thin, quiet caret otherwise; with blinking off, each a line with a dot at its head, over the ascenders, and as much longer under the row (`pin`, `Stand::still`); a hollow box once the program has exited;
 - the scrollbar (`lane::paint_lane`), which measures `top` and `rows` against `total`: a track and a bar, as a text's. Only the match a Look last found is a tick there, since the host does the search and reports one place.
 
 The element does not read the OSC 7501 records. Their effect on the screen comes through the window's status: its pill, which fills as far as the work says it has got (OSC 9;4's too; no bar is drawn over the terminal's text), its handle and its notification (see [Sessions, Tabs and Window Chrome](client-chrome.md)).

@@ -645,6 +645,7 @@ thread_local! {
     static ZEROS: RefCell<std::collections::HashMap<FontId, Option<(GlyphId, GlyphId)>>> = RefCell::new(std::collections::HashMap::new());
     static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32)>> = RefCell::new(std::collections::HashMap::new());
     static CAPS: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
+    static RISES: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// How far a line's glyphs are lifted so their ink sits in the middle of
@@ -699,13 +700,15 @@ pub struct Stand {
     ascent: Pixels,
     descent: Pixels,
     cap: Pixels,
+    /// How high its ascenders are (none, where the face does not say).
+    rise: Pixels,
 }
 
 impl Stand {
     pub fn of(window: &Window, fs: &FontSpec) -> Stand {
         let ts = window.text_system();
         let id = ts.resolve_font(&fs.font);
-        Stand { ascent: ts.ascent(id, fs.size), descent: px(f32::from(ts.descent(id, fs.size)).abs()), cap: cap_height(window, fs) }
+        Stand { ascent: ts.ascent(id, fs.size), descent: px(f32::from(ts.descent(id, fs.size)).abs()), cap: cap_height(window, fs), rise: rise(window, fs) }
     }
 
     /// Where the baseline is in a row `lh` high from `top`, its glyphs
@@ -726,7 +729,27 @@ impl Stand {
         let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
         (snap(mid - half), snap(half * 2.))
     }
+
+    /// A still caret's top, its height and its dot (`pin`) in that row:
+    /// longer than the row, so that the dot is over the ascenders and
+    /// clear of them, and as much longer under the line -- its middle is
+    /// the capitals' still. It goes into the rows over and under by that,
+    /// where there is nothing but a descender's end; in a card it keeps
+    /// to the card, as `span` does.
+    pub fn still(&self, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, scale: f32) -> (Pixels, Pixels, Pixels) {
+        let dot = pin_dot(lh, scale);
+        let base = px((f32::from(base) * scale - 0.5).ceil() / scale);
+        let mid = base - self.cap / 2.;
+        let over = if self.rise > self.cap / 2. { self.rise - self.cap / 2. + px(CLEAR) + dot } else { px(0.) };
+        let want = (lh / 2.).max(over);
+        let half = card.map_or(want, |(top, bottom)| want.min(mid - top - px(1.)).min(bottom - px(1.) - mid).max(px(0.)));
+        let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
+        (snap(mid - half), snap(half * 2.), dot)
+    }
 }
+
+/// How far a still caret's dot is over the ascenders, in points.
+const CLEAR: f32 = 0.5;
 
 /// How far a caret leans from the middle of the gap it is in, between
 /// `before` and `after` (none at a line's ends): the gap between two
@@ -745,12 +768,13 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 /// keys' (`keys`), the accent's and a little wider, or a quiet one;
 /// hollow where nothing typed would take (`hollow`). With blinking off
 /// it has no motion to be found by, and is found by its shape, which is
-/// no letter's: a line with a dot at its head (`pin`), in the same inks.
-pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: bool, hollow: bool) {
+/// no letter's: a line with a dot `dot` across at its head (`pin`), in
+/// the same inks; none, and it is the line that blinks.
+pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
-    if !crate::theme::blink() && !hollow {
+    if dot > px(0.) && !hollow {
         let ink = rgb(if keys { th.accent } else { th.caret_idle() });
-        let (stem, head) = pin(at, tall, window.scale_factor());
+        let (stem, head) = pin(at, tall, dot, window.scale_factor());
         window.paint_quad(fill(stem, ink));
         window.paint_quad(fill(head, ink).corner_radii(head.size.width / 2.));
         return;
@@ -770,19 +794,48 @@ pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, keys: b
 }
 
 /// A still caret with its middle at `at.x`: a line a point wide and a
-/// dot of five at its head, in the room over the capitals, where no
-/// letter has anything like it -- acme's tick is a capital I. Both are on
-/// the device's pixels, the dot an odd number of the line's widths so
-/// that its middle is the line's; smaller in a row with less room.
-fn pin(at: Point<Pixels>, tall: Pixels, scale: f32) -> (Bounds<Pixels>, Bounds<Pixels>) {
+/// dot at its head, over the ascenders (`Stand::still`), where no letter
+/// has anything like it -- acme's tick is a capital I. Both are on the
+/// device's pixels, the dot an odd number of the line's widths so that
+/// its middle is the line's.
+fn pin(at: Point<Pixels>, tall: Pixels, dot: Pixels, scale: f32) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let wide = scale.round().max(1.) / scale;
     let x = px((f32::from(at.x - px(wide / 2.)) * scale).round() / scale);
-    let most = (f32::from(tall) / 3. / wide).floor() as i32;
-    let n = if most >= 5 { 5 } else if most >= 3 { 3 } else { 1 };
-    let dot = px(wide * n as f32);
     let head = Bounds::new(point(x + px(wide / 2.) - dot / 2., at.y), size(dot, dot.min(tall)));
     let stem = Bounds::from_corners(point(x, at.y + (dot / 2.).min(tall)), point(x + px(wide), at.y + tall));
     (stem, head)
+}
+
+/// How wide a still caret's dot is in a row `lh` high: five of its
+/// line's widths, or fewer in a row with less room.
+fn pin_dot(lh: Pixels, scale: f32) -> Pixels {
+    let wide = scale.round().max(1.) / scale;
+    let most = (f32::from(lh) / 3. / wide).floor() as i32;
+    px(wide * if most >= 5 { 5. } else if most >= 3 { 3. } else { 1. })
+}
+
+/// The caret to draw in a row, by whether it blinks: its top, its height,
+/// and its dot's width (none, for one that blinks, or a hollow one).
+pub fn caret_span(stand: &Stand, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, hollow: bool, scale: f32) -> (Pixels, Pixels, Pixels) {
+    if crate::theme::blink() || hollow {
+        let (y, tall) = stand.span(base, lh, card, scale);
+        (y, tall, px(0.))
+    } else {
+        stand.still(base, lh, card, scale)
+    }
+}
+
+/// A caret that would begin over `top`, the first of what is in sight:
+/// one that blinks is moved down into it, a still one begins there, its
+/// foot where it was.
+pub fn caret_in_sight(y: Pixels, tall: Pixels, dot: Pixels, top: Pixels) -> (Pixels, Pixels) {
+    if y >= top {
+        (y, tall)
+    } else if dot > px(0.) {
+        (top, (tall - (top - y)).max(px(0.)))
+    } else {
+        (top, tall)
+    }
 }
 
 /// Font `id`'s zero, and the slashed zero to draw in its place, where the
@@ -2220,6 +2273,20 @@ fn cap_height(window: &Window, fs: &FontSpec) -> Pixels {
         let id = ts.resolve_font(&fs.font);
         let h = ts.typographic_bounds(id, fs.size, 'H').map(|b| f32::from(b.origin.y + b.size.height)).ok().filter(|h| *h > 0.).unwrap_or(f32::from(fs.size) * 0.72);
         CAPS.with(|m| m.borrow_mut().insert(key, h));
+        h
+    });
+    px(h)
+}
+
+/// How high the face's ascenders are over the baseline: the tallest of a
+/// few letters'. None where it has none of them.
+fn rise(window: &Window, fs: &FontSpec) -> Pixels {
+    let key = (fs.font.family.to_string(), f32::from(fs.size).to_bits());
+    let h = RISES.with(|m| m.borrow().get(&key).copied()).unwrap_or_else(|| {
+        let ts = window.text_system();
+        let id = ts.resolve_font(&fs.font);
+        let h = "bdfhkl".chars().filter_map(|c| ts.typographic_bounds(id, fs.size, c).ok()).map(|b| f32::from(b.origin.y + b.size.height)).fold(0., f32::max);
+        RISES.with(|m| m.borrow_mut().insert(key, h));
         h
     });
     px(h)
@@ -4725,25 +4792,25 @@ impl Element for TextElement {
                         // where a caret before display byte `d` is drawn, on row
                         // `sub`, which starts at `ds`: its middle, its top, and how
                         // tall it is
-                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize| {
+                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize, hollow: bool| {
                             let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
                             let top = ly + lh * sub as f32;
                             let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
                             let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
-                            let (y, tall) = stand.span(base, lh, card, window.scale_factor());
-                            // (on a text's first row, moved down into sight:
-                            // over it is the tag, and it would be cut)
-                            let y = if card.is_none() && top >= bounds.top() { y.max(bounds.top()) } else { y };
+                            let (y, tall, dot) = caret_span(&stand, base, lh, card, hollow, window.scale_factor());
+                            // (on a text's first row, kept in sight: over
+                            // it is the tag, and it would be cut)
+                            let (y, tall) = if card.is_none() && top >= bounds.top() { caret_in_sight(y, tall, dot, bounds.top()) } else { (y, tall) };
                             let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
                             let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
-                            (point(origin.x + x(d) - x(ds) + lean, y), tall)
+                            (point(origin.x + x(d) - x(ds) + lean, y), tall, dot)
                         };
                         // the path's picker's caret, in what is typed in the head
                         if let Some(d) = line.caret {
                             let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
                             let (ds, _) = line.subs[sub];
-                            let (at, tall) = caret_at(window, d, sub, ds);
-                            paint_caret(window, at, tall, true, false);
+                            let (at, tall, dot) = caret_at(window, d, sub, ds, false);
+                            paint_caret(window, at, tall, dot, true, false);
                         }
                         // the divider before the user's words, a hairline as tall
                         // as the ink
@@ -4780,7 +4847,7 @@ impl Element for TextElement {
                                 }
                             }
                             let (ds, _) = line.subs[sub];
-                            let (mut at, tall) = caret_at(window, d, sub, ds);
+                            let (mut at, tall, dot) = caret_at(window, d, sub, ds, pp.fenced);
                             if keys {
                                 // gliding there, with Smooth Cursor on
                                 let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
@@ -4788,7 +4855,7 @@ impl Element for TextElement {
                             }
                             // (fenced, another client leads, and nothing typed
                             // takes: hollow, `standing`)
-                            paint_caret(window, at, tall, keys, pp.fenced);
+                            paint_caret(window, at, tall, dot, keys, pp.fenced);
                         }
                     }
                     if let Some(t) = pp.copied.map(|c| c.2).or(pp.head_copied) {
@@ -5672,7 +5739,7 @@ mod caret_tests {
 
     /// A face of Apex's at 13, its capitals `cap` high.
     fn stand(cap: f32) -> Stand {
-        Stand { ascent: px(12.06), descent: px(2.74), cap: px(cap) }
+        Stand { ascent: px(12.06), descent: px(2.74), cap: px(cap), rise: px(10.02) }
     }
 
     #[test]
@@ -5704,18 +5771,43 @@ mod caret_tests {
         // on whole pixels, the dot about it and at its top
         for scale in [1., 2.] {
             for x in [100., 100.2, 100.37, 100.5, 100.9] {
-                let (stem, head) = pin(point(px(x), px(5.)), px(17.), scale);
+                let (stem, head) = pin(point(px(x), px(5.)), px(22.), pin_dot(px(17.), scale), scale);
                 let on = |v: Pixels| f32::from(v) * scale == (f32::from(v) * scale).round();
                 assert!(on(stem.left()) && on(head.left()) && on(head.right()), "{x} at {scale}");
                 assert!((f32::from(stem.center().x) - x).abs() <= 0.5 / scale + 0.01, "{x} at {scale}");
                 assert_eq!((stem.size.width, head.size), (px(1.), size(px(5.), px(5.))));
-                assert_eq!((head.center().x, head.top(), stem.bottom()), (stem.center().x, px(5.), px(22.)));
+                assert_eq!((head.center().x, head.top(), stem.bottom()), (stem.center().x, px(5.), px(27.)));
                 assert_eq!(stem.top(), head.center().y);
             }
         }
         // a row with less room has a smaller dot, and none has none
-        assert_eq!(pin(point(px(9.), px(0.)), px(13.), 2.).1.size.width, px(3.));
-        assert_eq!(pin(point(px(9.), px(0.)), px(0.), 2.).1.size.height, px(0.));
+        assert_eq!(pin_dot(px(13.), 2.), px(3.));
+        assert_eq!(pin(point(px(9.), px(0.)), px(0.), px(5.), 2.).1.size.height, px(0.));
+    }
+
+    #[test]
+    fn a_still_carets_dot_is_over_the_ascenders_and_it_is_as_long_under_the_line() {
+        // a window's row of 17: the baseline at 12, the capitals 9.1 and
+        // the ascenders 10; the dot is 5, and half a point clear of them
+        let s = stand(9.1);
+        let base = s.baseline(&LineLayout::default(), px(0.), px(17.), px(1.));
+        let (top, tall, dot) = s.still(base, px(17.), None, 2.);
+        assert_eq!(dot, px(5.));
+        assert!(top + dot <= base - s.rise - px(0.4), "{top:?} {dot:?}");
+        // its middle is the capitals', as the row's caret's is
+        let (y, row) = s.span(base, px(17.), None, 2.);
+        assert_eq!(top + tall / 2., y + row / 2.);
+        assert!(tall > row);
+        // in a card it keeps to the card
+        assert_eq!(s.still(base, px(17.), Some((px(0.), px(17.))), 2.), (px(1.), px(13.), px(5.)));
+        // and a face that says nothing of its ascenders has the row's
+        let none = Stand { rise: px(0.), ..s };
+        assert_eq!(none.still(base, px(17.), None, 2.), (y, row, px(5.)));
+        // on a text's first row a still one begins at the top, its foot
+        // where it was; one that blinks is moved down
+        assert_eq!(caret_in_sight(top, tall, dot, px(0.)), (px(0.), tall + top));
+        assert_eq!(caret_in_sight(px(-1.), px(17.), px(0.), px(0.)), (px(0.), px(17.)));
+        assert_eq!(caret_in_sight(px(3.), px(17.), px(5.), px(0.)), (px(3.), px(17.)));
     }
 
     #[test]
