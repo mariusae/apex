@@ -838,13 +838,16 @@ pub fn set_tag_icons(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Behaviour, a tag's commands only where the user is: the
-/// icons of apex's verbs in a window's tag (its ×, its copy, undo and
-/// save) are drawn in the window that has the keys and in a tag the
-/// pointer is on, and nowhere else; their room is kept, so nothing in
-/// a tag moves as they come and go. What says how the window stands
-/// (its handle, a lens that is on, its status) is drawn as ever. An
-/// experiment: off until chosen; kept in the `quiettags` state file.
+/// Settings ▸ Behaviour, a tag's commands only where the user is: what
+/// is to be run or typed in a window's tag -- the icons of apex's
+/// verbs (its ×, its copy, undo and save), the tools' words, and the
+/// tag's own text -- is drawn in the window that has the keys and in a
+/// tag the pointer is on, and nowhere else; its room is kept, so
+/// nothing in a tag moves as it comes and goes. (The verbs alone gone
+/// left a gap before a `Look` that stood there for no reason.) What
+/// says what the window is and how it stands (its handle, its name,
+/// its lenses, its status's pill) is drawn as ever. An experiment: off
+/// until chosen; kept in the `quiettags` state file.
 static QUIET_TAGS: AtomicBool = AtomicBool::new(false);
 
 pub fn quiet_tags() -> bool {

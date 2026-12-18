@@ -4150,9 +4150,9 @@ impl Acme {
             scroller,
             // a tag with the pointer on it shows its commands plainly
             hovered: self.hover_view == Some(view),
-            // its verbs' icons kept for where the user is, where that
-            // is asked for (`theme::quiet_tags`): the window with the
-            // keys, and a tag the pointer is on
+            // its commands and its text kept for where the user is,
+            // where that is asked for (`theme::quiet_tags`): the window
+            // with the keys, and a tag the pointer is on
             calm: matches!(view, ViewId::Tag(w) if crate::theme::quiet_tags() && self.key_window() != Some(w)) && self.hover_view != Some(view),
             // a card's outer corners: a tag's top (and foot, folded to its
             // tag), a body's foot

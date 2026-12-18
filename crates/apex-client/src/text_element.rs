@@ -882,6 +882,7 @@ fn zero_for(window: &Window, id: FontId) -> Option<(GlyphId, GlyphId)> {
 /// Paint a shaped (possibly wrapped) line glyph by glyph, like gpui's own
 /// line painter but with per-glyph colour from `colors` (display byte
 /// ranges) and the zero substitution applied.
+#[allow(clippy::too_many_arguments)]
 fn paint_glyphs(
     window: &mut Window,
     layout: &LineLayout,
@@ -890,6 +891,8 @@ fn paint_glyphs(
     line_height: Pixels,
     colors: &[(usize, usize, Hsla)],
     lift: Pixels,
+    // the display byte the line is drawn up to (a calm tag's: `kept`)
+    upto: usize,
 ) {
     let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
     let baseline = padding_top + layout.ascent - lift;
@@ -901,6 +904,9 @@ fn paint_glyphs(
             // the run's face's slashed zero, where it has one to swap in
             let zero = zero_for(window, run.font_id);
             for glyph in &run.glyphs {
+                if glyph.index >= upto {
+                    continue;
+                }
                 while sub + 1 < subs.len() && glyph.index >= subs[sub + 1].0 {
                     sub += 1;
                     sub_x = layout.x_for_index(subs[sub].0);
@@ -1722,6 +1728,13 @@ impl Head {
     }
 }
 
+/// How far a calm tag's line is drawn, in display bytes
+/// (`Source::calm`): to the end of what it is called and its lenses,
+/// which the head begins with; none of a line that has no head.
+fn kept(atoms: &[(usize, usize, Atom)], head: usize) -> usize {
+    atoms.iter().filter(|a| a.0 < head && matches!(a.2, Atom::Label | Atom::Dir(_) | Atom::Name | Atom::Untitled | Atom::Typed | Atom::Lens(_))).map(|a| a.1).max().unwrap_or(0)
+}
+
 /// A line as it is shaped, each tab a space (widened to its tab stop
 /// once shaped: `retab`), byte for byte where it was; and the
 /// display-byte to rune map.
@@ -1877,9 +1890,13 @@ pub struct Source {
     /// The pointer is on it: a tag's commands in the ink, quiet otherwise
     /// (`Theme::tag_inks`).
     pub hovered: bool,
-    /// A window's tag that is not where the user is, its verbs' icons
-    /// not drawn (`theme::quiet_tags`): their cells are there all the
-    /// same, and the tag is as wide.
+    /// A window's tag that is not where the user is
+    /// (`theme::quiet_tags`): it draws what the window is called and
+    /// how it stands -- its handle, its label and path, its lenses,
+    /// its status's pill -- and none of what is to be run or typed
+    /// there: apex's verbs, the tools' words, its own text, with its
+    /// selection and caret (`kept`). All of it is laid out as ever, so
+    /// the tag is as high and nothing in it moves as it comes back.
     pub calm: bool,
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
@@ -1979,7 +1996,7 @@ pub struct Prepaint {
     working: bool,
     icon: Option<crate::icons::HandleIcon>,
     fenced: bool,
-    /// A tag's verbs' icons not drawn (`Source::calm`).
+    /// A tag that draws its name alone (`Source::calm`).
     calm: bool,
     round: (bool, bool),
     scroller: (bool, Option<std::time::Instant>),
@@ -4140,7 +4157,9 @@ impl Element for TextElement {
                     text_len,
                     total_lines: total,
                     first_line: first,
-                    sel: src.sel,
+                    // (a calm tag draws none of its words, and so
+                    // nothing that is on them: `Source::calm`)
+                    sel: if src.calm { (0, 0) } else { src.sel },
                     hl: doc_shown.map_or(src.hl, |s| s.0),
                     ran: doc_shown.map_or(src.ran, |s| s.2),
                     copied,
@@ -4149,7 +4168,7 @@ impl Element for TextElement {
                     head_swept: src.head_swept,
                     hint: doc_shown.map_or(src.hint, |s| s.1),
                     marks: src.marks.clone(),
-                    strike: src.strike,
+                    strike: src.strike.filter(|_| !src.calm),
                     dirty: src.dirty,
                     stale: src.stale,
                     working: src.working,
@@ -4756,7 +4775,9 @@ impl Element for TextElement {
                                 }
                             }
                         }
-                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift);
+                        // (a calm tag: what it is called, and no more)
+                        let upto = if pp.calm { kept(&line.atoms, line.head) } else { usize::MAX };
+                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto);
                         if let Some(d) = &line.deco {
                             paint_deco_over(window, d, line, origin);
                         }
@@ -4780,7 +4801,7 @@ impl Element for TextElement {
                         let here = icon_index(HERE);
                         for &(d, i) in &line.icons {
                             // (not a verb's, in a tag the user is not in)
-                            if pp.calm && line.atoms.iter().any(|&(p, q, atom)| d >= p && d < q && matches!(atom, Atom::Verb(_))) {
+                            if d >= upto {
                                 continue;
                             }
                             let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
@@ -4830,7 +4851,7 @@ impl Element for TextElement {
                         // as the ink
                         // (a window's tag with two grounds has no need of
                         // it: where the one ends is the line)
-                        if let Some(d) = line.bar.filter(|_| pp.kind != Kind::WinTag || crate::theme::theme().tag_head().is_none()) {
+                        if let Some(d) = line.bar.filter(|_| !pp.calm && (pp.kind != Kind::WinTag || crate::theme::theme().tag_head().is_none())) {
                             let sub = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).unwrap_or(0);
                             let (ds, _) = line.subs[sub];
                             let mid = origin.x + (x(d) + x(d + 1)) / 2. - x(ds);
@@ -5432,6 +5453,27 @@ mod head_tests {
         // shortened, the › goes with its label
         let h = Head::build("/a/b/notes.md", Some("mine"), &["Del"], true, true);
         assert_eq!(drawn(&h.elided(2)), format!("mine > ⋯/b/notes.md {c} | "));
+    }
+
+    #[test]
+    fn a_calm_tag_is_drawn_as_far_as_what_it_is_called_and_its_lenses() {
+        let upto = |h: &Head| h.text[..super::kept(&h.atoms, h.text.len())].to_string();
+        // its path, and none of its verbs, its words or what follows
+        let h = Head::build("/a/b/notes.md", None, &["Del", "Put"], true, true).with_words(&["apex".to_string()]);
+        assert_eq!(upto(&h), "/a/b/notes.md");
+        // its label and where it is; a lens after them is kept, on or off
+        let lens = super::LensChip { name: "preview".into(), mark: None, filled: false, on: true, toggles: true };
+        let h = Head::build("/a/b/notes.md", Some("mine"), &["Del"], true, true);
+        // (the › between them is drawn in a cell the text has a bar in)
+        assert_eq!(upto(&h), "mine | /a/b/notes.md");
+        // (beside the label, where there is one: before the path)
+        assert_eq!(upto(&h.clone().with_lenses(std::slice::from_ref(&lens))), "mine preview | /a/b/notes.md");
+        assert_eq!(upto(&Head::build("/a/b/notes.md", None, &["Del"], true, true).with_lenses(&[lens])), "/a/b/notes.md preview");
+        // a path being picked: what is typed of it
+        assert_eq!(upto(&Head::picking("/a/", "no", 2, true, None, &["Del"])), "/a/no");
+        // a line of the tag that has no head (its text gone on to another
+        // line): none of it
+        assert_eq!(super::kept(&h.atoms, 0), 0);
     }
 
     #[test]
