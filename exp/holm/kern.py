@@ -12,7 +12,8 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
 Y0, Y1, STEP = -520, 1960, 40
 ROWS = np.arange(Y0, Y1 + 1, STEP)
-PUNCT = '.,:;!?-–—\'"‘’“”()[]{}/\\*«»‹›&@_'
+# (not the straight quotes: they are code's, and stand as far from what they quote on either side)
+PUNCT = '.,:;!?-–—‘’“”()[]{}/\\*«»‹›&@_'
 
 
 class _Flat(BasePen):
@@ -95,6 +96,7 @@ def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, k
         for b in range(N):
             if not anyc[b]: continue
             if sc[a] != 'P' and sc[b] != 'P' and sc[a] != sc[b]: continue
+            if {reps[a], reps[b]} <= {'slash', 'backslash'}: continue      # (`/\\`, `\\/`, `//`: as far apart whichever way)
             v = k[b]; ll = lower.get(reps[a]) and lower.get(reps[b])
             if ll and v < 0: v = max(v * 0.5, -48)        # lowercase pairs: keep word shapes (rn must not become m)
             v = int(round(v / 4) * 4)
@@ -114,6 +116,9 @@ def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, k
     for i, g in enumerate(lg): lines.append(f'@KL{i} = {cls(g)};')
     for j, g in enumerate(rg): lines.append(f'@KR{j} = {cls(g)};')
     lines.append('feature kern {'); n = 0
+    # the plain quotes are not kerned with letters, but one beside another kind is two marks, not three strokes
+    q = [cmap[ord(c)] for c in '\'"`' if ord(c) in cmap]
+    if len(q) > 1: lines.append(f"  pos [{' '.join(q)}] [{' '.join(q)}] {round(font['head'].unitsPerEm * 0.085)};")
     for i, g in enumerate(lg):
         for j, h in enumerate(rg):
             v = K[g[0], h[0]]

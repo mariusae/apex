@@ -132,9 +132,9 @@ def brace(adv, right=False, bot=-461, top=1628, k=1.0):
     to a stem that leans back and bows out, and a hook thrown over.  The stroke swells from the nib and thins
     again into the hook, so the brace is unlike a parenthesis or a bracket at any size."""
     ym=(bot+top)/2; st=172*k; w=150*(k-1)
-    segs=[((50,ym+4),(215,ym+18),(418+w*.5,ym+52),(402+w*.5,ym+250)),
-          ((402+w*.5,ym+250),(388+w*.5,ym+430),(268+w*.5,top-560),(292+w*.5,top-330)),
-          ((292+w*.5,top-330),(312+w*.5,top-120),(500+w,top-74),(770+w,top-52))]
+    segs=[((84,ym+4),(232,ym+18),(418+w*.5,ym+52),(402+w*.5,ym+250)),
+          ((402+w*.5,ym+250),(388+w*.5,ym+430),(272+w*.5,top-560),(296+w*.5,top-330)),
+          ((296+w*.5,top-330),(316+w*.5,top-120),(484+w,top-74),(716+w,top-52))]
     wid=[(36*k, st*.80, st), (st, st*1.04, st*.96), (st*.96, st*.80, st*.60)]
     L=[]; R=[]
     for (p0,p1,p2,p3),(w0,w1,w2) in zip(segs,wid):
@@ -259,7 +259,9 @@ def surgery(f, P):
     if P.punct: proportions(f, P)
     return force
 
-KEEP_SLABS=('i','j','l','I','one')   # mono letters whose bars are structural: they fill the cell and tell I l 1 apart
+# mono letters whose bars are structural: they fill the cell and tell I l 1 apart -- and the r's foot, without
+# which its stem stands at one side of a cell with nothing under its arm, and a hole follows it in a word
+KEEP_SLABS=('i','j','l','I','one','r')
 def ckey(c):
     x0=min(p[0] for p in c); y0=min(p[1] for p in c); return tuple(sorted((round(p[0]-x0),round(p[1]-y0),p[2]) for p in c))
 FLARED_BOXES={'bar','hyphen','endash','emdash','equal','minus'}
@@ -294,8 +296,13 @@ def proportions(f, P):
     for n in ('braceleft','braceright'): hmtx[n]=(hmtx[n][0] if P.mono else 880, 0)   # redrawn in build()
     # bar and slashes: stretched along their own direction
     cs=get('bar'); x0,y0,x1,y1=bbox(cs); put('bar', vstretch(cs, TOP-y1, y0-BOT), x0+61, hmtx['bar'][0]+123)
+    # The three plain quotes are one mark: a wedge cut square at its head, as tall and as heavy in each.  The
+    # straight ones stand upright (the curly ones lean and have round heads); the backtick is the same wedge
+    # thrown over to the left, a little heavier, so it is told from an apostrophe by its direction alone.
+    def wedge(x, top, bot, head, foot, throw=0.0):
+        m=x+head/2; return [[m-foot/2+throw*(top-bot),bot,True],[x,top,True],[x+head,top,True],[m+foot/2+throw*(top-bot),bot,True]]
     if P.mono:
-        put('grave', [[[448+152*k,1170,True],[448,1170,True],[96,1660,True],[96+260*k,1660,True]]], 0)
+        put('grave', [wedge(0, 1600, 950, 286*k, 116*k, 0.54)], 0)
         return
     for n in ('slash','backslash'):
         cs=get(n); x0,y0,x1,y1=bbox(cs); pts=sorted(cs[0], key=lambda p:p[1])
@@ -315,12 +322,12 @@ def proportions(f, P):
     # number sign wider; at sign lowered to sit with the lowercase
     cs=get('numbersign'); put('numbersign', [[[x*1.16,y,on] for x,y,on in c] for c in cs], None, round(hmtx['numbersign'][0]*1.16))
     put('at', [[[x,y-100,on] for x,y,on in c] for c in get('at')])
-    # straight quotes: slimmer wedges with a slight lean, so they stay distinct from the curly ones
-    def wedge(x): return [[x+44,1086,True],[x,1629,True],[x+215*k,1629,True],[x+44+106*k,1086,True]]
-    put('quotesingle', [wedge(88)], None, round(176+215*k))
-    put('quotedbl', [wedge(88), wedge(88+115+215*k)], None, round(291+430*k))
-    # backtick: tall, heavy, tapering downward
-    put('grave', [[[448+152*k,1170,True],[448,1170,True],[96,1660,True],[96+260*k,1660,True]]], None, round(682+110*(k-1)))
+    # (and an exaggerated one: taller than an ascender and heavier than a stem at its head, so that a quote in
+    # code is seen before it is read)
+    QT,QB,QH,QF=1668,1030,252*k,104*k
+    put('quotesingle', [wedge(88, QT, QB, QH, QF)], None, round(176+QH))
+    put('quotedbl', [wedge(88, QT, QB, QH, QF), wedge(88+118+QH, QT, QB, QH, QF)], None, round(294+2*QH))
+    put('grave', [wedge(0, QT, QB, QH*1.1, QF*1.1, 0.58)], 96, round(682+110*(k-1)))
 
 # ---------- recognisers for Go's rectangular punctuation ----------
 def boxlike(c, tol=2):
@@ -579,6 +586,7 @@ def ref_boxes(path):
 # A cell's capitals are lower than Go Mono's, as the sans's are than Go's: by as much (1433 of 1480).  Full
 # height, in a cell narrower than Go Mono's, they stood over the small letters.
 MONO_CAPS=1433/1480
+MONO_POINTS=0.84
 
 def apex_type():
     """Apex's own builder (`exp/type/build.py`), for what it makes of a font's signs."""
@@ -587,9 +595,20 @@ def apex_type():
     if d not in sys.path: sys.path.insert(0,d)
     spec=importlib.util.spec_from_file_location('apex_type', os.path.join(d,'build.py')); m=importlib.util.module_from_spec(spec)
     was=sys.dont_write_bytecode; sys.dont_write_bytecode=True       # (no cache left beside Apex's sources)
+    sys.modules.setdefault('build', m)                                  # (what Apex's `maths` draws with)
     try: spec.loader.exec_module(m)
     finally: sys.dont_write_bytecode=was
     return m
+
+def maths(f, bold, lean, mono):
+    """Apex's mathematical signs, drawn by Apex's rules from this face's own plus, equals and stems: the ones Go
+    has not, which would come from another font and another weight."""
+    B=apex_type(); import maths as M
+    u=f['head'].unitsPerEm
+    cell=f['hmtx'][f.getBestCmap()[ord('m')]][0]/u*1000 if mono else None
+    n=0
+    for ch,(cs,adv) in M.drawn(f, bold, lean, cell).items(): B.add(f, ch, cs, adv); n+=1
+    return n
 
 def contextual(f, lean):
     """Apex's contextual signs, made of Holm's glyphs by Apex's rules: the colon raised between figures and the
@@ -597,6 +616,16 @@ def contextual(f, lean):
     of capitals among them (`calt`), or wherever asked (`case`)."""
     from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
     fea=apex_type().raised(f, lean)
+    # Holm's own: a sign after a comma is the comma's, and is not drawn to the sign after it.  The `+` of a
+    # macro's `$(x),+>` is `,+` and then `>`, not `,` and then `+>`.
+    import re
+    comma=f.getBestCmap()[ord(',')]
+    m=re.search(r"(  lookup nearer_right \{\n)((?:    ignore[^\n]*\n)*)    sub (\[[^\]]*\])' ", fea)
+    if m: fea=fea[:m.end(2)]+f"    ignore sub {comma} {m.group(3)}';\n"+fea[m.end(2):]
+    m=re.search(r"(  lookup nearer_left \{\n)((?:    ignore[^\n]*\n)*)((?:    sub [^\n]*\n)+)", fea)
+    if m:
+        ig=''.join(f"    ignore sub {comma} {a_} {b_}';\n" for a_,b_ in re.findall(r"    sub (\[[^\]]*\]) (\[[^\]]*\])' by", m.group(3)))
+        fea=fea[:m.end(2)]+ig+fea[m.end(2):]
     addOpenTypeFeaturesFromString(f, "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlanguagesystem cyrl dflt;\nlanguagesystem grek dflt;\n"+fea, tables=["GSUB"])
 
 def fit_metrics(f, t, P, cat, basech, cps):
@@ -645,10 +674,23 @@ def fit_metrics(f, t, P, cat, basech, cps):
             a,b=ext(cs); k2=(box[1]-box[0])/(b-a); cs=[[[x*k2,y,on] for x,y,on in c] for c in cs]
         if P.mono and name=='hyphen':                  # a cell's hyphen is no dash
             a,b=ext(cs); m_=(a+b)/2; cs=[[[m_+(x-m_)*0.74,y,on] for x,y,on in c] for c in cs]
+        if name=='periodcentered':                     # in the middle of a small letter, where the reference's is
+            dy=box[2]-max(p[1] for c in cs for p in c); cs=[[[x,y+dy,on] for x,y,on in c] for c in cs]
+        if P.mono and name in ('period','comma','colon','semicolon'):
+            # a cell's points are Go Mono's, large to fill it, and beside these stems heavy: smaller, each from
+            # where it stands (a point from the line, a comma from its head)
+            new=[]
+            for c in cs:
+                xa=[p[0] for p in c]; ya=[p[1] for p in c]; cx=(min(xa)+max(xa))/2; tall=max(ya)-min(ya)>1.3*(max(xa)-min(xa))
+                ay=max(ya)-(max(xa)-min(xa))/2 if tall else (min(ya) if min(ya)<0.1*P.xh else (min(ya)+max(ya))/2)
+                new.append([[cx+(x-cx)*MONO_POINTS, ay+(y-ay)*MONO_POINTS, on] for x,y,on in c])
+            cs=new
         if name=='underscore':
             # an underscore hangs clear of the baseline, and is its room's width: a run of them is one line,
             # and one between letters touches neither
-            lo=max(p[1] for c in cs for p in c)+0.096*f['head'].unitsPerEm; a,b=ext(cs); k2=(box[1]-box[0])/(b-a)
+            lo=max(p[1] for c in cs for p in c)+0.096*f['head'].unitsPerEm; a,b=ext(cs)
+            hy=ref('hyphen')[0] if not P.mono and ref('hyphen') else box         # as long as a hyphen, where one has a length of its own
+            k2=(hy[1]-hy[0])/(b-a)
             cs=[[[x*k2,y-lo,on] for x,y,on in c] for c in cs]
         a,b=ext(cs); dx=0 if whole else (box[0]+box[1])/2-(a+b)/2
         set_contours(g, [[[x+dx+y*lean,y,on] for x,y,on in c] for c in cs]); g.recalcBounds(glyf); hm[name]=(round(adv), g.xMin)
@@ -656,6 +698,14 @@ def fit_metrics(f, t, P, cat, basech, cps):
     h=f['hhea']; o=f['OS/2']
     h.ascent,h.descent,h.lineGap=(line('hhea',i) for i in range(3))
     o.sTypoAscender,o.sTypoDescender,o.sTypoLineGap=(line('typo',i) for i in range(3)); o.usWinAscent,o.usWinDescent=(line('win',i) for i in range(2))
+    if 'slash' in glyf.glyphs and 'backslash' in glyf.glyphs:
+        # a backslash is a slash seen in a mirror: `/\\` and `\\/` are as wide at the foot as at the head
+        cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(glyf['slash'],glyf)]; a,b=ext(cs); m_=(a+b)/2
+        d=hm['backslash'][0]/2-m_; new=[]
+        for c in cs:
+            c=[[2*m_-x+d+y*lean,y,on] for x,y,on in reversed(c)]
+            i=next(i for i,p in enumerate(c) if p[2]); new.append(c[i:]+c[:i])
+        set_contours(glyf['backslash'], new); glyf['backslash'].recalcBounds(glyf); hm['backslash']=(hm['backslash'][0], glyf['backslash'].xMin)
     return n, lean
 
 def measure(f, P):
@@ -754,7 +804,7 @@ def build(src, dst, P):
         ks,pair=kern.add_kerning(f, slant=t, floor=P.kern_floor*(1 if not P.serifs else 0.6), strength=0.85, kmax=90)
         stats['kern']=ks['pairs']; stats['rules']=ks['rules']
         stats['eg']=' '.join(f"{p}{pair(*p)}" for p in ('AV','To','Ty','LT','ry','r.','P.','f)','vw','oo','nn','HH','“A','Yo','ke'))
-    if P.metrics: contextual(f, t)
+    if P.metrics: stats['maths']=maths(f, P.k>1.3, t, P.mono); contextual(f, t)
     f.save(dst)
     stats.update(stem=round(P.stem), thin_curve=round(P.thin_curve,1), thick_y=round(P.thick_y,1)); return stats
 
