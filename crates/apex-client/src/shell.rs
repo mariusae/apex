@@ -54,6 +54,14 @@ pub fn toggle_cursive(cx: &mut App) {
     apply_theme(cx);
 }
 
+/// Settings ▸ Fonts ▸ `'` and `` ` `` as curved quotes, toggled: kept,
+/// every window drawn again (nothing is laid out anew: the glyphs are
+/// swapped as they are painted).
+pub fn toggle_curly_quotes(cx: &mut App) {
+    crate::fonts::set_curly_quotes(!crate::fonts::curly_quotes());
+    cx.refresh_windows();
+}
+
 /// ⌘+, ⌘− and ⌘0: the text a step bigger or smaller, or its own size
 /// again; every window laid out anew.
 pub fn resize_fonts(by: i8, cx: &mut App) {

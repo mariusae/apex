@@ -294,7 +294,8 @@ impl Settings {
                             .text_size(px(13.))
                             .child("every fox keeps a lazy view"),
                     ),
-            );
+            )
+            .child(self.check("curlyquotes", "Draw ' and ` as curved quotes, as acme does", fonts::curly_quotes(), cx, |cx| crate::shell::toggle_curly_quotes(cx)));
         div()
             .flex()
             .flex_col()

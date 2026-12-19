@@ -344,6 +344,9 @@ impl Element for TermElement {
                             tick = caret(Some(base), window, cx);
                         }
                         for run in &line.runs {
+                            // (`'` and `` ` `` as curved quotes, where
+                            // that is asked for: as a text's are)
+                            let quotes = crate::text_element::quotes_for(window, run.font_id);
                             for g in &run.glyphs {
                                 let col = row.cols.get(g.index).copied().unwrap_or_default();
                                 let at = point(origin.x + pp.cell_w * col as f32, base);
@@ -351,7 +354,11 @@ impl Element for TermElement {
                                     window.paint_emoji(at, run.font_id, g.id, pp.fontspec.size)
                                 } else {
                                     let ink = row.inks.get(col as usize).copied().unwrap_or(rgb(th.text));
-                                    window.paint_glyph(at, run.font_id, g.id, pp.fontspec.size, ink)
+                                    let (id, at) = match quotes.and_then(|q| q.swap(g.id, pp.fontspec.size)) {
+                                        Some((to, dx)) => (to, point(at.x + dx, at.y)),
+                                        None => (g.id, at),
+                                    };
+                                    window.paint_glyph(at, run.font_id, id, pp.fontspec.size, ink)
                                 };
                             }
                         }

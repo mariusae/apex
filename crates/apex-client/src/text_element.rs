@@ -645,6 +645,9 @@ thread_local! {
     static ZEROS: RefCell<std::collections::HashMap<FontId, Option<(GlyphId, GlyphId)>>> = RefCell::new(std::collections::HashMap::new());
     static LIFT: RefCell<std::collections::HashMap<(String, u32), (f32, f32)>> = RefCell::new(std::collections::HashMap::new());
     static CAPS: RefCell<std::collections::HashMap<(String, u32), f32>> = RefCell::new(std::collections::HashMap::new());
+    /// Each font's `'` and `` ` `` and the curved quotes drawn in their
+    /// place (`quotes_for`): looked for once per font.
+    static QUOTES: RefCell<std::collections::HashMap<FontId, Quotes>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// How far a line's glyphs are lifted so their ink sits in the middle of
@@ -845,9 +848,57 @@ fn zero_for(window: &Window, id: FontId) -> Option<(GlyphId, GlyphId)> {
     z
 }
 
+/// A font's `'` and its `` ` ``, and what is drawn in the place of each
+/// (’ and ‘): the glyph it is, the one drawn, and how far along that is
+/// put so that its middle is where the other's was, in ems -- the line
+/// is laid out with the straight one's width, and the two differ a
+/// little in a face that is not a mono.
+#[derive(Clone, Copy, Default)]
+pub struct Quotes([Option<(GlyphId, GlyphId, f32)>; 2]);
+
+impl Quotes {
+    /// The glyph to draw for `id` at `size`, and how far along, where
+    /// it is one of the two.
+    pub fn swap(&self, id: GlyphId, size: Pixels) -> Option<(GlyphId, Pixels)> {
+        self.0.iter().flatten().find(|q| q.0 == id).map(|q| (q.1, size * q.2))
+    }
+}
+
+/// Font `id`'s quotes to swap as they are painted, where that is asked
+/// for (`fonts::curly_quotes`): acme's, whose fonts draw `'` and `` ` ``
+/// as a closing and an opening quote. Asked of the font gpui draws the
+/// run with, shaped as the text is: one that has not the curved one
+/// (the system falls back to another font for it) keeps its own.
+pub fn quotes_for(window: &Window, id: FontId) -> Option<Quotes> {
+    if !crate::fonts::curly_quotes() {
+        return None;
+    }
+    if let Some(q) = QUOTES.with(|m| m.borrow().get(&id).copied()) {
+        return Some(q);
+    }
+    let ts = window.text_system();
+    let one = |c: char| {
+        let font = ts.get_font_for_id(id)?;
+        let s = c.to_string();
+        let run = TextRun { len: s.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        let line = ts.shape_line(s.into(), px(100.), &[run], None);
+        match line.runs.as_slice() {
+            [r] if r.font_id == id && r.glyphs.len() == 1 => Some((r.glyphs[0].id, f32::from(line.width))),
+            _ => None,
+        }
+    };
+    let pair = |straight: char, curved: char| {
+        let ((from, w0), (to, w1)) = (one(straight)?, one(curved)?);
+        Some((from, to, (w0 - w1) / 2. / 100.))
+    };
+    let q = Quotes([pair('\'', '\u{2019}'), pair('`', '\u{2018}')]);
+    QUOTES.with(|m| m.borrow_mut().insert(id, q));
+    Some(q)
+}
+
 /// Paint a shaped (possibly wrapped) line glyph by glyph, like gpui's own
 /// line painter but with per-glyph colour from `colors` (display byte
-/// ranges) and the zero substitution applied.
+/// ranges) and the zero and quote substitutions applied.
 #[allow(clippy::too_many_arguments)]
 fn paint_glyphs(
     window: &mut Window,
@@ -869,6 +920,8 @@ fn paint_glyphs(
         for run in &layout.runs {
             // the run's face's slashed zero, where it has one to swap in
             let zero = zero_for(window, run.font_id);
+            // and its curved quotes, where they are asked for
+            let quotes = quotes_for(window, run.font_id);
             for glyph in &run.glyphs {
                 if glyph.index >= upto {
                     continue;
@@ -885,6 +938,10 @@ fn paint_glyphs(
                 let id = match zero {
                     Some((from, to)) if glyph.id == from => to,
                     _ => glyph.id,
+                };
+                let (id, at) = match quotes.and_then(|q| q.swap(id, layout.font_size)) {
+                    Some((to, dx)) => (to, point(at.x + dx, at.y)),
+                    None => (id, at),
                 };
                 if glyph.is_emoji {
                     window.paint_emoji(at, run.font_id, id, layout.font_size).ok();

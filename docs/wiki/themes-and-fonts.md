@@ -34,6 +34,7 @@ flowchart TD
 | `pagezoom` | web pages' zoom by site, a line each (`SITE FACTOR`); over a page ⌘+/⌘− are the page's | none | `zoom.rs` |
 | `contrast` | `on`/`off`: View ▸ Correct Terminal Contrast | on | `theme.rs` |
 | `blink`, `smoothcaret`, `layoutanim`, `sidebar` | other View toggles kept beside these | on, off, off, hidden | `theme.rs` |
+| `curlyquotes` | `on`/`off`: Settings ▸ Fonts, `'` and `` ` `` drawn as ’ and ‘, as plan9port's `fontsrv` draws them. A swap of glyphs as they are painted, in texts, tags and terminals (`text_element::quotes_for`, by the run's font, the curved glyph centred on the straight one's advance); the text and its layout are untouched | off | `fonts.rs` |
 | `tagicons`, `quietwindows`, `flatstash` | Settings ▸ Behaviour's experiments: a window's icon in place of its handle; quiet inactive windows (`Acme::quiet`: a tag's verbs, tools' words and own text only in the key window and a tag the pointer is on, the rest its name, lenses and status pill, all laid out as ever, `Source::calm`, `kept`; and a scrollbar with no Look's ticks and no failed mark outside the key window, `Acme::hushed`, `lane::drawn`'s `loud`; `quiettags`, its name when it was the tag alone, is still read); the stash bunched as one flat pill (`shelf.rs`) | off | `theme.rs` |
 
 Tests pin the defaults: `the_defaults_are_classic_and_the_systems` in `theme.rs` and `the_default_set_is_classic` in `fonts.rs`.

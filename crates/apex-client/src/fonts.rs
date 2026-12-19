@@ -109,6 +109,27 @@ pub fn set_cursive(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
+/// Settings ▸ Fonts: `'` and `` ` `` drawn as a curved pair, ’ and ‘,
+/// as acme draws them (off at first). Plan 9's fonts had the two as an
+/// opening and a closing quote, and plan9port's font server gives a
+/// Mac's fonts the same (`mapUnicode`). Only drawn so: the text has
+/// the characters it had (`text_element::quotes_for`). Kept in the
+/// `curlyquotes` state file.
+static CURLY_QUOTES: AtomicBool = AtomicBool::new(false);
+
+pub fn curly_quotes() -> bool {
+    CURLY_QUOTES.load(Ordering::Relaxed)
+}
+
+pub fn set_curly_quotes(on: bool) {
+    CURLY_QUOTES.store(on, Ordering::Relaxed);
+    let p = crate::shell::state_file().with_file_name("curlyquotes");
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
+}
+
 /// What every Apex face is asked for: its `calt`, which is the colon
 /// between two figures raised to the middle of their height (a time's,
 /// `19:03:47`; `exp/type/build.py`'s `raised`), and the x of `0x1F`
@@ -161,6 +182,8 @@ pub fn load() {
     }
     let cursive = std::fs::read_to_string(crate::shell::state_file().with_file_name("cursive")).map(|s| s.trim() == "on").unwrap_or(false);
     CURSIVE.store(cursive, Ordering::Relaxed);
+    let curly = std::fs::read_to_string(crate::shell::state_file().with_file_name("curlyquotes")).map(|s| s.trim() == "on").unwrap_or(false);
+    CURLY_QUOTES.store(curly, Ordering::Relaxed);
     let step = std::fs::read_to_string(crate::shell::state_file().with_file_name("fontsize")).unwrap_or_default();
     STEP.store(step.trim().parse::<i8>().unwrap_or(0).clamp(MIN_STEP, MAX_STEP), Ordering::Relaxed);
 }
