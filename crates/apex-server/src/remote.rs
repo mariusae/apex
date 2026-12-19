@@ -18,17 +18,195 @@ use apex_core::*;
 use crate::proto::{Answer, IoFrame, NavAnswer, read_frame, write_frame, ClientMsg, Request, ServerMsg, Script, SessionInfo, WindowEvent};
 use crate::{proposal, Proposal};
 
-/// A shared, buffered writer: the mirror hook and the owner both send.
+/// The outbound side of a link, shared: its owner, the mirror's hook,
+/// the reader and the plane's threads all send on it, a frame whole
+/// and in the order sent.
+///
+/// A tool's, or a command's, is written where it is sent (`Direct`):
+/// what it has said is with the system when `send` returns, so it may
+/// end the moment after. The app's is queued for a thread of its own to
+/// write (`Queued`): the app sends from the thread it draws on, and a
+/// write there waits for as long as whatever carries the link takes it
+/// -- an ssh that has stalled, its pipe full, was the whole app standing
+/// still. Queued, `send` never waits; `settle` does, a little, where
+/// what was said must be gone before the link is (`Link::close`).
 #[derive(Clone)]
-pub struct Outbound(Arc<Mutex<BufWriter<Box<dyn Write + Send>>>>);
+pub struct Outbound(Arc<Out>);
 
-impl Outbound {
-    pub fn send(&self, m: &ClientMsg) -> io::Result<()> {
-        let mut w = self.0.lock().unwrap();
-        write_frame(&mut *w, m)?;
-        w.flush()
+enum Out {
+    Direct(Mutex<BufWriter<Box<dyn Write + Send>>>),
+    Queued(Arc<Queue>),
+}
+
+/// Frames waiting to be written, and the thread that writes them.
+struct Queue {
+    state: Mutex<Waiting>,
+    /// Told when there is more to write, or no one left to send.
+    more: std::sync::Condvar,
+    /// Told when all that was sent has been written, or cannot be.
+    idle: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    frames: Vec<Vec<u8>>,
+    /// Since when the thread has been writing what it last took.
+    writing: Option<std::time::Instant>,
+    /// The write that failed: nothing more is taken.
+    broken: Option<io::ErrorKind>,
+    /// Every `Outbound` is gone: what waits is written, and that is all.
+    closed: bool,
+}
+
+/// Every queue there is, for `settle_writes`.
+static QUEUES: Mutex<Vec<std::sync::Weak<Queue>>> = Mutex::new(Vec::new());
+
+/// One frame as its bytes: `proto::write_frame`'s.
+fn frame(m: &ClientMsg) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, m)?;
+    Ok(bytes)
+}
+
+impl Queue {
+    fn start(writer: Box<dyn Write + Send>) -> Arc<Queue> {
+        let q = Arc::new(Queue { state: Mutex::new(Waiting::default()), more: std::sync::Condvar::new(), idle: std::sync::Condvar::new() });
+        {
+            let mut all = QUEUES.lock().unwrap();
+            all.retain(|w| w.strong_count() > 0);
+            all.push(Arc::downgrade(&q));
+        }
+        let mine = q.clone();
+        thread::spawn(move || {
+            let mut w = BufWriter::new(writer);
+            loop {
+                // all that waits, taken at once: one flush for it
+                let batch = {
+                    let mut s = mine.state.lock().unwrap();
+                    while s.frames.is_empty() && !s.closed {
+                        s = mine.more.wait(s).unwrap();
+                    }
+                    if s.frames.is_empty() {
+                        break;
+                    }
+                    s.writing = Some(std::time::Instant::now());
+                    std::mem::take(&mut s.frames)
+                };
+                let wrote = batch.iter().try_for_each(|f| w.write_all(f)).and_then(|()| w.flush());
+                let mut s = mine.state.lock().unwrap();
+                s.writing = None;
+                if let Err(e) = wrote {
+                    s.broken = Some(e.kind());
+                    s.frames.clear();
+                    mine.idle.notify_all();
+                    break;
+                }
+                if s.frames.is_empty() {
+                    mine.idle.notify_all();
+                }
+            }
+            // (the writer goes with the thread: the other side sees the
+            // end of what was said)
+        });
+        q
+    }
+
+    fn push(&self, frames: impl IntoIterator<Item = Vec<u8>>) -> io::Result<()> {
+        let mut s = self.state.lock().unwrap();
+        if let Some(kind) = s.broken {
+            return Err(kind.into());
+        }
+        s.frames.extend(frames);
+        self.more.notify_one();
+        Ok(())
+    }
+
+    /// Wait for what was sent to be written: true when it has been.
+    /// The wait ends when the thread has been at one write for
+    /// `patience` -- from before this was asked, if it was: a link that
+    /// has stood still that long already is not waited for at all.
+    fn settle(&self, patience: std::time::Duration) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let until = s.writing.unwrap_or_else(std::time::Instant::now) + patience;
+        loop {
+            if s.broken.is_some() {
+                return false;
+            }
+            if s.frames.is_empty() && s.writing.is_none() {
+                return true;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            s = self.idle.wait_timeout(s, left).unwrap().0;
+        }
     }
 }
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        if let Out::Queued(q) = self {
+            q.state.lock().unwrap().closed = true;
+            q.more.notify_one();
+        }
+    }
+}
+
+impl Outbound {
+    /// Written where it is sent.
+    fn direct(writer: Box<dyn Write + Send>) -> Outbound {
+        Outbound(Arc::new(Out::Direct(Mutex::new(BufWriter::new(writer)))))
+    }
+
+    /// Written by a thread of its own.
+    fn queued(writer: Box<dyn Write + Send>) -> Outbound {
+        Outbound(Arc::new(Out::Queued(Queue::start(writer))))
+    }
+
+    pub fn send(&self, m: &ClientMsg) -> io::Result<()> {
+        self.send_all(std::slice::from_ref(m))
+    }
+
+    /// Several, together: nothing of another sender's among them, and
+    /// one flush for them all.
+    pub fn send_all(&self, ms: &[ClientMsg]) -> io::Result<()> {
+        match &*self.0 {
+            Out::Direct(w) => {
+                let mut w = w.lock().unwrap();
+                for m in ms {
+                    write_frame(&mut *w, m)?;
+                }
+                w.flush()
+            }
+            Out::Queued(q) => q.push(ms.iter().map(frame).collect::<io::Result<Vec<_>>>()?),
+        }
+    }
+
+    /// Wait until what was sent has been written (`Queue::settle`):
+    /// true when it has. What is written where it is sent always has.
+    pub fn settle(&self, patience: std::time::Duration) -> bool {
+        match &*self.0 {
+            Out::Direct(_) => true,
+            Out::Queued(q) => q.settle(patience),
+        }
+    }
+}
+
+/// Wait, `patience` in all, until every link whose writes are queued
+/// has written what was sent on it: for a program about to end, whose
+/// threads end with it wherever they are.
+pub fn settle_writes(patience: std::time::Duration) {
+    let until = std::time::Instant::now() + patience;
+    let all: Vec<Arc<Queue>> = QUEUES.lock().unwrap().iter().filter_map(|w| w.upgrade()).collect();
+    for q in all {
+        q.settle(until.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+
+/// How long a link being closed waits for what was sent on it to be
+/// written (`Outbound::settle`).
+const CLOSING: std::time::Duration = std::time::Duration::from_millis(500);
 
 struct Hook(Outbound);
 
@@ -164,6 +342,9 @@ impl Link {
             c.detach(id);
         }
         if let Some(c) = self.closer.take() {
+            // what was said goes first, where it can (a thread writes
+            // the app's: `Outbound`)
+            self.out.settle(CLOSING);
             c();
         }
     }
@@ -405,7 +586,9 @@ impl Link {
     ) -> io::Result<(Link, Log, Node)> {
         // ended with the attach when the attach fails, however it does
         let mut closer = Closer(closer);
-        let out = Outbound(Arc::new(Mutex::new(BufWriter::new(writer))));
+        // the app sends from the thread it draws on, which nothing may
+        // hold up; a tool, or a command, may end as soon as it has spoken
+        let out = if kind == AttachmentKind::Ui { Outbound::queued(writer) } else { Outbound::direct(writer) };
         let (tx, rx) = channel::<ServerMsg>();
         let sinks = crate::plane::IoSinks::new();
         let ids = crate::plane::IoIds::new();
@@ -537,11 +720,7 @@ impl Link {
         if batch.is_empty() {
             return;
         }
-        let mut w = self.out.0.lock().unwrap();
-        for m in &batch {
-            let _ = write_frame(&mut *w, m);
-        }
-        let _ = w.flush();
+        let _ = self.out.send_all(&batch);
     }
 
     /// Apply one message from the server. Returns `false` when the
@@ -1627,6 +1806,88 @@ mod tests {
             }
         });
         path
+    }
+
+    /// A writer that takes nothing until it is let: a pipe that is full,
+    /// an ssh that has stalled.
+    struct Held(std::sync::mpsc::Receiver<()>, Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Held {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let _ = self.0.recv();
+            self.1.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The app's link over something that has stalled: sending does not
+    /// wait for it, a link closed is not held by it for long (and not at
+    /// all once it has stood that long), and when it moves again what
+    /// was sent goes, whole and in the order sent.
+    #[test]
+    fn what_the_app_sends_is_queued_and_does_not_wait_for_the_link() {
+        let said = |n: u64| ClientMsg::IoAck { received: n };
+        let (go, held) = std::sync::mpsc::channel();
+        let wrote = Arc::new(Mutex::new(Vec::new()));
+        let out = Outbound::queued(Box::new(Held(held, wrote.clone())));
+        let began = std::time::Instant::now();
+        for n in 0..100 {
+            out.send(&said(n)).unwrap();
+        }
+        out.send_all(&[said(100), said(101)]).unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_millis(200), "sending waited: {:?}", began.elapsed());
+        assert!(wrote.lock().unwrap().is_empty());
+        // stalled: waited for a little, and no more
+        let asked = std::time::Instant::now();
+        assert!(!out.settle(std::time::Duration::from_millis(60)));
+        assert!(asked.elapsed() < std::time::Duration::from_millis(500), "{:?}", asked.elapsed());
+        // and once it has stood that long, not at all
+        let asked = std::time::Instant::now();
+        assert!(!out.settle(std::time::Duration::from_millis(60)));
+        assert!(asked.elapsed() < std::time::Duration::from_millis(30), "{:?}", asked.elapsed());
+        // it moves again
+        drop(go);
+        assert!(out.settle(std::time::Duration::from_secs(5)));
+        let wrote = wrote.lock().unwrap().clone();
+        let mut r = &wrote[..];
+        for n in 0..102 {
+            assert!(matches!(read_frame::<_, ClientMsg>(&mut r).unwrap(), Some(ClientMsg::IoAck { received }) if received == n));
+        }
+        assert!(r.is_empty());
+    }
+
+    /// A writer whose end is gone: what is sent after is refused, and
+    /// nothing waits for it.
+    #[test]
+    fn a_queue_whose_link_broke_says_so() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let out = Outbound::queued(Box::new(Gone));
+        out.send(&ClientMsg::IoAck { received: 1 }).unwrap();
+        assert!(!out.settle(std::time::Duration::from_secs(5)));
+        assert_eq!(out.send(&ClientMsg::IoAck { received: 2 }).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// A tool's, or a command's: with the system when `send` returns.
+    #[test]
+    fn what_a_tool_sends_is_written_where_it_is_sent() {
+        let (go, held) = std::sync::mpsc::channel();
+        drop(go);
+        let wrote = Arc::new(Mutex::new(Vec::new()));
+        let out = Outbound::direct(Box::new(Held(held, wrote.clone())));
+        out.send(&ClientMsg::IoAck { received: 7 }).unwrap();
+        let wrote = wrote.lock().unwrap().clone();
+        assert!(matches!(read_frame::<_, ClientMsg>(&mut &wrote[..]).unwrap(), Some(ClientMsg::IoAck { received: 7 })));
     }
 
     #[test]

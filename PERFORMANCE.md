@@ -77,13 +77,19 @@ files, or state to invalidate), large (a change of structure).
 
 ### Latency: polling and blocking
 
-- **Socket writes block the UI thread.** `Outbound::send` and
+- ~~**Socket writes block the UI thread.** `Outbound::send` and
   `Link::flush` (`apex-server/src/remote.rs:25`, `:327`) write and flush
-  under a mutex with no timeout.
-  - Cost: nothing locally; over an ssh pipe that has stalled, or with a
-    5 MB entry, the UI is frozen for as long as the pipe is full.
-  - Fix: a queue and a writer thread, as the daemon has
-    (`daemon.rs:711`). Medium; order kept, protocol untouched.
+  under a mutex with no timeout.~~ Done: the app's links queue what
+  they send for a thread of their own to write (`remote::Outbound`,
+  `Queued`), as the daemon's connections do, so a pipe that is full
+  holds that thread and not the one that draws. Order kept, protocol
+  untouched. A link being closed, and the app quitting, wait up to half
+  a second for what was sent to be written (`settle`), and not at all
+  for a link that has stood still that long. A tool's and a command's
+  links write where they send, as before: they may end the moment
+  after. Left: a frame is still made into its bytes on the thread that
+  sends it (a 5 MB entry's cost, not its wait), and the queue has no
+  bound.
 - **A session switch destroys every page.** `park` and `adopt_parked`
   make a new `Webs` (`app.rs:931`, `:1217`), so each ctrl-tab back
   rebuilds and reloads each web view.
@@ -178,6 +184,14 @@ files, or state to invalidate), large (a change of structure).
   - Fix: shape once and cut at the width. Small.
 - **`locate` and `run_dot_near` run several times per mouse move**
   (`app.rs:3964`, `runs.rs:197`). Small each; keep the last answer.
+- ~~**Words at work have the window drawn at every refresh**: the
+  band over a status ("Running") and over a working window's row in
+  the sidebar asked for the next frame always
+  (`shimmer::paint_work`).~~ Done: only while the band is on the
+  words; off them, nearly half of its three seconds, it asks for the
+  frame it is next on them (`work_rest`). Left: a working window's
+  handle still turns forty times a second where it is drawn
+  (`paint_spinner`), each frame the whole window's.
 - **Idle frames at 10 a second**: while a toast is up (`app.rs:1882`),
   and for 30 s after a page's load that never reports (`web.rs:1453`).
 - **One root view.** Any `cx.notify()` builds and paints every window.

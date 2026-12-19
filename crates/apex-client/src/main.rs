@@ -1362,6 +1362,9 @@ fn main() {
             shell::save_open(cx);
             shell::QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
                 shell::settled();
+            // what was sent last is written before the threads that
+            // write it end with the app (`remote::Outbound`)
+            apex_server::remote::settle_writes(std::time::Duration::from_millis(500));
             gpui::Task::ready(())
         })
         .detach();
