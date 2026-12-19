@@ -118,7 +118,10 @@ def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, k
     lines.append('feature kern {'); n = 0
     # the plain quotes are not kerned with letters, but one beside another kind is two marks, not three strokes
     q = [cmap[ord(c)] for c in '\'"`' if ord(c) in cmap]
-    if len(q) > 1: lines.append(f"  pos [{' '.join(q)}] [{' '.join(q)}] {round(font['head'].unitsPerEm * 0.085)};")
+    # (unlike ones only: a mark doubled, `` and '', is one quote, an opening or a closing double)
+    for a_ in q:
+        for b_ in q:
+            if a_ != b_: lines.append(f"  pos {a_} {b_} {round(font['head'].unitsPerEm * 0.085)};")
     for i, g in enumerate(lg):
         for j, h in enumerate(rg):
             v = K[g[0], h[0]]
