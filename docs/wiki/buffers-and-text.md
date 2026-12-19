@@ -27,7 +27,8 @@ The serde impls write a `Text` as a plain string and rebuild the rope when readi
 
 | Function | What it does | Used by |
 |---|---|---|
-| `trim_trailing_blanks(text)` | acme's `trimspaces`. Removes spaces and tabs before each newline and at the end of the text. Returns the trimmed text and the removed runs, ordered from the end backwards so that deleting them in order leaves earlier offsets valid. A `\r` is not treated as a line end, so CRLF files keep their blanks. | `Put` in an autoindent window |
+| `trim_trailing_blanks(text)` | acme's `trimspaces`. Removes spaces and tabs before each newline and at the end of the text. Returns the trimmed text and the removed runs, ordered from the end backwards so that deleting them in order leaves earlier offsets valid. A `\r` is not treated as a line end, so CRLF files keep their blanks. | `Put` in an autoindent window, for a text never read |
+| `trim_trailing_blanks_since(text, base)` | The same, but only on lines that are not kept unchanged from `base` (`merge::kept_lines`). With an empty `base` every line is new. If the two texts are too unlike to compare, nothing is trimmed. | `Put` in an autoindent window |
 | `find_match(text, needle, from, reverse)` | Literal search from `from`, wrapping round. With `reverse`, it finds the last match that starts before `from`. | Client Look (`look.rs`) and terminal search |
 | `find_all(text, needle)` | Every non-overlapping literal match, as rune ranges | Client Look highlighting |
 

@@ -608,9 +608,60 @@ pub fn trim_trailing_blanks(text: &str) -> (String, Vec<(usize, usize)>) {
     (trimmed, runs)
 }
 
+/// `trim_trailing_blanks`, of the lines that are not `base`'s own:
+/// the text as it was read, or last put. A line kept from there as it
+/// was keeps its blanks -- they are the file's, not autoindent's, and
+/// may mean something in it (Markdown ends a line with two for a
+/// break); what was made or changed since is tidied as ever. A text
+/// made from nothing is all new. Where the two are too unlike to say
+/// which lines are whose (`merge::kept_lines`), nothing is trimmed.
+pub fn trim_trailing_blanks_since(text: &str, base: &str) -> (String, Vec<(usize, usize)>) {
+    let (all, runs) = trim_trailing_blanks(text);
+    if runs.is_empty() || base.is_empty() {
+        return (all, runs);
+    }
+    let Some(own) = crate::merge::kept_lines(base, text) else { return (text.to_string(), Vec::new()) };
+    // the line each run is on: as many line ends as come before it
+    let chars: Vec<char> = text.chars().collect();
+    let ends: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i).collect();
+    let runs: Vec<(usize, usize)> = runs.into_iter().filter(|&(q0, _)| !own.get(ends.partition_point(|&e| e < q0)).copied().unwrap_or(false)).collect();
+    if runs.is_empty() {
+        return (text.to_string(), runs);
+    }
+    let mut keep = vec![true; chars.len()];
+    for &(q0, q1) in &runs {
+        keep[q0..q1].iter_mut().for_each(|k| *k = false);
+    }
+    let trimmed = chars.iter().zip(keep).filter(|(_, k)| *k).map(|(c, _)| *c).collect();
+    (trimmed, runs)
+}
+
 #[cfg(test)]
 mod trim_tests {
-    use super::trim_trailing_blanks;
+    use super::{trim_trailing_blanks, trim_trailing_blanks_since};
+
+    /// A line that is the file's own keeps its blanks; one made or
+    /// changed since it was read loses them.
+    #[test]
+    fn only_lines_made_or_changed_since_the_file_was_read_are_trimmed() {
+        let since = |text: &str, base: &str| trim_trailing_blanks_since(text, base).0;
+        // Markdown's break, there when it was read: left as it was
+        let base = "one  \ntwo\n\nfour  \n";
+        assert_eq!(since(base, base), base);
+        // a line typed under it, autoindent's blanks after: only that
+        assert_eq!(since("one  \ntwo\n    \n\nfour  \n", base), "one  \ntwo\n\n\nfour  \n");
+        // a line of the file's changed: it is the user's now
+        assert_eq!(since("one  \ntwo!  \n\nfour  \n", base), "one  \ntwo!\n\nfour  \n");
+        assert_eq!(since("ONE  \ntwo\n\nfour  \n", base), "ONE\ntwo\n\nfour  \n");
+        // the end of the text, with no line end: a line as any other
+        assert_eq!(since("a\nb  ", "a\nb  "), "a\nb  ");
+        assert_eq!(since("a\nb  \nc  ", "a\nb  "), "a\nb\nc");
+        // made from nothing: all of it is new
+        assert_eq!(since("a  \nb\t\n", ""), "a\nb\n");
+        // the runs are those of the lines trimmed, from the end back
+        let (out, runs) = trim_trailing_blanks_since("x  \none  \ny \n", "one  \n");
+        assert_eq!((out.as_str(), runs), ("x\none  \ny\n", vec![(11, 12), (1, 3)]));
+    }
 
     fn trim(s: &str) -> String {
         trim_trailing_blanks(s).0

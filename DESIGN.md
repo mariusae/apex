@@ -2305,7 +2305,13 @@ them as an undo step of its own (`Proposal::PutTrimmed`, the runs deleted
 from the end back under one group, then `Clean` at the version that
 leaves), so the first Undo after Put brings them all back -- only spaces
 and tabs before a newline or the end, so a CRLF file keeps its blanks and
-`Indent off` keeps everything; Up and
+`Indent off` keeps everything; and only on the lines made or changed
+since the file was read or last put (apex's own: acme trims them all),
+so a line that is the file's keeps the blanks it had, Markdown's two for
+a break among them, and a Put changes on disk only what was changed in
+the window (`text::trim_trailing_blanks_since`, against the text the
+buffer was made from, which the server keeps for merging; where it is no
+longer kept, nothing is trimmed); Up and
 Down in a tag shrinking it to one line and expanding it; Up/Down scrolling
 a third of the window and PageUp/PageDown two thirds; Home and End; the
 erase keys; over web and preview bodies the page's own pointer: WebKit

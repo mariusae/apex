@@ -172,9 +172,14 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
 - **A closed dirty window is gone.** `track_closed` keeps paths, not
   text; that Del is armed is a line in errors, never times out, and
   shows nowhere on the window (`node.rs:1884`). Medium.
-- **Put trims trailing blanks in every window** (`autoindent` is the
+- ~~**Put trims trailing blanks in every window** (`autoindent` is the
   default): markdown's hard breaks change on disk. acme's rule, kept;
-  to decide whether it is opt-in.
+  to decide whether it is opt-in.~~ Done: only the lines made or
+  changed since the file was read or last put are trimmed
+  (`text::trim_trailing_blanks_since`); a line that is the file's own
+  keeps its blanks. Left: a break typed new (two blanks at a line's
+  end) is trimmed as autoindent's would be; Undo brings it back, and
+  `Indent off` keeps it.
 - **`End` in a window says nothing of running terminals**: it asks
   `session_clean` and then forces, so the daemon's fuller message is
   never shown; and unnamed text under 100 runes goes without a word.

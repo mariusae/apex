@@ -619,7 +619,8 @@ impl Server {
         // acme's trimspaces: autoindent is the leading cause of blanks at
         // the ends of lines, so Put in an autoindent window writes the
         // text without them, and the buffer loses them too, as an undo
-        // step of its own
+        // step of its own -- those of the lines made or changed since
+        // the file was read, not the file's own (`trimmed`)
         let autoindent = view.state.window(w.window).map(|x| x.autoindent).unwrap_or(false);
         // (bytes are written as they are: the version, from the store)
         let (data, hash, runs) = match &bytes {
@@ -629,7 +630,7 @@ impl Server {
                 (data, b.id.clone(), Vec::new())
             }
             None => {
-                let (text, runs) = if autoindent { apex_core::text::trim_trailing_blanks(&text) } else { (text, Vec::new()) };
+                let (text, runs) = if autoindent { self.trimmed(text, disk_hash.as_deref()) } else { (text, Vec::new()) };
                 let hash = Text::new(&text).content_hash();
                 (text.into_bytes(), hash, runs)
             }
@@ -706,6 +707,22 @@ impl Server {
     fn keep_base(&self, text: &str) {
         if text.len() <= MERGED_MOST {
             let _ = self.blobs.add(text.as_bytes());
+        }
+    }
+
+    /// Put's trim of `text`, made from the text hashing to `base` (the
+    /// file as it was read, or last put; None for one never read, all
+    /// of which is new): the blanks at the ends of the lines made or
+    /// changed since, and the runs they were. The file's own lines keep
+    /// theirs, which acme's rule took too -- a file opened, one line
+    /// changed and put was changed on disk wherever a line ended in a
+    /// blank. Where what it was made from is no longer kept, nothing
+    /// can be said to be new, and nothing is trimmed.
+    fn trimmed(&self, text: String, base: Option<&str>) -> (String, Vec<(usize, usize)>) {
+        let Some(base) = base else { return apex_core::text::trim_trailing_blanks(&text) };
+        match apex_blob::Hash::parse(base).and_then(|h| self.blobs.read(&h)).and_then(|b| String::from_utf8(b).ok()) {
+            Some(base) => apex_core::text::trim_trailing_blanks_since(&text, &base),
+            None => (text, Vec::new()),
         }
     }
 

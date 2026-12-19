@@ -57,6 +57,20 @@ pub fn merge3<'a>(base: &'a str, ours: &'a str, theirs: &'a str) -> Option<Strin
     }
 }
 
+/// Which lines of `ours` (each with its end) are `base`'s own, kept as
+/// they were: true for each that is. None where the two are too unlike
+/// to say (`MOST`). What a Put may tidy is what is not the file's own
+/// (`text::trim_trailing_blanks_since`).
+pub fn kept_lines(base: &str, ours: &str) -> Option<Vec<bool>> {
+    let mut ids = HashMap::new();
+    let (b, o) = (number(&mut ids, base), number(&mut ids, ours));
+    let mut own = vec![false; o.len()];
+    for at in kept(&b, &o)?.into_iter().flatten() {
+        own[at] = true;
+    }
+    Some(own)
+}
+
 /// For each line of `a`, the line of `b` it is kept as, in a longest
 /// run of lines common to both in order (Myers, "An O(ND) Difference
 /// Algorithm"). None past `MOST` differences.

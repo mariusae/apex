@@ -1681,6 +1681,25 @@ fn put_in_an_autoindent_window_trims_blanks_and_one_undo_brings_them_back() {
     assert_eq!(body_text(&node, w), "keep  \n");
     assert!(!node.state.buffer(b).unwrap().dirty());
 
+    // a line that is the file's own keeps its blanks: only what was made
+    // or changed since it was read, or last put, is trimmed
+    node.exec(&mut log, ExecCtx::Window(w), "Indent on").unwrap();
+    node.replace_text(&mut log, b, 7, 7, "typed  \n\t\n").unwrap();
+    node.exec(&mut log, ExecCtx::Window(w), "Put").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep  \ntyped\n\n");
+    assert_eq!(body_text(&node, w), "keep  \ntyped\n\n");
+    // changed, it is the user's line, and tidied as any they made
+    node.replace_text(&mut log, b, 0, 4, "kept").unwrap();
+    node.exec(&mut log, ExecCtx::Window(w), "Put").unwrap();
+    poll(&mut server, &mut log, &mut node);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\ntyped\n\n");
+    let len = body_text(&node, w).chars().count();
+    node.replace_text(&mut log, b, 0, len, "keep  \n").unwrap();
+    node.exec(&mut log, ExecCtx::Window(w), "Indent off").unwrap();
+    node.exec(&mut log, ExecCtx::Window(w), "Put").unwrap();
+    poll(&mut server, &mut log, &mut node);
+
     // nothing to trim: Put is as it always was, one Clean and no undo step
     node.exec(&mut log, ExecCtx::Window(w), "Indent on").unwrap();
     node.replace_text(&mut log, b, 0, 7, "tidy\n").unwrap();
