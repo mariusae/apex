@@ -616,16 +616,6 @@ def contextual(f, lean):
     of capitals among them (`calt`), or wherever asked (`case`)."""
     from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
     fea=apex_type().raised(f, lean)
-    # Holm's own: a sign after a comma is the comma's, and is not drawn to the sign after it.  The `+` of a
-    # macro's `$(x),+>` is `,+` and then `>`, not `,` and then `+>`.
-    import re
-    comma=f.getBestCmap()[ord(',')]
-    m=re.search(r"(  lookup nearer_right \{\n)((?:    ignore[^\n]*\n)*)    sub (\[[^\]]*\])' ", fea)
-    if m: fea=fea[:m.end(2)]+f"    ignore sub {comma} {m.group(3)}';\n"+fea[m.end(2):]
-    m=re.search(r"(  lookup nearer_left \{\n)((?:    ignore[^\n]*\n)*)((?:    sub [^\n]*\n)+)", fea)
-    if m:
-        ig=''.join(f"    ignore sub {comma} {a_} {b_}';\n" for a_,b_ in re.findall(r"    sub (\[[^\]]*\]) (\[[^\]]*\])' by", m.group(3)))
-        fea=fea[:m.end(2)]+ig+fea[m.end(2):]
     addOpenTypeFeaturesFromString(f, "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlanguagesystem cyrl dflt;\nlanguagesystem grek dflt;\n"+fea, tables=["GSUB"])
 
 def fit_metrics(f, t, P, cat, basech, cps):
@@ -655,6 +645,10 @@ def fit_metrics(f, t, P, cat, basech, cps):
             # an italic's letters are not the reference's (cursive, where its are the roman leaning): the letter
             # and its sides together are made the reference's advance
             kx=adv/hm[name][0]; whole=0.8<=kx<=1.25
+        if P.mono and basech.get(name,name)=='r' and not t:
+            # the mono's r has its foot, which the reference's has not: it is Go Mono's r in this cell, not
+            # the reference's narrower one (left as it was it ran into the letter after it)
+            w_=min((x1-x0)*adv/hm[name][0], adv-0.1*f['head'].unitsPerEm); box=((adv-w_)/2, (adv+w_)/2, box[2]); kx=w_/(x1-x0)
         if not ((letter or P.mono) and 0.72<=kx<=1.3): kx=1.0
         top=max(p[1] for c in cs for p in c)
         if letter and top>0:
@@ -674,6 +668,11 @@ def fit_metrics(f, t, P, cat, basech, cps):
             a,b=ext(cs); k2=(box[1]-box[0])/(b-a); cs=[[[x*k2,y,on] for x,y,on in c] for c in cs]
         if P.mono and name=='hyphen':                  # a cell's hyphen is no dash
             a,b=ext(cs); m_=(a+b)/2; cs=[[[m_+(x-m_)*0.74,y,on] for x,y,on in c] for c in cs]
+        if name=='asciicircum' and not P.mono:
+            # a caret as wide as the reference's and as deep (from a capital's height down to a quarter em):
+            # an operator in code and a power's sign, seen before it is read -- larger, its strokes as they were
+            ya=[p[1] for c in cs for p in c]; a,b=ext(cs); top=max(ya); kx_=(box[1]-box[0])/(b-a); ky_=(box[2]-0.25*f['head'].unitsPerEm)/(top-min(ya)); m_=(a+b)/2
+            w_=P.stem*0.75; cs=[offset([[m_+(x-m_)*kx_, box[2]+(y-top)*ky_, on] for x,y,on in c], -(kx_-1)*w_/2, -(kx_-1)*w_/2, -(ky_-1)*w_/2) for c in cs]
         if name=='periodcentered':                     # in the middle of a small letter, where the reference's is
             dy=box[2]-max(p[1] for c in cs for p in c); cs=[[[x,y+dy,on] for x,y,on in c] for c in cs]
         if P.mono and name in ('period','comma','colon','semicolon'):
@@ -692,7 +691,13 @@ def fit_metrics(f, t, P, cat, basech, cps):
             hy=ref('hyphen')[0] if not P.mono and ref('hyphen') else box         # as long as a hyphen, where one has a length of its own
             k2=(hy[1]-hy[0])/(b-a)
             cs=[[[x*k2,y-lo,on] for x,y,on in c] for c in cs]
-        a,b=ext(cs); dx=0 if whole else (box[0]+box[1])/2-(a+b)/2
+        push=0
+        if P.mono and name in ('braceleft','braceright'):
+            # a cell's brace is no wider than six tenths of it, and stands toward its outside: what it holds
+            # has room, where a centred one's hook met the letter inside
+            a,b=ext(cs); m_=(a+b)/2; k2=min(1, 0.6*adv/(b-a)); cs=[[[m_+(x-m_)*k2,y,on] for x,y,on in c] for c in cs]
+            push=(-1 if name=='braceleft' else 1)*0.03*f['head'].unitsPerEm
+        a,b=ext(cs); dx=0 if whole else (box[0]+box[1])/2-(a+b)/2+push
         set_contours(g, [[[x+dx+y*lean,y,on] for x,y,on in c] for c in cs]); g.recalcBounds(glyf); hm[name]=(round(adv), g.xMin)
     line=lambda key,i: round(sum(r[1][key][i]*w for r,w in refs))
     h=f['hhea']; o=f['OS/2']
@@ -734,13 +739,14 @@ def build(src, dst, P):
         keep={ckey(contours_of(glyf[n],glyf)[0]) for n in KEEP_SLABS}
         import unicodedata
         letters={n for u,n in f.getBestCmap().items() if unicodedata.category(chr(u))[0] in 'LN'}
+        kept={n for u,n in f.getBestCmap().items() if unicodedata.normalize('NFD',chr(u))[0] in 'ijlI1r'}   # (an accented one's outline is not always its letter's, point for point)
         tees={n for u,n in f.getBestCmap().items() if unicodedata.normalize('NFD',chr(u))[0] in 'TΤТ'}   # a T's bar is no slab, however short a bold's is
         for name in f.getGlyphOrder():
             g=glyf[name]
             if g.numberOfContours<=0 or name not in letters: continue
             out=[]
             for c in contours_of(g,glyf):
-                if ckey(c) in keep: out.append(c); continue
+                if ckey(c) in keep or name in kept: out.append(c); continue
                 c2,nrm=deslab(c, serif, 320 if name in tees else 420); out.append(c2); stats['deslab']+=nrm
             set_contours(g,out); g.recalcBounds(glyf)
     measure(f, P); k=P.k
