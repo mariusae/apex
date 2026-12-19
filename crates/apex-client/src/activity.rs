@@ -13,9 +13,10 @@
 //! command that merely runs (OSC 133 says so, and its card does), a page
 //! loading, a process of the session's -- none of them is at work here.
 //!
-//! - working: three dots, a light going along them (`glyph`); where
-//!   nothing is to move -- a session's disc, a sketch, a card's label --
-//!   a hollow ring (`mark`).
+//! - working: a band of light crossing its words -- a tag's status, a
+//!   row's name in the sidebar (`shimmer::paint_work`), filled as far
+//!   as the work says it has come; where nothing is to move -- a
+//!   session's disc, a sketch, a card's label -- a hollow ring (`mark`).
 //! - blocked: needs you. A dot in the gold, there until its program goes
 //!   on: looking at it clears nothing.
 //! - done, and failed: a dot in the blue, or in the red, until seen --
@@ -169,52 +170,7 @@ pub fn finished(node: &Node, key: WindowId) -> bool {
     matches!(look(node, key), Some(Look::Done { read: false } | Look::Failed { read: false }))
 }
 
-// ---- the wave -----------------------------------------------------------------
-
-/// The dots of a window at work: three, a round of their light 1.2 s,
-/// each lit 0.2 s after the one before, and no dimmer than `DIM` of the
-/// ink (Manifold's `StatusGlyph`: `dotPeriod`, `dotStep`, `dotDim`).
-pub const DOTS: usize = 3;
-const PERIOD: f64 = 1.2;
-const STEP: f64 = 0.2;
-const DIM: f32 = 0.35;
-/// How much of the ink a dot fully lit is.
-const LIT: f32 = 0.9;
-/// The wave's frames: twenty a second, plenty for a fade of a fifth of a
-/// second and more -- each is the whole window's.
-const WAVE_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
-/// Where the dots stand when nothing is to move (Reduce Motion): the
-/// light on its way along them, the first lit and the last not yet.
-const STILL: f64 = 0.3;
-
-/// How lit dot `i` is at `phase` (seconds, by the clock, so every row's
-/// wave is the one wave): up quickly, down more slowly, then dim until
-/// its turn comes again. `DIM` to 1.
-pub fn light(i: usize, phase: f64) -> f32 {
-    let t = ((phase - STEP * i as f64).rem_euclid(PERIOD) / PERIOD) as f32;
-    if t < 0.17 {
-        DIM + (1. - DIM) * (t / 0.17)
-    } else if t < 0.45 {
-        1. - (1. - DIM) * ((t - 0.17) / 0.28)
-    } else {
-        DIM
-    }
-}
-
-/// How lit dot `i` is for work `at` percent done: the dots lit as far as
-/// it has come, left to right, still.
-pub fn lit(i: usize, at: u8) -> f32 {
-    let far = f32::from(at.min(100)) / 100. * DOTS as f32;
-    DIM + (1. - DIM) * (far - i as f32).clamp(0., 1.)
-}
-
-/// The dots in a glyph `side` across: how wide each is, and where their
-/// middles are, across its own middle (at 13: 3 wide, 4.5 apart).
-fn dots(side: f32) -> (f32, [f32; DOTS]) {
-    let half = |v: f32| (v * 2.).round() / 2.;
-    let (d, gap) = (half(side * 0.215), half(side * 0.34));
-    (d, [side / 2. - gap, side / 2., side / 2. + gap])
-}
+// ---- less motion ---------------------------------------------------------------
 
 /// Does the system ask for less motion (System Settings ▸ Accessibility
 /// ▸ Display ▸ Reduce motion)? Asked of AppKit, at most once a second.
@@ -284,41 +240,14 @@ pub fn corner(look: Option<Look>, avatar: f32, under: u32, ink: u32, t: &Theme) 
     Some(div().absolute().top(px(-out)).right(px(-out)).size(px(KNOCK)).rounded_full().bg(rgb(under)).flex().items_center().justify_center().child(m))
 }
 
-/// A look's glyph beside a window's name, `GLYPH` across: three dots
-/// while it works -- a light going along them, or, the work saying how
-/// far along it is, lit that far -- in `ink`; a dot in its tone when it
-/// wants the user; nothing once read. The wave asks for its own frames
-/// while it is painted (`draw_again_at`, with a tag's spinner's: the
-/// sooner of the two is the one wait), and for none under Reduce Motion.
-pub fn glyph(look: Option<Look>, ink: u32, t: &Theme) -> Option<AnyElement> {
-    let look = look.filter(|l| l.shown())?;
-    let boxed = div().flex_none().size(px(GLYPH)).flex().items_center().justify_center();
-    if let Some(tone) = look.tone() {
-        return Some(boxed.child(dot(GLYPH_DOT, t.tone(tone))).into_any_element());
-    }
-    let at = match look {
-        Look::Working(at) => at,
-        _ => None,
-    };
-    let wave = gpui::canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let moving = at.is_none() && !reduce_motion();
-            let phase = if moving { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.) } else { STILL };
-            let (d, xs) = dots(GLYPH);
-            let y = b.top() + b.size.height / 2. - px(d / 2.);
-            for (i, x) in xs.into_iter().enumerate() {
-                let a = LIT * at.map_or_else(|| light(i, phase), |p| lit(i, p));
-                let r = gpui::Bounds::new(gpui::point(b.left() + px(x - d / 2.), y), gpui::size(px(d), px(d)));
-                window.paint_quad(gpui::fill(r, rgb(ink).opacity(a)).corner_radii(px(d / 2.)));
-            }
-            if moving {
-                crate::text_element::draw_again_at(window, std::time::Instant::now() + WAVE_FRAME);
-            }
-        },
-    )
-    .size(px(GLYPH));
-    Some(boxed.child(wave).into_any_element())
+/// A look's glyph beside a window's name, `GLYPH` across: a dot in its
+/// tone when it wants the user; nothing once read, and nothing while it
+/// works -- the name itself says that (`sidebar::working_name`: the
+/// band a tag's status has, which three dots with a light going along
+/// them said before it).
+pub fn glyph(look: Option<Look>, t: &Theme) -> Option<AnyElement> {
+    let tone = look.filter(|l| l.shown())?.tone()?;
+    Some(div().flex_none().size(px(GLYPH)).flex().items_center().justify_center().child(dot(GLYPH_DOT, t.tone(tone))).into_any_element())
 }
 
 #[cfg(test)]
@@ -520,45 +449,5 @@ mod tests {
             take(&mut log, &mut node, w);
             assert!(!finished(&node, w));
         }
-    }
-
-    #[test]
-    fn the_wave_is_manifolds() {
-        // Manifold's `StatusGlyph.dotLight`, worked by hand: a round of
-        // 1.2 s; a dot up from 0.35 over the round's first 17%, down
-        // again by 45%, dim for the rest; each 0.2 s after the one before
-        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
-        for (i, phase, want) in [
-            (0, 0.0, 0.35),
-            (0, 0.102, 0.675),  // half way up: t = 0.085
-            (0, 0.204, 1.0),    // t = 0.17
-            (0, 0.372, 0.675),  // half way down: t = 0.31
-            (0, 0.54, 0.35),    // t = 0.45
-            (0, 0.9, 0.35),
-            (0, 1.2, 0.35),     // round again
-            (0, 1.404, 1.0),
-            (1, 0.404, 1.0),    // the second, 0.2 s on
-            (2, 0.604, 1.0),    // the third, 0.4 s on
-            (1, 0.0, 0.35),     // before its turn: the round before's rest
-            (2, 0.1, 0.35),
-        ] {
-            assert!(near(light(i, phase), want), "dot {i} at {phase}: {} not {want}", light(i, phase));
-        }
-        // never dimmer than dim nor brighter than lit
-        for k in 0..240 {
-            for i in 0..DOTS {
-                let l = light(i, k as f64 * 0.01);
-                assert!((DIM..=1.).contains(&l), "dot {i} at {k}: {l}");
-            }
-        }
-        // by the clock, whose seconds are many: the same wave
-        assert!(light(0, 1_500_000_000. * PERIOD + 0.204) > 0.99);
-        // work saying how far: the dots lit that far, left to right
-        assert_eq!([0, 1, 2].map(|i| lit(i, 0)), [DIM, DIM, DIM]);
-        assert_eq!([0, 1, 2].map(|i| lit(i, 100)), [1., 1., 1.]);
-        assert!(near(lit(0, 50), 1.) && near(lit(1, 50), DIM + (1. - DIM) * 0.5) && near(lit(2, 50), DIM));
-        assert_eq!(lit(2, 200), 1., "past the end is the end");
-        // where they stand in a glyph 13 across: 3 wide, 4.5 apart
-        assert_eq!(dots(13.), (3., [2., 6.5, 11.]));
     }
 }

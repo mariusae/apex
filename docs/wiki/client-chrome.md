@@ -361,7 +361,7 @@ Nothing is inferred. A shell at its prompt, a command that merely runs (OSC 133 
 
 | Element | Where | Working | Wants the user | Read, or none |
 |---|---|---|---|---|
-| `activity::glyph` (13 px) | a sidebar window row | three 3 px dots, 4.5 px apart, in the ink: a light going along them, period 1.2 s, each 0.2 s after the one before, never dimmer than 0.35 (`light`); lit in proportion when progress is known (`lit`), still | one 7.25 px dot in its tone | the row's kind icon, or its modified dot |
+| `activity::glyph` (13 px), `sidebar::working_name` | a sidebar window row | no glyph of its own (the row keeps its kind icon): the band of light that crosses a tag's status crosses the row's name (`shimmer::paint_work`, the one painter and clock for both); when progress is known the row is filled that far from its left in `Theme::pill_fill` and ringed in it, as the tag's pill is | one 7.25 px dot in its tone | the row's kind icon, or its modified dot |
 | `activity::corner` (7 px on a 10 px knockout) | a session's avatar | a hollow ring, 1.5 px stroke, ink at 0.8 | a dot in its tone | nothing |
 | `activity::mark` (7 or 8 px) | a sketch tile's bar, a ctrl-tab card's label, the overview's label, a put-away strip's head | the same ring | the same dot | the handle's dot (tile); nothing (labels, strip) |
 | the tag's pill (`StatusChip::of`) | a window's tag | its words, a light crossing them; filled from its left as far as the work says it has got, and ringed in the fill (`Theme::pill_fill`) | a dot in its tone before its words, the pill in the gold | its words alone |

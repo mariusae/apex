@@ -16,10 +16,13 @@
 //! out of it: hidden behind a window grown to its column or the row, and
 //! stashed. A window is one row, named for what it shows. The glyph is the
 //! window's kind, unless the window has something to say: how its work
-//! stands (`activity`, the one rule every surface asks) -- three dots, a
-//! light going along them, while it works; a dot when it wants the user,
-//! its colour why (gold: it needs you; blue: done; red: failed), and
-//! nothing once seen -- else, modified, its handle's dot. Only a window
+//! stands (`activity`, the one rule every surface asks) -- a dot when it
+//! wants the user, its colour why (gold: it needs you; blue: done; red:
+//! failed), and nothing once seen -- else, modified, its handle's dot.
+//! A window at work keeps its kind's glyph and says the work in its
+//! name: the band of light that crosses a tag's status crosses it
+//! (`working_name`), and work that says how far along it is fills the
+//! row that far, as it fills the tag's pill. Only a window
 //! that wants the user says more, on a second line; anything else a
 //! window says is on the card the pointer brings up beside its row. The window with the
 //! keys has the one raised pill, the only raised thing in the sidebar. A
@@ -84,6 +87,51 @@ pub fn avatar_idle(dark: bool) -> u32 {
 
 pub fn chosen_row(dark: bool) -> u32 {
     if dark { 0x3A3A3C } else { 0xFFFFFF }
+}
+
+/// A window's name while it works, drawn over the name as it is laid
+/// out (which is there and not drawn): `text` in `ink`, cut short with
+/// an ellipsis where its room is less, and the band that crosses a
+/// tag's status crossing it (`shimmer::paint_work`: the one painter,
+/// the one clock), its ink lifted toward the row's `ground`. Where the
+/// row is filled -- work that says how far along it is: `filled`, the
+/// part of the row (`row`, where it is drawn) and the fill -- the
+/// words over the fill are lifted toward that. In the font, the size
+/// and the weight the name has: the text style it is drawn in.
+fn working_name(text: String, ink: u32, ground: u32, filled: Option<(f32, u32)>, row: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, cx| {
+            let style = window.text_style();
+            let (font, size) = (style.font(), style.font_size.to_pixels(window.rem_size()));
+            let ts = window.text_system().clone();
+            let shaped_in = |t: &str, c: u32| {
+                let run = gpui::TextRun { len: t.len(), font: font.clone(), color: rgb(c).into(), background_color: None, underline: None, strikethrough: None };
+                ts.shape_line(gpui::SharedString::from(t.to_string()), size, &[run], None)
+            };
+            let mut words: Vec<char> = text.chars().collect();
+            let (said, line) = loop {
+                let said = if words.len() < text.chars().count() { format!("{}…", words.iter().collect::<String>().trim_end()) } else { text.clone() };
+                let line = shaped_in(&said, ink);
+                if line.width <= b.size.width + px(0.5) || words.len() <= 1 {
+                    break (said, line);
+                }
+                words.pop();
+            };
+            let toward = |ground: u32| (1..=crate::shimmer::WORK_STEPS).map(|k| shaped_in(&said, crate::shimmer::work_ink(ink, ground, k))).collect::<Vec<_>>();
+            let lit = toward(ground);
+            let (lit_in, upto) = match (filled, row.get()) {
+                (Some((part, fill)), Some(r)) => (toward(fill), r.left() + r.size.width * part),
+                _ => (Vec::new(), b.left()),
+            };
+            let _ = line.paint(b.origin, b.size.height, gpui::TextAlign::Left, None, window, cx);
+            crate::shimmer::paint_work(window, cx, b.origin, b.size.height, (b.top(), b.size.height), f32::from(line.width), &lit, &lit_in, upto);
+        },
+    )
+    .absolute()
+    .top(px(0.))
+    .left(px(0.))
+    .size_full()
 }
 
 /// The raised pill's shadow: the row of the window with the keys.
@@ -860,9 +908,31 @@ impl Acme {
             Glyph::Kind(k) => given(false).unwrap_or_else(|| kind(k)),
             // (in the full ink, a step over a clean one's: solid and darker)
             Glyph::Modified(k) => given(true).unwrap_or_else(|| crate::icons::element(k.icon_modified(), 16., t.text).into_any_element()),
-            // (the wave asks for its own frames while it is drawn)
-            Glyph::Look(l) => crate::activity::glyph(Some(l), t.text, &t).unwrap_or_else(|| kind(crate::card::kind(&self.node, w))),
+            // at work: what it is, as ever -- its name says the work
+            // (`working_name`)
+            // (on a row filled as far as its work has come, in the
+            // full ink: the quiet one would not read on the fill)
+            Glyph::Look(Look::Working(at)) => {
+                let (k, dirty) = (crate::card::kind(&self.node, w), self.node.window_uncommitted(w));
+                given(dirty).unwrap_or_else(|| match (dirty, at) {
+                    (true, _) => crate::icons::element(k.icon_modified(), 16., t.text).into_any_element(),
+                    (false, Some(_)) => crate::icons::element(k.icon(), 16., t.text).into_any_element(),
+                    (false, None) => kind(k),
+                })
+            }
+            Glyph::Look(l) => crate::activity::glyph(Some(l), &t).unwrap_or_else(|| kind(crate::card::kind(&self.node, w))),
         };
+        // at work: the band that crosses a tag's status crosses its name
+        // here, and work that says how far along it is fills the row
+        // that far, as it fills its pill (`Theme::pill_fill`), ringed
+        // in the fill so that where it ends is seen
+        let working = match r.glyph {
+            Glyph::Look(Look::Working(at)) => Some(at),
+            _ => None,
+        };
+        let filled = working.flatten().map(|at| (f32::from(at.min(100)) / 100., t.pill_fill(under)));
+        // (where the row is, for the name to know which of it is on the fill)
+        let row_at: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> = Default::default();
         // the pointer on it: an × that closes it (a dirty one warned of once)
         let close = (tab.is_none() && self.win_hover == Some(w)).then(|| {
             div()
@@ -891,10 +961,18 @@ impl Acme {
                 )
         });
         let waits = r.waits.is_some();
-        let name = div().truncate().text_size(px(13.)).line_height(px(16.)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL })).text_color(rgb(if r.away { t.text_dim } else { t.text })).child(crate::text_element::said(r.name, 13.));
+        // (on a fill the quiet ink would not read)
+        let ink = if r.away && filled.is_none() { t.text_dim } else { t.text };
+        let name = div().relative().truncate().text_size(px(13.)).line_height(px(16.)).font_weight(crate::fonts::weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL }));
+        let name = match working {
+            // (its words laid out as ever and not drawn: drawn by the
+            // band's painter, which draws them again as it crosses)
+            Some(_) => name.text_color(gpui::transparent_black()).child(crate::text_element::said(r.name.clone(), 13.)).child(working_name(r.name.clone(), ink, under, filled, row_at.clone())),
+            None => name.text_color(rgb(ink)).child(crate::text_element::said(r.name, 13.)),
+        };
         // and where it is, when its name does not say which it is: after
         // the name, quieter, and the first to give way
-        let place = (!r.place.is_empty()).then(|| div().flex_1().min_w_0().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(rgb(t.text_dim)).child(crate::text_element::said(r.place, 11.5)));
+        let place = (!r.place.is_empty()).then(|| div().flex_1().min_w_0().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(rgb(if filled.is_some() { t.text } else { t.text_dim })).child(crate::text_element::said(r.place, 11.5)));
         let first = div().flex().items_baseline().gap(px(6.)).child(name.min_w_0()).children(place);
         let since = r.since;
         let second = r.waits.map(|s| {
@@ -927,6 +1005,24 @@ impl Acme {
             .gap(px(8.))
             .cursor_default()
             .when(tab.is_none(), |d| d.child(gpui::canvas(move |b, _, _| { at.borrow_mut().insert(w, b); }, |_, _, _, _| {}).absolute().top(px(0.)).left(px(0.)).size_full()))
+            .when_some(filled, |d, (part, fill)| {
+                let row_at = row_at.clone();
+                d.child(
+                    gpui::canvas(
+                        move |b, _, _| row_at.set(Some(b)),
+                        move |b, _, window, _| {
+                            let (hue, round) = (rgb(fill), px(8.));
+                            let done = gpui::Bounds::from_corners(b.origin, gpui::point(b.left() + b.size.width * part, b.bottom()));
+                            window.with_content_mask(Some(gpui::ContentMask { bounds: done }), |window| window.paint_quad(gpui::fill(b, hue).corner_radii(round)));
+                            window.paint_quad(gpui::outline(b, hue, gpui::BorderStyle::Solid).corner_radii(round));
+                        },
+                    )
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full(),
+                )
+            })
             .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().child(glyph))
             .child(div().flex_1().min_w_0().flex().flex_col().child(first).children(second))
             .children(close);
@@ -1628,7 +1724,7 @@ mod tests {
         assert_eq!(r.glyph, Glyph::Modified(Kind::Text));
         assert!(Kind::Text.icon_modified().ends_with("/fill") && crate::icons::index(Kind::Text.icon_modified()) != crate::icons::index(Kind::Text.icon()));
         assert_eq!(r.waits, None);
-        // working: the dots (lit as far as it says it has come); what it
+        // working: its name crossed by the band (its row filled as far as it says it has come); what it
         // says is its card's to show, not its row's -- and modified
         // besides, it is the work that is said
         node.set_window_status(&mut log, shell, Some(status(State::Working, "Running make"))).unwrap();

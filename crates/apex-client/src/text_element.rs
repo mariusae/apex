@@ -2155,9 +2155,6 @@ struct Pill {
     lit_in: Vec<gpui::ShapedLine>,
 }
 
-/// How many steps the band over words at work lifts their ink by.
-const LIT_STEPS: usize = 16;
-
 /// Padding inside a status's pill, each side; room left of it before the
 /// tag's text, and right of it to the tag's edge.
 const PILL_PAD: f32 = 6.;
@@ -2195,7 +2192,7 @@ fn pill(window: &Window, fontspec: &FontSpec, s: &StatusChip, at: Option<u8>, mo
         if width <= most || words.len() <= 1 {
             // (plain words may be at work: lifted toward the pale pill)
             let under = th.tag_head().unwrap_or(th.tag_bg);
-            let toward = |ground: u32| (1..=LIT_STEPS).map(|k| shaped_in(&text, rgb(mix(quiet, ground, crate::shimmer::WORK_LIFT * k as f32 / LIT_STEPS as f32)).into())).collect();
+            let toward = |ground: u32| (1..=crate::shimmer::WORK_STEPS).map(|k| shaped_in(&text, rgb(crate::shimmer::work_ink(quiet, ground, k)).into())).collect();
             let lit = if plain && width <= most { toward(th.chip(under, 0.9)) } else { Vec::new() };
             let lit_in = if at.is_some() && width <= most { toward(th.pill_fill(under)) } else { Vec::new() };
             return (width <= most).then_some(Pill { plain, line, icon: s.icon.filter(|_| mark), dot: s.tone.map(|tone| th.tone(tone)), gap, hue, ink, width, lit, at, lit_in });
@@ -4770,24 +4767,7 @@ impl Element for TextElement {
                             // at work: the band crosses its words, lifting
                             // their ink a slice at a time (`shimmer`)
                             if p.plain && pp.working && !p.lit.is_empty() {
-                                let wide = f32::from(p.line.width);
-                                let band = crate::shimmer::work_band(crate::shimmer::work_clock(), wide);
-                                const SLICE: f32 = 2.;
-                                let mut sx = 0.;
-                                while sx < wide {
-                                    let k = (band(sx + SLICE / 2.) * LIT_STEPS as f32).round() as usize;
-                                    if k > 0 {
-                                        let slice = Bounds::new(point(x + px(sx), r.top()), size(px(SLICE), r.size.height));
-                                        let lit = if p.at.is_some() && slice.center().x < filled { &p.lit_in } else { &p.lit };
-                                        window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
-                                            let _ = lit[k.min(LIT_STEPS) - 1].paint(point(x, ly - lift), lh, gpui::TextAlign::Left, None, window, cx);
-                                        });
-                                    }
-                                    sx += SLICE;
-                                }
-                                if !crate::activity::reduce_motion() {
-                                    window.request_animation_frame();
-                                }
+                                crate::shimmer::paint_work(window, cx, point(x, ly - lift), lh, (r.top(), r.size.height), f32::from(p.line.width), &p.lit, &p.lit_in, filled);
                             }
                         }
                         // where a caret before display byte `d` is drawn, on row

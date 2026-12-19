@@ -218,7 +218,7 @@ The client only reads `Node::window_status` and the session's notifications; it 
 
 | Window status (`Node::window_status`: the most pressing of its bodies') | Notification on the window | `Look` | Shown as |
 |---|---|---|---|
-| `Working` | either | `Working(progress)` | three dots with a light going along them (lit in proportion when progress is known); a hollow ring where nothing moves |
+| `Working` | either | `Working(progress)` | a band of light crossing its words, in a tag's status and a sidebar row's name (the pill, and the row, filled in proportion when progress is known); a hollow ring where nothing moves |
 | `Blocked` | either | `NeedsYou(kind)` | a gold dot, until the program goes on |
 | `Done` | standing | `Done { read: false }` | a blue dot |
 | `Done` | taken | `Done { read: true }` | nothing |

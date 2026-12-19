@@ -204,6 +204,50 @@ pub fn work_band(since: Duration, width: f32) -> impl Fn(f32) -> f32 {
     move |x| if still { WORK_STILL } else { (1. - (x - mid).abs() / half).max(0.) }
 }
 
+/// How many steps the band over words at work lifts their ink by.
+pub const WORK_STEPS: usize = 16;
+
+/// The ink of words at work at step `k` of the band (1 to
+/// `WORK_STEPS`): `quiet`, their own, that far toward the `ground`
+/// they are on.
+pub fn work_ink(quiet: u32, ground: u32, k: usize) -> u32 {
+    crate::text_element::mix(quiet, ground, WORK_LIFT * k as f32 / WORK_STEPS as f32)
+}
+
+/// The band crossing words at work, painted over them as they stand
+/// at `at` in a row `lh` high: their ink lifted a slice at a time, each
+/// slice the words drawn again in its step's ink (`lit`, a line for
+/// each step: `work_ink`) and cut to the slice, between `top` and
+/// `top + high`. Words on a ground filled as far as `filled` (work
+/// that says how far along it is) are lifted toward the fill there
+/// (`lit_in`; none, and `lit` is all of it). One painter wherever
+/// words are at work -- a tag's status and a window's row in the
+/// sidebar -- so the two are the one motion, by the one clock. It asks
+/// for its next frame, where anything may move.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_work(window: &mut Window, cx: &mut gpui::App, at: gpui::Point<Pixels>, lh: Pixels, (top, high): (Pixels, Pixels), wide: f32, lit: &[gpui::ShapedLine], lit_in: &[gpui::ShapedLine], filled: Pixels) {
+    if lit.len() < WORK_STEPS {
+        return;
+    }
+    let band = work_band(work_clock(), wide);
+    const SLICE: f32 = 2.;
+    let mut sx = 0.;
+    while sx < wide {
+        let k = (band(sx + SLICE / 2.) * WORK_STEPS as f32).round() as usize;
+        if k > 0 {
+            let slice = Bounds::new(point(at.x + px(sx), top), size(px(SLICE), high));
+            let lit = if lit_in.len() >= WORK_STEPS && slice.center().x < filled { lit_in } else { lit };
+            window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
+                let _ = lit[k.min(WORK_STEPS) - 1].paint(at, lh, gpui::TextAlign::Left, None, window, cx);
+            });
+        }
+        sx += SLICE;
+    }
+    if !crate::activity::reduce_motion() {
+        window.request_animation_frame();
+    }
+}
+
 /// Where the clock is in its three seconds, for every word at work.
 pub fn work_clock() -> Duration {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % WORK_EVERY.as_millis();
