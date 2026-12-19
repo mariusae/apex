@@ -169,9 +169,13 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   or down says so on its row, shows no marks until it is back, and is
   attached again by itself; a wake or a change of network asks every
   link at once.
-- **A closed dirty window is gone.** `track_closed` keeps paths, not
-  text; that Del is armed is a line in errors, never times out, and
-  shows nowhere on the window (`node.rs:1884`). Medium.
+- ~~**A closed dirty window is gone.** `track_closed` keeps paths, not
+  text~~; that Del is armed is a line in errors, never times out, and
+  shows nowhere on the window (`node.rs:1884`). Done, the first: a
+  window closed with text that was nowhere else has it kept for a day,
+  and ⌘⇧T or the sidebar's menu's Recently closed brings it back
+  (`finder.rs`, `Closings`). Left: nothing on the window says Del is
+  armed.
 - ~~**Put trims trailing blanks in every window** (`autoindent` is the
   default): markdown's hard breaks change on disk. acme's rule, kept;
   to decide whether it is opt-in.~~ Done: only the lines made or
@@ -184,18 +188,30 @@ Sizes: small, medium, large, as in PERFORMANCE.md.
   `session_clean` and then forces, so the daemon's fuller message is
   never shown; and unnamed text under 100 runes goes without a word.
   Small.
-- **A file deleted on disk shows `Get` in its tag and not `Put`**,
-  being stale but clean; Put typed by hand does work. Small.
+- ~~**A file deleted on disk shows `Get` in its tag and not `Put`**,
+  being stale but clean; Put typed by hand does work. Small.~~ Done:
+  a file gone from under its text offers Put, changed or not, and no
+  Get (`Node::window_verbs`).
 - **A dump restored after its clean file vanished** makes an empty
   buffer (`dump.rs` ~304). Small.
-- **Pressing ⌘ or ⌥ with B1 still down pastes or cuts at once**
+- ~~**Pressing ⌘ or ⌥ with B1 still down pastes or cuts at once**
   (`modifiers_changed`, 4544–4582): the laptop's chord. A sweep and
   then ⌘C, the finger not lifted, replaces the selection with the
   clipboard; in a terminal it is typed into the shell. To decide: act
-  when the modifier comes up with no key between.
+  when the modifier comes up with no key between.~~ Done (MODEL.md,
+  decision 2; `Trackpad::step`): in a text the chord is made as the
+  modifier goes down and taken back, selection and clipboard as they
+  were, by a key that comes while it is held; in a terminal it waits
+  for the modifier or the button to come up, and a key first is no
+  chord.
 - **Programs on any host read and write the Mac's clipboard**, with no
   prompt and no mark (`clipboard.rs:82`, OSC 52). A setting by host,
-  and something seen. Medium.
+  and something seen. Medium. Narrower than it reads: it is read only
+  within five seconds of a key in one of the session's terminals
+  (`clip::FRESH`), never what a password manager marked, and OSC 52
+  only writes. And each read and write is in the app's log now, with
+  its session (Help ▸ Show Logs). Left: the setting, and a mark on
+  the window.
 
 ### Failures still unseen
 

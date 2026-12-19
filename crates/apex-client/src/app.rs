@@ -3740,14 +3740,21 @@ impl Acme {
         let Backend::Remote(link) = &mut self.backend else { return true };
         let alive = link.poll(&mut self.node, &mut self.log);
         let ended = link.ended.take();
+        // (each said in the log, Help ▸ Show Logs: which session's
+        // programs had the clipboard, and when)
+        for text in &link.clips {
+            crate::shell::log_line(&format!("{}: text put on the clipboard from the session ({} bytes)", self.url, text.len()));
+        }
         self.clips.append(&mut link.clips);
         self.candidates.append(&mut link.candidates);
         // programs in the session's terminals reading the clipboard, or
         // putting an image there (`clipboard`)
         for (id, want) in std::mem::take(&mut link.clip_asks) {
+            crate::shell::log_line(&format!("{}: a program asked for the clipboard ({want})", self.url));
             crate::clipboard::answer(link.io_plane(), id, &want, || cx.read_from_clipboard().and_then(|c| c.text()));
         }
         for (want, bytes) in std::mem::take(&mut link.clip_puts) {
+            crate::shell::log_line(&format!("{}: a program put {want} on the clipboard ({} bytes)", self.url, bytes.len()));
             crate::clipboard::put(&want, &bytes);
         }
         if self.connected && !alive {
