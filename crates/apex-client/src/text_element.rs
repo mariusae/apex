@@ -748,6 +748,10 @@ impl Stand {
     }
 }
 
+/// How wide a still caret that glows is, in points: half a point more
+/// than one that blinks.
+const GLOW_WIDE: f32 = 2.5;
+
 /// How far a still caret's dot is over the ascenders, in points.
 const CLEAR: f32 = 0.5;
 
@@ -767,13 +771,25 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 /// A caret drawn with its middle at `at.x`, from `at.y` and `tall`: the
 /// keys' (`keys`), the accent's and a little wider, or a quiet one;
 /// hollow where nothing typed would take (`hollow`). With blinking off
-/// the keys' has no motion to be found by, and is found by its shape,
-/// which is no letter's: a line with a dot `dot` across at its head
-/// (`pin`); none, and it is the line that blinks. A quiet one is a
-/// plain line either way (`caret_span`): a dot at the head of every
-/// window's caret was a screen of dots, and only one is looked for.
+/// the keys' has no motion to be found by, and is found by its light
+/// (`theme::caret_glow`): the line a little wider, and the accent
+/// about it, soft -- the one thing in the window that glows. Or, that
+/// turned off, by its shape, which is no letter's: a line with a dot
+/// `dot` across at its head (`pin`); none, and it is the line that
+/// blinks or glows. A quiet one is a plain line either way
+/// (`caret_span`): a dot at the head of every window's caret was a
+/// screen of dots, and only one is looked for.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
+    if keys && !hollow && dot == px(0.) && !crate::theme::blink() && crate::theme::caret_glow() {
+        let b = Bounds::new(point(at.x - px(GLOW_WIDE / 2.), at.y), size(px(GLOW_WIDE), tall));
+        let light = |a: f32, blur: f32, spread: f32| gpui::BoxShadow { color: Hsla::from(rgb(th.accent)).opacity(a), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
+        // (near it and bright, and further off and faint: a light's
+        // fall-off, which one blur is not)
+        window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(0.30, 10., 1.), light(0.55, 4., 0.5)]);
+        window.paint_quad(fill(b, rgb(th.accent)).corner_radii(px(GLOW_WIDE / 2.)));
+        return;
+    }
     if dot > px(0.) && !hollow {
         let ink = rgb(if keys { th.accent } else { th.caret_idle() });
         let (stem, head) = pin(at, tall, dot, window.scale_factor());
@@ -817,10 +833,11 @@ fn pin_dot(lh: Pixels, scale: f32) -> Pixels {
 }
 
 /// The caret to draw in a row, by whether it blinks: its top, its height,
-/// and its dot's width (none, for one that blinks, and for a `plain`
-/// one: a hollow one, or one that is not the keys').
+/// and its dot's width (none, for one that blinks, for a still one that
+/// glows, and for a `plain` one: a hollow one, or one that is not the
+/// keys').
 pub fn caret_span(stand: &Stand, base: Pixels, lh: Pixels, card: Option<(Pixels, Pixels)>, plain: bool, scale: f32) -> (Pixels, Pixels, Pixels) {
-    if crate::theme::blink() || plain {
+    if crate::theme::blink() || plain || crate::theme::caret_glow() {
         let (y, tall) = stand.span(base, lh, card, scale);
         (y, tall, px(0.))
     } else {

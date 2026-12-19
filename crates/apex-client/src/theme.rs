@@ -771,10 +771,27 @@ pub fn set_sidebar(on: bool) {
 static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, the cursor blinking (on by default): the keys' caret (and a terminal's
 /// cursor) blinks, or stays on -- the key window's ring says where the
-/// keys go too. Off, the keys' caret is a line with a dot at its head,
-/// over the ascenders, found by its shape (`text_element::paint_caret`);
-/// the others, which nothing is looking for, are plain lines.
+/// keys go too. Off, the keys' caret is found by its light or by its
+/// shape (`caret_glow`, `text_element::paint_caret`); the others,
+/// which nothing is looking for, are plain lines.
 static BLINK: AtomicBool = AtomicBool::new(true);
+/// Settings ▸ Behaviour, a still caret's glow (on by default): with
+/// blinking off the keys' caret is a line a little wider than one that
+/// blinks, with the accent's light about it -- the one caret that
+/// glows is in the window the user is in. Off, it is a thin line with
+/// a dot at its head, over the ascenders (`text_element::pin`), which
+/// it was before. An experiment, to tell which of the two is found
+/// sooner; kept in the `caretglow` state file.
+static CARET_GLOW: AtomicBool = AtomicBool::new(true);
+
+pub fn caret_glow() -> bool {
+    CARET_GLOW.load(Ordering::Relaxed)
+}
+
+pub fn set_caret_glow(on: bool) {
+    CARET_GLOW.store(on, Ordering::Relaxed);
+    keep("caretglow", on);
+}
 
 pub fn blink() -> bool {
     BLINK.load(Ordering::Relaxed)
@@ -967,6 +984,8 @@ pub fn load() {
     CONTRAST.store(contrast, Ordering::Relaxed);
     let blink = std::fs::read_to_string(crate::shell::state_file().with_file_name("blink")).map(|s| s.trim() != "off").unwrap_or(true);
     BLINK.store(blink, Ordering::Relaxed);
+    let glow = std::fs::read_to_string(crate::shell::state_file().with_file_name("caretglow")).map(|s| s.trim() != "off").unwrap_or(true);
+    CARET_GLOW.store(glow, Ordering::Relaxed);
     let notifications = std::fs::read_to_string(crate::shell::state_file().with_file_name("notifications")).map(|s| s.trim() != "off").unwrap_or(true);
     NOTIFICATIONS.store(notifications, Ordering::Relaxed);
     let smooth = std::fs::read_to_string(crate::shell::state_file().with_file_name("smoothcaret")).map(|s| s.trim() == "on").unwrap_or(false);
