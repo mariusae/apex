@@ -204,6 +204,35 @@ pub fn work_band(since: Duration, width: f32) -> impl Fn(f32) -> f32 {
     move |x| if still { WORK_STILL } else { (1. - (x - mid).abs() / half).max(0.) }
 }
 
+/// When in the clock's three seconds the band is on words at all, from
+/// and to: before and after, none of it shows, whatever their width.
+fn work_shown() -> (Duration, Duration) {
+    static SHOWN: std::sync::OnceLock<(Duration, Duration)> = std::sync::OnceLock::new();
+    *SHOWN.get_or_init(|| {
+        let every = WORK_EVERY.as_millis() as u64;
+        let mid = |ms: u64| WORK_FROM + (WORK_TO - WORK_FROM) * ease_in_out(WORK_EASE, ms as f32 / every as f32);
+        let on = (0..every).find(|&ms| mid(ms) > -WORK_HALF).unwrap_or(0);
+        let off = (on..every).find(|&ms| mid(ms) >= 1. + WORK_HALF).unwrap_or(every);
+        // (a frame's worth to spare at each end)
+        (Duration::from_millis(on.saturating_sub(20)), Duration::from_millis((off + 20).min(every)))
+    })
+}
+
+/// How long the band is off words at work, `since` the clock's three
+/// seconds began: until it is next on them. None while it is on them.
+/// It is off them nearly half the time, and nothing need be drawn for
+/// it then.
+pub fn work_rest(since: Duration) -> Option<Duration> {
+    let (on, off) = work_shown();
+    if since < on {
+        Some(on - since)
+    } else if since >= off {
+        Some(WORK_EVERY.saturating_sub(since) + on)
+    } else {
+        None
+    }
+}
+
 /// How many steps the band over words at work lifts their ink by.
 pub const WORK_STEPS: usize = 16;
 
@@ -223,13 +252,16 @@ pub fn work_ink(quiet: u32, ground: u32, k: usize) -> u32 {
 /// (`lit_in`; none, and `lit` is all of it). One painter wherever
 /// words are at work -- a tag's status and a window's row in the
 /// sidebar -- so the two are the one motion, by the one clock. It asks
-/// for its next frame, where anything may move.
+/// for its next frame, where anything may move, while the band is on
+/// words; and off them, for the frame it is next on them (`work_rest`),
+/// so words at work alone do not have the window drawn at every refresh.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_work(window: &mut Window, cx: &mut gpui::App, at: gpui::Point<Pixels>, lh: Pixels, (top, high): (Pixels, Pixels), wide: f32, lit: &[gpui::ShapedLine], lit_in: &[gpui::ShapedLine], filled: Pixels) {
     if lit.len() < WORK_STEPS {
         return;
     }
-    let band = work_band(work_clock(), wide);
+    let clock = work_clock();
+    let band = work_band(clock, wide);
     const SLICE: f32 = 2.;
     let mut sx = 0.;
     while sx < wide {
@@ -244,7 +276,10 @@ pub fn paint_work(window: &mut Window, cx: &mut gpui::App, at: gpui::Point<Pixel
         sx += SLICE;
     }
     if !crate::activity::reduce_motion() {
-        window.request_animation_frame();
+        match work_rest(clock) {
+            None => window.request_animation_frame(),
+            Some(rest) => crate::text_element::draw_again_at(window, std::time::Instant::now() + rest),
+        }
     }
 }
 
@@ -283,6 +318,27 @@ mod tests {
         let band = work_band(Duration::from_millis(1500), 100.);
         let m = mid(1500) * 100.;
         assert!((band(m) - 1.).abs() < 1e-3 && (band(m + 23.5) - 0.5).abs() < 0.02 && band(m + 48.) == 0.);
+    }
+
+    /// Nothing is drawn for the band while it is off the words: it is
+    /// off them wherever it is said to rest, however wide they are, and
+    /// it rests nearly half of the time.
+    #[test]
+    fn the_band_rests_only_where_none_of_it_shows() {
+        let mut rested = 0;
+        for ms in 0..3000u64 {
+            let since = Duration::from_millis(ms);
+            let Some(rest) = work_rest(since) else { continue };
+            rested += 1;
+            for wide in [3f32, 40., 400.] {
+                let band = work_band(since, wide);
+                assert!((0..=wide as usize).all(|x| band(x as f32) == 0.), "lit at {ms} ms, {wide} wide");
+            }
+            // and what it waits for is the band come back
+            let then = (since + rest).as_millis() as u64 % 3000;
+            assert!(work_rest(Duration::from_millis(then)).is_none(), "{ms} ms waits until {then}");
+        }
+        assert!(rested > 1350, "{rested} ms of rest");
     }
 
     #[test]
