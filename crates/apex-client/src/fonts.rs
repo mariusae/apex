@@ -109,21 +109,34 @@ pub fn set_cursive(on: bool) {
     let _ = std::fs::write(p, if on { "on\n" } else { "off\n" });
 }
 
-/// Settings ▸ Fonts: `'` and `` ` `` drawn as a curved pair, ’ and ‘,
-/// as acme draws them (off at first). Plan 9's fonts had the two as an
-/// opening and a closing quote, and plan9port's font server gives a
-/// Mac's fonts the same (`mapUnicode`). Only drawn so: the text has
-/// the characters it had (`text_element::quotes_for`). Kept in the
-/// `curlyquotes` state file.
-static CURLY_QUOTES: AtomicBool = AtomicBool::new(false);
+/// Settings ▸ Fonts: `'` drawn as a curved apostrophe, ’, and `` ` ``
+/// as a curved opening quote, ‘ -- each for the asking, and off at
+/// first. Acme draws both so: Plan 9's fonts had the two as an opening
+/// and a closing quote, and plan9port's font server gives a Mac's
+/// fonts the same (`mapUnicode`). The apostrophe is the one wanted in
+/// most text; the grave's is for text written ``so''. Only drawn so:
+/// the text has the characters it had (`text_element::quotes_for`).
+/// Kept in the `curlyapostrophe` and `curlygrave` state files.
+static CURLY_APOSTROPHE: AtomicBool = AtomicBool::new(false);
+static CURLY_GRAVE: AtomicBool = AtomicBool::new(false);
 
-pub fn curly_quotes() -> bool {
-    CURLY_QUOTES.load(Ordering::Relaxed)
+/// Are `'` and `` ` `` drawn curved, in that order.
+pub fn curly_quotes() -> (bool, bool) {
+    (CURLY_APOSTROPHE.load(Ordering::Relaxed), CURLY_GRAVE.load(Ordering::Relaxed))
 }
 
-pub fn set_curly_quotes(on: bool) {
-    CURLY_QUOTES.store(on, Ordering::Relaxed);
-    let p = crate::shell::state_file().with_file_name("curlyquotes");
+pub fn set_curly_apostrophe(on: bool) {
+    CURLY_APOSTROPHE.store(on, Ordering::Relaxed);
+    keep("curlyapostrophe", on);
+}
+
+pub fn set_curly_grave(on: bool) {
+    CURLY_GRAVE.store(on, Ordering::Relaxed);
+    keep("curlygrave", on);
+}
+
+fn keep(name: &str, on: bool) {
+    let p = crate::shell::state_file().with_file_name(name);
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -182,8 +195,9 @@ pub fn load() {
     }
     let cursive = std::fs::read_to_string(crate::shell::state_file().with_file_name("cursive")).map(|s| s.trim() == "on").unwrap_or(false);
     CURSIVE.store(cursive, Ordering::Relaxed);
-    let curly = std::fs::read_to_string(crate::shell::state_file().with_file_name("curlyquotes")).map(|s| s.trim() == "on").unwrap_or(false);
-    CURLY_QUOTES.store(curly, Ordering::Relaxed);
+    let on = |name: &str| std::fs::read_to_string(crate::shell::state_file().with_file_name(name)).map(|s| s.trim() == "on").unwrap_or(false);
+    CURLY_APOSTROPHE.store(on("curlyapostrophe"), Ordering::Relaxed);
+    CURLY_GRAVE.store(on("curlygrave"), Ordering::Relaxed);
     let step = std::fs::read_to_string(crate::shell::state_file().with_file_name("fontsize")).unwrap_or_default();
     STEP.store(step.trim().parse::<i8>().unwrap_or(0).clamp(MIN_STEP, MAX_STEP), Ordering::Relaxed);
 }

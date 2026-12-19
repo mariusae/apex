@@ -54,11 +54,17 @@ pub fn toggle_cursive(cx: &mut App) {
     apply_theme(cx);
 }
 
-/// Settings ▸ Fonts ▸ `'` and `` ` `` as curved quotes, toggled: kept,
-/// every window drawn again (nothing is laid out anew: the glyphs are
+/// Settings ▸ Fonts ▸ `'` as a curved apostrophe, toggled: kept, every
+/// window drawn again (nothing is laid out anew: the glyphs are
 /// swapped as they are painted).
-pub fn toggle_curly_quotes(cx: &mut App) {
-    crate::fonts::set_curly_quotes(!crate::fonts::curly_quotes());
+pub fn toggle_curly_apostrophe(cx: &mut App) {
+    crate::fonts::set_curly_apostrophe(!crate::fonts::curly_quotes().0);
+    cx.refresh_windows();
+}
+
+/// And `` ` `` as a curved opening quote.
+pub fn toggle_curly_grave(cx: &mut App) {
+    crate::fonts::set_curly_grave(!crate::fonts::curly_quotes().1);
     cx.refresh_windows();
 }
 

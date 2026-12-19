@@ -295,7 +295,8 @@ impl Settings {
                             .child("every fox keeps a lazy view"),
                     ),
             )
-            .child(self.check("curlyquotes", "Draw ' and ` as curved quotes, as acme does", fonts::curly_quotes(), cx, |cx| crate::shell::toggle_curly_quotes(cx)));
+            .child(self.check("curlyapostrophe", "Draw ' as a curved apostrophe (\u{2019})", fonts::curly_quotes().0, cx, |cx| crate::shell::toggle_curly_apostrophe(cx)))
+            .child(self.check("curlygrave", "Draw ` as a curved opening quote (\u{2018}), as acme does", fonts::curly_quotes().1, cx, |cx| crate::shell::toggle_curly_grave(cx)));
         div()
             .flex()
             .flex_col()

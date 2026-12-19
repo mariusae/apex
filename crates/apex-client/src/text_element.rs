@@ -864,17 +864,21 @@ impl Quotes {
     }
 }
 
-/// Font `id`'s quotes to swap as they are painted, where that is asked
-/// for (`fonts::curly_quotes`): acme's, whose fonts draw `'` and `` ` ``
+/// Font `id`'s quotes to swap as they are painted, those that are asked
+/// for (`fonts::curly_quotes`, each of the two its own): acme's, whose fonts draw `'` and `` ` ``
 /// as a closing and an opening quote. Asked of the font gpui draws the
 /// run with, shaped as the text is: one that has not the curved one
 /// (the system falls back to another font for it) keeps its own.
 pub fn quotes_for(window: &Window, id: FontId) -> Option<Quotes> {
-    if !crate::fonts::curly_quotes() {
+    let (apostrophe, grave) = crate::fonts::curly_quotes();
+    if !apostrophe && !grave {
         return None;
     }
+    // (both are looked for, and kept: which are swapped is the
+    // settings' to say, now and when they change)
+    let asked = |q: Quotes| Quotes([q.0[0].filter(|_| apostrophe), q.0[1].filter(|_| grave)]);
     if let Some(q) = QUOTES.with(|m| m.borrow().get(&id).copied()) {
-        return Some(q);
+        return Some(asked(q));
     }
     let ts = window.text_system();
     let one = |c: char| {
@@ -893,7 +897,7 @@ pub fn quotes_for(window: &Window, id: FontId) -> Option<Quotes> {
     };
     let q = Quotes([pair('\'', '\u{2019}'), pair('`', '\u{2018}')]);
     QUOTES.with(|m| m.borrow_mut().insert(id, q));
-    Some(q)
+    Some(asked(q))
 }
 
 /// Paint a shaped (possibly wrapped) line glyph by glyph, like gpui's own
