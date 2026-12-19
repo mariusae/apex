@@ -766,8 +766,10 @@ fn glows(dot: Pixels) -> bool {
 /// Painted before the line's glyphs, so that it is behind the letters
 /// beside it and takes nothing from them: it is the caret's width, and
 /// the line itself (`paint_caret`) as thin as a gap. On dark paper it
-/// is a light, and little of it is a lot; on light paper it is a
-/// shade, and wants more to be seen at all.
+/// is a light, near and far. On light paper it can only be a shade --
+/// nothing is lighter than the paper -- and the far one of it was a
+/// smudge about the line: there it is the near one alone, a soft edge
+/// to the line, which is then some three points of it.
 pub fn paint_caret_glow(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels) {
     if !glows(dot) {
         return;
@@ -775,8 +777,12 @@ pub fn paint_caret_glow(window: &mut Window, at: Point<Pixels>, tall: Pixels, do
     let th = crate::theme::theme();
     let b = Bounds::new(point(at.x - px(GLOW_WIDE / 2.), at.y), size(px(GLOW_WIDE), tall));
     let light = |a: f32, blur: f32, spread: f32| gpui::BoxShadow { color: Hsla::from(rgb(th.accent)).opacity(a), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
-    let (near, far) = if crate::theme::is_dark() { (0.40, 0.16) } else { (0.55, 0.24) };
-    window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(far, 8., 1.), light(near, 3., 0.5)]);
+    let round = gpui::Corners::all(px(GLOW_WIDE / 2.));
+    if crate::theme::is_dark() {
+        window.paint_drop_shadows(b, round, &[light(0.16, 8., 1.), light(0.40, 3., 0.5)]);
+    } else {
+        window.paint_drop_shadows(b, round, &[light(0.40, 2.5, 0.5)]);
+    }
 }
 
 /// How far a still caret's dot is over the ascenders, in points.
