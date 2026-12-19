@@ -748,9 +748,36 @@ impl Stand {
     }
 }
 
-/// How wide a still caret that glows is, in points: half a point more
-/// than one that blinks.
-const GLOW_WIDE: f32 = 2.5;
+/// How wide a still caret that glows is, in points: thinner than one
+/// that blinks, and no wider than the gap between two letters -- its
+/// light is what it is found by, and that is under the letters, where
+/// a wider line was over their edges.
+const GLOW_WIDE: f32 = 1.5;
+
+/// Does a still caret glow, its dot `dot` wide (`caret_span`: none,
+/// for one that does).
+fn glows(dot: Pixels) -> bool {
+    dot == px(0.) && !crate::theme::blink() && crate::theme::caret_glow()
+}
+
+/// The light about the keys' caret at `at`, `tall`, where it glows
+/// (`theme::caret_glow`): the accent, near the line and bright, and
+/// further off and faint -- a light's fall-off, which one blur is not.
+/// Painted before the line's glyphs, so that it is behind the letters
+/// beside it and takes nothing from them: it is the caret's width, and
+/// the line itself (`paint_caret`) as thin as a gap. On dark paper it
+/// is a light, and little of it is a lot; on light paper it is a
+/// shade, and wants more to be seen at all.
+pub fn paint_caret_glow(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels) {
+    if !glows(dot) {
+        return;
+    }
+    let th = crate::theme::theme();
+    let b = Bounds::new(point(at.x - px(GLOW_WIDE / 2.), at.y), size(px(GLOW_WIDE), tall));
+    let light = |a: f32, blur: f32, spread: f32| gpui::BoxShadow { color: Hsla::from(rgb(th.accent)).opacity(a), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
+    let (near, far) = if crate::theme::is_dark() { (0.40, 0.16) } else { (0.55, 0.24) };
+    window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(far, 8., 1.), light(near, 3., 0.5)]);
+}
 
 /// How far a still caret's dot is over the ascenders, in points.
 const CLEAR: f32 = 0.5;
@@ -772,8 +799,8 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 /// keys' (`keys`), the accent's and a little wider, or a quiet one;
 /// hollow where nothing typed would take (`hollow`). With blinking off
 /// the keys' has no motion to be found by, and is found by its light
-/// (`theme::caret_glow`): the line a little wider, and the accent
-/// about it, soft -- the one thing in the window that glows. Or, that
+/// (`theme::caret_glow`): a thin line, and the accent about it, soft
+/// (`paint_caret_glow`) -- the one thing in the window that glows. Or, that
 /// turned off, by its shape, which is no letter's: a line with a dot
 /// `dot` across at its head (`pin`); none, and it is the line that
 /// blinks or glows. A quiet one is a plain line either way
@@ -781,14 +808,8 @@ pub fn caret_lean(before: Option<char>, after: Option<char>) -> Pixels {
 /// screen of dots, and only one is looked for.
 pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pixels, keys: bool, hollow: bool) {
     let th = crate::theme::theme();
-    if keys && !hollow && dot == px(0.) && !crate::theme::blink() && crate::theme::caret_glow() {
+    if keys && !hollow && glows(dot) {
         let b = Bounds::new(point(at.x - px(GLOW_WIDE / 2.), at.y), size(px(GLOW_WIDE), tall));
-        let light = |a: f32, blur: f32, spread: f32| gpui::BoxShadow { color: Hsla::from(rgb(th.accent)).opacity(a), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
-        // (near it and bright, and further off and faint: a light's
-        // fall-off, which one blur is not. Faint, both: at twice
-        // this it was a blot about the line, and took the letters
-        // beside it)
-        window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(0.14, 8., 0.5), light(0.32, 3., 0.)]);
         window.paint_quad(fill(b, rgb(th.accent)).corner_radii(px(GLOW_WIDE / 2.)));
         return;
     }
@@ -4796,6 +4817,56 @@ impl Element for TextElement {
                                 }
                             }
                         }
+                        // where a caret before display byte `d` is drawn, on row
+                        // `sub`, which starts at `ds`: its middle, its top, and how
+                        // tall it is
+                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize, plain: bool| {
+                            let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
+                            let top = ly + lh * sub as f32;
+                            let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
+                            let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
+                            let (y, tall, dot) = caret_span(&stand, base, lh, card, plain, window.scale_factor());
+                            // (on a text's first row, kept in sight: over
+                            // it is the tag, and it would be cut)
+                            let (y, tall) = if card.is_none() && top >= bounds.top() { caret_in_sight(y, tall, dot, bounds.top()) } else { (y, tall) };
+                            let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
+                            let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
+                            (point(origin.x + x(d) - x(ds) + lean, y), tall, dot)
+                        };
+                        // The line's carets, found before its glyphs are drawn:
+                        // the glow of one that glows goes under them
+                        // (`paint_caret_glow`), and it is drawn over them.
+                        // The path's picker's, in what is typed in the head;
+                        // and the tick's (below)
+                        let picked = line.caret.map(|d| {
+                            let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
+                            let (ds, _) = line.subs[sub];
+                            caret_at(window, d, sub, ds, false)
+                        });
+                        let header = pp.kind != Kind::Body;
+                        let keys = pp.key_caret.is_some();
+                        let shows = pp.key_caret.unwrap_or(true);
+                        let tick = (q0 == q1 && q0 >= line.start && q0 <= line.end && line.draws(q0) && !(header && q0 == 0 && !keys) && shows).then(|| {
+                            let d = line.to_disp(q0);
+                            let mut sub = line.subs.len() - 1;
+                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
+                                if d >= ds && d < de {
+                                    sub = i;
+                                    break;
+                                }
+                            }
+                            let (ds, _) = line.subs[sub];
+                            let (mut at, tall, dot) = caret_at(window, d, sub, ds, pp.fenced || !keys);
+                            if keys {
+                                // gliding there, with Smooth Cursor on
+                                let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
+                                at = glide_caret(&self.acme, CaretKey::View(self.view), frame, at, window, cx);
+                            }
+                            (at, tall, dot)
+                        });
+                        for (at, tall, dot) in picked.into_iter().chain(tick.filter(|_| keys && !pp.fenced)) {
+                            paint_caret_glow(window, at, tall, dot);
+                        }
                         // (a calm tag: what it is called, and no more)
                         let upto = if pp.calm { kept(&line.atoms, line.head) } else { usize::MAX };
                         paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto);
@@ -4845,27 +4916,8 @@ impl Element for TextElement {
                             }
                             crate::icons::paint_at(window, i, c, side, ink, cx);
                         }
-                        // where a caret before display byte `d` is drawn, on row
-                        // `sub`, which starts at `ds`: its middle, its top, and how
-                        // tall it is
-                        let caret_at = |window: &Window, d: usize, sub: usize, ds: usize, plain: bool| {
-                            let stand = line.deco.as_ref().map_or_else(|| Stand::of(window, &pp.fontspec), |d| d.stand);
-                            let top = ly + lh * sub as f32;
-                            let base = stand.baseline(&line.layout.unwrapped_layout, top, lh, lift);
-                            let card = (pp.kind != Kind::Body).then_some((top - ext, top + lh + ext));
-                            let (y, tall, dot) = caret_span(&stand, base, lh, card, plain, window.scale_factor());
-                            // (on a text's first row, kept in sight: over
-                            // it is the tag, and it would be cut)
-                            let (y, tall) = if card.is_none() && top >= bounds.top() { caret_in_sight(y, tall, dot, bounds.top()) } else { (y, tall) };
-                            let before = line.disp.get(..d).and_then(|t| t.chars().next_back()).filter(|_| d > ds);
-                            let lean = caret_lean(before, line.disp.get(d..).and_then(|t| t.chars().next()));
-                            (point(origin.x + x(d) - x(ds) + lean, y), tall, dot)
-                        };
                         // the path's picker's caret, in what is typed in the head
-                        if let Some(d) = line.caret {
-                            let sub = line.subs.iter().rposition(|&(ds, _)| ds <= d).unwrap_or(0);
-                            let (ds, _) = line.subs[sub];
-                            let (at, tall, dot) = caret_at(window, d, sub, ds, false);
+                        if let Some((at, tall, dot)) = picked {
                             paint_caret(window, at, tall, dot, true, false);
                         }
                         // the divider before the user's words, a hairline as tall
@@ -4890,27 +4942,9 @@ impl Element for TextElement {
                         // blinks as iOS's does -- and which, being the one, says
                         // where typing goes; a header's shows even at its start
                         // then, since that is where a key would land
-                        let header = pp.kind != Kind::Body;
-                        let keys = pp.key_caret.is_some();
-                        let shows = pp.key_caret.unwrap_or(true);
-                        if q0 == q1 && q0 >= line.start && q0 <= line.end && line.draws(q0) && !(header && q0 == 0 && !keys) && shows {
-                            let d = line.to_disp(q0);
-                            let mut sub = line.subs.len() - 1;
-                            for (i, &(ds, de)) in line.subs.iter().enumerate() {
-                                if d >= ds && d < de {
-                                    sub = i;
-                                    break;
-                                }
-                            }
-                            let (ds, _) = line.subs[sub];
-                            let (mut at, tall, dot) = caret_at(window, d, sub, ds, pp.fenced || !keys);
-                            if keys {
-                                // gliding there, with Smooth Cursor on
-                                let frame = caret_frame(bounds, pp.shown.0 as u64, origin.y - bounds.top());
-                                at = glide_caret(&self.acme, CaretKey::View(self.view), frame, at, window, cx);
-                            }
-                            // (fenced, another client leads, and nothing typed
-                            // takes: hollow, `standing`)
+                        // (fenced, another client leads, and nothing typed
+                        // takes: hollow, `standing`)
+                        if let Some((at, tall, dot)) = tick {
                             paint_caret(window, at, tall, dot, keys, pp.fenced);
                         }
                     }

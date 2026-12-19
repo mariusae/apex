@@ -297,8 +297,34 @@ impl Element for TermElement {
             // and underlines all of one order, each kind drawn in a batch,
             // instead of every glyph placed among all that is drawn so far
             // -- which, a cell at a time, was most of a frame's work
-            // (and where the cursor's row's baseline is, for the caret)
-            let mut base_at = None;
+            // (and where the cursor is to be drawn, its row's baseline
+            // known: found there, before the row's glyphs, so that the
+            // glow of a caret that glows goes under them --
+            // `paint_caret_glow`)
+            let stand = Stand::of(window, &pp.fontspec);
+            let acme = self.acme.clone();
+            let term = self.window;
+            let caret = |base: Option<Pixels>, window: &mut Window, cx: &mut App| {
+                let (cx_, cy) = pp.cursor.filter(|_| !pp.exited)?;
+                let x = origin.x + pp.cell_w * cx_ as f32;
+                let y = origin.y + lh * cy as f32;
+                let base = base.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
+                let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, pp.keys.is_none(), window.scale_factor());
+                // (on the first row, kept in sight)
+                let (top, tall) = crate::text_element::caret_in_sight(top, tall, dot, bounds.top());
+                // (a cell is a character of the row's text)
+                let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
+                let before = (cx_ as usize).checked_sub(1).and_then(cell);
+                let mut at = point(x + caret_lean(before, cell(cx_ as usize)), top);
+                if pp.keys == Some(true) {
+                    // gliding there, with Smooth Cursor on
+                    let frame = caret_frame(bounds, pp.view.0, px(0.));
+                    at = glide_caret(&acme, CaretKey::Term(term), frame, at, window, cx);
+                    crate::text_element::paint_caret_glow(window, at, tall, dot);
+                }
+                Some((at, tall, dot))
+            };
+            let mut tick = None;
             window.paint_layer(|window| {
                 for (i, row) in pp.rows.iter().enumerate() {
                     let y = origin.y + lh * i as f32;
@@ -315,7 +341,7 @@ impl Element for TermElement {
                         let line = window.text_system().shape_line(row.text.clone(), pp.fontspec.size, &row.runs, None);
                         let base = y + (lh - line.ascent - line.descent) / 2. + line.ascent;
                         if pp.cursor.is_some_and(|c| c.1 as usize == i) {
-                            base_at = Some(base);
+                            tick = caret(Some(base), window, cx);
                         }
                         for run in &line.runs {
                             for g in &run.glyphs {
@@ -347,21 +373,8 @@ impl Element for TermElement {
                 let y = origin.y + lh * cy as f32;
                 if pp.exited {
                     window.paint_quad(outline(Bounds::new(point(x, y), size(pp.cell_w, lh)), rgb(th.text), BorderStyle::Solid));
-                } else {
-                    let stand = Stand::of(window, &pp.fontspec);
-                    let base = base_at.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
-                    let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, pp.keys.is_none(), window.scale_factor());
-                    // (on the first row, kept in sight)
-                    let (top, tall) = crate::text_element::caret_in_sight(top, tall, dot, bounds.top());
-                    // (a cell is a character of the row's text)
-                    let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
-                    let before = (cx_ as usize).checked_sub(1).and_then(cell);
-                    let mut at = point(x + caret_lean(before, cell(cx_ as usize)), top);
-                    if pp.keys == Some(true) {
-                        // gliding there, with Smooth Cursor on
-                        let frame = caret_frame(bounds, pp.view.0, px(0.));
-                        at = glide_caret(&self.acme, CaretKey::Term(self.window), frame, at, window, cx);
-                    }
+                } else if let Some((at, tall, dot)) = tick.or_else(|| caret(None, window, cx)) {
+                    // (a row with nothing in it: found here)
                     if pp.keys != Some(false) {
                         paint_caret(window, at, tall, dot, pp.keys.is_some(), false);
                     }

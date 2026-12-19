@@ -776,9 +776,9 @@ static CONTRAST: AtomicBool = AtomicBool::new(true);
 /// which nothing is looking for, are plain lines.
 static BLINK: AtomicBool = AtomicBool::new(true);
 /// Settings ▸ Behaviour, a still caret's glow (on by default): with
-/// blinking off the keys' caret is a line a little wider than one that
-/// blinks, with the accent's light about it -- the one caret that
-/// glows is in the window the user is in. Off, it is a thin line with
+/// blinking off the keys' caret is a thin line with the accent's light
+/// about it, behind the letters -- the one caret that glows is in the
+/// window the user is in. Off, it is a thin line with
 /// a dot at its head, over the ascenders (`text_element::pin`), which
 /// it was before. An experiment, to tell which of the two is found
 /// sooner; kept in the `caretglow` state file.
