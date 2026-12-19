@@ -2469,7 +2469,7 @@ fn a_put_over_a_file_changed_elsewhere_keeps_both_changes() {
 
 /// A file removed (or renamed away) under its window: the text stays, a
 /// clean buffer's too; the window is flagged as one whose file changed,
-/// and Put asks once before writing it back. A name that never had a
+/// its tag offers Put, and Put asks once before writing it back. A name that never had a
 /// file is only a new file.
 #[test]
 fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
@@ -2484,7 +2484,8 @@ fn a_file_deleted_under_a_window_is_flagged_and_keeps_its_text() {
     perform(&mut node, &mut log, props);
     assert_eq!(body_text(&node, w), "one\n");
     assert!(node.state.buffer(b).unwrap().stale());
-    assert!(node.window_verbs(w).contains(&"Get"));
+    // (its tag offers to put it back, and not to get what is not there)
+    assert!(node.window_verbs(w).contains(&"Put") && !node.window_verbs(w).contains(&"Get"), "{:?}", node.window_verbs(w));
     // told again, nothing more to say
     assert!(server.pump(&mut log, &node, ServerEvent::File(path.clone())).is_empty());
     // Put: once refused, then the file is back

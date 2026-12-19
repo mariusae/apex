@@ -1896,13 +1896,18 @@ impl Node {
                 let isdir = buf.kind == WinKind::Dir;
                 // (text of no name yet has its label to be put under)
                 let nameable = !buf.name.is_empty() || (self.unnamed_of(at) && self.label_of(at).is_some());
-                if !isdir && nameable && buf.dirty() && !self.live_of(at) {
+                // a file that went from under its text (`BufferOp::Disk`
+                // of none, where there was one): the text is all there
+                // is of it, changed or not, and Put writes it back --
+                // there is nothing to get
+                let gone = !isdir && buf.disk_hash.is_none() && buf.clean_hash.is_some();
+                if !isdir && nameable && (buf.dirty() || gone) && !self.live_of(at) {
                     out.push("Put");
                 }
                 // only when there is something to get: the file (or the
                 // folder) changed under edits not yet put -- a clean
                 // buffer takes the change itself
-                if buf.stale() {
+                if buf.stale() && !gone {
                     out.push("Get");
                 }
             }

@@ -795,6 +795,29 @@ fn a_live_window_is_not_put() {
     node.insert(&mut log, ViewId::Body(x), "mine\n").unwrap();
     assert!(put(&node, x));
 }
+/// A file that went from under its text: the tag offers to put it
+/// back, changed or not, and not to get what is not there.
+#[test]
+fn a_file_gone_from_under_its_text_offers_put_and_not_get() {
+    let (mut log, mut node, col) = session();
+    let w = node.new_window(&mut log, col, "/tmp/proj/gone.txt", "kept\n").unwrap();
+    let b = node.view_buffer(ViewId::Body(w)).unwrap();
+    let version = node.state.buffer(b).unwrap().version;
+    node.append(&mut log, Shard::Buffer(b), Op::Buffer(BufferOp::Clean { version, disk_hash: Some("read".into()) })).unwrap();
+    assert_eq!(node.window_verbs(w), vec!["Del", "Snarf"]);
+    // changed on disk under a text not changed here is the buffer's to
+    // take; gone, the text is the only one there is
+    node.append(&mut log, Shard::Buffer(b), Op::Buffer(BufferOp::Disk { hash: None })).unwrap();
+    assert_eq!(node.window_verbs(w), vec!["Del", "Snarf", "Put"]);
+    // typed into as well: Put still, and nothing to get
+    node.insert(&mut log, ViewId::Body(w), "more\n").unwrap();
+    let verbs = node.window_verbs(w);
+    assert!(verbs.contains(&"Put") && !verbs.contains(&"Get"), "{verbs:?}");
+    // a file that was never there is new, not gone: Put once it has text
+    let n = node.new_window(&mut log, col, "/tmp/proj/new.txt", "").unwrap();
+    assert_eq!(node.window_verbs(n), vec!["Del", "Snarf"]);
+}
+
 #[test]
 fn send_appends_to_a_text_window_and_zerox_refuses_directories() {
     let (mut log, mut node, col) = session();
