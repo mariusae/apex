@@ -309,9 +309,9 @@ impl Element for TermElement {
                 let x = origin.x + pp.cell_w * cx_ as f32;
                 let y = origin.y + lh * cy as f32;
                 let base = base.unwrap_or_else(|| stand.baseline(&Default::default(), y, lh, px(0.)));
-                let (top, tall, dot) = crate::text_element::caret_span(&stand, base, lh, None, pp.keys.is_none(), window.scale_factor());
+                let (top, tall) = stand.span(base, lh, None, window.scale_factor());
                 // (on the first row, kept in sight)
-                let (top, tall) = crate::text_element::caret_in_sight(top, tall, dot, bounds.top());
+                let (top, tall) = crate::text_element::caret_in_sight(top, tall, bounds.top());
                 // (a cell is a character of the row's text)
                 let cell = |x: usize| pp.row_text.get(cy as usize).and_then(|r| r.chars().nth(x));
                 let before = (cx_ as usize).checked_sub(1).and_then(cell);
@@ -320,9 +320,9 @@ impl Element for TermElement {
                     // gliding there, with Smooth Cursor on
                     let frame = caret_frame(bounds, pp.view.0, px(0.));
                     at = glide_caret(&acme, CaretKey::Term(term), frame, at, window, cx);
-                    crate::text_element::paint_caret_glow(window, at, tall, dot);
+                    crate::text_element::paint_caret_glow(window, at, tall);
                 }
-                Some((at, tall, dot))
+                Some((at, tall))
             };
             let mut tick = None;
             window.paint_layer(|window| {
@@ -373,10 +373,10 @@ impl Element for TermElement {
                 let y = origin.y + lh * cy as f32;
                 if pp.exited {
                     window.paint_quad(outline(Bounds::new(point(x, y), size(pp.cell_w, lh)), rgb(th.text), BorderStyle::Solid));
-                } else if let Some((at, tall, dot)) = tick.or_else(|| caret(None, window, cx)) {
+                } else if let Some((at, tall)) = tick.or_else(|| caret(None, window, cx)) {
                     // (a row with nothing in it: found here)
                     if pp.keys != Some(false) {
-                        paint_caret(window, at, tall, dot, pp.keys.is_some(), false);
+                        paint_caret(window, at, tall, pp.keys.is_some(), false);
                     }
                 }
             }
