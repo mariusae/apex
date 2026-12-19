@@ -785,8 +785,10 @@ pub fn paint_caret(window: &mut Window, at: Point<Pixels>, tall: Pixels, dot: Pi
         let b = Bounds::new(point(at.x - px(GLOW_WIDE / 2.), at.y), size(px(GLOW_WIDE), tall));
         let light = |a: f32, blur: f32, spread: f32| gpui::BoxShadow { color: Hsla::from(rgb(th.accent)).opacity(a), offset: point(px(0.), px(0.)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
         // (near it and bright, and further off and faint: a light's
-        // fall-off, which one blur is not)
-        window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(0.30, 10., 1.), light(0.55, 4., 0.5)]);
+        // fall-off, which one blur is not. Faint, both: at twice
+        // this it was a blot about the line, and took the letters
+        // beside it)
+        window.paint_drop_shadows(b, gpui::Corners::all(px(GLOW_WIDE / 2.)), &[light(0.14, 8., 0.5), light(0.32, 3., 0.)]);
         window.paint_quad(fill(b, rgb(th.accent)).corner_radii(px(GLOW_WIDE / 2.)));
         return;
     }
