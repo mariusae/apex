@@ -873,9 +873,9 @@ pub fn set_quiet_windows(on: bool) {
 }
 
 /// Settings ▸ Behaviour, a window's name glowing: what a tag sets in
-/// its stronger face -- the window's name, or its label -- has a faint
-/// light about its letters, in the accent (`text_element`'s
-/// `paint_glyphs`). An experiment: off until chosen; kept in the
+/// its stronger face -- the window's name, or its label -- has a rim
+/// about its letters, white on a light tag and black on a dark
+/// (`text_element`'s `paint_glyphs`). An experiment: off until chosen; kept in the
 /// `nameglow` state file.
 static NAME_GLOW: AtomicBool = AtomicBool::new(false);
 

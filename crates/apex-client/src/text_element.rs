@@ -928,11 +928,12 @@ fn paint_glyphs(
     let step = (0.5 * scale).round().max(1.) / scale;
     window.paint_layer(|window| {
         // the glow first, under every letter: the letters that glow
-        // drawn about where they stand, faintly, nearer the stronger --
-        // each letter's own shape spread, which no shadow of its box is
+        // drawn about where they stand in the rim's ink, nearer the
+        // stronger -- each letter's own shape spread into a border
+        // round it, which no shadow of its box is
         if let Some((spans, ink)) = glow {
             let (mut sub, mut sub_x) = (0usize, px(0.));
-            let near = if crate::theme::is_dark() { GLOW_NEAR_DARK } else { GLOW_NEAR_LIGHT };
+            let near = if crate::theme::is_dark() { RIM_DARK } else { RIM_LIGHT };
             for run in &layout.runs {
                 for glyph in run.glyphs.iter().filter(|g| g.index < upto && !g.is_emoji) {
                     while sub + 1 < subs.len() && glyph.index >= subs[sub + 1].0 {
@@ -971,11 +972,6 @@ fn paint_glyphs(
                     ci += 1;
                 }
                 let color = colors.get(ci).map(|c| c.2).unwrap_or_else(gpui::black);
-                // (a letter that glows: less of its own ink, `glow_ink`)
-                let color = match glow {
-                    Some((spans, _)) if spans.iter().any(|&(a, b)| glyph.index >= a && glyph.index < b) => color.opacity(color.a * glow_ink(f32::from(layout.font_size))),
-                    _ => color,
-                };
                 let at = point(origin.x + glyph.position.x - sub_x, origin.y + line_height * sub as f32 + baseline);
                 let id = match zero {
                     Some((from, to)) if glyph.id == from => to,
@@ -995,33 +991,25 @@ fn paint_glyphs(
     });
 }
 
-/// How strong a glowing name's light is at half a point from its
-/// letters, at one and at one and a half (`paint_glyphs`' `glow`): each
-/// letter drawn eight times round at each, so beside a stem some three
-/// of the eight lie over a place -- an eighth of the ink there, falling
-/// to a thirtieth. It falls off slowly: what is strong hard by a letter
-/// is weight on it, the name gone from medium to bold, and no light.
-/// At near twice this it was that.
-const GLOW_NEAR_DARK: [f32; 3] = [0.026, 0.020, 0.013];
-const GLOW_NEAR_LIGHT: [f32; 3] = [0.022, 0.018, 0.012];
+/// A glowing name's rim (`paint_glyphs`' `glow`): how much of the
+/// rim's ink each of the letter's eight copies round it is drawn in,
+/// at half a point from where it stands and at a point. Some three of
+/// a ring's eight lie over a place beside a stem, one over another, so
+/// hard by the letter the rim is most of its ink, and a point off a
+/// third of it: a border to the letter, with an edge, and not a haze.
+const RIM_LIGHT: [f32; 2] = [0.60, 0.30];
+const RIM_DARK: [f32; 2] = [0.50, 0.20];
 
-/// How much of its ink a glowing name's own letters are drawn in, at
-/// `size` points: the light about them is ink too, a tenth again of
-/// the name's at a tag's size (less of a larger one's, its strokes
-/// growing and the light not), and the name with it was a heavier
-/// name. The letters give up what the light adds, so the two together
-/// weigh what the name does with no glow: its difference from the
-/// ground, summed over it, the same -- as measured of the name drawn
-/// both ways from 12 points to 20, to within a hundredth.
-fn glow_ink(size: f32) -> f32 {
-    let k = if crate::theme::is_dark() { 1.6 } else { 1.45 };
-    (1. - k / size.max(1.)).clamp(0.8, 1.)
-}
-
-/// What a tag's line glows with: the strong part of its head, in the
-/// accent, where a window's name is to glow (`theme::name_glow`).
+/// What a tag's line glows with, where a window's name is to glow
+/// (`theme::name_glow`): the strong part of its head, rimmed in the
+/// ink that is past the ground from the letters' own -- white round
+/// dark letters on a light tag, black round light ones on a dark. A
+/// rim nearer the letters' ink than the ground is (the accent, as this
+/// was at first) is more of the letter: it read as weight on the name,
+/// and, made faint enough not to, as the name out of focus.
 fn name_glow(line: &LineInfo) -> Option<(&[(usize, usize)], Hsla)> {
-    (crate::theme::name_glow() && !line.strong.is_empty()).then(|| (&line.strong[..], Hsla::from(rgb(crate::theme::theme().accent))))
+    let rim = if crate::theme::is_dark() { gpui::black() } else { gpui::white() };
+    (crate::theme::name_glow() && !line.strong.is_empty()).then(|| (&line.strong[..], rim))
 }
 
 /// One shaped source line. `start`/`end` are rune offsets; display offsets
