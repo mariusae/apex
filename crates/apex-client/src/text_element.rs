@@ -971,6 +971,11 @@ fn paint_glyphs(
                     ci += 1;
                 }
                 let color = colors.get(ci).map(|c| c.2).unwrap_or_else(gpui::black);
+                // (a letter that glows: less of its own ink, `glow_ink`)
+                let color = match glow {
+                    Some((spans, _)) if spans.iter().any(|&(a, b)| glyph.index >= a && glyph.index < b) => color.opacity(color.a * glow_ink(f32::from(layout.font_size))),
+                    _ => color,
+                };
                 let at = point(origin.x + glyph.position.x - sub_x, origin.y + line_height * sub as f32 + baseline);
                 let id = match zero {
                     Some((from, to)) if glyph.id == from => to,
@@ -999,6 +1004,19 @@ fn paint_glyphs(
 /// At near twice this it was that.
 const GLOW_NEAR_DARK: [f32; 3] = [0.026, 0.020, 0.013];
 const GLOW_NEAR_LIGHT: [f32; 3] = [0.022, 0.018, 0.012];
+
+/// How much of its ink a glowing name's own letters are drawn in, at
+/// `size` points: the light about them is ink too, a tenth again of
+/// the name's at a tag's size (less of a larger one's, its strokes
+/// growing and the light not), and the name with it was a heavier
+/// name. The letters give up what the light adds, so the two together
+/// weigh what the name does with no glow: its difference from the
+/// ground, summed over it, the same -- as measured of the name drawn
+/// both ways from 12 points to 20, to within a hundredth.
+fn glow_ink(size: f32) -> f32 {
+    let k = if crate::theme::is_dark() { 1.6 } else { 1.45 };
+    (1. - k / size.max(1.)).clamp(0.8, 1.)
+}
 
 /// What a tag's line glows with: the strong part of its head, in the
 /// accent, where a window's name is to glow (`theme::name_glow`).
