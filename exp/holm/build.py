@@ -601,6 +601,18 @@ def apex_type():
     finally: sys.dont_write_bytecode=was
     return m
 
+def brackets(f, lean):
+    """Square brackets with shorter arms, each stem where it was: the arms of an empty pair, and of one inside
+    another, came near enough to close into a box."""
+    glyf=f['glyf']; hm=f['hmtx']
+    for name,side in (('bracketleft',1),('bracketright',-1)):
+        if name not in glyf.glyphs: continue
+        g=glyf[name]; cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(g,glyf)]
+        xs=[p[0] for c in cs for p in c]; x0,x1=min(xs),max(xs); w=x1-x0
+        inner=min(x for x in xs if x>x0+0.2*w) if side>0 else max(x for x in xs if x<x1-0.2*w)
+        sq=lambda x: inner+(x-inner)*0.86 if (x-inner)*side>0 else x
+        set_contours(g, [[[sq(x)+y*lean,y,on] for x,y,on in c] for c in cs]); g.recalcBounds(glyf); hm[name]=(hm[name][0], g.xMin)
+
 def told_apart(f, lean):
     """The sans's three upright strokes, told apart by how each ends, which is the face's own way of ending a
     stroke: the capital I flares at both ends, on both sides and plainly; the small l is straight but for its
@@ -628,6 +640,24 @@ def told_apart(f, lean):
             c[11]=[R+d,y0,True]; c[10]=[R+0.04*w,y0+0.30*z,False]; c[9]=[R,y0+z,True]
             c=[[x-d/3,y,on] for x,y,on in c]
         return c
+    # and the T's bar, which ended the plainest of the capitals' arms: it thickens toward its ends as theirs do,
+    # from further in on its underside
+    def tee(c):
+        if len(c)!=20 or [p[2] for p in c]!=[True,False,True,True,True,False,True,True,False,True,True,False,True,True,False,True,True,True,False,True]: return None
+        c=[list(p) for p in c]; th=c[9][1]-c[4][1]; wid=c[13][0]-c[6][0]; e=0.045*th
+        if th<=0 or wid<4*th: return None
+        c[6][1]=c[4][1]-e; c[13][1]=c[16][1]-e; c[7][1]=c[9][1]+e; c[12][1]=c[10][1]+e
+        c[4][0]=c[6][0]+0.2*wid; c[5][0]=c[6][0]+0.09*wid; c[15][0]=c[13][0]-0.2*wid; c[14][0]=c[13][0]-0.09*wid
+        return c
+    tkey=ckey([[round(x-y*lean),round(y),on] for x,y,on in contours_of(glyf['T'],glyf)[0]])
+    for name in f.getGlyphOrder():
+        g=glyf[name]
+        if g.numberOfContours<=0: continue
+        cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(g,glyf)]; hit=False; out=[]
+        for c in cs:
+            new=tee(c) if ckey([[round(x),round(y),on] for x,y,on in c])==tkey else None
+            out.append(new or c); hit=hit or bool(new)
+        if hit: set_contours(g, [[[x+y*lean,y,on] for x,y,on in c] for c in out]); g.recalcBounds(glyf); hm[name]=(hm[name][0], g.xMin); n+=1
     keys={}
     for kind,name in (('I','I'),('l','l')):
         cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(glyf[name],glyf)]
@@ -661,12 +691,14 @@ def contextual(f, lean):
     m=apex_type(); bar=m.NEAR['|']; m.NEAR['|']=92       # (two bars a little further apart than Apex's: Holm's is taller)
     try: fea=m.raised(f, lean)
     finally: m.NEAR['|']=bar
-    # (and an empty pair of braces further apart than Apex's rule sets it: Holm's end in hooks, point to point)
+    # (and an empty pair of braces further apart than Apex's rule sets it: Holm's end in hooks, point to point;
+    # brackets a little, their arms tip to tip)
     d=round(0.03*f['head'].unitsPerEm); gl,hm_=f['glyf'],f['hmtx']
-    if 'braceleft.apart' in gl.glyphs and 'braceright.apart' in gl.glyphs:
-        hm_['braceleft.apart']=(hm_['braceleft.apart'][0]+d, hm_['braceleft.apart'][1])
-        m.put(gl['braceright.apart'], [[(x+d,y,fl) for x,y,fl in c] for c in m.contours(gl['braceright.apart'])]); gl['braceright.apart'].recalcBounds(gl)
-        hm_['braceright.apart']=(hm_['braceright.apart'][0]+d, gl['braceright.apart'].xMin)
+    for l_,r_,d in (('braceleft.apart','braceright.apart',d),('bracketleft.apart','bracketright.apart',round(d*0.6))):
+        if l_ not in gl.glyphs or r_ not in gl.glyphs: continue
+        hm_[l_]=(hm_[l_][0]+d, hm_[l_][1])
+        m.put(gl[r_], [[(x+d,y,fl) for x,y,fl in c] for c in m.contours(gl[r_])]); gl[r_].recalcBounds(gl)
+        hm_[r_]=(hm_[r_][0]+d, gl[r_].xMin)
     # Holm's own: a hyphen before a figure, with nothing it could be joining or taking from before it, is a
     # minus (`-1.0`, `(-1)`, `>= -1`; not `utf-8`, `x-1`, `10-20`).  A minus's stroke with a hyphen's room.
     import unicodedata
@@ -755,13 +787,17 @@ def fit_metrics(f, t, P, cat, basech, cps):
                 ay=max(ya)-(max(xa)-min(xa))/2 if tall else (min(ya) if min(ya)<0.1*P.xh else (min(ya)+max(ya))/2)
                 new.append([[cx+(x-cx)*MONO_POINTS, ay+(y-ay)*MONO_POINTS, on] for x,y,on in c])
             cs=new
-        if name=='underscore':
-            # an underscore hangs clear of the baseline, and is its room's width: a run of them is one line,
-            # and one between letters touches neither
-            lo=max(p[1] for c in cs for p in c)+0.096*f['head'].unitsPerEm; a,b=ext(cs)
-            hy=ref('hyphen')[0] if not P.mono and ref('hyphen') else box         # as long as a hyphen, where one has a length of its own
-            k2=(hy[1]-hy[0])/(b-a)
+        under=None
+        if name=='underscore' and P.mono:
+            # a cell's underscore hangs clear of the baseline and is its cell's width: a run of them is one line
+            lo=max(p[1] for c in cs for p in c)+0.096*f['head'].unitsPerEm; a,b=ext(cs); k2=(box[1]-box[0])/(b-a)
             cs=[[[x*k2,y-lo,on] for x,y,on in c] for c in cs]
+        elif name=='underscore':
+            # Ideal's: a rule on the baseline, not under it, longer than a hyphen and with room at each side.  In
+            # `snake_case` it is a low dash between the feet of two words, clear of every descender (and of the
+            # foot of a pane, which cut a hanging one off).  Wider than the reference's: its advance is its own.
+            em=f['head'].unitsPerEm; lo=min(p[1] for c in cs for p in c); a,b=ext(cs); k2=0.566*em/(b-a); side=0.042*em
+            cs=[[[(x-a)*k2+side,y-lo,on] for x,y,on in c] for c in cs]; under=round(0.566*em+2*side)
         push=0
         if P.mono and name in ('braceleft','braceright'):
             # a cell's brace is no wider than six tenths of it, and stands toward its outside: what it holds
@@ -769,6 +805,7 @@ def fit_metrics(f, t, P, cat, basech, cps):
             a,b=ext(cs); m_=(a+b)/2; k2=min(1, 0.6*adv/(b-a)); cs=[[[m_+(x-m_)*k2,y,on] for x,y,on in c] for c in cs]
             push=(-1 if name=='braceleft' else 1)*0.03*f['head'].unitsPerEm
         a,b=ext(cs); dx=0 if whole else (box[0]+box[1])/2-(a+b)/2+push
+        if under: dx=0; adv=under
         set_contours(g, [[[x+dx+y*lean,y,on] for x,y,on in c] for c in cs]); g.recalcBounds(glyf); hm[name]=(round(adv), g.xMin)
     line=lambda key,i: round(sum(r[1][key][i]*w for r,w in refs))
     h=f['hhea']; o=f['OS/2']
@@ -867,6 +904,7 @@ def build(src, dst, P):
         set_contours(g, new); g.recalcBounds(glyf); f['hmtx'][name]=(f['hmtx'][name][0]+2*sb, g.xMin)
     if P.metrics:
         stats['fitted'],t=fit_metrics(f, t, P, cat, basech, {n:u for u,n in f.getBestCmap().items()})
+    if P.metrics and not P.mono: brackets(f, t)
     if P.metrics and not P.serifs and not P.mono: stats['told']=told_apart(f, t)
     for tb in ('fpgm','prep','cvt ','gasp'):
         if tb in f: del f[tb]
@@ -879,7 +917,7 @@ def build(src, dst, P):
         nm.setName(val,nid,3,1,0x409); nm.setName(val,nid,1,0,0)
     if not P.mono:
         import kern
-        ks,pair=kern.add_kerning(f, slant=t, floor=P.kern_floor*(1 if not P.serifs else 0.6), strength=0.85, kmax=90)
+        ks,pair=kern.add_kerning(f, slant=t, floor=P.kern_floor*(1 if not P.serifs else 0.6), strength=0.85, kmax=90, more=None if P.serifs else {('I','T'):44, ('T','I'):44}, ends=None if P.serifs else 135)
         stats['kern']=ks['pairs']; stats['rules']=ks['rules']
         stats['eg']=' '.join(f"{p}{pair(*p)}" for p in ('AV','To','Ty','LT','ry','r.','P.','f)','vw','oo','nn','HH','“A','Yo','ke'))
     if P.metrics: stats['maths']=maths(f, P.k>1.3, t, P.mono); contextual(f, t)

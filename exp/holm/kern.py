@@ -59,7 +59,7 @@ def _script(ch):
     return None
 
 
-def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, kmin=-300, kmax=160, quiet=True):
+def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, kmin=-300, kmax=160, quiet=True, more=None, ends=None):
     cmap = font.getBestCmap(); order = set(font.getGlyphOrder())
     base = {}; script = {}; lower = {}                       # glyph -> representative glyph ; representative -> script or 'P'
     for u, n in sorted(cmap.items()):
@@ -92,6 +92,14 @@ def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, k
         k = np.clip(strength * (exp - act), kmin, kmax)
         k = np.where(k < 0, np.maximum(k, np.minimum(0, floor * 1.6 - tmin)), k)       # never tighten into the floor
         k = np.maximum(k, floor - tmin)                                              # push colliding pairs apart
+        if ends:
+            # ...and two ends that face one another over a stroke's thickness (a T's bar and the next T's) are
+            # further apart than two points that meet at one height (the tops of VV), which may come as near as
+            # `floor`: the gap that holds over five rows, not the least one.  Small letters' bars are left to meet.
+            held = np.sort(np.where(common, gap, np.inf), axis=1)[:, 4]
+            push = np.where(np.isfinite(held), ends - held, -np.inf)
+            both_small = np.array([bool(lower.get(reps[a]) and lower.get(n)) for n in reps])
+            k = np.where(both_small, k, np.maximum(k, push))
         k = np.clip(k, kmin, kmax)
         for b in range(N):
             if not anyc[b]: continue
@@ -101,6 +109,11 @@ def add_kerning(font, slant=0.0, depth=320, floor=80, strength=1.0, w_min=0.5, k
             if ll and v < 0: v = max(v * 0.5, -48)        # lowercase pairs: keep word shapes (rn must not become m)
             v = int(round(v / 4) * 4)
             if abs(v) >= (32 if ll else 24): K[a, b] = v
+    # pairs the measure does not see: nothing collides, but two ends meet at one height (a flared I's tip and
+    # a T's bar)
+    for (ca, cb), v in (more or {}).items():
+        ga, gb = cmap.get(ord(ca)), cmap.get(ord(cb))
+        if ga in base and gb in base: K[idx[base[ga]], idx[base[gb]]] += v
     # classes: a representative plus everything that kerns as it; then merge identical rows / columns
     members = {r: [] for r in reps}
     for n, b in base.items(): members[b].append(n)
