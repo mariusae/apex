@@ -993,12 +993,12 @@ fn paint_glyphs(
 /// How strong a glowing name's light is at half a point from its
 /// letters, at one and at one and a half (`paint_glyphs`' `glow`): each
 /// letter drawn eight times round at each, so beside a stem some three
-/// of the eight lie over a place -- about a fifth of the ink there,
-/// falling to a thirtieth. Dark paper, where it is a light, and light,
-/// where it can only be a shade, want much the same of it: at two
-/// thirds of this it could not be seen on light paper at all.
-const GLOW_NEAR_DARK: [f32; 3] = [0.050, 0.030, 0.015];
-const GLOW_NEAR_LIGHT: [f32; 3] = [0.048, 0.026, 0.012];
+/// of the eight lie over a place -- an eighth of the ink there, falling
+/// to a thirtieth. It falls off slowly: what is strong hard by a letter
+/// is weight on it, the name gone from medium to bold, and no light.
+/// At near twice this it was that.
+const GLOW_NEAR_DARK: [f32; 3] = [0.026, 0.020, 0.013];
+const GLOW_NEAR_LIGHT: [f32; 3] = [0.022, 0.018, 0.012];
 
 /// What a tag's line glows with: the strong part of its head, in the
 /// accent, where a window's name is to glow (`theme::name_glow`).
