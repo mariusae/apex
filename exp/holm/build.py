@@ -264,7 +264,7 @@ def surgery(f, P):
 KEEP_SLABS=('i','j','l','I','one','r')
 def ckey(c):
     x0=min(p[0] for p in c); y0=min(p[1] for p in c); return tuple(sorted((round(p[0]-x0),round(p[1]-y0),p[2]) for p in c))
-FLARED_BOXES={'bar','hyphen','endash','emdash','equal','minus'}
+FLARED_BOXES={'hyphen','endash','emdash','equal','minus'}   # (not the bar: see `told_apart`)
 # thin horizontal marks keep Go's weight (already Ideal's) instead of taking the letters' contrast change
 LIGHT={'hyphen','endash','emdash','underscore','equal','minus','plus','less','greater','asciitilde','asciicircum','plusminus','multiply','divide'}
 
@@ -579,7 +579,7 @@ def ref_boxes(path):
     for n in r.getGlyphOrder():
         co=g[n].getCoordinates(g)[0] if g[n].numberOfContours else []
         xs=[x-y*t for x,y in co]
-        out[n]=((min(xs),max(xs),max(y for _,y in co)) if xs else None, r['hmtx'][n][0])
+        out[n]=((min(xs),max(xs),max(y for _,y in co),min(y for _,y in co)) if xs else None, r['hmtx'][n][0])
     h=r['hhea']; o=r['OS/2']
     return out, dict(slope=t, hhea=(h.ascent,h.descent,h.lineGap), typo=(o.sTypoAscender,o.sTypoDescender,o.sTypoLineGap), win=(o.usWinAscent,o.usWinDescent))
 
@@ -587,6 +587,7 @@ def ref_boxes(path):
 # height, in a cell narrower than Go Mono's, they stood over the small letters.
 MONO_CAPS=1433/1480
 MONO_POINTS=0.84
+OPERATORS={'less','greater','plus','equal','minus','plusminus','multiply','divide','asciitilde','lessequal','greaterequal','notequal'}
 
 def apex_type():
     """Apex's own builder (`exp/type/build.py`), for what it makes of a font's signs."""
@@ -599,6 +600,48 @@ def apex_type():
     try: spec.loader.exec_module(m)
     finally: sys.dont_write_bytecode=was
     return m
+
+def told_apart(f, lean):
+    """The sans's three upright strokes, told apart by how each ends, which is the face's own way of ending a
+    stroke: the capital I flares at both ends, on both sides and plainly; the small l is straight but for its
+    foot, which sweeps out to the right at the line; the bar (left a box) has no modulation at all.  Every glyph
+    that holds I's stem or l's has it so (their accented forms, and Greek's and Cyrillic's that are the same)."""
+    glyf=f['glyf']; hm=f['hmtx']; n=0
+    def stem(c):
+        """(bottom-left, top-left, top-right, bottom-right corner indices, left edge, right edge) of a stem
+        drawn as four corners, each between a curve's control point and the next corner."""
+        if len(c)!=12 or [p[2] for p in c]!=[True,False,True,True,False,True]*2: return None
+        xs=sorted(p[0] for p in c if p[2]); ys=[p[1] for p in c]
+        if max(ys)-min(ys)<4*(xs[-1]-xs[0]): return None
+        return c[2][0], c[9][0]
+    def shaped(c, kind):
+        e=stem(c)
+        if e is None: return None
+        L,R=e; w=R-L; y0=min(c[0][1],c[11][1]); y1=max(c[5][1],c[6][1]); H=y1-y0; c=[list(p) for p in c]
+        if kind=='I':
+            d=0.21*w; z=0.30*H
+            for (corner,ctl,on),x,sy in (((0,1,2),L,1),((5,4,3),L,-1),((6,7,8),R,-1),((11,10,9),R,1)):
+                c[corner][0]=x+(-d if x==L else d); c[ctl]=[x+(-0.02*w if x==L else 0.02*w), c[corner][1]+sy*0.36*z, False]; c[on]=[x, c[corner][1]+sy*z, True]
+        else:
+            d=0.50*w; z=0.26*H
+            c[0]=[L,y0,True]; c[1]=[L,y0+0.1*H,False]; c[2]=[L,y0+0.2*H,True]
+            c[11]=[R+d,y0,True]; c[10]=[R+0.04*w,y0+0.30*z,False]; c[9]=[R,y0+z,True]
+            c=[[x-d/3,y,on] for x,y,on in c]
+        return c
+    keys={}
+    for kind,name in (('I','I'),('l','l')):
+        cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(glyf[name],glyf)]
+        if len(cs)==1 and stem(cs[0]): keys[ckey([[round(x),round(y),on] for x,y,on in cs[0]])]=kind
+    for name in f.getGlyphOrder():
+        g=glyf[name]
+        if g.numberOfContours<=0: continue
+        cs=[[[x-y*lean,y,on] for x,y,on in c] for c in contours_of(g,glyf)]; hit=False; out=[]
+        for c in cs:
+            kind=keys.get(ckey([[round(x),round(y),on] for x,y,on in c])); new=shaped(c,kind) if kind else None
+            out.append(new or c); hit=hit or bool(new)
+        if hit:
+            set_contours(g, [[[x+y*lean,y,on] for x,y,on in c] for c in out]); g.recalcBounds(glyf); hm[name]=(hm[name][0], g.xMin); n+=1
+    return n
 
 def maths(f, bold, lean, mono):
     """Apex's mathematical signs, drawn by Apex's rules from this face's own plus, equals and stems: the ones Go
@@ -615,7 +658,22 @@ def contextual(f, lean):
     x of `0x`; signs nearer one another (`->`, `>=`, `||`); and dashes, brackets and the at sign at the height
     of capitals among them (`calt`), or wherever asked (`case`)."""
     from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
-    fea=apex_type().raised(f, lean)
+    m=apex_type(); bar=m.NEAR['|']; m.NEAR['|']=92       # (two bars a little further apart than Apex's: Holm's is taller)
+    try: fea=m.raised(f, lean)
+    finally: m.NEAR['|']=bar
+    # Holm's own: a hyphen before a figure, with nothing it could be joining or taking from before it, is a
+    # minus (`-1.0`, `(-1)`, `>= -1`; not `utf-8`, `x-1`, `10-20`).  A minus's stroke with a hyphen's room.
+    import unicodedata
+    from fontTools.ttLib.tables._g_l_y_f import Glyph
+    cmap=f.getBestCmap(); glyf=f['glyf']; hm=f['hmtx']; hy,mi=cmap[ord('-')],cmap[0x2212]
+    cs=m.contours(glyf[mi]); x0=min(x for c in cs for x,_,_ in c); x1=max(x for c in cs for x,_,_ in c)
+    cell=hm[cmap[ord('i')]][0]==hm[cmap[ord('m')]][0]; lsb=hm[mi][1] if cell else hm[hy][1]; rsb=hm[mi][0]-x1 if cell else hm[hy][0]-glyf[hy].xMax
+    neg=hy+'.neg'; f.setGlyphOrder(f.getGlyphOrder()+[neg]); glyf[neg]=Glyph()
+    m.put(glyf[neg], [[(x-x0+lsb,y,fl) for x,y,fl in c] for c in cs]); glyf[neg].recalcBounds(glyf); hm[neg]=(round(lsb+(x1-x0)+rsb), glyf[neg].xMin)
+    figs=' '.join(cmap[ord(ch)] for ch in '0123456789')
+    before=' '.join(sorted({n for u,n in cmap.items() if unicodedata.category(chr(u))[0] in 'LN'}|{cmap[ord(ch)] for ch in ')]}_'}))
+    head="feature calt {\n"; assert head in fea
+    fea=f"@holm_fig = [{figs}];\n@holm_before = [{before}];\n"+fea.replace(head, head+f"  lookup negative {{\n    ignore sub @holm_before {hy}' @holm_fig;\n    ignore sub {hy} {hy}' @holm_fig;\n    sub {hy}' @holm_fig by {neg};\n  }} negative;\n", 1)
     addOpenTypeFeaturesFromString(f, "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlanguagesystem cyrl dflt;\nlanguagesystem grek dflt;\n"+fea, tables=["GSUB"])
 
 def fit_metrics(f, t, P, cat, basech, cps):
@@ -630,8 +688,9 @@ def fit_metrics(f, t, P, cat, basech, cps):
         if any(name not in r[0] for r,_ in refs): return None
         adv=sum(r[0][name][1]*w for r,w in refs); bs=[r[0][name][0] for r,_ in refs]
         if any(b is None for b in bs): return None, adv
-        return tuple(sum(b[i]*w for b,(_,w) in zip(bs,refs)) for i in range(3)), adv
+        return tuple(sum(b[i]*w for b,(_,w) in zip(bs,refs)) for i in range(4)), adv
     ext=lambda cs: (min(p[0] for c in cs for p in c), max(p[0] for c in cs for p in c))
+    thin=glyf['minus'].yMax-glyf['minus'].yMin        # a sign's stroke
     for name in f.getGlyphOrder():
         r=ref(name); g=glyf[name]
         if r is None: continue
@@ -673,6 +732,12 @@ def fit_metrics(f, t, P, cat, basech, cps):
             # an operator in code and a power's sign, seen before it is read -- larger, its strokes as they were
             ya=[p[1] for c in cs for p in c]; a,b=ext(cs); top=max(ya); kx_=(box[1]-box[0])/(b-a); ky_=(box[2]-0.25*f['head'].unitsPerEm)/(top-min(ya)); m_=(a+b)/2
             w_=P.stem*0.75; cs=[offset([[m_+(x-m_)*kx_, box[2]+(y-top)*ky_, on] for x,y,on in c], -(kx_-1)*w_/2, -(kx_-1)*w_/2, -(ky_-1)*w_/2) for c in cs]
+        if name in OPERATORS and not P.mono:
+            # the signs are the reference's size, each way, at their own stroke: Go's are a text's, small
+            # beside these letters and smaller than one another (`<=` under `&&`)
+            ya=[p[1] for c in cs for p in c]; a,b=ext(cs); lo,hi=min(ya),max(ya); kx_=(box[1]-box[0])/(b-a); ky_=(box[2]-box[3])/(hi-lo) if hi-lo>1.5*thin else 1; m_=(a+b)/2
+            yb=box[3] if ky_!=1 else (box[2]+box[3])/2-(hi-lo)/2
+            cs=[offset([[m_+(x-m_)*kx_, yb+(y-lo)*ky_, on] for x,y,on in c], -(kx_-1)*thin/2, -(kx_-1)*thin/2, -(ky_-1)*thin/2) for c in cs]
         if name=='periodcentered':                     # in the middle of a small letter, where the reference's is
             dy=box[2]-max(p[1] for c in cs for p in c); cs=[[[x,y+dy,on] for x,y,on in c] for c in cs]
         if P.mono and name in ('period','comma','colon','semicolon'):
@@ -796,6 +861,7 @@ def build(src, dst, P):
         set_contours(g, new); g.recalcBounds(glyf); f['hmtx'][name]=(f['hmtx'][name][0]+2*sb, g.xMin)
     if P.metrics:
         stats['fitted'],t=fit_metrics(f, t, P, cat, basech, {n:u for u,n in f.getBestCmap().items()})
+    if P.metrics and not P.serifs and not P.mono: stats['told']=told_apart(f, t)
     for tb in ('fpgm','prep','cvt ','gasp'):
         if tb in f: del f[tb]
     ribbi=P.style in ('Regular','Italic','Bold','Bold Italic')
