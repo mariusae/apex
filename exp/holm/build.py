@@ -661,6 +661,12 @@ def contextual(f, lean):
     m=apex_type(); bar=m.NEAR['|']; m.NEAR['|']=92       # (two bars a little further apart than Apex's: Holm's is taller)
     try: fea=m.raised(f, lean)
     finally: m.NEAR['|']=bar
+    # (and an empty pair of braces further apart than Apex's rule sets it: Holm's end in hooks, point to point)
+    d=round(0.03*f['head'].unitsPerEm); gl,hm_=f['glyf'],f['hmtx']
+    if 'braceleft.apart' in gl.glyphs and 'braceright.apart' in gl.glyphs:
+        hm_['braceleft.apart']=(hm_['braceleft.apart'][0]+d, hm_['braceleft.apart'][1])
+        m.put(gl['braceright.apart'], [[(x+d,y,fl) for x,y,fl in c] for c in m.contours(gl['braceright.apart'])]); gl['braceright.apart'].recalcBounds(gl)
+        hm_['braceright.apart']=(hm_['braceright.apart'][0]+d, gl['braceright.apart'].xMin)
     # Holm's own: a hyphen before a figure, with nothing it could be joining or taking from before it, is a
     # minus (`-1.0`, `(-1)`, `>= -1`; not `utf-8`, `x-1`, `10-20`).  A minus's stroke with a hyphen's room.
     import unicodedata
