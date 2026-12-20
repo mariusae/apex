@@ -142,6 +142,13 @@ pub fn toggle_quiet_windows(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Settings ▸ a window's name glowing, toggled: kept, every window
+/// drawn again.
+pub fn toggle_name_glow(cx: &mut App) {
+    crate::theme::set_name_glow(!crate::theme::name_glow());
+    cx.refresh_windows();
+}
+
 /// Settings ▸ the stash as one pill, toggled: kept, every window drawn
 /// again.
 pub fn toggle_flat_stash(cx: &mut App) {

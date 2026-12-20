@@ -914,13 +914,46 @@ fn paint_glyphs(
     lift: Pixels,
     // the display byte the line is drawn up to (a calm tag's: `kept`)
     upto: usize,
+    // what of it glows, and in what ink (`name_glow`)
+    glow: Option<(&[(usize, usize)], Hsla)>,
 ) {
     let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
     let baseline = padding_top + layout.ascent - lift;
     let mut sub = 0usize;
     let mut sub_x = px(0.);
     let mut ci = 0usize;
+    // a glow's step: half a point, as whole pixels of the screen (a
+    // glyph is drawn at a whole pixel down, a quarter of one across)
+    let scale = window.scale_factor();
+    let step = (0.5 * scale).round().max(1.) / scale;
     window.paint_layer(|window| {
+        // the glow first, under every letter: the letters that glow
+        // drawn about where they stand, faintly, nearer the stronger --
+        // each letter's own shape spread, which no shadow of its box is
+        if let Some((spans, ink)) = glow {
+            let (mut sub, mut sub_x) = (0usize, px(0.));
+            let near = if crate::theme::is_dark() { GLOW_NEAR_DARK } else { GLOW_NEAR_LIGHT };
+            for run in &layout.runs {
+                for glyph in run.glyphs.iter().filter(|g| g.index < upto && !g.is_emoji) {
+                    while sub + 1 < subs.len() && glyph.index >= subs[sub + 1].0 {
+                        sub += 1;
+                        sub_x = layout.x_for_index(subs[sub].0);
+                    }
+                    if !spans.iter().any(|&(a, b)| glyph.index >= a && glyph.index < b) {
+                        continue;
+                    }
+                    let at = point(origin.x + glyph.position.x - sub_x, origin.y + line_height * sub as f32 + baseline);
+                    for (ring, a) in near.iter().enumerate() {
+                        let r = step * (ring + 1) as f32;
+                        for (dx, dy) in [(-1., -1.), (0., -1.), (1., -1.), (-1., 0.), (1., 0.), (-1., 1.), (0., 1.), (1., 1.)] {
+                            // (a corner is further off than a side)
+                            let a = if dx != 0. && dy != 0. { a * 0.7 } else { *a };
+                            window.paint_glyph(point(at.x + px(dx * r), at.y + px(dy * r)), run.font_id, glyph.id, layout.font_size, ink.opacity(a)).ok();
+                        }
+                    }
+                }
+            }
+        }
         for run in &layout.runs {
             // the run's face's slashed zero, where it has one to swap in
             let zero = zero_for(window, run.font_id);
@@ -957,6 +990,22 @@ fn paint_glyphs(
     });
 }
 
+/// How strong a glowing name's light is at half a point from its
+/// letters, at one and at one and a half (`paint_glyphs`' `glow`): each
+/// letter drawn eight times round at each, so beside a stem some three
+/// of the eight lie over a place -- about a fifth of the ink there,
+/// falling to a thirtieth. Dark paper, where it is a light, and light,
+/// where it can only be a shade, want much the same of it: at two
+/// thirds of this it could not be seen on light paper at all.
+const GLOW_NEAR_DARK: [f32; 3] = [0.050, 0.030, 0.015];
+const GLOW_NEAR_LIGHT: [f32; 3] = [0.048, 0.026, 0.012];
+
+/// What a tag's line glows with: the strong part of its head, in the
+/// accent, where a window's name is to glow (`theme::name_glow`).
+fn name_glow(line: &LineInfo) -> Option<(&[(usize, usize)], Hsla)> {
+    (crate::theme::name_glow() && !line.strong.is_empty()).then(|| (&line.strong[..], Hsla::from(rgb(crate::theme::theme().accent))))
+}
+
 /// One shaped source line. `start`/`end` are rune offsets; display offsets
 /// are bytes of the tab-expanded display string, as gpui shapes them.
 pub struct LineInfo {
@@ -970,6 +1019,10 @@ pub struct LineInfo {
     pub y: Pixels,
     pub subs: Vec<(usize, usize)>,
     pub colors: Vec<(usize, usize, Hsla)>,
+    /// A window tag's: what of its head is set in the stronger face --
+    /// what the window is called, its name or its label -- as display
+    /// bytes. What glows, where that is asked for (`theme::name_glow`).
+    pub strong: Vec<(usize, usize)>,
     /// A window's tag: where the divider before the user's words is,
     /// drawn as a hairline, and where its verbs' icons stand
     /// (`icons::ICONS`) -- display offsets, in its head.
@@ -1035,7 +1088,7 @@ impl LineInfo {
     }
     /// A document's line that is not drawn.
     fn gone(start: usize, end: usize, has_newline: bool, y: Pixels) -> LineInfo {
-        LineInfo { start, end, has_newline, disp: SharedString::default(), map: vec![start], layout: WrappedLine::default(), y, subs: vec![(0, 0)], colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(0.), indent: px(0.), above: px(0.), below: px(0.), gone: true, deco: None }
+        LineInfo { start, end, has_newline, disp: SharedString::default(), map: vec![start], layout: WrappedLine::default(), y, subs: vec![(0, 0)], colors: Vec::new(), strong: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(0.), indent: px(0.), above: px(0.), below: px(0.), gone: true, deco: None }
     }
     /// A document's diagram, which has no glyphs: its rows are bands of
     /// it (`doc::figure_rows`), each starting at a rune of its line.
@@ -1051,7 +1104,7 @@ impl LineInfo {
         let map = (0..rows).chain([rows - 1]).map(|k| start + k).collect();
         let subs = (0..rows).map(|k| (k, k + 1)).collect();
         let air = px(CODE_PAD_V);
-        LineInfo { start, end, has_newline, disp: " ".repeat(rows).into(), map, layout: WrappedLine::default(), y: px(0.), subs, colors: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(high / rows as f32), indent, above: air, below: air, gone: false, deco: Some(Box::new(deco)) }
+        LineInfo { start, end, has_newline, disp: " ".repeat(rows).into(), map, layout: WrappedLine::default(), y: px(0.), subs, colors: Vec::new(), strong: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh: px(high / rows as f32), indent, above: air, below: air, gone: false, deco: Some(Box::new(deco)) }
     }
     /// Where each of the rows it wraps to starts, as rune offsets.
     pub fn row_starts(&self) -> Vec<usize> {
@@ -2392,6 +2445,7 @@ fn shape(
         y,
         subs: Vec::new(),
         colors: Vec::new(),
+        strong: Vec::new(),
         bar: None,
         icons: Vec::new(),
         head: hn,
@@ -2448,6 +2502,7 @@ fn shape(
     cuts.dedup();
     let mut runs = Vec::new();
     let mut colors = Vec::new();
+    let mut named = Vec::new();
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
         if a >= b {
@@ -2494,6 +2549,7 @@ fn shape(
         } else if gap.is_some_and(|(p, q)| a >= p && b <= q) {
             wide.clone()
         } else if matches!(atom, Some(Atom::Name | Atom::Label)) && !placed {
+            named.push((a, b));
             strong.clone()
         } else {
             fontspec.font.clone()
@@ -2506,6 +2562,7 @@ fn shape(
         colors.push((0, 0, black));
     }
     info.colors = colors;
+    info.strong = named;
     info.bar = bar.map(|(p, _)| p);
     info.icons = icon_at;
     // a line with tabs is wrapped once they are widened (`retab`)
@@ -3270,7 +3327,7 @@ impl<'a> DocSet<'a> {
             let widest = subs.iter().map(|&(ds, de)| lay.x_for_index(de) - lay.x_for_index(ds)).fold(px(0.), |a, b| a.max(b));
             x += ((edge - x - widest) / 2.).max(px(0.));
         }
-        LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
+        LineInfo { start: dl.start, end, has_newline: end < self.text_len, disp: text, map: disp.map, layout: shaped, y: px(0.), subs, colors, strong: Vec::new(), bar: None, icons: Vec::new(), head: 0, atoms: Vec::new(), caret: None, lh, indent: x, above, below, gone: false, deco: Some(Box::new(deco)) }
     }
 
     /// Figure `i` as it is drawn in `room`, and how wide and high that
@@ -4822,7 +4879,7 @@ impl Element for TextElement {
                         }
                         // (a calm tag: what it is called, and no more)
                         let upto = if pp.calm { kept(&line.atoms, line.head) } else { usize::MAX };
-                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto);
+                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto, name_glow(line));
                         if let Some(d) = &line.deco {
                             paint_deco_over(window, d, line, origin);
                         }

@@ -872,6 +872,22 @@ pub fn set_quiet_windows(on: bool) {
     let _ = std::fs::remove_file(crate::shell::state_file().with_file_name("quiettags"));
 }
 
+/// Settings ▸ Behaviour, a window's name glowing: what a tag sets in
+/// its stronger face -- the window's name, or its label -- has a faint
+/// light about its letters, in the accent (`text_element`'s
+/// `paint_glyphs`). An experiment: off until chosen; kept in the
+/// `nameglow` state file.
+static NAME_GLOW: AtomicBool = AtomicBool::new(false);
+
+pub fn name_glow() -> bool {
+    NAME_GLOW.load(Ordering::Relaxed)
+}
+
+pub fn set_name_glow(on: bool) {
+    NAME_GLOW.store(on, Ordering::Relaxed);
+    keep("nameglow", on);
+}
+
 /// Settings ▸ Behaviour, the stash as one pill: the windows put away
 /// are, bunched, the latest one's card alone -- flat, on a pill as a
 /// process's is, with how many more are under it -- where they were a
@@ -978,6 +994,7 @@ pub fn load() {
     let quiet = std::fs::read_to_string(crate::shell::state_file().with_file_name("quietwindows")).map(|s| s.trim() == "on").unwrap_or_else(|_| on("quiettags"));
     QUIET_WINDOWS.store(quiet, Ordering::Relaxed);
     FLAT_STASH.store(on("flatstash"), Ordering::Relaxed);
+    NAME_GLOW.store(on("nameglow"), Ordering::Relaxed);
     let layout = std::fs::read_to_string(crate::shell::state_file().with_file_name("layoutanim")).map(|s| s.trim() == "on").unwrap_or(false);
     ANIMATE_LAYOUT.store(layout, Ordering::Relaxed);
     let front = std::fs::read_to_string(crate::shell::state_file().with_file_name("fullfront")).map(|s| s.trim() == "on").unwrap_or(false);
