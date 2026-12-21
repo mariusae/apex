@@ -169,6 +169,13 @@ impl Summary {
     }
 }
 
+/// How a text starts: the first of its lines with anything on it, of
+/// its first twenty, as one line (`one_line`). What text of no name is
+/// told from other such text by.
+pub fn start_of(text: &apex_core::text::Text) -> Option<String> {
+    (0..text.line_count().min(20)).map(|n| one_line(&text.line(n), LINE)).find(|l| !l.is_empty())
+}
+
 /// `text` as one line no longer than `n` characters: its runs of blanks
 /// and line ends each a space, what does not print left out, an ellipsis
 /// ending it when it is cut.
@@ -544,6 +551,17 @@ mod tests {
         assert!(s.place.as_deref().is_none_or(|p| fits(p, PLACE)), "{s:?}");
         assert!(s.note.as_deref().is_none_or(|n| fits(n, NOTE)), "{s:?}");
         assert!(s.lines.len() <= LINES && s.lines.iter().all(|l| fits(l, LINE) && !l.is_empty()), "{s:?}");
+    }
+
+    #[test]
+    fn a_text_starts_with_its_first_line_that_says_anything() {
+        let of = |t: &str| start_of(&apex_core::text::Text::from(t));
+        assert_eq!(of("\n  \n\tbuy   milk\nand eggs\n").as_deref(), Some("buy milk"));
+        assert_eq!(of("").as_deref(), None);
+        assert_eq!(of(" \n\n").as_deref(), None);
+        // no further down than its first twenty lines
+        assert_eq!(of(&format!("{}late", "\n".repeat(20))).as_deref(), None);
+        assert_eq!(of(&format!("{}soon", "\n".repeat(19))).as_deref(), Some("soon"));
     }
 
     #[test]

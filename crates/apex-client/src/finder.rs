@@ -1057,7 +1057,7 @@ impl Keep {
         };
         let label = node.label_of(w).filter(|l| !l.trim().is_empty());
         // text of no name is told from other such text by how it starts
-        let start = || (0..buf.text.line_count().min(20)).map(|n| crate::card::one_line(&buf.text.line(n), crate::card::LINE)).find(|l| !l.is_empty());
+        let start = || crate::card::start_of(&buf.text);
         let file = || Some(crate::sidebar::split_name(&path).0).filter(|n| !n.is_empty());
         let title = match (what, buf.kind) {
             (What::File, _) => file(),

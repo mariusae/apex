@@ -98,7 +98,7 @@ impl Render for Settings {
                     .child(self.check("tagicons", "Show a window's icon in place of its handle (experimental)", theme::tag_icons(), cx, |cx| crate::shell::toggle_tag_icons(cx)))
                     .child(self.check("quietwindows", "Quiet inactive windows (experimental)", theme::quiet_windows(), cx, |cx| crate::shell::toggle_quiet_windows(cx)))
                     .child(self.check("flatstash", "Show the stash as one flat pill (experimental)", theme::flat_stash(), cx, |cx| crate::shell::toggle_flat_stash(cx)))
-                    .child(self.check("nameglow", "Glow a window's name in its tag (experimental)", theme::name_glow(), cx, |cx| crate::shell::toggle_name_glow(cx))),
+                    .child(self.check("nameglow", "Glow the name of the window you are in (experimental)", theme::name_glow(), cx, |cx| crate::shell::toggle_name_glow(cx))),
             ))
             // what comes to want the user out of sight, said to the Mac
             // (`notify`)

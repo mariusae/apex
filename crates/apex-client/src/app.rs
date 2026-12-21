@@ -3067,6 +3067,20 @@ impl Acme {
         self.subject.ringed().filter(|_| self.app_active)
     }
 
+    /// What a quiet tag calls window `w` in place of `untitled`
+    /// (`Source::alias`): how its text starts (`card::start_of`), which
+    /// is what tells one such window from the next. Only text nobody
+    /// has named, a file's or a label's: a name given is the name.
+    fn tag_alias(&self, w: WindowId) -> Option<gpui::SharedString> {
+        let n = &self.node;
+        let at = n.named_by(w);
+        if !n.unnamed_of(at) || n.label_of(at).is_some_and(|l| l != apex_core::UNTITLED) || self.picker.as_ref().is_some_and(|p| p.window == w) {
+            return None;
+        }
+        let buf = n.state.buffer(n.pane(at)?.body_buffer()?).ok()?;
+        crate::card::start_of(&buf.text).map(gpui::SharedString::from)
+    }
+
     /// Is window `w` to be quiet (`theme::quiet_windows`): asked for,
     /// and not the window with the keys.
     pub fn quiet(&self, w: WindowId) -> bool {
@@ -4129,6 +4143,8 @@ impl Acme {
                 fenced: false,
                 hovered: false,
                 calm: false,
+                keyed: false,
+                alias: None,
                 round: (false, false),
                 scroller: (false, None),
                 hiding: false,
@@ -4175,6 +4191,13 @@ impl Acme {
             // where that is asked for (`quiet`): the window with the
             // keys, and a tag the pointer is on
             calm: matches!(view, ViewId::Tag(w) if self.quiet(w)) && self.hover_view != Some(view),
+            // the tag of the window with the keys: where a name glows
+            keyed: matches!(view, ViewId::Tag(w) if self.key_window() == Some(w)),
+            // and a quiet tag's text of no name called by how it starts
+            alias: match view {
+                ViewId::Tag(w) if self.quiet(w) && self.hover_view != Some(view) => self.tag_alias(w),
+                _ => None,
+            },
             // a card's outer corners: a tag's top (and foot, folded to its
             // tag), a body's foot
             round: match view {

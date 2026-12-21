@@ -91,6 +91,9 @@ pub fn tag_row_height() -> Pixels {
 
 /// The radius of a card's corners (a window on the ground).
 pub const CARD_RADIUS: f32 = 7.;
+/// How far a folded window's tag is taken back toward the ground its
+/// card is on, while it is quiet (`Source::calm`).
+const FOLDED_BACK: f32 = 0.12;
 /// How far before the head's end (the middle of its divider's cell)
 /// the lighter ground the user's words are on begins: room in it
 /// before the first of them, the corner it begins with turned by then.
@@ -1006,7 +1009,8 @@ const GLOW_DARK: [f32; 5] = [0.013, 0.013, 0.007, 0.007, 0.016];
 
 /// What a tag's line glows with, where a window's name is to glow
 /// (`theme::name_glow`): the strong part of its head, and the light's
-/// ink. On a dark tag that is the accent, a light in the theme's own
+/// ink. Asked of the tag of the window with the keys alone
+/// (`Source::keyed`). On a dark tag that is the accent, a light in the theme's own
 /// hue about letters that are light already. On a light tag nothing
 /// but white is lighter than the ground: the accent there is a shade,
 /// and read as weight on the name.
@@ -1817,6 +1821,38 @@ impl Head {
     }
 }
 
+/// What a calm tag's first line says in place of its head
+/// (`Source::alias`), if it does: not where the head has a lens, which
+/// stands after its path and is to be seen.
+fn aliased<'a>(pp: &'a Prepaint, line: &LineInfo) -> Option<&'a SharedString> {
+    pp.alias.as_ref().filter(|_| line.head > 0 && !line.atoms.iter().any(|a| matches!(a.2, Atom::Lens(_))))
+}
+
+/// `alias` drawn at `at` as a tag's name is -- the stronger face, the
+/// full ink -- in a row `lh` high, cut to `most` wide with an ellipsis
+/// ending it.
+fn paint_alias(window: &mut Window, alias: &SharedString, fontspec: &FontSpec, at: Point<Pixels>, lh: Pixels, most: Pixels, cx: &mut App) {
+    let font = Font { weight: crate::fonts::weight(gpui::FontWeight::MEDIUM), ..fontspec.font.clone() };
+    let shaped = |window: &Window, t: SharedString| {
+        let run = TextRun { len: t.len(), font: font.clone(), color: rgb(crate::theme::theme().text).into(), background_color: None, underline: None, strikethrough: None };
+        window.text_system().shape_line(t, fontspec.size, &[run], None)
+    };
+    let mut line = shaped(window, alias.clone());
+    if line.width > most {
+        let dots = shaped(window, "…".into()).width;
+        let mut end = line.closest_index_for_x(most - dots).min(alias.len());
+        while !alias.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = alias[..end].trim_end();
+        if cut.is_empty() {
+            return;
+        }
+        line = shaped(window, format!("{cut}…").into());
+    }
+    let _ = line.paint(at, lh, gpui::TextAlign::Left, None, window, cx);
+}
+
 /// How far a calm tag's line is drawn, in display bytes
 /// (`Source::calm`): to the end of what it is called and its lenses,
 /// which the head begins with; none of a line that has no head.
@@ -1987,6 +2023,16 @@ pub struct Source {
     /// selection and caret (`kept`). All of it is laid out as ever, so
     /// the tag is as high and nothing in it moves as it comes back.
     pub calm: bool,
+    /// The tag of the window the keys are in: where a name glows
+    /// (`theme::name_glow`), as the caret does -- light is where the
+    /// user is, and every other name as crisp as it is set.
+    pub keyed: bool,
+    /// What a calm tag says in place of its head, of a text nobody has
+    /// named (`Acme::tag_alias`): how the text starts, where `untitled`
+    /// and its directory are the same from one such window to the next.
+    /// Drawn over the head's room and not laid out (`paint_alias`): the
+    /// tag is as high as ever, and the head as it was under the pointer.
+    pub alias: Option<SharedString>,
     /// Its outer corners rounded, as the top (a tag) or the foot (a body)
     /// of a card: (top, bottom).
     pub round: (bool, bool),
@@ -2087,6 +2133,8 @@ pub struct Prepaint {
     fenced: bool,
     /// A tag that draws its name alone (`Source::calm`).
     calm: bool,
+    keyed: bool,
+    alias: Option<SharedString>,
     round: (bool, bool),
     scroller: (bool, Option<std::time::Instant>),
     /// The pointer in the scrollbar's lane, or its outline out.
@@ -4252,6 +4300,8 @@ impl Element for TextElement {
                     icon: src.icon.clone(),
                     fenced: src.fenced,
                     calm: src.calm,
+                    keyed: src.keyed,
+                    alias: src.alias.clone().filter(|_| src.calm && kind == Kind::WinTag),
                     round: src.round,
                     scroller: src.scroller,
                     lane: acme.lane_open(view) || body.is_some_and(|at| acme.outline.open == Some(at)),
@@ -4351,7 +4401,14 @@ impl Element for TextElement {
             let reach = move |sy: Pixels| (if sy <= first_y + px(0.5) { ext } else { px(0.) }, if sy >= last_y - px(0.5) { ext } else { px(0.) });
 
             // (a notified window says so by its handle, not its header)
-            let header_bg = pal.bg;
+            // (a folded window's, quiet: a step back toward the ground the
+            // cards are on -- a column of them is less of a ladder)
+            let header_bg = if pp.kind == Kind::WinTag && pp.calm && pp.round.1 {
+                let th = crate::theme::theme();
+                rgb(mix(th.tag_bg, ground(&th), FOLDED_BACK)).into()
+            } else {
+                pal.bg
+            };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 // a card's corners where it has them; the column tags and the
                 // top row on the ground, with no card of their own
@@ -4449,7 +4506,8 @@ impl Element for TextElement {
                     let lay = &line.layout.unwrapped_layout;
                     let ink: Hsla = rgb(crate::theme::theme().text_dim).into();
                     let half = cap_height(window, &pp.fontspec) * 0.42;
-                    for &(d, _, atom) in &line.atoms {
+                    // (none in a head that is not drawn: `aliased`)
+                    for &(d, _, atom) in line.atoms.iter().filter(|_| aliased(&pp, line).is_none()) {
                         let Some(sub) = line.subs.iter().position(|&(ds, de)| d >= ds && d < de).filter(|&i| atom == Atom::Sep && i < rows) else { continue };
                         let cy = first_y + lh * sub as f32 + lh / 2.;
                         let mid = origin.x + (lay.x_for_index(d) + lay.x_for_index(d + 1)) / 2. - lay.x_for_index(line.subs[sub].0);
@@ -4887,8 +4945,18 @@ impl Element for TextElement {
                             paint_caret_glow(window, at, tall);
                         }
                         // (a calm tag: what it is called, and no more)
-                        let upto = if pp.calm { kept(&line.atoms, line.head) } else { usize::MAX };
-                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto, name_glow(line));
+                        // (and a text of no name: how it starts, and none
+                        // of its head)
+                        let alias = aliased(&pp, line);
+                        let upto = if alias.is_some() { 0 } else if pp.calm { kept(&line.atoms, line.head) } else { usize::MAX };
+                        paint_glyphs(window, &line.layout.unwrapped_layout, &line.subs, point(origin.x, ly), lh, &line.colors, lift, upto, name_glow(line).filter(|_| pp.keyed));
+                        if let Some(alias) = alias {
+                            // from where the head starts to the status's
+                            // pill, or the row's right
+                            let x0 = origin.x + x(line.atoms.iter().map(|a| a.0).min().unwrap_or(0)) - x(line.subs[0].0);
+                            let x1 = right - px(PILL_RIGHT) - pp.pill.as_ref().map_or(px(0.), |p| p.width + px(PILL_GAP));
+                            paint_alias(window, alias, &pp.fontspec, point(x0, ly - lift), lh, x1 - x0, cx);
+                        }
                         if let Some(d) = &line.deco {
                             paint_deco_over(window, d, line, origin);
                         }

@@ -857,6 +857,12 @@ pub fn set_tag_icons(on: bool) {
 /// is drawn in every window; they come with the pointer into the lane,
 /// as the outline's other marks do.
 ///
+/// A text nobody has named is called by how it starts, and not
+/// `untitled` and its directory, which a row of such windows all say
+/// alike (`Source::alias`). And a folded window's tag is a step nearer
+/// the ground its card is on (`text_element`'s `FOLDED_BACK`). Both
+/// until the pointer is on the tag, as the rest.
+///
 /// An experiment: off until chosen; kept in the `quietwindows` state
 /// file (`quiettags`, when it was the tag alone: still read).
 static QUIET_WINDOWS: AtomicBool = AtomicBool::new(false);
@@ -875,7 +881,9 @@ pub fn set_quiet_windows(on: bool) {
 /// Settings ▸ Behaviour, a window's name glowing: what a tag sets in
 /// its stronger face -- the window's name, or its label -- has a soft
 /// light about its letters, the accent on a dark tag and white on a
-/// light one (`text_element`'s `paint_glyphs`). An experiment: off until chosen; kept in the
+/// light one (`text_element`'s `paint_glyphs`), in the window with the
+/// keys and no other (`Source::keyed`): light is where the user is, as
+/// the caret's is. An experiment: off until chosen; kept in the
 /// `nameglow` state file.
 static NAME_GLOW: AtomicBool = AtomicBool::new(false);
 
