@@ -3078,7 +3078,8 @@ impl Acme {
             return None;
         }
         let buf = n.state.buffer(n.pane(at)?.body_buffer()?).ok()?;
-        crate::card::start_of(&buf.text).map(gpui::SharedString::from)
+        // (no more of it than a title has: a sentence is not a name)
+        crate::card::start_of(&buf.text).map(|s| crate::card::one_line(&s, crate::card::TITLE).into())
     }
 
     /// Is window `w` to be quiet (`theme::quiet_windows`): asked for,

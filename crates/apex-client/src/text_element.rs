@@ -930,10 +930,10 @@ fn paint_glyphs(
         // the glow first, under every letter: the letters that glow
         // drawn round where they stand, each copy faint -- each
         // letter's own shape spread into a light about it, which no
-        // shadow of its box is (`GLOW_RINGS`)
+        // shadow of its box is (`GLOW_DARK`)
         if let Some((spans, ink)) = glow {
             let (mut sub, mut sub_x) = (0usize, px(0.));
-            let strong = if crate::theme::is_dark() { GLOW_DARK } else { GLOW_LIGHT };
+            let rings: &[(f32, usize, f32)] = if crate::theme::is_dark() { &GLOW_DARK } else { &GLOW_LIGHT };
             for run in &layout.runs {
                 for glyph in run.glyphs.iter().filter(|g| g.index < upto && !g.is_emoji) {
                     while sub + 1 < subs.len() && glyph.index >= subs[sub + 1].0 {
@@ -944,7 +944,7 @@ fn paint_glyphs(
                         continue;
                     }
                     let at = point(origin.x + glyph.position.x - sub_x, origin.y + line_height * sub as f32 + baseline);
-                    for (&(r, n), a) in GLOW_RINGS.iter().zip(strong) {
+                    for &(r, n, a) in rings {
                         for i in 0..n {
                             let t = std::f32::consts::TAU * i as f32 / n as f32;
                             // (a glyph is drawn at a whole pixel down:
@@ -996,16 +996,24 @@ fn paint_glyphs(
 /// A glowing name's light (`paint_glyphs`' `glow`), as Panic's Nova
 /// lights the strong words of a text: wide and soft, the letters
 /// themselves left as they are. Rings of copies of each letter round
-/// where it stands -- how far off in points, and how many -- each copy
-/// in a little of the light's ink (`GLOW_LIGHT`, `GLOW_DARK`, a ring
-/// each). Beside a stem a third to a half of a ring's copies lie over a
-/// place, one over another, so the light is at its most hard by the
-/// letter, some two fifths of its ink on a light tag and a quarter on a
-/// dark, and falls away evenly to nothing two and a half points off.
-/// Narrower and nearer it was a rim, or the name out of focus.
-const GLOW_RINGS: [(f32, usize); 5] = [(0.5, 8), (1.0, 8), (1.5, 16), (2.0, 16), (2.5, 16)];
-const GLOW_LIGHT: [f32; 5] = [0.016, 0.016, 0.010, 0.010, 0.021];
-const GLOW_DARK: [f32; 5] = [0.013, 0.013, 0.007, 0.007, 0.016];
+/// where it stands -- how far off in points, how many, and how much of
+/// the light's ink each copy is drawn in. Beside a stem a third to a
+/// half of a ring's copies lie over a place, one over another, so the
+/// light is at its most hard by the letter and falls away to nothing
+/// two and a half points off. Narrower and nearer it was a rim, or the
+/// name out of focus.
+///
+/// What is drawn on is eight bits a channel, and each copy is rounded
+/// as it lands: one that would add less than half a step adds none,
+/// and more adds a whole one. So the light is the count of the copies
+/// as much as their ink, and is turned down by drawing fewer -- their
+/// ink scaled, some channels fall under the half and the light changes
+/// its hue. And on a light tag, where white is fifteen to thirty steps
+/// off the ground, many faint copies are no light at all (as it was:
+/// a tenth of what was meant): few, each of enough ink to be a step.
+/// Measured with each copy rounded so, on Terra's two grounds.
+const GLOW_DARK: [(f32, usize, f32); 5] = [(0.5, 6, 0.013), (1.0, 6, 0.013), (1.5, 10, 0.007), (2.0, 10, 0.007), (2.5, 14, 0.016)];
+const GLOW_LIGHT: [(f32, usize, f32); 3] = [(0.5, 4, 0.05), (1.5, 6, 0.04), (2.5, 6, 0.04)];
 
 /// What a tag's line glows with, where a window's name is to glow
 /// (`theme::name_glow`): the strong part of its head, and the light's
@@ -1828,11 +1836,12 @@ fn aliased<'a>(pp: &'a Prepaint, line: &LineInfo) -> Option<&'a SharedString> {
     pp.alias.as_ref().filter(|_| line.head > 0 && !line.atoms.iter().any(|a| matches!(a.2, Atom::Lens(_))))
 }
 
-/// `alias` drawn at `at` as a tag's name is -- the stronger face, the
-/// full ink -- in a row `lh` high, cut to `most` wide with an ellipsis
-/// ending it.
+/// `alias` drawn at `at` in a row `lh` high, cut to `most` wide with an
+/// ellipsis ending it: in the full ink, as a name is, and in the tag's
+/// plain face, a weight under a name's -- it is what the text says, and
+/// no name anybody gave it.
 fn paint_alias(window: &mut Window, alias: &SharedString, fontspec: &FontSpec, at: Point<Pixels>, lh: Pixels, most: Pixels, cx: &mut App) {
-    let font = Font { weight: crate::fonts::weight(gpui::FontWeight::MEDIUM), ..fontspec.font.clone() };
+    let font = fontspec.font.clone();
     let shaped = |window: &Window, t: SharedString| {
         let run = TextRun { len: t.len(), font: font.clone(), color: rgb(crate::theme::theme().text).into(), background_color: None, underline: None, strikethrough: None };
         window.text_system().shape_line(t, fontspec.size, &[run], None)
