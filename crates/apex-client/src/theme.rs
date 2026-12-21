@@ -857,9 +857,9 @@ pub fn set_tag_icons(on: bool) {
 /// is drawn in every window; they come with the pointer into the lane,
 /// as the outline's other marks do.
 ///
-/// A text nobody has named is called by how it starts, and not
-/// `untitled` and its directory, which a row of such windows all say
-/// alike (`Source::alias`). And a folded window's tag is a step nearer
+/// A text nobody has named, in a window folded to its tag, is called
+/// by how it starts, and not `untitled` and its directory, which a row
+/// of such windows all say alike (`Source::alias`). And a folded window's tag is a step nearer
 /// the ground its card is on (`text_element`'s `FOLDED_BACK`). Both
 /// until the pointer is on the tag, as the rest.
 ///

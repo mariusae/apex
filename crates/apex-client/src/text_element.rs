@@ -2037,7 +2037,8 @@ pub struct Source {
     /// user is, and every other name as crisp as it is set.
     pub keyed: bool,
     /// What a calm tag says in place of its head, of a text nobody has
-    /// named (`Acme::tag_alias`): how the text starts, where `untitled`
+    /// named, in a window folded to its tag (`Acme::tag_alias`; an open
+    /// one's text is there to be read): how the text starts, where `untitled`
     /// and its directory are the same from one such window to the next.
     /// Drawn over the head's room and not laid out (`paint_alias`): the
     /// tag is as high as ever, and the head as it was under the pointer.

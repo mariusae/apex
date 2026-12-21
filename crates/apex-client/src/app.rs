@@ -3067,9 +3067,10 @@ impl Acme {
         self.subject.ringed().filter(|_| self.app_active)
     }
 
-    /// What a quiet tag calls window `w` in place of `untitled`
-    /// (`Source::alias`): how its text starts (`card::start_of`), which
-    /// is what tells one such window from the next. Only text nobody
+    /// What a quiet tag calls window `w` in place of `untitled`, the
+    /// window folded to it (`Source::alias`): how its text starts
+    /// (`card::start_of`), which is what tells one such window from the
+    /// next. Only text nobody
     /// has named, a file's or a label's: a name given is the name.
     fn tag_alias(&self, w: WindowId) -> Option<gpui::SharedString> {
         let n = &self.node;
@@ -4194,9 +4195,11 @@ impl Acme {
             calm: matches!(view, ViewId::Tag(w) if self.quiet(w)) && self.hover_view != Some(view),
             // the tag of the window with the keys: where a name glows
             keyed: matches!(view, ViewId::Tag(w) if self.key_window() == Some(w)),
-            // and a quiet tag's text of no name called by how it starts
+            // and a quiet tag's text of no name called by how it starts,
+            // where the window is folded to its tag: open, its text is
+            // under the tag to be read, and the tag would say it twice
             alias: match view {
-                ViewId::Tag(w) if self.quiet(w) && self.hover_view != Some(view) => self.tag_alias(w),
+                ViewId::Tag(w) if self.quiet(w) && self.hover_view != Some(view) && layout.slot(w).is_none_or(|s| s.body.dy() <= 0) && !layout.is_stashed(w) => self.tag_alias(w),
                 _ => None,
             },
             // a card's outer corners: a tag's top (and foot, folded to its
