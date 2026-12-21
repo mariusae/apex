@@ -749,7 +749,9 @@ const GLOW_WIDE: f32 = 1.5;
 /// is a light, near and far. On light paper it can only be a shade --
 /// nothing is lighter than the paper -- and the far one of it was a
 /// smudge about the line: there it is the near one alone, a soft edge
-/// to the line, which is then some three points of it.
+/// to the line, which is then some three points of it -- and fainter
+/// than on dark, where two fifths of the accent is a light: on paper
+/// that much was a dark bar about the line, and a quarter is the edge.
 pub fn paint_caret_glow(window: &mut Window, at: Point<Pixels>, tall: Pixels) {
     if crate::theme::blink() {
         return;
@@ -761,7 +763,7 @@ pub fn paint_caret_glow(window: &mut Window, at: Point<Pixels>, tall: Pixels) {
     if crate::theme::is_dark() {
         window.paint_drop_shadows(b, round, &[light(0.16, 8., 1.), light(0.40, 3., 0.5)]);
     } else {
-        window.paint_drop_shadows(b, round, &[light(0.40, 2.5, 0.5)]);
+        window.paint_drop_shadows(b, round, &[light(0.24, 2.5, 0.5)]);
     }
 }
 
